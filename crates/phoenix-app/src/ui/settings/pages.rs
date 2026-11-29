@@ -1792,7 +1792,7 @@ fn updates_section(app: &PhoenixApp, cx: &mut Cx) -> AnyElement {
         UpdateStatus::Error(e) => e.clone().into(),
     };
     let status_color = match &status {
-        UpdateStatus::Available(_) | UpdateStatus::ReadyToRestart { .. } | UpdateStatus::Installed { .. } => idx::TEXT_FEEDBACK_POSITIVE,
+        UpdateStatus::Available(_) | UpdateStatus::ReadyToRestart { .. } | UpdateStatus::Installed { .. } => idx::TEXT_FEEDBACK_WARNING,
         UpdateStatus::Error(_) => idx::TEXT_FEEDBACK_CRITICAL,
         _ => idx::TEXT_SUBTLE,
     };
@@ -1808,7 +1808,7 @@ fn updates_section(app: &PhoenixApp, cx: &mut Cx) -> AnyElement {
         .child(check_btn);
     if has_release {
         row = row.child(
-            controls::button(eid("view-update"), crate::t!("update.view_update"), BtnKind::Active).on_click(cx.listener(|_, _, w, cx| {
+            controls::button(eid("view-update"), crate::t!("update.view_update"), BtnKind::Warning).on_click(cx.listener(|_, _, w, cx| {
                 crate::actions::open_modal(crate::ui::modals::Modal::Update, Some(w));
                 cx.notify();
             })),

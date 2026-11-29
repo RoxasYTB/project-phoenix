@@ -185,7 +185,7 @@ pub fn render(_app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
                             .rounded(z(3.))
                             .bg(c(tok(idx::BACKGROUND_BASE_LOWER)))
                             .overflow_hidden()
-                            .child(div().h_full().w(gpui::relative((pct / 100.0) as f32)).bg(c(tok(idx::STATUS_POSITIVE)))),
+                            .child(div().h_full().w(gpui::relative((pct / 100.0) as f32)).bg(c(tok(idx::STATUS_WARNING)))),
                     ),
             );
         }
@@ -193,14 +193,14 @@ pub fn render(_app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
             body = body.child(div().text_size(z(13.)).text_color(c(tok(idx::TEXT_SUBTLE))).child(crate::t!("update.verifying")));
         }
         UpdateStatus::ReadyToRestart { .. } => {
-            body = body.child(div().text_size(z(13.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_FEEDBACK_POSITIVE))).child(crate::t!("update.ready_restart")));
+            body = body.child(div().text_size(z(13.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_FEEDBACK_WARNING))).child(crate::t!("update.ready_restart")));
         }
         UpdateStatus::Installed { path, .. } => {
             body = body.child(
                 div()
                     .text_size(z(13.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(c(tok(idx::TEXT_FEEDBACK_POSITIVE)))
+                    .text_color(c(tok(idx::TEXT_FEEDBACK_WARNING)))
                     .child(format!("{} {}", crate::t!("update.downloaded_to"), path.display())),
             );
         }
@@ -215,7 +215,7 @@ pub fn render(_app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
         .on_click(move |_, _, cx| cx.open_url(&open_url));
 
     let primary_btn = match status {
-        UpdateStatus::ReadyToRestart { path, .. } => button("update-restart", crate::t!("update.restart"), BtnKind::Active)
+        UpdateStatus::ReadyToRestart { path, .. } => button("update-restart", crate::t!("update.restart"), BtnKind::Warning)
             .on_click(move |_, _, _| updater::restart_app(&path)),
         UpdateStatus::Downloading { .. } | UpdateStatus::Verifying(_) => {
             button("update-busy", crate::t!("update.downloading"), BtnKind::Secondary).opacity(0.6)
@@ -224,7 +224,7 @@ pub fn render(_app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
             let rel_for_dl = release.clone();
             let has_asset = release.asset.is_some();
             let html_fallback = release.html_url.clone();
-            button("update-install", crate::t!("update.install_now"), BtnKind::Active).on_click(cx.listener(move |_, _, _, cx| {
+            button("update-install", crate::t!("update.install_now"), BtnKind::Warning).on_click(cx.listener(move |_, _, _, cx| {
                 if has_asset {
                     updater::spawn_install(rel_for_dl.clone(), cx);
                 } else {

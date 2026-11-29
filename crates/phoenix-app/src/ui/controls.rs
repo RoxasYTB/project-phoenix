@@ -288,6 +288,8 @@ pub enum BtnKind {
     Critical,
     CriticalSecondary,
     Active,
+    /// Amber accent for the update flow (Discord's update button is yellow, not green).
+    Warning,
     Expressive,
 }
 
@@ -326,6 +328,17 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bt
             CONTROL_CONNECTED_BACKGROUND_ACTIVE,
             CONTROL_CONNECTED_TEXT_ACTIVE,
             CONTROL_CONNECTED_BORDER_ACTIVE,
+        ],
+        BtnKind::Warning => [
+            YELLOW_300,
+            YELLOW_860,
+            YELLOW_400,
+            YELLOW_345,
+            YELLOW_860,
+            YELLOW_460,
+            YELLOW_400,
+            YELLOW_860,
+            YELLOW_530,
         ],
         BtnKind::Expressive => [
             CONTROL_EXPRESSIVE_BACKGROUND_DEFAULT,
@@ -393,6 +406,7 @@ pub fn button_icon(id: impl Into<ElementId>, icon: &'static str, label: impl Int
         BtnKind::Critical => idx::CONTROL_CRITICAL_PRIMARY_TEXT_DEFAULT,
         BtnKind::CriticalSecondary => idx::CONTROL_CRITICAL_SECONDARY_TEXT_DEFAULT,
         BtnKind::Active => idx::CONTROL_CONNECTED_TEXT_DEFAULT,
+        BtnKind::Warning => idx::YELLOW_860,
         BtnKind::Expressive => idx::CONTROL_EXPRESSIVE_TEXT_DEFAULT,
     };
     let label: SharedString = label.into();
