@@ -22,7 +22,7 @@ parking_lot = "0.13"
 rand = "0.10"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-prost = "0.13"
+prost = "0.14"
 rsa = { version = "0.9", features = ["sha2"] }
 sha2 = "0.10"
 md-5 = "0.10"
