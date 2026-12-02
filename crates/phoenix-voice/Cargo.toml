@@ -39,7 +39,7 @@ openmls_basic_credential = "0.6"
 futures-executor = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "screencast"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "global_shortcuts", "screencast"] }
 
 [target.'cfg(windows)'.dependencies]
 xcap = { version = "0.9.10", default-features = false }
