@@ -7416,7 +7416,7 @@ dependencies = [
  "deep-filter-rt",
  "futures-executor",
  "futures-util",
- "hmac 0.12.1",
+ "hmac 0.13.0",
  "ndarray",
  "nnnoiseless",
  "openmls",
