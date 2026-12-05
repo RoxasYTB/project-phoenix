@@ -35,3 +35,27 @@ jobs:
           name: phoenix-linux-x86_64
           path: dist/*
           if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build phoenix-app (release)
+        run: cargo build -p phoenix-app --release
+
+      - name: Collect binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/discord-phoenix.exe dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-windows-x86_64
+          path: dist/*
+          if-no-files-found: error
