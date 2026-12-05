@@ -27,7 +27,7 @@ jobs:
       - name: Collect binaries
         run: |
           mkdir -p dist
-          find target/release -maxdepth 1 -type f -executable -name 'phoenix*' -exec cp {} dist/ \;
+          cp target/release/discord-phoenix dist/
           ls -la dist
 
       - uses: actions/upload-artifact@v4
