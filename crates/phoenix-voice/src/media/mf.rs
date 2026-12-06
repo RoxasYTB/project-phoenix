@@ -8,20 +8,20 @@
 //! Written without a Windows compiler at hand: the Windows CI job is the first
 //! real build of this file.
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use windows::Win32::Media::MediaFoundation::{
-    CLSID_CMSH264DecoderMFT, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFStartup, MFSetAttributeSize, MFVideoFormat_H264,
-    MFVideoFormat_NV12, MFGetAttributeSize, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
-    MF_MT_SUBTYPE, MF_VERSION, MFSTARTUP_FULL, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
-    MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    CMSH264DecoderMFT, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_VERSION, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFMediaType_Video, MFStartup, MFSTARTUP_FULL, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MFVideoFormat_H264, MFVideoFormat_NV12,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 
+use super::VideoFrame;
 use super::nv12::nv12_to_rgba;
-use super::{VideoFrame};
 use crate::{Error, Result};
 
 /// Same shape as the ffmpeg decoder's sink: receives each decoded frame.
@@ -29,6 +29,15 @@ pub type MfSink = Arc<dyn Fn(&VideoFrame, Vec<u8>) + Send + Sync>;
 
 fn win_err(context: &str, e: windows::core::Error) -> Error {
     Error::Unsupported(format!("media foundation {context}: {e}"))
+}
+
+/// Media Foundation packs a frame size into one 64-bit value: width in the high 32 bits.
+fn pack_size(w: u32, h: u32) -> u64 {
+    (u64::from(w) << 32) | u64::from(h)
+}
+
+fn unpack_size(v: u64) -> (u32, u32) {
+    ((v >> 32) as u32, v as u32)
 }
 
 pub struct MfDecoder {
@@ -41,59 +50,57 @@ pub struct MfDecoder {
     sink: Arc<Mutex<Option<MfSink>>>,
 }
 
-// Media Foundation transforms are used from one thread at a time here; the
-// decoder is owned by the call state behind a mutex, so it is safe to move.
+// The transform is used from one thread at a time; the decoder is owned by the
+// call state behind a mutex, so moving it between threads is fine.
 unsafe impl Send for MfDecoder {}
 
 impl MfDecoder {
     /// Create an H.264 decoder for frames up to `max` (width, height).
     pub fn spawn(max: (u32, u32)) -> Result<Self> {
-        unsafe {
-            // Ignore the result: S_FALSE / RPC_E_CHANGED_MODE just mean COM is already set up.
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(|e| win_err("startup", e))?;
+        // Ignore the result: S_FALSE or RPC_E_CHANGED_MODE just mean COM is already set up.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }.map_err(|e| win_err("startup", e))?;
 
-            let mft: IMFTransform = CoCreateInstance(&CLSID_CMSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)
-                .map_err(|e| win_err("create decoder", e))?;
+        let mft: IMFTransform = unsafe { CoCreateInstance(&CMSH264DecoderMFT, None, CLSCTX_INPROC_SERVER) }
+            .map_err(|e| win_err("create decoder", e))?;
 
-            let input = MFCreateMediaType().map_err(|e| win_err("media type", e))?;
-            input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| win_err("input major", e))?;
-            input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264).map_err(|e| win_err("input subtype", e))?;
-            MFSetAttributeSize(&input, &MF_MT_FRAME_SIZE, max.0, max.1).map_err(|e| win_err("input size", e))?;
-            mft.SetInputType(0, &input, 0).map_err(|e| win_err("set input type", e))?;
+        let input: IMFMediaType = unsafe { MFCreateMediaType() }.map_err(|e| win_err("media type", e))?;
+        unsafe { input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video) }.map_err(|e| win_err("input major", e))?;
+        unsafe { input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264) }.map_err(|e| win_err("input subtype", e))?;
+        unsafe { input.SetUINT64(&MF_MT_FRAME_SIZE, pack_size(max.0, max.1)) }.map_err(|e| win_err("input size", e))?;
+        unsafe { mft.SetInputType(0, &input, 0) }.map_err(|e| win_err("set input type", e))?;
 
-            // Pick NV12 among the decoder's offered output types.
-            let mut chosen = None;
-            for i in 0.. {
-                match mft.GetOutputAvailableType(0, i) {
-                    Ok(t) => {
-                        if t.GetGUID(&MF_MT_SUBTYPE).ok() == Some(MFVideoFormat_NV12) {
-                            chosen = Some(t);
-                            break;
-                        }
+        // Pick NV12 among the decoder's offered output types.
+        let mut chosen: Option<IMFMediaType> = None;
+        for i in 0.. {
+            match unsafe { mft.GetOutputAvailableType(0, i) } {
+                Ok(t) => {
+                    if unsafe { t.GetGUID(&MF_MT_SUBTYPE) }.ok() == Some(MFVideoFormat_NV12) {
+                        chosen = Some(t);
+                        break;
                     }
-                    Err(_) => break,
                 }
+                Err(_) => break,
             }
-            let output: IMFMediaType = chosen.ok_or_else(|| Error::Unsupported("media foundation: no NV12 output".into()))?;
-            mft.SetOutputType(0, &output, 0).map_err(|e| win_err("set output type", e))?;
-
-            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0).map_err(|e| win_err("begin", e))?;
-            mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0).map_err(|e| win_err("start", e))?;
-
-            let (mut w, mut h) = (0u32, 0u32);
-            MFGetAttributeSize(&output, &MF_MT_FRAME_SIZE, &mut w, &mut h).map_err(|e| win_err("output size", e))?;
-
-            Ok(Self {
-                mft,
-                width: w,
-                height: h,
-                frames: 0,
-                decoded: AtomicU64::new(0),
-                latest: Arc::new(Mutex::new(None)),
-                sink: Arc::new(Mutex::new(None)),
-            })
         }
+        let output = chosen.ok_or_else(|| Error::Unsupported("media foundation: no NV12 output".into()))?;
+        unsafe { mft.SetOutputType(0, &output, 0) }.map_err(|e| win_err("set output type", e))?;
+
+        unsafe { mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0) }.map_err(|e| win_err("begin", e))?;
+        unsafe { mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0) }.map_err(|e| win_err("start", e))?;
+
+        let packed = unsafe { output.GetUINT64(&MF_MT_FRAME_SIZE) }.map_err(|e| win_err("output size", e))?;
+        let (width, height) = unpack_size(packed);
+
+        Ok(Self {
+            mft,
+            width,
+            height,
+            frames: 0,
+            decoded: AtomicU64::new(0),
+            latest: Arc::new(Mutex::new(None)),
+            sink: Arc::new(Mutex::new(None)),
+        })
     }
 
     pub fn set_sink(&self, sink: MfSink) {
@@ -108,26 +115,25 @@ impl MfDecoder {
 
     /// Feed one Annex-B access unit and deliver any frames it produces.
     pub fn push(&mut self, au: &[u8]) -> Result<()> {
-        unsafe {
-            let buffer: IMFMediaBuffer = MFCreateMemoryBuffer(au.len() as u32).map_err(|e| win_err("buffer", e))?;
-            let mut ptr: *mut u8 = std::ptr::null_mut();
-            buffer.Lock(&mut ptr, None, None).map_err(|e| win_err("lock", e))?;
-            std::ptr::copy_nonoverlapping(au.as_ptr(), ptr, au.len());
-            buffer.Unlock().map_err(|e| win_err("unlock", e))?;
-            buffer.SetCurrentLength(au.len() as u32).map_err(|e| win_err("length", e))?;
+        let buffer: IMFMediaBuffer =
+            unsafe { MFCreateMemoryBuffer(au.len() as u32) }.map_err(|e| win_err("buffer", e))?;
+        let mut ptr: *mut u8 = std::ptr::null_mut();
+        unsafe { buffer.Lock(&mut ptr, None, None) }.map_err(|e| win_err("lock", e))?;
+        unsafe { std::ptr::copy_nonoverlapping(au.as_ptr(), ptr, au.len()) };
+        unsafe { buffer.Unlock() }.map_err(|e| win_err("unlock", e))?;
+        unsafe { buffer.SetCurrentLength(au.len() as u32) }.map_err(|e| win_err("length", e))?;
 
-            let sample: IMFSample = MFCreateSample().map_err(|e| win_err("sample", e))?;
-            sample.AddBuffer(&buffer).map_err(|e| win_err("add buffer", e))?;
-            // 100 ns units; a rough per-frame timestamp is enough for display ordering.
-            sample.SetSampleTime(self.frames as i64 * 333_333).map_err(|e| win_err("time", e))?;
-            self.frames += 1;
+        let sample: IMFSample = unsafe { MFCreateSample() }.map_err(|e| win_err("sample", e))?;
+        unsafe { sample.AddBuffer(&buffer) }.map_err(|e| win_err("add buffer", e))?;
+        // 100 ns units; a rough per-frame timestamp is enough for display ordering.
+        unsafe { sample.SetSampleTime(self.frames as i64 * 333_333) }.map_err(|e| win_err("time", e))?;
+        self.frames += 1;
 
-            self.mft.ProcessInput(0, &sample, 0).map_err(|e| win_err("process input", e))?;
-            self.drain_output()
-        }
+        unsafe { self.mft.ProcessInput(0, &sample, 0) }.map_err(|e| win_err("process input", e))?;
+        self.drain_output()
     }
 
-    unsafe fn drain_output(&mut self) -> Result<()> {
+    fn drain_output(&mut self) -> Result<()> {
         loop {
             let info = unsafe { self.mft.GetOutputStreamInfo(0) }.map_err(|e| win_err("stream info", e))?;
             let provides = info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0 as u32 != 0;
@@ -166,7 +172,7 @@ impl MfDecoder {
         }
     }
 
-    unsafe fn emit(&mut self, sample: &IMFSample) -> Result<()> {
+    fn emit(&mut self, sample: &IMFSample) -> Result<()> {
         let buf = unsafe { sample.ConvertToContiguousBuffer() }.map_err(|e| win_err("contiguous", e))?;
         let mut ptr: *mut u8 = std::ptr::null_mut();
         let mut len = 0u32;
@@ -174,15 +180,14 @@ impl MfDecoder {
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec();
         let _ = unsafe { buf.Unlock() };
 
-        let stride = self.width as usize; // NV12 luma stride; padded strides would need MF_MT_DEFAULT_STRIDE
-        let Some(rgba) = nv12_to_rgba(&bytes, self.width as usize, self.height as usize, stride) else {
+        // NV12 stride is taken as the width. Padded strides would need MF_MT_DEFAULT_STRIDE.
+        let Some(rgba) = nv12_to_rgba(&bytes, self.width as usize, self.height as usize, self.width as usize) else {
             return Ok(());
         };
-        let pts_us = self.frames.saturating_mul(33_333);
         let frame = VideoFrame {
             width: self.width,
             height: self.height,
-            pts_us,
+            pts_us: self.frames.saturating_mul(33_333),
             data: Arc::from(rgba.as_slice()),
         };
         self.decoded.fetch_add(1, Ordering::Relaxed);
