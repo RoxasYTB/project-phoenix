@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use windows::Win32::Media::MediaFoundation::{
     CMSH264DecoderMFT, IMFMediaBuffer, IMFMediaType, IMFSample, IMFTransform, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE,
     MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_VERSION, MFCreateMediaType, MFCreateMemoryBuffer,
     MFCreateSample, MFMediaType_Video, MFStartup, MFSTARTUP_FULL, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
@@ -142,6 +143,30 @@ impl MfDecoder {
         self.drain_output()
     }
 
+    /// After a stream change: choose NV12 again and update the frame geometry.
+    fn renegotiate(&mut self) -> Result<()> {
+        for i in 0.. {
+            let Ok(t) = (unsafe { self.mft.GetOutputAvailableType(0, i) }) else { break };
+            if unsafe { t.GetGUID(&MF_MT_SUBTYPE) }.ok() != Some(MFVideoFormat_NV12) {
+                continue;
+            }
+            unsafe { self.mft.SetOutputType(0, &t, 0) }.map_err(|e| win_err("renegotiate output", e))?;
+            let current = unsafe { self.mft.GetOutputCurrentType(0) }.map_err(|e| win_err("current output", e))?;
+            let packed = unsafe { current.GetUINT64(&MF_MT_FRAME_SIZE) }.map_err(|e| win_err("renegotiate size", e))?;
+            let (w, h) = unpack_size(packed);
+            self.width = w;
+            self.height = h;
+            self.stride = unsafe { current.GetUINT32(&MF_MT_DEFAULT_STRIDE) }
+                .map(|s| s as usize)
+                .ok()
+                .filter(|s| *s >= w as usize)
+                .unwrap_or(w as usize);
+            tracing::info!("media foundation decoder: stream is now {w}x{h}");
+            return Ok(());
+        }
+        Err(Error::Unsupported("media foundation: no NV12 output after a stream change".into()))
+    }
+
     fn drain_output(&mut self) -> Result<()> {
         loop {
             let info = unsafe { self.mft.GetOutputStreamInfo(0) }.map_err(|e| win_err("stream info", e))?;
@@ -176,6 +201,9 @@ impl MfDecoder {
                     }
                 }
                 Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(()),
+                // The stream changed size mid-stream (for example a screen share resize):
+                // pick the new output type and keep decoding instead of dropping the decoder.
+                Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => self.renegotiate()?,
                 Err(e) => return Err(win_err("process output", e)),
             }
         }
