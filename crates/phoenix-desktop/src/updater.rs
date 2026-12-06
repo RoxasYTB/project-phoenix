@@ -480,6 +480,10 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
         set_status(UpdateStatus::Error("no compatible asset for this platform".to_owned()), &*on_change);
         return;
     };
+    let Some(sums_url) = release.sha256sums_url.clone() else {
+        set_status(UpdateStatus::Error("release is missing a SHA256 checksum file".to_owned()), &*on_change);
+        return;
+    };
     set_status(UpdateStatus::Downloading { release: release.clone(), downloaded: 0, total: asset.size }, &*on_change);
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -500,6 +504,20 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
                 .timeout(Duration::from_secs(300))
                 .build()
                 .map_err(|e| e.to_string())?;
+            let sums_resp = client
+                .get(&sums_url)
+                .send()
+                .await
+                .map_err(|e| format!("could not fetch SHA256 checksums: {e}"))?;
+            if !sums_resp.status().is_success() {
+                return Err(format!("could not fetch SHA256 checksums: HTTP {}", sums_resp.status().as_u16()));
+            }
+            let sums_text = sums_resp
+                .text()
+                .await
+                .map_err(|e| format!("could not read SHA256 checksums: {e}"))?;
+            let expected = parse_sha256sums(&sums_text, &asset.name)
+                .ok_or_else(|| format!("missing valid SHA256 checksum for {}", asset.name))?;
             let mut resp = client.get(&asset.download_url).send().await.map_err(|e| e.to_string())?;
             if !resp.status().is_success() {
                 return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -521,18 +539,10 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
             file.flush().map_err(|e| e.to_string())?;
             drop(file);
 
-            if let Some(sums_url) = &rel.sha256sums_url {
-                set_status(UpdateStatus::Verifying(rel.clone()), &*on_c);
-                let sums_resp = client.get(sums_url).send().await.map_err(|e| e.to_string())?;
-                if sums_resp.status().is_success() {
-                    let sums_text = sums_resp.text().await.map_err(|e| e.to_string())?;
-                    if let Some(expected) = parse_sha256sums(&sums_text, &asset.name)
-                        && !verify_sha256(&all_bytes, &expected)
-                    {
-                        let _ = std::fs::remove_file(&part_path);
-                        return Err("SHA256 checksum mismatch".to_owned());
-                    }
-                }
+            set_status(UpdateStatus::Verifying(rel), &*on_c);
+            if !verify_sha256(&all_bytes, &expected) {
+                let _ = std::fs::remove_file(&part_path);
+                return Err("SHA256 checksum mismatch".to_owned());
             }
 
             std::fs::rename(&part_path, &final_path).map_err(|e| e.to_string())?;
