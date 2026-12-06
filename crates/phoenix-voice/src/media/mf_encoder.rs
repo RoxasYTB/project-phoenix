@@ -5,10 +5,8 @@
 //! Input frames are RGBA, converted to NV12 here. Output is Annex-B H.264 with
 //! a keyframe flag taken from the sample's clean-point attribute.
 //!
-//! Known limits in this first version:
-//! - `force_keyframe` is not forwarded to the encoder, so a keyframe request
-//!   waits for the normal keyframe interval.
-//! - `set_bitrate` is recorded but not applied to the running encoder.
+//! Keyframe requests and bitrate changes go through the encoder's ICodecAPI.
+//! Both are best effort: a failed call is logged and the stream keeps going.
 //!
 //! Written without a Windows compiler at hand: the Windows CI job is the first
 //! real build of this file.
@@ -24,6 +22,11 @@ use windows::Win32::Media::MediaFoundation::{
     MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+
+use windows::core::{GUID, Interface, VARIANT};
+use windows::Win32::Media::MediaFoundation::{
+    CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncVideoForceKeyFrame, ICodecAPI,
+};
 
 use super::nv12::rgba_to_nv12;
 use super::{EncodedVideo, VideoEncoder, VideoFrame};
@@ -45,7 +48,15 @@ pub struct MfH264Encoder {
     pending_pts: VecDeque<u64>,
     /// Encoded access units ready to hand out.
     ready: VecDeque<EncodedVideo>,
+    /// None when the encoder does not expose ICodecAPI.
+    codec_api: Option<ICodecAPI>,
     frames: i64,
+}
+
+/// Set one UINT32 codec property (keyframe request, bitrate, ...).
+fn set_u32(api: &ICodecAPI, key: &GUID, value: u32) -> windows::core::Result<()> {
+    let v = VARIANT::from(value);
+    unsafe { api.SetValue(key, &v) }
 }
 
 // The transform is driven from one thread at a time: the encoder is owned by a
@@ -93,8 +104,10 @@ impl MfH264Encoder {
         unsafe { mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0) }.map_err(|e| win_err("begin", e))?;
         unsafe { mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0) }.map_err(|e| win_err("start", e))?;
 
+        let codec_api: Option<ICodecAPI> = mft.cast().ok();
         Ok(Self {
             mft,
+            codec_api,
             config: config.clone(),
             pending_pts: VecDeque::new(),
             ready: VecDeque::new(),
@@ -159,7 +172,7 @@ impl VideoEncoder for MfH264Encoder {
         Codec::H264
     }
 
-    fn encode(&mut self, frame: &VideoFrame, _force_keyframe: bool) -> Result<Option<EncodedVideo>> {
+    fn encode(&mut self, frame: &VideoFrame, force_keyframe: bool) -> Result<Option<EncodedVideo>> {
         if frame.width != self.config.width || frame.height != self.config.height {
             return Err(Error::Encoder("frame size changed".into()));
         }
@@ -181,6 +194,13 @@ impl VideoEncoder for MfH264Encoder {
             sample.SetSampleTime(frame.pts_us as i64 * 10).map_err(|e| win_err("in time", e))?;
             self.frames += 1;
 
+            if force_keyframe {
+                if let Some(api) = &self.codec_api {
+                    if let Err(e) = set_u32(api, &CODECAPI_AVEncVideoForceKeyFrame, 1) {
+                        tracing::warn!("media foundation keyframe request failed: {e}");
+                    }
+                }
+            }
             self.pending_pts.push_back(frame.pts_us);
             self.mft.ProcessInput(0, &sample, 0).map_err(|e| win_err("process input", e))?;
         }
@@ -195,6 +215,11 @@ impl VideoEncoder for MfH264Encoder {
 
     fn set_bitrate(&mut self, bps: u32) -> Result<()> {
         self.config.bitrate_bps = bps.max(self.config.min_bitrate_bps);
+        if let Some(api) = &self.codec_api {
+            if let Err(e) = set_u32(api, &CODECAPI_AVEncCommonMeanBitRate, self.config.bitrate_bps) {
+                tracing::warn!("media foundation bitrate change failed: {e}");
+            }
+        }
         Ok(())
     }
 }

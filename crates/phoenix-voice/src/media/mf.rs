@@ -16,7 +16,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_VERSION, MFCreateMediaType, MFCreateMemoryBuffer,
     MFCreateSample, MFMediaType_Video, MFStartup, MFSTARTUP_FULL, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-    MFVideoFormat_H264, MFVideoFormat_NV12,
+    MF_MT_DEFAULT_STRIDE, MFVideoFormat_H264, MFVideoFormat_NV12,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 
@@ -44,6 +44,8 @@ pub struct MfDecoder {
     mft: IMFTransform,
     width: u32,
     height: u32,
+    /// Bytes per row of the Y plane as the decoder reports it.
+    stride: usize,
     frames: u64,
     decoded: AtomicU64,
     pub latest: Arc<Mutex<Option<VideoFrame>>>,
@@ -91,11 +93,18 @@ impl MfDecoder {
 
         let packed = unsafe { output.GetUINT64(&MF_MT_FRAME_SIZE) }.map_err(|e| win_err("output size", e))?;
         let (width, height) = unpack_size(packed);
+        let stride = unsafe { mft.GetOutputCurrentType(0) }
+            .ok()
+            .and_then(|t| unsafe { t.GetUINT32(&MF_MT_DEFAULT_STRIDE) }.ok())
+            .map(|s| s as usize)
+            .filter(|s| *s >= width as usize)
+            .unwrap_or(width as usize);
 
         Ok(Self {
             mft,
             width,
             height,
+            stride,
             frames: 0,
             decoded: AtomicU64::new(0),
             latest: Arc::new(Mutex::new(None)),
@@ -180,8 +189,7 @@ impl MfDecoder {
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec();
         let _ = unsafe { buf.Unlock() };
 
-        // NV12 stride is taken as the width. Padded strides would need MF_MT_DEFAULT_STRIDE.
-        let Some(rgba) = nv12_to_rgba(&bytes, self.width as usize, self.height as usize, self.width as usize) else {
+        let Some(rgba) = nv12_to_rgba(&bytes, self.width as usize, self.height as usize, self.stride) else {
             return Ok(());
         };
         let frame = VideoFrame {

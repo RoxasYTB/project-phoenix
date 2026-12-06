@@ -510,7 +510,7 @@ pub fn start_video_test() {
     if matches!(*t, VideoTest::Running { .. }) {
         return;
     }
-    if !phoenix_voice::media::ffmpeg::available() {
+    if !phoenix_voice::media::camera::capture_available() {
         *t = VideoTest::Failed(super::MediaFailure::NoFfmpeg);
         return;
     }
@@ -637,7 +637,7 @@ fn start_camera(st: &mut State) {
     let conn = r.conn.clone();
     let device = st.camera_device.clone().or_else(|| super::prefs::prefs().lock().camera_device.clone());
     let input = phoenix_voice::media::camera::Input::from_name(device.as_deref());
-    if !phoenix_voice::media::ffmpeg::available() {
+    if !phoenix_voice::media::camera::capture_available() {
         camera_failed(st, super::MediaFailure::NoFfmpeg);
         return;
     }
