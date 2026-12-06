@@ -40,6 +40,7 @@ unsafe impl Send for Oh264Encoder {}
 
 impl Oh264Encoder {
     pub fn spawn(config: &VideoEncoderConfig) -> Result<Self> {
+        tracing::info!("video encoder started: H.264 via openh264 ({}x{} at {} fps)", config.width, config.height, config.fps);
         Ok(Self { encoder: build_encoder(config)?, config: config.clone(), frames: 0 })
     }
 }

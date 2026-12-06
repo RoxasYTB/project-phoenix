@@ -228,12 +228,17 @@ impl Decoder {
         {
             if codec == phoenix_voice::codec::Codec::H264 && hwaccel.is_none() {
                 match phoenix_voice::media::oh264::Oh264Decoder::spawn(max) {
-                    Ok(d) => return Ok(Self::Oh264(d)),
+                    Ok(d) => {
+                        tracing::info!("video decoder started: {} via openh264", codec.name());
+                        return Ok(Self::Oh264(d));
+                    }
                     Err(e) => tracing::warn!("openh264 decoder unavailable, using ffmpeg: {e}"),
                 }
             }
         }
-        phoenix_voice::media::ffmpeg::FfmpegDecoder::spawn_with(codec, max, hwaccel).map(Self::Ffmpeg)
+        let decoder = phoenix_voice::media::ffmpeg::FfmpegDecoder::spawn_with(codec, max, hwaccel)?;
+        tracing::info!("video decoder started: {} via ffmpeg", codec.name());
+        Ok(Self::Ffmpeg(decoder))
     }
 
     fn alive(&mut self) -> bool {
