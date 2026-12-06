@@ -7723,6 +7723,7 @@ dependencies = [
  "serde_json",
  "symphonia",
  "tracing",
+ "windows 0.57.0",
 ]
 
 [[package]]

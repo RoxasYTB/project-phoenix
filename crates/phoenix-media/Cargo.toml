@@ -26,3 +26,6 @@ tracing = "0.1"
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.57", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com"] }

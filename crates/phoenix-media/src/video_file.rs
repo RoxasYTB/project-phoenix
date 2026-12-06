@@ -97,7 +97,44 @@ pub fn join_sources(video: &str, audio: Option<&str>) -> PathBuf {
     }
 }
 
+/// True when playback should use the built-in Windows backend instead of ffmpeg.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn use_mf() -> bool {
+    cfg!(windows) && !ffmpeg::available()
+}
+
+#[cfg(windows)]
+fn mf_video(spec: &SessionSpec) -> Option<Box<dyn Read + Send>> {
+    if !use_mf() {
+        return None;
+    }
+    crate::video_mf::spawn_video(spec.path, spec.start, spec.fps, spec.max, spec.looped).map(|r| Box::new(r) as Box<dyn Read + Send>)
+}
+
+#[cfg(not(windows))]
+fn mf_video(_spec: &SessionSpec) -> Option<Box<dyn Read + Send>> {
+    None
+}
+
+#[cfg(windows)]
+fn mf_audio(path: &Path, start: f64, out: (u32, u16)) -> Option<Box<dyn Read + Send>> {
+    if !use_mf() {
+        return None;
+    }
+    crate::video_mf::spawn_audio(path, start, out).map(|r| Box::new(r) as Box<dyn Read + Send>)
+}
+
+#[cfg(not(windows))]
+fn mf_audio(_path: &Path, _start: f64, _out: (u32, u16)) -> Option<Box<dyn Read + Send>> {
+    None
+}
+
 pub fn probe(path: &Path) -> Option<Probe> {
+    #[cfg(windows)]
+    if use_mf() {
+        let (video, _) = split_sources(path);
+        return crate::video_mf::probe(Path::new(&video));
+    }
     let (video, audio) = split_sources(path);
     let out = ffmpeg::ffmpeg_command().arg("-hide_banner").arg("-i").arg(&video).stdin(Stdio::null()).stdout(Stdio::null()).output().ok()?;
     let mut p = parse_probe(&String::from_utf8_lossy(&out.stderr))?;
@@ -120,7 +157,7 @@ fn alpha_decoder(path: &Path) -> Option<&'static str> {
 
 pub fn available() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OK.get_or_init(ffmpeg::available)
+    *OK.get_or_init(|| cfg!(windows) || ffmpeg::available())
 }
 
 pub fn output_fps(probe_fps: f64) -> f64 {
@@ -310,14 +347,20 @@ impl AudioOut {
             eof: AtomicBool::new(false),
             failed: AtomicBool::new(false),
         });
-        let mut child = ffmpeg::ffmpeg_command()
-            .args(audio_args(path, start, rate, (rate_hz, channels)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let mut stdout = child.stdout.take()?;
+        let (mut stdout, mut child): (Box<dyn Read + Send>, Option<Child>) = match mf_audio(path, start, (rate_hz, channels)) {
+            Some(r) => (r, None),
+            None => {
+                let mut c = ffmpeg::ffmpeg_command()
+                    .args(audio_args(path, start, rate, (rate_hz, channels)))
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()?;
+                let out = c.stdout.take()?;
+                (Box::new(out), Some(c))
+            }
+        };
         let cap = rate_hz as usize * usize::from(channels) * AUDIO_BUFFER_SECS;
         let s = shared.clone();
         std::thread::Builder::new()
@@ -354,11 +397,13 @@ impl AudioOut {
         std::thread::Builder::new().name("phoenix-video-audio-out".into()).spawn(move || run_output(s, tx)).ok()?;
         if !rx.recv_timeout(Duration::from_secs(3)).unwrap_or(false) {
             shared.stop.store(true, Ordering::Relaxed);
-            let _ = child.kill();
-            let _ = child.wait();
+            if let Some(c) = child.as_mut() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
             return None;
         }
-        Some(Self { shared, child: Some(child), rate_hz, channels })
+        Some(Self { shared, child, rate_hz, channels })
     }
 
     fn played_secs(&self) -> f64 {
@@ -381,7 +426,7 @@ impl Drop for AudioOut {
 }
 
 pub struct Session {
-    child: Child,
+    child: Option<Child>,
     frames: Receiver<Frame>,
     pending: Option<Frame>,
     video_done: bool,
@@ -408,20 +453,30 @@ pub struct SessionSpec<'a> {
 
 impl Session {
     pub fn spawn(spec: &SessionSpec) -> Option<Self> {
-        let mut child = ffmpeg::ffmpeg_command()
-            .args(video_args(spec.path, spec.start, spec.rate, spec.fps, spec.max, spec.looped, alpha_decoder(spec.path)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let stdout = child.stdout.take()?;
+        let mut child: Option<Child> = None;
+        let source: Box<dyn Read + Send> = match mf_video(spec) {
+            Some(r) => r,
+            None => {
+                let mut c = ffmpeg::ffmpeg_command()
+                    .args(video_args(spec.path, spec.start, spec.rate, spec.fps, spec.max, spec.looped, alpha_decoder(spec.path)))
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .ok()?;
+                let stdout = c.stdout.take()?;
+                child = Some(c);
+                Box::new(stdout)
+            }
+        };
+        // The built-in backend plays at 1x only; the ffmpeg path honours the requested speed.
+        let rate = if child.is_some() { spec.rate } else { 1. };
         let (tx, rx) = sync_channel::<Frame>(3);
-        let (start, step) = (spec.start, spec.rate / spec.fps.max(1.));
+        let (start, step) = (spec.start, rate / spec.fps.max(1.));
         std::thread::Builder::new()
             .name("phoenix-video-in".into())
             .spawn(move || {
-                let mut r = std::io::BufReader::with_capacity(1 << 20, stdout);
+                let mut r = std::io::BufReader::with_capacity(1 << 20, source);
                 let mut k = 0u64;
                 while let Some((width, height, data)) = ffmpeg::read_pam(&mut r) {
                     if tx.send(Frame { time: start + k as f64 * step, width, height, data }).is_err() {
@@ -439,7 +494,7 @@ impl Session {
             video_done: false,
             audio,
             start: spec.start,
-            rate: spec.rate,
+            rate,
             paused: true,
             wall: 0.,
             resumed: None,
@@ -543,8 +598,10 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
