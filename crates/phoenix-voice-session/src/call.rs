@@ -1752,7 +1752,6 @@ pub fn install_hooks() {
 #[cfg(any(test, feature = "testing"))]
 pub mod testing {
     use phoenix_voice::codec::Codec;
-    use phoenix_voice::media::ffmpeg;
     use phoenix_voice::rtp::RtpHeader;
     use phoenix_voice::video_rx::{self, Layer, VideoReceiver};
     use std::time::{Duration, Instant};
