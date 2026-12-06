@@ -10,11 +10,18 @@ pub fn h264_encoder_available() -> bool {
 
 pub fn probe_capabilities() -> crate::codec::LocalCapabilities {
     let ffmpeg = super::ffmpeg::available();
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut decoders = if ffmpeg { super::ffmpeg::decoder_support().codecs.clone() } else { Vec::new() };
+    // H.264 decodes without ffmpeg on Windows. It must be advertised, or peers never send it to us.
+    #[cfg(windows)]
+    if !decoders.contains(&crate::codec::Codec::H264) {
+        decoders.push(crate::codec::Codec::H264);
+    }
     crate::codec::LocalCapabilities {
         hw_av1_encoder: false,
         h264_encoder: h264_encoder_available(),
         vp8_encoder: false,
-        decoders: if ffmpeg { super::ffmpeg::decoder_support().codecs.clone() } else { Vec::new() },
+        decoders,
     }
 }
 
