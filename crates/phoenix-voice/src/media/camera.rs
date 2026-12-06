@@ -223,6 +223,7 @@ impl DeviceReader {
         }
         let mut cmd = super::ffmpeg::ffmpeg_command();
         cmd.args(["-hide_banner", "-loglevel", "error"]);
+        #[cfg(not(windows))]
         let Input::Device(dev) = input else { return Err(Error::Encoder("invalid capture source".into())) };
         #[cfg(not(windows))]
         {

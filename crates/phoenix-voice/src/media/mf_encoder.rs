@@ -85,7 +85,6 @@ impl MfH264Encoder {
         let profile = match config.h264_profile.unwrap_or(H264Profile::ConstrainedBaseline) {
             H264Profile::ConstrainedBaseline => 66u32, // eAVEncH264VProfile_Base
             H264Profile::Main => 77,
-            _ => 100,                                   // High
         };
         unsafe { output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile) }.map_err(|e| win_err("out profile", e))?;
         unsafe { mft.SetOutputType(0, &output, 0) }.map_err(|e| win_err("set output type", e))?;

@@ -47,7 +47,8 @@ fn enum_devices() -> windows::core::Result<Vec<IMFActivate>> {
 
         let mut list: *mut *mut Option<IMFActivate> = null_mut();
         let mut count = 0u32;
-        MFEnumDeviceSources(&attrs, &mut list, &mut count)?;
+        // The API takes a pointer to the array pointer.
+        MFEnumDeviceSources(&attrs, std::ptr::addr_of_mut!(list).cast(), &mut count)?;
 
         let mut out = Vec::new();
         if !list.is_null() {
