@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::ffmpeg::FfmpegH264;
 use super::testsrc::TestPattern;
 use super::{EncodedVideo, VideoEncoder, VideoFrame};
 use crate::codec::{Codec, VideoEncoderConfig};
@@ -307,7 +306,7 @@ impl Camera {
             input,
             CaptureParams { width, height, fps, bitrate },
             screen,
-            |cfg| Ok(Box::new(FfmpegH264::spawn(cfg)?)),
+            |cfg| super::VideoEncoderFactory::create(&super::video::SystemEncoderFactory, cfg),
             on_frame,
         )
     }
