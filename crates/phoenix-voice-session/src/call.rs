@@ -1143,7 +1143,7 @@ fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32
         stream_ui(st, super::StreamUiEvent::Failed("Go Live needs a server voice channel".into()));
         return;
     }
-    if !phoenix_voice::media::ffmpeg::available() {
+    if !phoenix_voice::media::video::h264_encoder_available() {
         screen_failed(st, super::MediaFailure::NoFfmpeg);
         return;
     }

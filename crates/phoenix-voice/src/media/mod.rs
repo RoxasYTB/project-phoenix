@@ -5,6 +5,8 @@ pub mod ffmpeg;
 pub mod nv12;
 #[cfg(windows)]
 pub mod mf;
+#[cfg(windows)]
+pub mod mf_encoder;
 pub mod mock;
 pub mod testsrc;
 #[cfg(feature = "opus")]
