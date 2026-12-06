@@ -1373,6 +1373,8 @@ fn on_stream_server(st: &mut State, me: u64, su: &phoenix_api::gateway::events::
             }
         }),
     );
+    // Ask for a picture now rather than waiting for the sender's next scheduled keyframe.
+    conn.request_keyframe(owner);
     if let Some(w) = st.watches.get_mut(&su.stream_key) {
         if let Some((width, height)) = w.view {
             conn.set_view(connection::VideoView::Stream { width, height, zoom: 1.0 });
