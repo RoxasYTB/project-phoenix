@@ -28,13 +28,19 @@ impl VideoEncoderFactory for SystemEncoderFactory {
         }
         match config.codec {
             #[cfg(windows)]
-            Codec::H264 => match super::mf_encoder::MfH264Encoder::spawn(config) {
+            Codec::H264 => match super::oh264::Oh264Encoder::spawn(config) {
                 Ok(enc) => Ok(Box::new(enc)),
-                Err(e) if super::ffmpeg::available() => {
-                    tracing::warn!("media foundation H.264 encoder failed ({e}); using ffmpeg");
-                    Ok(Box::new(super::ffmpeg::FfmpegH264::spawn(config)?))
+                Err(e) => {
+                    tracing::warn!("openh264 encoder unavailable ({e}); trying media foundation");
+                    match super::mf_encoder::MfH264Encoder::spawn(config) {
+                        Ok(enc) => Ok(Box::new(enc)),
+                        Err(e) if super::ffmpeg::available() => {
+                            tracing::warn!("media foundation H.264 encoder failed ({e}); using ffmpeg");
+                            Ok(Box::new(super::ffmpeg::FfmpegH264::spawn(config)?))
+                        }
+                        Err(e) => Err(e),
+                    }
                 }
-                Err(e) => Err(e),
             },
             #[cfg(not(windows))]
             Codec::H264 if super::ffmpeg::available() => Ok(Box::new(super::ffmpeg::FfmpegH264::spawn(config)?)),

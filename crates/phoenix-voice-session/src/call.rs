@@ -219,7 +219,7 @@ pub const CAMERA_SIZE: (u32, u32, u32) = (1280, 720, 20);
 pub enum Decoder {
     Ffmpeg(phoenix_voice::media::ffmpeg::FfmpegDecoder),
     #[cfg(windows)]
-    Mf(phoenix_voice::media::mf::MfDecoder),
+    Oh264(phoenix_voice::media::oh264::Oh264Decoder),
 }
 
 impl Decoder {
@@ -227,9 +227,9 @@ impl Decoder {
         #[cfg(windows)]
         {
             if codec == phoenix_voice::codec::Codec::H264 && hwaccel.is_none() {
-                match phoenix_voice::media::mf::MfDecoder::spawn(max) {
-                    Ok(d) => return Ok(Self::Mf(d)),
-                    Err(e) => tracing::warn!("media foundation decoder unavailable, using ffmpeg: {e}"),
+                match phoenix_voice::media::oh264::Oh264Decoder::spawn(max) {
+                    Ok(d) => return Ok(Self::Oh264(d)),
+                    Err(e) => tracing::warn!("openh264 decoder unavailable, using ffmpeg: {e}"),
                 }
             }
         }
@@ -240,7 +240,7 @@ impl Decoder {
         match self {
             Self::Ffmpeg(d) => d.alive(),
             #[cfg(windows)]
-            Self::Mf(_) => true,
+            Self::Oh264(_) => true,
         }
     }
 
@@ -248,7 +248,7 @@ impl Decoder {
         match self {
             Self::Ffmpeg(d) => d.codec(),
             #[cfg(windows)]
-            Self::Mf(_) => phoenix_voice::codec::Codec::H264,
+            Self::Oh264(_) => phoenix_voice::codec::Codec::H264,
         }
     }
 
@@ -256,7 +256,7 @@ impl Decoder {
         match self {
             Self::Ffmpeg(d) => d.hwaccel(),
             #[cfg(windows)]
-            Self::Mf(_) => false,
+            Self::Oh264(_) => false,
         }
     }
 
@@ -264,7 +264,7 @@ impl Decoder {
         match self {
             Self::Ffmpeg(d) => d.decoded(),
             #[cfg(windows)]
-            Self::Mf(d) => d.decoded(),
+            Self::Oh264(d) => d.decoded(),
         }
     }
 
@@ -272,7 +272,7 @@ impl Decoder {
         match self {
             Self::Ffmpeg(d) => d.try_push(frame),
             #[cfg(windows)]
-            Self::Mf(d) => d.push(frame),
+            Self::Oh264(d) => d.push(frame),
         }
     }
 
@@ -280,7 +280,7 @@ impl Decoder {
         match self {
             Self::Ffmpeg(d) => d.set_sink(sink),
             #[cfg(windows)]
-            Self::Mf(d) => d.set_sink(sink),
+            Self::Oh264(d) => d.set_sink(sink),
         }
     }
 
@@ -288,7 +288,7 @@ impl Decoder {
         match self {
             Self::Ffmpeg(d) => d.latest.lock().ok()?.clone(),
             #[cfg(windows)]
-            Self::Mf(d) => d.latest.lock().ok()?.clone(),
+            Self::Oh264(d) => d.latest.lock().ok()?.clone(),
         }
     }
 }

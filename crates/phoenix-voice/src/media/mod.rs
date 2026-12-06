@@ -6,6 +6,8 @@ pub mod nv12;
 #[cfg(windows)]
 pub mod mf;
 #[cfg(windows)]
+pub mod oh264;
+#[cfg(windows)]
 pub mod mf_encoder;
 #[cfg(windows)]
 pub mod mf_camera;
