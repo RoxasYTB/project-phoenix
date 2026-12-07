@@ -19,7 +19,6 @@ const OWN_STREAM_SLOT: (bool, u64) = (true, u64::MAX);
 thread_local! {
     static CAMERA_FRAME: std::cell::RefCell<Option<(u64, VideoImage)>> = const { std::cell::RefCell::new(None) };
     static REMOTE_FRAMES: std::cell::RefCell<FrameCache> = std::cell::RefCell::new(FrameCache::new());
-    static RETIRED: std::cell::RefCell<(Vec<VideoImage>, Vec<VideoImage>)> = Default::default();
     static STREAM_FRAMES: std::cell::RefCell<FrameCache> = Default::default();
     static DEMO_STILLS: std::cell::RefCell<std::collections::HashMap<u64, VideoImage>> = Default::default();
     static PREVIEW_PENDING: std::cell::RefCell<std::collections::HashMap<(bool, u64), u64>> = Default::default();
@@ -66,8 +65,7 @@ fn preview_worker() -> Option<&'static std::sync::mpsc::SyncSender<PreviewJob>> 
             .spawn(move || {
                 for (slot, f, step, mirror) in rx {
                     if let Some(img) = sampled_image(slot, &f, step, mirror) {
-                        let old = prepared().lock().insert(slot, (f.pts_us, img));
-                        drop(old);
+                        retire(prepared().lock().insert(slot, (f.pts_us, img)));
                     }
                 }
             })
@@ -123,18 +121,28 @@ pub fn sample_swapped(f: &VideoFrame, step: u32, mirror: bool) -> Option<Vec<u8>
     Some(buf)
 }
 
+/// Images replaced or removed from a cache. They stay alive for one more render so
+/// GPUI can finish with them, then `release_video_images` frees their GPU textures.
+/// Global rather than thread-local: frames are replaced on the decode thread too.
+fn retired() -> &'static parking_lot::Mutex<(Vec<VideoImage>, Vec<VideoImage>)> {
+    static R: std::sync::OnceLock<parking_lot::Mutex<(Vec<VideoImage>, Vec<VideoImage>)>> =
+        std::sync::OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
 fn retire(old: Option<(u64, VideoImage)>) {
     if let Some((_, img)) = old {
-        RETIRED.with(|r| r.borrow_mut().0.push(img));
+        retired().lock().0.push(img);
     }
 }
 
+/// Free the GPU textures of images retired at least one render ago. Call from the UI thread each render.
 pub fn release_video_images(window: &mut Window, cx: &mut gpui::App) {
-    let aged = RETIRED.with(|r| {
-        let mut r = r.borrow_mut();
+    let aged = {
+        let mut r = retired().lock();
         let fresh = std::mem::take(&mut r.0);
         std::mem::replace(&mut r.1, fresh)
-    });
+    };
     for img in aged {
         cx.drop_image(img, Some(window));
     }
@@ -199,14 +207,13 @@ pub fn frame_sink(
             gpui::RenderImage::new(vec![image::Frame::new(rgba)])
                 .with_stream(stream_id((stream, user))),
         );
-        let old = prepared().lock().insert((stream, user), (key, img));
-        drop(old);
+        retire(prepared().lock().insert((stream, user), (key, img)));
     })
 }
 
 pub fn remote_image(user: Id, frame: Option<VideoFrame>, rotation: u16) -> Option<VideoImage> {
     let Some(f) = frame else {
-        prepared().lock().remove(&(false, user.0));
+        retire(prepared().lock().remove(&(false, user.0)));
         retire(REMOTE_FRAMES.with(|c| c.borrow_mut().remove(&user.0)));
         return None;
     };
@@ -249,11 +256,11 @@ pub fn demo_still(owner: Id) -> Option<VideoImage> {
 
 pub fn stream_image(owner: Id, own: bool, frame: Option<VideoFrame>) -> Option<VideoImage> {
     let Some(f) = frame else {
-        prepared().lock().remove(&if own {
+        retire(prepared().lock().remove(&if own {
             OWN_STREAM_SLOT
         } else {
             (true, owner.0)
-        });
+        }));
         retire(STREAM_FRAMES.with(|c| c.borrow_mut().remove(&owner.0)));
         return None;
     };
@@ -329,7 +336,7 @@ mod tests {
         )]));
         super::retire(Some((1, img.clone())));
         super::retire(None);
-        assert_eq!(super::RETIRED.with(|r| r.borrow().0.len()), 1);
+        assert_eq!(super::retired().lock().0.len(), 1);
         assert_eq!(std::sync::Arc::strong_count(&img), 2);
     }
 }

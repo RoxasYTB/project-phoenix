@@ -90,6 +90,8 @@ struct Tile {
 }
 
 pub fn render<H: CallRoomHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
+    // Free GPU textures of video frames replaced since the last render.
+    crate::video::release_video_images(window, cx);
     if !app.call_view_active() {
         return app.call_lobby(window, cx);
     }
