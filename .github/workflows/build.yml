@@ -1,0 +1,103 @@
+name: Build Linux binary
+
+on:
+  push:
+    branches: [soak-harness]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libxcb1-dev libfontconfig-dev libssl-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build phoenix-app (release)
+        run: cargo build -p phoenix-app --release
+
+      - name: Collect binaries
+        run: |
+          mkdir -p dist
+          cp target/release/discord-phoenix dist/
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-linux-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build phoenix-app (release)
+        run: cargo build -p phoenix-app --release
+
+      - name: Collect binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/discord-phoenix.exe dist/
+          $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-lgpl.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\ffmpeg" -Force
+          $bin = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $bin.FullName dist/ffmpeg.exe
+          $lic = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName dist/FFMPEG-LICENSE.txt }
+          dist\ffmpeg.exe -hide_banner -decoders | Select-String -Pattern "vp8|vp9|av1|h264"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows-console:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # dev-fast keeps debug assertions on, so the console window stays visible
+      # and trace output (PHOENIX_VOICE_TRACE=1) can be read in a terminal.
+      - name: Build phoenix-app (dev-fast, with console)
+        run: cargo build -p phoenix-app --profile dev-fast
+
+      - name: Collect binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/dev-fast/discord-phoenix.exe dist/discord-phoenix-CONSOLE.exe
+          $zip = "$env:RUNNER_TEMP\ffmpeg.zip"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-lgpl.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\ffmpeg" -Force
+          $bin = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $bin.FullName dist/ffmpeg.exe
+          $lic = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter LICENSE.txt | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName dist/FFMPEG-LICENSE.txt }
+          dist\ffmpeg.exe -hide_banner -decoders | Select-String -Pattern "vp8|vp9|av1|h264"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-windows-console-x86_64
+          path: dist/*
+          if-no-files-found: error

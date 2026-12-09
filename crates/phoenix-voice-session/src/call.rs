@@ -214,7 +214,103 @@ fn ui(emit: &Emit, e: VoiceUiEvent) {
 
 pub const CAMERA_SIZE: (u32, u32, u32) = (1280, 720, 20);
 
-type Decoders = std::collections::HashMap<u64, phoenix_voice::media::ffmpeg::FfmpegDecoder>;
+/// A video decoder: Windows Media Foundation for H.264 where it is available,
+/// otherwise the ffmpeg subprocess decoder.
+pub enum Decoder {
+    Ffmpeg(phoenix_voice::media::ffmpeg::FfmpegDecoder),
+    #[cfg(windows)]
+    Oh264(phoenix_voice::media::oh264::Oh264Decoder),
+}
+
+impl Decoder {
+    fn spawn(codec: phoenix_voice::codec::Codec, max: (u32, u32), hwaccel: Option<&str>) -> phoenix_voice::Result<Self> {
+        #[cfg(windows)]
+        {
+            if codec == phoenix_voice::codec::Codec::H264 && hwaccel.is_none() {
+                match phoenix_voice::media::oh264::Oh264Decoder::spawn(max) {
+                    Ok(d) => {
+                        tracing::info!("video decoder started: {} via openh264", codec.name());
+                        return Ok(Self::Oh264(d));
+                    }
+                    Err(e) => tracing::warn!("openh264 decoder unavailable, using ffmpeg: {e}"),
+                }
+            }
+        }
+        let decoder = phoenix_voice::media::ffmpeg::FfmpegDecoder::spawn_with(codec, max, hwaccel)?;
+        tracing::info!("video decoder started: {} via ffmpeg", codec.name());
+        Ok(Self::Ffmpeg(decoder))
+    }
+
+    fn alive(&mut self) -> bool {
+        match self {
+            Self::Ffmpeg(d) => d.alive(),
+            #[cfg(windows)]
+            Self::Oh264(_) => true,
+        }
+    }
+
+    fn codec(&self) -> phoenix_voice::codec::Codec {
+        match self {
+            Self::Ffmpeg(d) => d.codec(),
+            #[cfg(windows)]
+            Self::Oh264(_) => phoenix_voice::codec::Codec::H264,
+        }
+    }
+
+    fn hwaccel(&self) -> bool {
+        match self {
+            Self::Ffmpeg(d) => d.hwaccel(),
+            #[cfg(windows)]
+            Self::Oh264(_) => false,
+        }
+    }
+
+    fn decoded(&self) -> u64 {
+        match self {
+            Self::Ffmpeg(d) => d.decoded(),
+            #[cfg(windows)]
+            Self::Oh264(d) => d.decoded(),
+        }
+    }
+
+    fn try_push(&mut self, frame: &[u8]) -> phoenix_voice::Result<()> {
+        match self {
+            Self::Ffmpeg(d) => d.try_push(frame),
+            #[cfg(windows)]
+            Self::Oh264(d) => d.push(frame),
+        }
+    }
+
+    fn set_sink(&self, sink: phoenix_voice::media::ffmpeg::FrameSink) {
+        match self {
+            Self::Ffmpeg(d) => d.set_sink(sink),
+            #[cfg(windows)]
+            Self::Oh264(d) => d.set_sink(sink),
+        }
+    }
+
+    fn latest(&self) -> Option<phoenix_voice::media::VideoFrame> {
+        match self {
+            Self::Ffmpeg(d) => d.latest.lock().ok()?.clone(),
+            #[cfg(windows)]
+            Self::Oh264(d) => d.latest.lock().ok()?.clone(),
+        }
+    }
+}
+
+/// Whether this build can decode the codec. Windows decodes H.264 with its
+/// built-in Media Foundation transform, so it needs no ffmpeg for that codec.
+pub fn decode_ready(codec: phoenix_voice::codec::Codec) -> bool {
+    #[cfg(windows)]
+    {
+        if codec == phoenix_voice::codec::Codec::H264 {
+            return true;
+        }
+    }
+    phoenix_voice::media::ffmpeg::available() && phoenix_voice::media::ffmpeg::decoder_support().codecs.contains(&codec)
+}
+
+type Decoders = std::collections::HashMap<u64, Decoder>;
 
 fn remote() -> &'static Mutex<Decoders> {
     static R: OnceLock<Mutex<Decoders>> = OnceLock::new();
@@ -223,7 +319,7 @@ fn remote() -> &'static Mutex<Decoders> {
 
 pub fn remote_frame(user: u64) -> Option<phoenix_voice::media::VideoFrame> {
     let r = remote().lock();
-    r.get(&user)?.latest.lock().ok()?.clone()
+    r.get(&user)?.latest()
 }
 
 fn rotations() -> &'static Mutex<std::collections::HashMap<u64, u16>> {
@@ -246,7 +342,7 @@ fn streams() -> &'static Mutex<Decoders> {
 
 pub fn stream_frame(owner: u64) -> Option<phoenix_voice::media::VideoFrame> {
     let r = streams().lock();
-    r.get(&owner)?.latest.lock().ok()?.clone()
+    r.get(&owner)?.latest()
 }
 
 pub fn own_stream_frame() -> Option<phoenix_voice::media::VideoFrame> {
@@ -276,7 +372,6 @@ pub fn watching(key: &str) -> bool {
 }
 
 fn push_video(map: &'static Mutex<Decoders>, user: u64, codec: phoenix_voice::codec::Codec, keyframe: bool, frame: &[u8], max: (u32, u32)) -> bool {
-    use phoenix_voice::media::ffmpeg::FfmpegDecoder;
     let mut r = map.lock();
     use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -301,7 +396,7 @@ fn push_video(map: &'static Mutex<Decoders>, user: u64, codec: phoenix_voice::co
         } else {
             None
         };
-        match FfmpegDecoder::spawn_with(codec, max, hwaccel.as_deref()) {
+        match Decoder::spawn(codec, max, hwaccel.as_deref()) {
             Ok(d) => {
                 if let Some(sink) = crate::hooks::frame_sink(std::ptr::eq(map, streams()), user) {
                     d.set_sink(sink);
@@ -420,7 +515,7 @@ pub fn start_video_test() {
     if matches!(*t, VideoTest::Running { .. }) {
         return;
     }
-    if !phoenix_voice::media::ffmpeg::available() {
+    if !phoenix_voice::media::camera::capture_available() {
         *t = VideoTest::Failed(super::MediaFailure::NoFfmpeg);
         return;
     }
@@ -547,7 +642,7 @@ fn start_camera(st: &mut State) {
     let conn = r.conn.clone();
     let device = st.camera_device.clone().or_else(|| super::prefs::prefs().lock().camera_device.clone());
     let input = phoenix_voice::media::camera::Input::from_name(device.as_deref());
-    if !phoenix_voice::media::ffmpeg::available() {
+    if !phoenix_voice::media::camera::capture_available() {
         camera_failed(st, super::MediaFailure::NoFfmpeg);
         return;
     }
@@ -1053,7 +1148,7 @@ fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32
         stream_ui(st, super::StreamUiEvent::Failed("Go Live needs a server voice channel".into()));
         return;
     }
-    if !phoenix_voice::media::ffmpeg::available() {
+    if !phoenix_voice::media::video::h264_encoder_available() {
         screen_failed(st, super::MediaFailure::NoFfmpeg);
         return;
     }
@@ -1278,6 +1373,8 @@ fn on_stream_server(st: &mut State, me: u64, su: &phoenix_api::gateway::events::
             }
         }),
     );
+    // Ask for a picture now rather than waiting for the sender's next scheduled keyframe.
+    conn.request_keyframe(owner);
     if let Some(w) = st.watches.get_mut(&su.stream_key) {
         if let Some((width, height)) = w.view {
             conn.set_view(connection::VideoView::Stream { width, height, zoom: 1.0 });
@@ -1662,7 +1759,6 @@ pub fn install_hooks() {
 #[cfg(any(test, feature = "testing"))]
 pub mod testing {
     use phoenix_voice::codec::Codec;
-    use phoenix_voice::media::ffmpeg;
     use phoenix_voice::rtp::RtpHeader;
     use phoenix_voice::video_rx::{self, Layer, VideoReceiver};
     use std::time::{Duration, Instant};
@@ -1674,7 +1770,7 @@ pub mod testing {
     }
 
     pub fn ready(codec: Codec) -> bool {
-        ffmpeg::available() && ffmpeg::decoder_support().codecs.contains(&codec)
+        super::decode_ready(codec)
     }
 
     pub fn inject(stream: bool, user: u64, codec: Codec, frames: &[Vec<u8>], max: (u32, u32)) -> usize {

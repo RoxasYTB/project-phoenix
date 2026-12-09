@@ -2,6 +2,15 @@ pub mod camera;
 #[cfg(windows)]
 pub mod desktop;
 pub mod ffmpeg;
+pub mod nv12;
+#[cfg(windows)]
+pub mod mf;
+#[cfg(windows)]
+pub mod oh264;
+#[cfg(windows)]
+pub mod mf_encoder;
+#[cfg(windows)]
+pub mod mf_camera;
 pub mod mock;
 pub mod testsrc;
 #[cfg(feature = "opus")]

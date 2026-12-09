@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use super::ffmpeg::FfmpegH264;
 use super::testsrc::TestPattern;
 use super::{EncodedVideo, VideoEncoder, VideoFrame};
 use crate::codec::{Codec, VideoEncoderConfig};
@@ -148,15 +147,12 @@ pub fn pick_mjpeg_size(listing: &str, width: u32, height: u32) -> Option<String>
 
 #[cfg(windows)]
 pub fn windows_cameras() -> Vec<String> {
-    let Ok(output) = super::ffmpeg::ffmpeg_command()
-        .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .output()
-    else {
-        return Vec::new();
-    };
-    parse_dshow_devices(&String::from_utf8_lossy(&output.stderr))
+    super::mf_camera::device_names()
+}
+
+/// Whether this machine can capture from a camera without ffmpeg.
+pub fn capture_available() -> bool {
+    cfg!(windows) || super::ffmpeg::available()
 }
 
 pub fn parse_dshow_devices(stderr: &str) -> Vec<String> {
@@ -210,8 +206,9 @@ pub struct Camera {
 }
 
 struct DeviceReader {
-    child: Child,
-    stdout: std::process::ChildStdout,
+    /// The ffmpeg or gstreamer child; none for the Windows Media Foundation reader.
+    child: Option<Child>,
+    stdout: Box<dyn std::io::Read + Send>,
 }
 
 impl DeviceReader {
@@ -220,14 +217,14 @@ impl DeviceReader {
         if let Input::PipeWire { fd, node } = input {
             return Self::pipewire(fd, *node, width, height, fps);
         }
+        #[cfg(windows)]
+        if let Input::Device(dev) = input {
+            return Self::media_foundation(dev, width, height, fps);
+        }
         let mut cmd = super::ffmpeg::ffmpeg_command();
         cmd.args(["-hide_banner", "-loglevel", "error"]);
+        #[cfg(not(windows))]
         let Input::Device(dev) = input else { return Err(Error::Encoder("invalid capture source".into())) };
-        #[cfg(windows)]
-        {
-            let name = if dev.is_empty() { windows_cameras().into_iter().next().ok_or_else(|| Error::Encoder("no video capture device".into()))? } else { dev.clone() };
-            cmd.args(["-f", "dshow", "-i", &format!("video={name}")]);
-        }
         #[cfg(not(windows))]
         {
             cmd.args(["-f", "v4l2", "-framerate", &fps.to_string()]);
@@ -237,9 +234,6 @@ impl DeviceReader {
             cmd.args(["-i", dev]);
         }
         let fit = format!("scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}");
-        #[cfg(windows)]
-        let filter = format!("fps={fps},{fit}");
-        #[cfg(not(windows))]
         let filter = fit;
         let mut child = cmd
             .args(["-vf", &filter])
@@ -250,7 +244,7 @@ impl DeviceReader {
             .spawn()
             .map_err(|e| Error::Encoder(format!("ffmpeg capture: {e}")))?;
         let stdout = child.stdout.take().ok_or(Error::Encoder("ffmpeg capture stdout".into()))?;
-        Ok(Self { child, stdout })
+        Ok(Self { child: Some(child), stdout: Box::new(stdout) })
     }
 
     #[cfg(unix)]
@@ -266,7 +260,13 @@ impl DeviceReader {
             .spawn()
             .map_err(|e| Error::Encoder(format!("gst-launch pipewiresrc: {e}")))?;
         let stdout = child.stdout.take().ok_or(Error::Encoder("pipewiresrc stdout".into()))?;
-        Ok(Self { child, stdout })
+        Ok(Self { child: Some(child), stdout: Box::new(stdout) })
+    }
+
+    #[cfg(windows)]
+    fn media_foundation(dev: &str, width: u32, height: u32, fps: u32) -> Result<Self> {
+        let reader = super::mf_camera::open(dev, width, height, fps)?;
+        Ok(Self { child: None, stdout: Box::new(reader) })
     }
 
     fn frame(&mut self, len: usize) -> Option<Vec<u8>> {
@@ -278,8 +278,10 @@ impl DeviceReader {
 
 impl Drop for DeviceReader {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -307,7 +309,7 @@ impl Camera {
             input,
             CaptureParams { width, height, fps, bitrate },
             screen,
-            |cfg| Ok(Box::new(FfmpegH264::spawn(cfg)?)),
+            |cfg| super::VideoEncoderFactory::create(&super::video::SystemEncoderFactory, cfg),
             on_frame,
         )
     }

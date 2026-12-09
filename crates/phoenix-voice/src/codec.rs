@@ -214,7 +214,8 @@ impl VideoEncoderConfig {
             min_bitrate_bps: if screen { DESKTOP_MIN_BPS } else { VIDEO_FLOOR_BPS }.min(bitrate_bps),
             target_bitrate_bps: if screen { DESKTOP_TARGET_BPS.min(bitrate_bps) } else { bitrate_bps },
             h264_profile,
-            keyframe_interval: fps.saturating_mul(4),
+            // Two seconds: a new viewer waits at most this long for a picture without asking.
+            keyframe_interval: fps.saturating_mul(2),
         }
     }
 }

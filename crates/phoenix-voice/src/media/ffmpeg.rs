@@ -8,9 +8,22 @@ use crate::codec::{Codec, H264Profile, VideoEncoderConfig};
 use crate::rtp::h264;
 use crate::{Error, Result};
 
+/// The ffmpeg program: a copy shipped next to the app wins, then the one on PATH.
+fn ffmpeg_program() -> std::path::PathBuf {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let bundled = dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
+        if bundled.is_file() {
+            return bundled;
+        }
+    }
+    "ffmpeg".into()
+}
+
 pub fn ffmpeg_command() -> Command {
     #[allow(unused_mut)]
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(ffmpeg_program());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
