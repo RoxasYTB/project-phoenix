@@ -288,6 +288,11 @@ again), before the night → after the three batches:
 | `scroll_channels_cached` | 20.2 → about 11 | 7 068 → about 3 400 |
 | `scroll_rail_cached` | 6.9 → 5.5 | 2 293 → 1 722 |
 
+Release (shared bench build `2f40477b4`): `scroll_chat_wheel_cached` p95 11 to 12 ms,
+`scroll_members_cached` 5 to 6 ms, `scroll_channels_cached` 4 to 5 ms, live chat scroll
+(`scroll_chat_notches`) p95 13 to 17 ms against 54 to 55 ms for the 29/11 release. The 16 ms
+target is met for the chat, member list and channel list scrolls.
+
 What changed: nested cached views are replayed when clean, the chat rows, the channel header,
 the composer, the user panel and the title bar are their own cached regions, cached views can
 take their height from their content (`cached_fit`), list heights are read in one pass, glyph
