@@ -614,12 +614,40 @@ fn stop(st: &mut State) {
     if let Some(r) = st.running.take() {
         r.conn.close();
         if let Some(e) = r.engine {
-            std::thread::spawn(move || e.stop());
+            stop_engine_later(e);
         }
     }
 }
 
+fn engine_stops() -> &'static Mutex<Vec<std::sync::mpsc::Receiver<()>>> {
+    static STOPS: OnceLock<Mutex<Vec<std::sync::mpsc::Receiver<()>>>> = OnceLock::new();
+    STOPS.get_or_init(Default::default)
+}
+
+fn stop_engine_later(engine: AudioEngine) {
+    let (done, wait) = std::sync::mpsc::channel();
+    engine_stops().lock().push(wait);
+    std::thread::spawn(move || {
+        engine.stop();
+        let _ = done.send(());
+    });
+}
+
+const ENGINE_RELEASE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+fn wait_engines_released(limit: std::time::Duration) -> bool {
+    let pending = std::mem::take(&mut *engine_stops().lock());
+    let until = std::time::Instant::now() + limit;
+    pending.into_iter().fold(true, |all, wait| {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        !matches!(wait.recv_timeout(left), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) && all
+    })
+}
+
 fn start_engine(control: &Arc<AudioControl>, st: &State, out_tx: mpsc::UnboundedSender<AudioOut>) -> Option<AudioEngine> {
+    if !wait_engines_released(ENGINE_RELEASE_WAIT) {
+        tracing::warn!("the previous audio engine is still closing its devices");
+    }
     control.reset_input_detection();
     control.set_input_watch(st.emit.clone().map(|emit| -> Arc<phoenix_voice::audio::InputWatchHook> { Arc::new(move |d| ui(&emit, VoiceUiEvent::InputDetected(d))) }));
     match AudioEngine::start(control.clone(), st.input.clone(), st.output.clone(), out_tx) {
@@ -2001,6 +2029,25 @@ mod voice_state_tests {
         s.server(Some(10), "tok-b");
         s.state(true, "me", Some(10), Some(101));
         assert_eq!(s.live, live(101, "me", "tok-b"));
+    }
+
+    #[test]
+    fn a_new_engine_waits_for_the_old_one_to_release_its_devices() {
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        engine_stops().lock().push(wait);
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let _ = done.send(());
+        });
+        let t0 = std::time::Instant::now();
+        assert!(wait_engines_released(std::time::Duration::from_secs(2)));
+        assert!(t0.elapsed() >= std::time::Duration::from_millis(70));
+        closer.join().unwrap();
+        assert!(engine_stops().lock().is_empty());
+        let (_keep, stuck) = std::sync::mpsc::channel::<()>();
+        engine_stops().lock().push(stuck);
+        assert!(!wait_engines_released(std::time::Duration::from_millis(30)));
+        assert!(wait_engines_released(std::time::Duration::from_millis(30)));
     }
 
     #[test]
