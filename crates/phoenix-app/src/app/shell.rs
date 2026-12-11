@@ -20,7 +20,7 @@ impl PhoenixApp {
     pub(super) fn wire_root(&self, d: gpui::Stateful<gpui::Div>, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         d.key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &QuickSwitcher, w, cx| this.open_switcher(w, cx)))
+            .on_action(cx.listener(|this, _: &QuickSwitcher, w, cx| this.toggle_switcher(w, cx)))
             .on_action(cx.listener(Self::on_escape))
             .on_action(cx.listener(ui::settings::open_action))
             .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, _, cx| {

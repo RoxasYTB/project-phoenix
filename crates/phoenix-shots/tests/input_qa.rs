@@ -108,6 +108,10 @@ fn ctrl_k_opens_the_switcher_and_escape_closes_it(cx: &mut TestAppContext) {
     assert!(qa.read(|a| a.switcher.is_some()), "Ctrl+K did not open the quick switcher");
     qa.keys("escape");
     assert!(qa.read(|a| a.switcher.is_none()), "Esc did not close the quick switcher");
+    qa.keys("ctrl-k");
+    assert!(qa.read(|a| a.switcher.is_some()), "Ctrl+K did not reopen the quick switcher");
+    qa.keys("ctrl-k");
+    assert!(qa.read(|a| a.switcher.is_none()), "a second Ctrl+K did not close the quick switcher");
 }
 
 #[gpui::test]

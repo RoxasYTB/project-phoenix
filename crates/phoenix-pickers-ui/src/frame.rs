@@ -124,6 +124,12 @@ pub fn status_picker_origin(button: gpui::Bounds<Pixels>, vw: f32, vh: f32, ph: 
     (x, y)
 }
 
+fn picker_height(ph: f32, top: f32, vh: f32) -> f32 {
+    ph.min(vh - top - 8.).max(PICKER_MIN_H)
+}
+
+const PICKER_MIN_H: f32 = 200.;
+
 pub fn render_picker<H: PickerHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
     let op = cx.global::<Pickers>().open.as_ref()?;
     let (tab, target, anchor, input, burst) = (op.tab, op.target, op.anchor, op.input.clone(), op.burst);
@@ -146,6 +152,7 @@ pub fn render_picker<H: PickerHost>(app: &H, window: &mut Window, cx: &mut Conte
             ((vw - right - PICKER_W).max(8.), (vh - 75. - ph).max(8.))
         }
     };
+    let ph = if embed.is_some() { ph } else { picker_height(ph, top, vh) };
     let nav = has_tabs.then(|| {
         div()
             .flex_none()
@@ -299,6 +306,13 @@ mod tests {
         assert_eq!(placeholder_key(true, false), "picker.search_reaction");
         assert_eq!(placeholder_key(true, true), "picker.search_super_reaction");
         assert_eq!(placeholder_key(false, true), "picker.search_emoji");
+    }
+
+    #[test]
+    fn picker_shrinks_to_stay_inside_a_short_window() {
+        assert_eq!(picker_height(PICKER_H, 8., 840.), PICKER_H);
+        assert_eq!(picker_height(PICKER_H, 8., 400.), 384.);
+        assert_eq!(picker_height(PICKER_H, 8., 100.), PICKER_MIN_H);
     }
 
     #[test]

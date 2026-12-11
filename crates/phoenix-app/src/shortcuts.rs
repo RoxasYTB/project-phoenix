@@ -354,7 +354,7 @@ pub fn handlers(app: &PhoenixApp, root: Stateful<gpui::Div>, window: &gpui::Wind
         }
     }))
     .on_action(cx.listener(|a, _: &GetHelp, w, cx| a.open_support(w, cx)))
-    .on_action(cx.listener(|a, _: &QuickSwitcherAlt, w, cx| a.open_switcher(w, cx)))
+    .on_action(cx.listener(|a, _: &QuickSwitcherAlt, w, cx| a.toggle_switcher(w, cx)))
     .on_action(cx.listener(|a, _: &JumpToPresent, w, cx| {
         a.escape_stack(w, cx);
         cx.notify();

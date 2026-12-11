@@ -27,6 +27,7 @@ pub trait ChatHeaderHost: IntroHost + ChatHost + FriendsHost + phoenix_backend::
     fn hdr_topic_preview(&self, topic: &SharedString) -> SharedString;
     fn hdr_pins_open(&self) -> bool;
     fn hdr_toggle_members(&mut self);
+    fn hdr_members_shown(&self) -> bool;
     fn hdr_select_channel(&mut self, ch: Id, cx: &mut Context<Self>) {
         self.select_channel(ch, cx)
     }
@@ -492,7 +493,7 @@ pub fn header<H: ChatHeaderHost>(app: &H, cx: &mut Context<H>, in_voice_panel: b
                             )
                         })
                         .when(!thread_info.as_ref().is_some_and(|i| i.archived), |d| {
-                            d.child(hdr_button::<H>("members", Icon::Members, if app.view().show_members { on } else { ic }, HDR_ICON).on_click(
+                            d.child(hdr_button::<H>("members", Icon::Members, if app.hdr_members_shown() { on } else { ic }, HDR_ICON).on_click(
                                 cx.listener(|a, _, _, cx| {
                                     a.hdr_toggle_members();
                                     cx.notify();

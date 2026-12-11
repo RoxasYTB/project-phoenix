@@ -154,6 +154,9 @@ impl phoenix_chat_ui::header::ChatHeaderHost for PhoenixApp {
     fn hdr_toggle_members(&mut self) {
         self.view.show_members = !self.view.show_members;
     }
+    fn hdr_members_shown(&self) -> bool {
+        self.view.show_members && (self.sel.guild.is_none() || crate::ui::chat::members_fit())
+    }
     fn hdr_ring_call(&mut self, ch: Id, cx: &mut Context<Self>) {
         self.blocked_write(crate::actions::guard::GuardedWrite::ring_call(ch.0), cx);
     }

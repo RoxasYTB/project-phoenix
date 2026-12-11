@@ -570,6 +570,14 @@ impl PhoenixApp {
         ui::switcher::open(self, window, cx);
     }
 
+    pub fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switcher.is_some() {
+            self.close_switcher(window, cx);
+        } else {
+            self.open_switcher(window, cx);
+        }
+    }
+
     pub fn close_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
@@ -618,6 +626,22 @@ mod trap_tests {
                 assert_ne!(app.guild_target(Some(g)), Some(text[0]));
                 app.select_guild(Some(g), cx);
                 assert!(app.sel.channel.is_none_or(|c| !app.is_trap_channel(c)));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn an_empty_token_is_refused_before_any_request(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, w, cx| {
+                app.login.with_token = true;
+                app.login.token.update(cx, |s, cx| s.set_value("   ", w, cx));
+                app.submit_login(w, cx);
+                assert!(!app.login.busy);
+                assert_eq!(app.login.error.clone(), Some(crate::t!("login.required")));
             })
             .unwrap();
     }

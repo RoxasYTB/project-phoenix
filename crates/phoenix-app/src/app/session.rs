@@ -25,6 +25,11 @@ impl PhoenixApp {
         if self.login.mfa_step && !self.login.with_token {
             return crate::auth::submit_mfa(self, cx);
         }
+        if self.login.with_token && self.login.token.read(cx).value().trim().is_empty() {
+            self.login.error = Some(crate::t!("login.required"));
+            cx.notify();
+            return;
+        }
         let creds = if self.login.with_token {
             Credentials::Token(self.login.token.read(cx).value().to_string())
         } else {
