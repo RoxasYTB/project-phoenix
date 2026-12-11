@@ -118,7 +118,7 @@ pub fn reset_state() {
     OPEN_SUB.with(|c| c.set(None));
     HL_ROOT.with(|c| c.set(None));
     HL_SUB.with(|c| c.set(None));
-    FLIP_REFRESHES.with(|c| c.set(0));
+    FLIP_REFRESHES.with(|r| r.borrow_mut().clear());
     PLACED.with(|m| {
         for p in m.borrow_mut().values_mut() {
             p.sub = [0.; 4];
@@ -268,7 +268,6 @@ fn handle_key(key: &str, nav: &[Nav], pos: Point<Pixels>, dismiss: &Dismiss, w: 
 
 fn set_open_sub(v: Option<usize>, w: &mut Window) {
     if OPEN_SUB.with(|c| c.replace(v)) != v {
-        FLIP_REFRESHES.with(|c| c.set(0));
         w.refresh();
     }
 }
@@ -413,7 +412,7 @@ thread_local! {
     static VIEW_H: std::cell::Cell<f32> = const { std::cell::Cell::new(700.) };
     static HAIRLINE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
     static PLACED: std::cell::RefCell<std::collections::HashMap<&'static str, Placed>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    static FLIP_REFRESHES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static FLIP_REFRESHES: std::cell::RefCell<Vec<(Option<usize>, u8)>> = const { std::cell::RefCell::new(Vec::new()) };
     static CURSOR_X: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
 
@@ -422,6 +421,29 @@ struct Placed {
     root: [f32; 4],
     sub: [f32; 4],
     view_w: f32,
+}
+
+const FLIP_REFRESHES_PER_SUB: u8 = 2;
+const FLIP_REFRESHES_PER_MENU: usize = 16;
+
+fn take_flip_refresh(sub: Option<usize>) -> bool {
+    FLIP_REFRESHES.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.iter().map(|&(_, n)| usize::from(n)).sum::<usize>() >= FLIP_REFRESHES_PER_MENU {
+            return false;
+        }
+        match r.iter_mut().find(|(k, _)| *k == sub) {
+            Some((_, n)) if *n >= FLIP_REFRESHES_PER_SUB => false,
+            Some((_, n)) => {
+                *n += 1;
+                true
+            }
+            None => {
+                r.push((sub, 1));
+                true
+            }
+        }
+    })
 }
 
 fn sub_flips(p: Placed) -> bool {
@@ -455,17 +477,7 @@ fn measure(id: &'static str, depth: u8) -> impl IntoElement {
             });
             let root_changed = depth == 0 && CURSOR_X.get().is_some_and(|x| root_flips(p, x) != root_flips(before, x));
             let sub_changed = OPEN_SUB.with(std::cell::Cell::get).is_some() && sub_flips(p) != sub_flips(before);
-            if (root_changed || sub_changed)
-                && FLIP_REFRESHES.with(|c| {
-                    let n = c.get();
-                    if n < 2 {
-                        c.set(n + 1);
-                        true
-                    } else {
-                        false
-                    }
-                })
-            {
+            if (root_changed || sub_changed) && take_flip_refresh(OPEN_SUB.with(std::cell::Cell::get)) {
                 w.on_next_frame(|w, _| w.refresh());
             }
         },
@@ -978,6 +990,45 @@ mod tests {
 
             assert!(handle_key("escape", &nav, Point::default(), &dismiss, window, cx));
             assert!(dismissed.get());
+            reset_state();
+        }).unwrap();
+    }
+
+    #[test]
+    fn flip_refreshes_are_capped_per_submenu_and_per_menu() {
+        reset_state();
+        assert!(take_flip_refresh(Some(0)));
+        assert!(take_flip_refresh(Some(0)));
+        assert!(!take_flip_refresh(Some(0)));
+        assert!(take_flip_refresh(Some(1)));
+        assert!(take_flip_refresh(Some(1)));
+        assert!(!take_flip_refresh(Some(1)));
+        assert!(!take_flip_refresh(Some(0)));
+        let granted = (2..200).map(|ix| (0..4).filter(|_| take_flip_refresh(Some(ix))).count()).sum::<usize>();
+        assert_eq!(granted + 4, FLIP_REFRESHES_PER_MENU);
+        reset_state();
+        assert!(take_flip_refresh(Some(0)));
+        reset_state();
+    }
+
+    #[gpui::test]
+    fn switching_submenus_back_and_forth_does_not_reset_the_flip_cap(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| TestMenu);
+        window.update(cx, |_, window, _| {
+            reset_state();
+            set_open_sub(Some(0), window);
+            assert!(take_flip_refresh(Some(0)));
+            assert!(take_flip_refresh(Some(0)));
+            for _ in 0..50 {
+                set_open_sub(Some(1), window);
+                set_open_sub(Some(0), window);
+                assert!(!take_flip_refresh(Some(0)));
+            }
+            let sub_one = (0..50).filter(|_| {
+                set_open_sub(Some(1), window);
+                take_flip_refresh(Some(1))
+            }).count();
+            assert_eq!(sub_one, usize::from(FLIP_REFRESHES_PER_SUB));
             reset_state();
         }).unwrap();
     }
