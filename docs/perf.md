@@ -7,7 +7,10 @@ memory or disk.
 ## How to measure
 
 `PHX_TIMINGS=1` makes the app and the examples print `PHX_TIMING t=<ms since
-process start> <event> [<duration>ms]` on stderr:
+process start> <event> [<duration>ms] cpu=<ms>` on stderr. `cpu` is the CPU
+time used so far by the thread that printed the line (Linux only, 0
+elsewhere): the difference between two marks of the main thread holds up
+on a loaded machine where the wall clock does not.
 
 | event | what it times |
 |---|---|
