@@ -28,15 +28,30 @@ fn since_start_ms() -> f64 {
     START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
 }
 
+#[cfg(target_os = "linux")]
+fn thread_cpu_ms() -> f64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime only writes the timespec it is given.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) } != 0 {
+        return 0.0;
+    }
+    ts.tv_sec as f64 * 1000.0 + ts.tv_nsec as f64 / 1_000_000.0
+}
+
+#[cfg(not(target_os = "linux"))]
+fn thread_cpu_ms() -> f64 {
+    0.0
+}
+
 pub fn mark(what: &str) {
     if enabled() {
-        eprintln!("PHX_TIMING t={:.1} {what}", since_start_ms());
+        eprintln!("PHX_TIMING t={:.1} {what} cpu={:.1}", since_start_ms(), thread_cpu_ms());
     }
 }
 
 pub fn span(what: &str, from: Instant) {
     if enabled() {
-        eprintln!("PHX_TIMING t={:.1} {what} {:.1}ms", since_start_ms(), from.elapsed().as_secs_f64() * 1000.0);
+        eprintln!("PHX_TIMING t={:.1} {what} {:.1}ms cpu={:.1}", since_start_ms(), from.elapsed().as_secs_f64() * 1000.0, thread_cpu_ms());
     }
 }
 
