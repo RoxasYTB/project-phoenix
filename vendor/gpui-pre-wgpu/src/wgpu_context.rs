@@ -20,6 +20,7 @@ pub struct WgpuContext {
     dual_source_blending: bool,
     color_texture_format: wgpu::TextureFormat,
     errors: Arc<DeviceErrorState>,
+    pub(crate) pipeline_cache: Arc<Mutex<Vec<crate::wgpu_renderer::CachedPipelines>>>,
 }
 
 /// Errors reported by wgpu's device-wide callbacks.
@@ -320,6 +321,7 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            pipeline_cache: Arc::default(),
         }
     }
 
@@ -419,6 +421,7 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
+            pipeline_cache: Arc::default(),
         };
         Ok(PreparedWebGraphics { context, surface })
     }

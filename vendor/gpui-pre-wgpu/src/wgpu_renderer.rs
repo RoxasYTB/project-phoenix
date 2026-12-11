@@ -164,6 +164,7 @@ pub struct WgpuSurfaceConfig {
     pub preferred_present_mode: Option<wgpu::PresentMode>,
 }
 
+#[derive(Clone)]
 struct WgpuPipelines {
     quads: wgpu::RenderPipeline,
     shadows: wgpu::RenderPipeline,
@@ -199,11 +200,27 @@ struct InstanceBindings {
     polychrome_sprites: InstanceBinding,
 }
 
+#[derive(Clone)]
 struct WgpuBindGroupLayouts {
     globals: wgpu::BindGroupLayout,
     instances: wgpu::BindGroupLayout,
     texture: wgpu::BindGroupLayout,
     surfaces: wgpu::BindGroupLayout,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct PipelineKey {
+    format: wgpu::TextureFormat,
+    alpha_mode: wgpu::CompositeAlphaMode,
+    path_sample_count: u32,
+    dual_source_blending: bool,
+    uses_webgl_instance_data: bool,
+}
+
+pub(crate) struct CachedPipelines {
+    key: PipelineKey,
+    layouts: WgpuBindGroupLayouts,
+    pipelines: WgpuPipelines,
 }
 
 /// Shared GPU context reference, used to coordinate device recovery across multiple windows.
@@ -1322,6 +1339,33 @@ impl WgpuRenderer {
 }
 
 impl WgpuRendererCore {
+    fn shared_pipelines(
+        context: &WgpuContext,
+        key: PipelineKey,
+    ) -> (WgpuBindGroupLayouts, WgpuPipelines) {
+        let mut cache = context.pipeline_cache.lock();
+        if let Some(hit) = cache.iter().find(|cached| cached.key == key) {
+            return (hit.layouts.clone(), hit.pipelines.clone());
+        }
+        let layouts =
+            Self::create_bind_group_layouts(&context.device, key.uses_webgl_instance_data);
+        let pipelines = Self::create_pipelines(
+            &context.device,
+            &layouts,
+            key.format,
+            key.alpha_mode,
+            key.path_sample_count,
+            key.dual_source_blending,
+            key.uses_webgl_instance_data,
+        );
+        cache.push(CachedPipelines {
+            key,
+            layouts: layouts.clone(),
+            pipelines: pipelines.clone(),
+        });
+        (layouts, pipelines)
+    }
+
     fn new(
         context: &WgpuContext,
         atlas: Arc<WgpuAtlas>,
@@ -1334,15 +1378,15 @@ impl WgpuRendererCore {
         let uses_webgl_instance_data = context.uses_webgl_instance_data();
         let dual_source_blending =
             context.supports_dual_source_blending() && !uses_webgl_instance_data;
-        let bind_group_layouts = Self::create_bind_group_layouts(&device, uses_webgl_instance_data);
-        let pipelines = Self::create_pipelines(
-            &device,
-            &bind_group_layouts,
-            target_format,
-            alpha_mode,
-            rendering_params.path_sample_count,
-            dual_source_blending,
-            uses_webgl_instance_data,
+        let (bind_group_layouts, pipelines) = Self::shared_pipelines(
+            context,
+            PipelineKey {
+                format: target_format,
+                alpha_mode,
+                path_sample_count: rendering_params.path_sample_count,
+                dual_source_blending,
+                uses_webgl_instance_data,
+            },
         );
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas_sampler"),
