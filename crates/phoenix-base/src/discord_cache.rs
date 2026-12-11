@@ -80,7 +80,45 @@ fn save_index(file: &Path, keys: &[(String, Option<String>)]) {
     }
 }
 
-fn scan(cache: &Path) -> Vec<(String, PathBuf)> {
+type Entries = std::sync::Arc<Vec<(String, PathBuf)>>;
+
+struct Memo {
+    cache: PathBuf,
+    stamp: std::time::SystemTime,
+    filled: std::time::Instant,
+    entries: Entries,
+}
+
+static MEMO: parking_lot::Mutex<Vec<Memo>> = parking_lot::Mutex::new(Vec::new());
+const MEMO_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn scan(cache: &Path) -> Entries {
+    let stamp = std::fs::metadata(cache)
+        .and_then(|m| m.modified())
+        .ok()
+        .filter(|t| std::time::SystemTime::now().duration_since(*t).is_ok_and(|age| age >= SETTLED));
+    let mut memo = MEMO.lock();
+    if let Some(stamp) = stamp
+        && let Some(m) = memo.iter().find(|m| m.cache == cache && m.stamp == stamp && m.filled.elapsed() < MEMO_TTL)
+    {
+        return m.entries.clone();
+    }
+    let entries = Entries::new(scan_dir(cache));
+    memo.retain(|m| m.cache != cache);
+    if let Some(stamp) = stamp {
+        let filled = std::time::Instant::now();
+        memo.push(Memo { cache: cache.to_owned(), stamp, filled, entries: entries.clone() });
+        let cache = cache.to_owned();
+        let _ = std::thread::Builder::new().name("discord-cache-memo".into()).spawn(move || {
+            std::thread::sleep(MEMO_TTL);
+            MEMO.lock().retain(|m| m.cache != cache || m.filled != filled);
+        });
+    }
+    entries
+}
+
+fn scan_dir(cache: &Path) -> Vec<(String, PathBuf)> {
     let Ok(rd) = std::fs::read_dir(cache) else { return Vec::new() };
     let file = index_file(cache);
     let known = file.as_deref().map(load_index).unwrap_or_default();
@@ -138,18 +176,18 @@ fn scan(cache: &Path) -> Vec<(String, PathBuf)> {
 }
 
 pub fn asset_files(cache: &Path) -> Vec<(String, PathBuf)> {
-    scan(cache)
+    scan(cache).to_vec()
 }
 
 pub fn asset_entries(cache: &Path, ext: &str) -> Vec<(String, PathBuf)> {
-    scan(cache).into_iter().filter(|(n, _)| n.ends_with(ext) && !n.contains('/')).collect()
+    scan(cache).iter().filter(|(n, _)| n.ends_with(ext) && !n.contains('/')).cloned().collect()
 }
 
 pub fn js_entries(cache: &Path) -> Vec<(String, PathBuf)> {
     let mut out: Vec<(u64, String, PathBuf)> = scan(cache)
-        .into_iter()
+        .iter()
         .filter(|(n, _)| n.ends_with(".js") && !n.contains('/'))
-        .filter_map(|(n, p)| Some((std::fs::metadata(&p).ok()?.len(), n, p)))
+        .filter_map(|(n, p)| Some((std::fs::metadata(p).ok()?.len(), n.clone(), p.clone())))
         .collect();
     out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     out.into_iter().map(|(_, k, p)| (k, p)).collect()
@@ -293,6 +331,32 @@ mod tests {
         let index = std::fs::read_to_string(index_file(&dir).unwrap()).unwrap();
         assert!(index.contains("ee_0\te.js") && !index.contains("aa_0"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_settled_cache_directory_is_scanned_once_until_it_changes() {
+        let dir = std::env::temp_dir().join(format!("phoenix-cache-memo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        entry(&dir, "aa_0", "1/0/https://discord.com/assets/a.js");
+        let set_mtime = |t: std::time::SystemTime| std::fs::File::open(&dir).unwrap().set_modified(t).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        set_mtime(old);
+        assert_eq!(js_entries(&dir), vec![("a.js".to_owned(), dir.join("aa_0"))]);
+        entry(&dir, "bb_0", "1/0/https://discord.com/assets/b.js");
+        set_mtime(old);
+        assert_eq!(js_entries(&dir), vec![("a.js".to_owned(), dir.join("aa_0"))]);
+        set_mtime(old + std::time::Duration::from_secs(1));
+        assert_eq!(sorted_names(js_entries(&dir)), ["a.js", "b.js"]);
+        std::fs::remove_file(dir.join("aa_0")).unwrap();
+        assert_eq!(sorted_names(js_entries(&dir)), ["b.js"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn sorted_names(v: Vec<(String, PathBuf)>) -> Vec<String> {
+        let mut names: Vec<String> = v.into_iter().map(|(n, _)| n).collect();
+        names.sort();
+        names
     }
 
     #[test]
