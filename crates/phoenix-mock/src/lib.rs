@@ -1444,6 +1444,14 @@ impl Backend for MockBackend {
         self.delayed(register_mock::location_metadata)
     }
 
+    fn username_attempt(&self, username: String) -> BoxFuture<bool> {
+        self.delayed(move || register_mock::username_taken(&username))
+    }
+
+    fn username_suggestion(&self, global_name: String) -> BoxFuture<Option<String>> {
+        self.delayed(move || register_mock::suggestion(&global_name))
+    }
+
     fn register(&self, req: phoenix_backend::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, phoenix_backend::types::auth::RegisterFailure>> {
         if let Some(fail) = register_mock::check(&req, chrono::Local::now().date_naive()) {
             return self.delayed(move || Err(fail));

@@ -144,6 +144,26 @@ pub fn on_event(name: &str, data: &Value) -> bool {
     apply(store().get_or_insert_with(HashMap::new), name, data)
 }
 
+pub fn joined_activity(user: u64, except_channel: Option<u64>) -> Option<(u64, usize)> {
+    let st = store();
+    st.as_ref()?
+        .values()
+        .flat_map(|l| l.activities.iter())
+        .filter(|(_, a)| a.users.contains(&user) && (except_channel.is_none() || a.channel != except_channel))
+        .map(|((_, app), a)| (*app, a.users.len()))
+        .min()
+}
+
+static STAGE_VIDEO: Mutex<Option<HashMap<u64, u32>>> = Mutex::new(None);
+
+pub fn set_stage_video_limit(guild: u64, limit: u32) {
+    STAGE_VIDEO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(guild, limit);
+}
+
+pub fn stage_video_limit(guild: u64) -> u32 {
+    STAGE_VIDEO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|m| m.get(&guild).copied()).unwrap_or(0)
+}
+
 pub fn get(guild: u64) -> Live {
     store().as_ref().and_then(|m| m.get(&guild).cloned()).unwrap_or_default()
 }

@@ -29,6 +29,7 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
             A::MfaSlide(slide) => auth::set_slide(self, slide, cx),
             A::MfaSubmit => auth::submit_mfa(self, cx),
             A::MfaWebauthn => auth::webauthn(self, cx),
+            A::Passkey => auth::passkey(self, cx),
             A::MfaResendSms => auth::send_sms(self, false, cx),
             A::PhoneResend => gate::resend(self, cx),
             A::PhoneCancel => gate::cancel_phone(self, cx),

@@ -5,6 +5,16 @@ pub const TAKEN_USERNAME: &str = "taken";
 pub const TAKEN_EMAIL: &str = "taken@phoenix.demo";
 pub const SLOW_EMAIL: &str = "slow@phoenix.demo";
 
+pub fn username_taken(username: &str) -> bool {
+    username == TAKEN_USERNAME
+}
+
+pub fn suggestion(global_name: &str) -> Option<String> {
+    let base: String = global_name.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.').take(24).collect();
+    let base = base.trim_matches('.').replace("..", ".");
+    (!base.is_empty()).then(|| format!("{base}_42"))
+}
+
 pub fn location_metadata() -> LocationMetadata {
     LocationMetadata { consent_required: true, minimum_age: Some(MINIMUM_AGE), promo_email: Some(PromoEmailOptIn { required: true, pre_checked: false }) }
 }

@@ -241,10 +241,61 @@ pub fn badges(i: &Info) -> Option<Div> {
                     .iter()
                     .enumerate()
                     .map(|(n, b)| badge_icon(b, n).into_any_element())
-                    .chain((hidden > 0).then(|| crate::bio::overflow_slot(hidden).into_any_element()))
+                    .chain((hidden > 0).then(|| overflow_button(&shown_rest(b, shown.len()), hidden)))
                     .collect::<Vec<_>>()
             })
     })
+}
+
+fn shown_rest(all: &[Badge], shown: usize) -> Vec<Badge> {
+    all.get(shown..).map(<[Badge]>::to_vec).unwrap_or_default()
+}
+
+thread_local! {
+    static BADGE_LIST: std::cell::RefCell<Option<(Point<Pixels>, Vec<Badge>)>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn badge_list_items(rest: &[Badge]) -> Vec<phoenix_ui_kit::context_menu::MenuItem> {
+    use phoenix_ui_kit::context_menu::{Handler, MenuItem};
+    rest.iter()
+        .map(|b| {
+            let on_click: Handler = match b.link.clone() {
+                Some(l) => std::rc::Rc::new(move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| cx.open_url(&l)),
+                None => std::rc::Rc::new(|_: &gpui::ClickEvent, _: &mut gpui::Window, _: &mut gpui::App| {}),
+            };
+            MenuItem::Leading { label: b.description.clone(), leading: img(b.icon.clone()).size(z(20.)).into_any_element(), subtext: None, checked: false, on_click: Some(on_click) }
+        })
+        .collect()
+}
+
+fn overflow_button(rest: &[Badge], hidden: usize) -> AnyElement {
+    let rest = rest.to_vec();
+    let open = BADGE_LIST.with(|l| l.borrow().clone());
+    let menu = open.map(|(pos, items)| {
+        let dismiss: phoenix_ui_kit::context_menu::Dismiss = std::rc::Rc::new(|w: &mut gpui::Window, _: &mut gpui::App| {
+            BADGE_LIST.with(|l| l.borrow_mut().take());
+            w.refresh();
+        });
+        phoenix_ui_kit::context_menu::render_anchored(pos, gpui::Anchor::TopLeft, badge_list_items(&items), dismiss)
+    });
+    div()
+        .id("profile-badge-more")
+        .flex_none()
+        .cursor_pointer()
+        .rounded(z(4.))
+        .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
+        .child(crate::bio::overflow_slot(hidden))
+        .on_click(move |ev, w, cx| {
+            cx.stop_propagation();
+            let pos = ev.position() + gpui::point(px(0.), z(12.));
+            BADGE_LIST.with(|l| {
+                let mut l = l.borrow_mut();
+                *l = if l.is_some() { None } else { Some((pos, rest.clone())) };
+            });
+            w.refresh();
+        })
+        .children(menu)
+        .into_any_element()
 }
 
 pub fn badge_tip(b: &Badge) -> phoenix_ui_kit::tooltip::BadgeTip {

@@ -155,6 +155,44 @@ impl RestClient {
         Ok(t.token)
     }
 
+    pub async fn username_attempt_unauthed(&self, username: &str) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct T {
+            #[serde(default)]
+            taken: bool,
+        }
+        let t: T = self.call(Method::POST, "/unique-username/username-attempt-unauthed", Body::Json(json!({ "username": username }))).await?;
+        Ok(t.taken)
+    }
+
+    pub async fn username_suggestion_unauthed(&self, global_name: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct S {
+            #[serde(default)]
+            username: Option<String>,
+        }
+        let q: String = url::form_urlencoded::Serializer::new(String::new()).append_pair("global_name", global_name).finish();
+        let s: S = self.call(Method::GET, &format!("/unique-username/username-suggestions-unauthed?{q}"), Body::None).await?;
+        Ok(s.username)
+    }
+
+    pub async fn passwordless_start(&self) -> Result<(String, String)> {
+        #[derive(Deserialize)]
+        struct C {
+            challenge: String,
+            ticket: String,
+        }
+        let c: C = self.call(Method::POST, "/auth/passwordless/start", Body::Json(json!({}))).await?;
+        Ok((c.challenge, c.ticket))
+    }
+
+    pub async fn webauthn_login(&self, ticket: &str, credential: &str) -> Result<String> {
+        let t: TokenBody = self
+            .call(Method::POST, "/auth/conditional/finish", Body::Json(json!({ "credential": credential, "ticket": ticket, "source": null, "giftCodeSKUId": null })))
+            .await?;
+        Ok(t.token)
+    }
+
     pub async fn remote_auth_login(&self, ticket: &str, captcha: Option<&CaptchaSolution>) -> Result<String> {
         #[derive(Deserialize)]
         struct E {

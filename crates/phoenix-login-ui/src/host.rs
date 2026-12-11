@@ -17,6 +17,7 @@ pub enum LoginAction {
     MfaSlide(MfaSlide),
     MfaSubmit,
     MfaWebauthn,
+    Passkey,
     MfaResendSms,
     PhoneResend,
     PhoneCancel,

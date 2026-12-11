@@ -391,7 +391,7 @@ fn header<H: ShopHost>(front: &Storefront, page: usize, window_w: f32, shops: &[
                     None => div().size(z(20.)).flex_none().into_any_element(),
                 };
                 let label: SharedString = g.name.clone();
-                MenuItem::Leading { label, leading, subtext: None, on_click: Some(on_click) }
+                MenuItem::Leading { label, leading, subtext: None, checked: g.id == front.app, on_click: Some(on_click) }
             })
             .collect();
         let dismiss: Dismiss = Rc::new(|w: &mut Window, _: &mut gpui::App| {

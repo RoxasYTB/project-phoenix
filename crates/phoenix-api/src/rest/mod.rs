@@ -265,6 +265,7 @@ pub enum LoginResponse {
         sms: bool,
         backup: bool,
         webauthn: bool,
+        webauthn_options: Option<String>,
         login_instance_id: Option<String>,
     },
 }
@@ -1067,7 +1068,8 @@ fn parse_login(raw: RawLogin) -> Result<LoginResponse> {
             totp: raw.totp,
             sms: raw.sms,
             backup: raw.backup,
-            webauthn: raw.webauthn.is_some_and(|v| !v.is_null()),
+            webauthn: raw.webauthn.as_ref().is_some_and(|v| !v.is_null()),
+            webauthn_options: raw.webauthn.as_ref().and_then(Value::as_str).map(str::to_owned),
             login_instance_id: raw.login_instance_id,
         });
     }
@@ -1121,6 +1123,10 @@ mod tests {
             }
             _ => panic!(),
         }
+        let k: RawLogin = serde_json::from_str(r#"{"mfa":true,"ticket":"t","webauthn":"{\"publicKey\":{}}"}"#).unwrap();
+        let LoginResponse::MfaRequired { webauthn, webauthn_options, .. } = parse_login(k).unwrap() else { panic!() };
+        assert!(webauthn);
+        assert_eq!(webauthn_options.as_deref(), Some(r#"{"publicKey":{}}"#));
     }
 
     #[test]

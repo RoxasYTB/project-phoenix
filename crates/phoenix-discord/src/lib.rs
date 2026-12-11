@@ -118,6 +118,9 @@ fn login_err(e: ApiError) -> BackendError {
         if login.is_some() || password.is_some() {
             return BackendError::fields(login, password);
         }
+        if let Some(dob) = body.field_error("date_of_birth") {
+            return err(dob);
+        }
     }
     if let ApiError::Api { body, .. } = &e
         && let Some(status) = AccountStatus::from_code(body.code)
@@ -154,6 +157,7 @@ struct Inner {
     mfa_ticket: Mutex<Option<Secret>>,
     mfa_instance: Mutex<Option<String>>,
     mfa_opts: Mutex<phoenix_backend::types::auth::MfaOptions>,
+    mfa_webauthn: Mutex<Option<String>>,
     suspended_token: Mutex<Option<Secret>>,
     remote_auth: Mutex<Option<tokio::task::AbortHandle>>,
     pre_rest: Mutex<Option<RestClient>>,
@@ -218,6 +222,7 @@ impl DiscordBackend {
                 mfa_ticket: Mutex::new(None),
                 mfa_instance: Mutex::new(None),
                 mfa_opts: Mutex::new(Default::default()),
+                mfa_webauthn: Mutex::new(None),
                 suspended_token: Mutex::new(None),
                 remote_auth: Mutex::new(None),
                 pre_rest: Mutex::new(None),
@@ -766,7 +771,8 @@ impl Backend for DiscordBackend {
                     let res = account::password_login(&rest, login.trim(), &password, undelete).await.map_err(|e| account::keep_suspended(&inner, e));
                     match res.map_err(login_err)? {
                         LoginResponse::Token { token, .. } => connect(inner, Secret::new(token), true).await,
-                        LoginResponse::MfaRequired { ticket, totp, sms, backup, webauthn, login_instance_id, .. } => {
+                        LoginResponse::MfaRequired { ticket, totp, sms, backup, webauthn, webauthn_options, login_instance_id, .. } => {
+                            *inner.mfa_webauthn.lock() = webauthn_options;
                             account::mfa_required(&inner, ticket, login_instance_id, phoenix_backend::types::auth::MfaOptions { totp, sms, backup, webauthn })
                         }
                     }
@@ -817,9 +823,40 @@ impl Backend for DiscordBackend {
         self.send_mfa_sms_impl()
     }
 
+    fn username_attempt(&self, username: String) -> BoxFuture<bool> {
+        self.spawn(move |inner| async move {
+            let rest = RestClient::unauthenticated(inner.props.clone());
+            rest.username_attempt_unauthed(&username).await.map_err(|e| match &e {
+                ApiError::RateLimited { .. } | ApiError::Api { status: 429, .. } => err(phoenix_backend::types::auth::RATE_LIMITED),
+                ApiError::Api { status, body, .. } if *status < 500 && *status != 401 => err(body.message.clone()),
+                _ => err(""),
+            })
+        })
+    }
+
+    fn username_suggestion(&self, global_name: String) -> BoxFuture<Option<String>> {
+        self.spawn(move |inner| async move {
+            let rest = RestClient::unauthenticated(inner.props.clone());
+            Ok(rest.username_suggestion_unauthed(&global_name).await.ok().flatten())
+        })
+    }
+
+    fn login_security_key(&self) -> BoxFuture<ReadyData> {
+        self.login_security_key_impl()
+    }
+
+    fn login_passkey(&self) -> BoxFuture<ReadyData> {
+        self.login_passkey_impl()
+    }
+
+    fn cancel_security_key(&self) {
+        phoenix_api::fido::cancel();
+    }
+
     fn reset_mfa(&self) {
         self.inner.mfa_ticket.lock().take();
         self.inner.mfa_instance.lock().take();
+        self.inner.mfa_webauthn.lock().take();
     }
 
     fn remote_auth(&self) -> Option<BoxFuture<ReadyData>> {

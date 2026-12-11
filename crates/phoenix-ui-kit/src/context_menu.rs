@@ -31,7 +31,7 @@ pub enum MenuItem {
         on_click: Handler,
     },
     Disabled { label: SharedString, icon: Option<SharedString> },
-    Leading { label: SharedString, leading: AnyElement, subtext: Option<SharedString>, on_click: Option<Handler> },
+    Leading { label: SharedString, leading: AnyElement, subtext: Option<SharedString>, checked: bool, on_click: Option<Handler> },
 }
 
 thread_local! {
@@ -364,7 +364,7 @@ impl MenuItem {
         subtext: Option<SharedString>,
         on_click: Option<Handler>,
     ) -> Self {
-        Self::Leading { label: label.into(), leading, subtext, on_click }
+        Self::Leading { label: label.into(), leading, subtext, checked: false, on_click }
     }
 
     pub fn submenu(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self {
@@ -776,7 +776,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 })
                 .child(label_box(label))
                 .into_any_element(),
-            MenuItem::Leading { label, leading, subtext, on_click } => {
+            MenuItem::Leading { label, leading, subtext, checked, on_click } => {
                 let dismiss = dismiss.clone();
                 let enabled = on_click.is_some();
                 let tag_label = label.clone();
@@ -803,6 +803,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 })
                 .child(div().mr(z(8.)).min_w(z(20.)).h(z(20.)).flex_none().flex().items_center().justify_center().child(leading))
                 .child(body)
+                .when(checked, |d| d.child(svg().path(phoenix_theme::icons::path(CHECK)).ml(z(8.)).flex_none().size(z(18.)).text_color(c(tok(idx::INTERACTIVE_TEXT_ACTIVE)))))
                 .when_some(on_click, |d, f| {
                     d.on_click(move |ev, w, cx| {
                         f(ev, w, cx);

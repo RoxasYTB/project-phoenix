@@ -410,11 +410,24 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("login_mfa.error_generic").to_string())) })
     }
     fn reset_mfa(&self) {}
+    fn login_security_key(&self) -> BoxFuture<ReadyData> {
+        Box::pin(async { Err(BackendError(phoenix_i18n::t!("login_mfa.webauthn_no_device").to_string())) })
+    }
+    fn login_passkey(&self) -> BoxFuture<ReadyData> {
+        Box::pin(async { Err(BackendError(phoenix_i18n::t!("login_mfa.webauthn_no_device").to_string())) })
+    }
+    fn cancel_security_key(&self) {}
     fn send_mfa_sms(&self) -> BoxFuture<String> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.sms_unavailable").to_string())) })
     }
     fn remote_auth(&self) -> Option<BoxFuture<ReadyData>> {
         None
+    }
+    fn username_attempt(&self, _username: String) -> BoxFuture<bool> {
+        Box::pin(async { Err(BackendError(String::new())) })
+    }
+    fn username_suggestion(&self, _global_name: String) -> BoxFuture<Option<String>> {
+        Box::pin(async { Ok(None) })
     }
     fn location_metadata(&self) -> BoxFuture<crate::types::auth::LocationMetadata> {
         Box::pin(async { Ok(crate::types::auth::LocationMetadata::default()) })

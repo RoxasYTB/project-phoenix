@@ -1,4 +1,5 @@
 pub use crate::sound_assets as assets;
+pub mod stage_music;
 pub mod watch;
 
 use std::collections::HashMap;

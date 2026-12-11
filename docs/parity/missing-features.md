@@ -51,3 +51,24 @@ Legend: ✅ added and checked, ❌ still missing.
 ## Already present (checked, nothing to do)
 
 Spellcheck Add to Dictionary / Remove from Dictionary, Show My Camera in calls, GIF favorites, skin tone picker, video playback speed, group DM creation, silent leave of a group DM, long text sent as `message.txt`, character counter, upload modify / spoiler / alt text, code block highlighting, reply to a status, bookmarks and reminder menus, scheduled messages, Up arrow edit, message and member context menus, `:` `#` `/` autocompletes, quick switcher, inbox, status menu, Friends, keyboard combos modal, profile popout to full profile, threads popout, search filters, channel notification menu.
+
+## Real gaps of 11/12 (wt/gaps-final)
+
+Items from the 11/12 gap list. Sources are the cached 2026 client bundles; every item was checked on the demo through the automation host.
+
+| gap | status | how it was done / why it is left |
+|---|---|---|
+| Stage tray camera, Go Live and music | ✅ | client order: mic, camera (only when `max_stage_video_channel_users` > 0), then Go Live, music, hand, speak, move to audience, more, then leave; the start screen keeps music and leave. Music follows `StageMusicStore`: the button mutes it while it plays on its own (connected, no live stage, nobody speaking), otherwise it toggles play. `stage_waiting` loops at the client volume. The demo stage allows 50 video users |
+| Passkey and security key login | ✅ | pure Rust CTAP2 over `/dev/hidraw*` on Linux (CTAPHID, `getAssertion`, base64url credential JSON as the client sends it). MFA uses `POST /auth/mfa/webauthn`, passwordless uses `/auth/passwordless/start` then `/auth/conditional/finish`. Windows and macOS report that the key is not supported yet. A key asking for a PIN is refused with a message, `clientPIN` is not implemented |
+| hCaptcha inside the modal on Linux | ❌ | needs an embedded web view: WebKitGTK is not installed and GPUI has no GTK child surface for wry. Escape now closes the native captcha modal |
+| Existing-user age gate | ⚠ | a login refused for `date_of_birth` now surfaces the client error. The birthday modal for logged-in accounts and the NSFW gate variants are not built |
+| Username availability and suggestion | ✅ | `POST /unique-username/username-attempt-unauthed` debounced 800 ms, `GET /unique-username/username-suggestions-unauthed`; hint shows available (green), taken, too fast, or the clickable suggestion; after an API error focus goes to the first field in error in the client order |
+| Game shop | ⚠ | the shop dropdown ticks the current shop. The exclusive glow, Orbs prices, product page and promotion banner have no reference in the cached client, so they are left |
+| Invite modal extras, pack emoji card, scheduled attachments | ❌ | not reached in this batch |
+| Badge list behind "+N" | ✅ | menu built from the profile badge data: icon, description, link when the badge has one |
+| Quest completed confetti | ✅ | 100 green sparks from the quest ring, ±20 px velocity, 0.166 drag, fading after 10 frames; plays on expand, on hover and when the quest completes; off with reduced motion |
+| Settings search hidden terms | ✅ | the `useSearchTerms` of 90 client settings, resolved in English and French, mapped to the Phoenix pages |
+| Nitro offers in the Home badge | ❌ | the client adds unacknowledged trial and discount offers from the user offer store; Phoenix does not load user offers |
+| Settings breadcrumb landmark | ✅ | exposed as a navigation landmark named "Breadcrumbs" |
+| Hide your own camera or stream | ✅ | unchecking Show My Own Camera or Show My Screen Share asks "Are you sure?" with "Don't ask again", kept in the local prefs |
+| Activity sounds | ✅ | your own activity outside the voice channel now plays launch, end, join and leave. Guild space activities and controller handoff have no Phoenix state yet |

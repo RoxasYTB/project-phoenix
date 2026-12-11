@@ -25,6 +25,9 @@ pub struct Snap {
     pub incoming: bool,
     pub outgoing: bool,
     pub activities: Vec<(u64, Vec<u64>)>,
+    pub elsewhere: Option<(u64, usize)>,
+    pub stage_live: bool,
+    pub stage_speaking: bool,
 }
 
 pub fn cues(a: &Snap, b: &Snap, moved: bool) -> Vec<&'static str> {
@@ -34,10 +37,12 @@ pub fn cues(a: &Snap, b: &Snap, moved: bool) -> Vec<&'static str> {
 }
 
 pub fn activity_cue(a: &Snap, b: &Snap) -> Option<&'static str> {
-    b.channel?;
+    if b.channel.is_none() {
+        return elsewhere_cue(a, b);
+    }
     let mine = |s: &Snap| s.activities.iter().find(|(_, u)| u.contains(&s.me.0)).map(|(_, u)| u.len());
     let (before, after) = (mine(a), mine(b));
-    let mut cue = None;
+    let mut cue = elsewhere_cue(a, b);
     if a.activities.len() < b.activities.len() && a.channel.is_some() {
         cue = Some("activity_launch");
     }
@@ -56,6 +61,17 @@ pub fn activity_cue(a: &Snap, b: &Snap) -> Option<&'static str> {
         }
     }
     cue
+}
+
+fn elsewhere_cue(a: &Snap, b: &Snap) -> Option<&'static str> {
+    match (a.elsewhere, b.elsewhere) {
+        (None, Some(_)) => Some("activity_launch"),
+        (Some(_), None) => Some("activity_end"),
+        (Some((x, n)), Some((y, m))) if x == y && m > n => Some("activity_user_join"),
+        (Some((x, n)), Some((y, m))) if x == y && m < n => Some("activity_user_left"),
+        (Some((x, _)), Some((y, _))) if x != y => Some("activity_launch"),
+        _ => None,
+    }
 }
 
 pub fn toggle_cue(a: &Snap, b: &Snap) -> Option<&'static str> {
@@ -107,6 +123,7 @@ thread_local! {
     static PREV: RefCell<Option<Snap>> = const { RefCell::new(None) };
     static RING_IN: RefCell<Option<Handle>> = const { RefCell::new(None) };
     static RING_OUT: RefCell<Option<Handle>> = const { RefCell::new(None) };
+    static STAGE_MUSIC: RefCell<Option<Handle>> = const { RefCell::new(None) };
 }
 
 static CALLS: Mutex<Option<HashMap<Id, bool>>> = Mutex::new(None);
@@ -168,6 +185,9 @@ pub fn watch<H: DesktopHost>(app: &H) {
         *EXPECTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = pending;
     }
     let prev = PREV.with(|p| p.borrow_mut().replace(b.clone()));
+    if prev.as_ref().is_some_and(|a| a.channel != b.channel) {
+        super::stage_music::on_channel_select();
+    }
     if let Some(a) = prev
         && a != b
     {
@@ -179,6 +199,8 @@ pub fn watch<H: DesktopHost>(app: &H) {
     }
     set_loop(&RING_IN, b.incoming && !dnd && !quiet && !is_disabled("call_ringing"), || play_loop(ringtone(), VOLUME));
     set_loop(&RING_OUT, b.outgoing && !is_disabled("call_calling"), || play_loop("call_calling", VOLUME));
+    let music = super::stage_music::wanted(b.stage && b.channel.is_some(), b.deaf, b.stage_live, b.stage_speaking);
+    set_loop(&STAGE_MUSIC, music, || play_loop(super::stage_music::NAME, super::stage_music::VOLUME));
 }
 
 pub fn on_self_toggle<H: DesktopHost>(app: &H) {
@@ -227,6 +249,12 @@ mod tests {
         assert_eq!(activity_cue(&alone, &a), Some("activity_end"));
         let watching = Snap { activities: vec![(7, vec![5, 6])], ..a.clone() };
         assert_eq!(activity_cue(&launched, &watching), None, "others joining an activity we are not in");
+        let text = Snap { elsewhere: Some((7, 1)), ..a.clone() };
+        assert_eq!(activity_cue(&a, &text), Some("activity_launch"), "an activity outside the voice channel");
+        assert_eq!(activity_cue(&text, &Snap { elsewhere: Some((7, 2)), ..a.clone() }), Some("activity_user_join"));
+        assert_eq!(activity_cue(&Snap { elsewhere: Some((7, 2)), ..a.clone() }, &text), Some("activity_user_left"));
+        let off = Snap { channel: None, connected: false, ..a.clone() };
+        assert_eq!(activity_cue(&Snap { elsewhere: Some((7, 1)), ..off.clone() }, &off), Some("activity_end"));
         let idle = Snap { channel: None, connected: false, ..joined.clone() };
         assert_eq!(activity_cue(&joined, &Snap { activities: vec![], ..idle }), None, "leaving voice is silent");
         assert_eq!(cues(&a, &launched, false), ["activity_launch"]);

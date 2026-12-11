@@ -13,7 +13,7 @@ use phoenix_ui_kit::icon::{Icon, icon};
 use phoenix_ui_kit::tooltip::Tipped as _;
 
 use crate::call::name_key;
-use crate::call_controls::{FULLSCREEN, Look, POPOUT, center_button, center_button_ex, glyph, named, section, t, tray_icon};
+use crate::call_controls::{CAMERA_OFF, FULLSCREEN, Look, POPOUT, center_button, center_button_ex, center_button_full, glyph, named, section, t, tray_icon};
 use crate::stage::*;
 
 pub trait StageHost: AppHost {
@@ -539,6 +539,79 @@ fn hand_button<H: StageHost>(app: &H, chan: &Channel, cx: &mut Context<H>) -> An
     if enabled { btn } else { div().opacity(0.5).child(btn).into_any_element() }
 }
 
+pub fn video_limit(chan: &Channel) -> u32 {
+    chan.guild.map_or(0, |g| phoenix_model::guild_live::stage_video_limit(g.0))
+}
+
+fn camera_button<H: StageHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
+    let video = app.call_self_video();
+    let (look, color) = if video { (Look::Green, t(idx::GREEN_300)) } else { (Look::Dark, t(idx::WHITE)) };
+    center_button_full(
+        "stage-camera",
+        glyph(if video { "icons/voice/camera.svg" } else { CAMERA_OFF }, 20., color),
+        look,
+        true,
+        Some(Rc::new(|a: &mut H, pos: Point<Pixels>, cx: &mut Context<H>| a.toggle_call_camera_menu(pos, cx))),
+        Some(phoenix_i18n::t!("call.camera_options")),
+        app.call_camera_menu_open(),
+        if video { phoenix_i18n::t!("voice.camera_off") } else { phoenix_i18n::t!("voice.camera_on") },
+        |a: &mut H, cx| {
+            let on = !a.call_self_video();
+            a.set_call_camera(on, cx);
+        },
+        cx,
+    )
+}
+
+fn go_live_button<H: StageHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
+    let live = app.call_stream_live();
+    let (look, color) = if live { (Look::Green, t(idx::GREEN_300)) } else { (Look::Dark, t(idx::WHITE)) };
+    div()
+        .relative()
+        .child(center_button_full(
+            "stage-screen",
+            glyph("icons/voice/screen.svg", 20., color),
+            look,
+            live,
+            Some(Rc::new(|a: &mut H, _: Point<Pixels>, cx: &mut Context<H>| a.toggle_call_tray(false, cx))),
+            Some(phoenix_i18n::t!("call.screen_options")),
+            app.call_tray_open(false),
+            crate::go_live::label(app),
+            |a: &mut H, cx| a.toggle_go_live(cx),
+            cx,
+        ))
+        .child(app.call_tray_probe(false))
+        .into_any_element()
+}
+
+pub fn music_state(connected: bool, live: bool, speaking: bool) -> (bool, bool) {
+    use phoenix_desktop::sounds::stage_music as m;
+    if m::auto(connected, live, speaking) { (!m::is_muted(), true) } else { (m::should_play(), false) }
+}
+
+fn music_button<H: StageHost>(app: &H, chan: &Channel, cx: &mut Context<H>) -> AnyElement {
+    let connected = app.voice_channel() == Some(chan.id);
+    let speaking = chan.voice_users.iter().any(|u| {
+        let f = flags(*u);
+        !f.suppress && !f.self_mute && !f.server_mute
+    });
+    let (on, auto) = music_state(connected, H::stage_live(chan), speaking);
+    let color = if on { t(idx::GREEN_300) } else { t(idx::WHITE) };
+    center_button(
+        "stage-music",
+        named(if on { "music" } else { "music-slash" }, 20., color),
+        if on { Look::Green } else { Look::Dark },
+        false,
+        if on { phoenix_i18n::t!("stage.mute_music") } else { phoenix_i18n::t!("stage.unmute_music") },
+        move |_, cx| {
+            use phoenix_desktop::sounds::stage_music as m;
+            if auto { m::set_muted(on) } else { m::set_play(!on) }
+            cx.notify();
+        },
+        cx,
+    )
+}
+
 fn more_button<H: StageHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
     let open = app.call_tray_open(true);
     div()
@@ -630,39 +703,41 @@ pub fn tray<H: StageHost>(app: &H, chan: &Channel, cx: &mut Context<H>) -> AnyEl
     let mute = can_mute(app, chan);
     let row = div().flex().items_center().gap(z(12.));
     if show_start(app, chan) {
-        return row.child(leave_button(app, chan, cx)).into_any_element();
+        return row.child(section().child(music_button(app, chan, cx))).child(leave_button(app, chan, cx)).into_any_element();
     }
+    let speaker = connected && !me.suppress;
+    let video = video_limit(chan) > 0;
+    let row = row.when(speaker, |r| r.child(section().child(mic_button(app, cx)).when(video, |s| s.child(camera_button(app, cx)))));
     let mut buttons = section();
+    if speaker && video {
+        buttons = buttons.child(go_live_button(app, cx));
+    }
+    buttons = buttons.child(music_button(app, chan, cx));
     if connected {
         buttons = buttons.child(hand_button(app, chan, cx));
     }
-    let row = if state == Rts::OnStage || state == Rts::Awaiting || mute {
-        if connected && ((mute && me.suppress) || state == Rts::Awaiting) {
-            buttons = buttons.child(center_button(
-                "stage-speak",
-                named("sys/mic-arrow-right", 20., t(idx::WHITE)),
-                Look::Dark,
-                false,
-                phoenix_i18n::t!("stage.speak_on_stage"),
-                move |a, cx| a.stage_set_self_suppress(ch, false, cx),
-                cx,
-            ));
-        }
-        if connected && !me.suppress {
-            buttons = buttons.child(center_button(
-                "stage-audience",
-                named("stage/group-arrow-down", 20., t(idx::WHITE)),
-                Look::Dark,
-                false,
-                phoenix_i18n::t!("stage.leave_stage"),
-                move |a, cx| a.stage_set_self_suppress(ch, true, cx),
-                cx,
-            ));
-        }
-        row.when(connected && !me.suppress, |r| r.child(section().child(mic_button(app, cx))))
-    } else {
-        row
-    };
+    if (state == Rts::OnStage || state == Rts::Awaiting || mute) && connected && ((mute && me.suppress) || state == Rts::Awaiting) {
+        buttons = buttons.child(center_button(
+            "stage-speak",
+            named("sys/mic-arrow-right", 20., t(idx::WHITE)),
+            Look::Dark,
+            false,
+            phoenix_i18n::t!("stage.speak_on_stage"),
+            move |a, cx| a.stage_set_self_suppress(ch, false, cx),
+            cx,
+        ));
+    }
+    if speaker {
+        buttons = buttons.child(center_button(
+            "stage-audience",
+            named("stage/group-arrow-down", 20., t(idx::WHITE)),
+            Look::Dark,
+            false,
+            phoenix_i18n::t!("stage.leave_stage"),
+            move |a, cx| a.stage_set_self_suppress(ch, true, cx),
+            cx,
+        ));
+    }
     row.child(buttons.child(more_button(app, cx))).child(leave_button(app, chan, cx)).into_any_element()
 }
 
@@ -769,6 +844,19 @@ mod tests {
         assert!(!has_all(MANAGE_CHANNELS | MUTE_MEMBERS, STAGE_MODERATOR));
         assert!(has_all(ADMINISTRATOR, STAGE_MODERATOR));
         assert!(!has_all(0, REQUEST_TO_SPEAK));
+    }
+
+    #[test]
+    fn stage_music_button_toggles_mute_when_the_music_plays_by_itself() {
+        use phoenix_desktop::sounds::stage_music as m;
+        m::set_muted(false);
+        assert_eq!(music_state(true, false, false), (true, true));
+        m::set_muted(true);
+        assert_eq!(music_state(true, false, false), (false, true));
+        assert_eq!(music_state(true, true, false), (false, false));
+        m::set_play(true);
+        assert_eq!(music_state(true, true, false), (true, false));
+        m::set_muted(false);
     }
 
     #[test]

@@ -179,7 +179,7 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Cx<H>) -> Any
         MfaSlide::Select => (Some(phoenix_i18n::t!("login_mfa.select_subtitle")), Some(list(app, cx)), None),
         MfaSlide::Webauthn => {
             let body = error(flow).map(|e| content(vec![e.into_any_element()]));
-            let key = action("mfa-webauthn", phoenix_i18n::t!("login_mfa.webauthn"), BtnKind::Primary, true, false, LoginAction::MfaWebauthn, cx);
+            let key = action("mfa-webauthn", phoenix_i18n::t!("login_mfa.webauthn"), BtnKind::Primary, true, flow.submitting, LoginAction::MfaWebauthn, cx);
             (None, body, footer(&app.login_ui().mfa, Some(key), cx))
         }
         MfaSlide::Totp | MfaSlide::BackupAck => {

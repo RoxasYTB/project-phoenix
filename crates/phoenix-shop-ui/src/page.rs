@@ -529,7 +529,7 @@ fn head_menu(which: HeadMenu, hidden: &[HeadTab], shops: &[GameShop], label: imp
                     Some(u) => img(u.clone()).size(z(20.)).rounded(z(4.)).flex_none().into_any_element(),
                     None => div().size(z(20.)).flex_none().into_any_element(),
                 };
-                MenuItem::Leading { label: g.name.clone(), leading, subtext: None, on_click: Some(on_click) }
+                MenuItem::Leading { label: g.name.clone(), leading, subtext: None, checked: false, on_click: Some(on_click) }
             })
             .collect()
     };

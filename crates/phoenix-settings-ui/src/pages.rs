@@ -433,12 +433,41 @@ impl<H: PagesHost> Pages<H> {
         let mut keys = Vec::new();
         push_texts(Self::blocks(p), &mut keys);
         keys.extend(extra_search(p).iter().copied());
-        keys.iter().filter(|k| !k.is_empty()).any(|k| tr(k).to_lowercase().contains(q))
+        keys.push(search_terms(p));
+        keys.iter().filter(|k| !k.is_empty()).any(|k| tr(k).to_lowercase().split(" | ").any(|t| t.contains(q)))
     }
 }
 
 pub fn effective_reduced_motion(local: &LocalPrefs, os: bool) -> bool {
     if local.flag("motion-sync", true) { os } else { local.reduced_motion }
+}
+
+fn search_terms(p: Page) -> &'static str {
+    match p {
+        Page::MyAccount => "settings.search.my_account",
+        Page::Profiles => "settings.search.profiles",
+        Page::DataPrivacy => "settings.search.data_privacy",
+        Page::PrivacySafety => "settings.search.privacy_safety",
+        Page::Devices => "settings.search.devices",
+        Page::Connections => "settings.search.connections",
+        Page::Notifications => "settings.search.notifications",
+        Page::Keybinds => "settings.search.keybinds",
+        Page::Language => "settings.search.language",
+        Page::Appearance => "settings.search.appearance",
+        Page::Accessibility => "settings.search.accessibility",
+        Page::VoiceVideo => "settings.search.voice_video",
+        Page::Advanced => "settings.search.advanced",
+        Page::System => "settings.search.system",
+        Page::ActivityPrivacy => "settings.search.activity_privacy",
+        Page::RegisteredGames => "settings.search.registered_games",
+        Page::Clips => "settings.search.clips",
+        Page::GameOverlay => "settings.search.game_overlay",
+        Page::Nitro => "settings.search.nitro",
+        Page::ServerBoost => "settings.search.server_boost",
+        Page::Subscriptions => "settings.search.subscriptions",
+        Page::GiftInventory => "settings.search.gift_inventory",
+        Page::Billing => "settings.search.billing",
+    }
 }
 
 fn extra_search(p: Page) -> &'static [&'static str] {

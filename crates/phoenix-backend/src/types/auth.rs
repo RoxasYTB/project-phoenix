@@ -158,3 +158,5 @@ impl Default for LocationMetadata {
         Self { consent_required: true, minimum_age: None, promo_email: None }
     }
 }
+
+pub const RATE_LIMITED: &str = "rate_limited";

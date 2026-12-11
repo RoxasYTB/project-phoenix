@@ -39,6 +39,57 @@ const LIST_GUTTER: f32 = 16.;
 
 static UNDERAGE_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
+pub const ATTEMPT_DEBOUNCE: Duration = Duration::from_millis(800);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Availability {
+    Available,
+    Taken,
+    RateLimited,
+    Error(String),
+}
+
+impl Availability {
+    pub fn from_attempt(res: Result<bool, String>) -> Option<Self> {
+        match res {
+            Ok(false) => Some(Self::Available),
+            Ok(true) => Some(Self::Taken),
+            Err(m) if m == phoenix_backend::types::auth::RATE_LIMITED => Some(Self::RateLimited),
+            Err(m) if m.is_empty() => None,
+            Err(m) => Some(Self::Error(m)),
+        }
+    }
+
+    pub fn message(&self) -> (SharedString, bool) {
+        match self {
+            Self::Available => (phoenix_i18n::t!("register.username_available"), false),
+            Self::Taken => (phoenix_i18n::t!("register.username_taken"), true),
+            Self::RateLimited => (phoenix_i18n::t!("register.username_too_fast"), true),
+            Self::Error(m) => (m.clone().into(), true),
+        }
+    }
+}
+
+pub fn first_error_field(keys: &[&str]) -> Option<&'static str> {
+    let has = |k: &str| keys.contains(&k);
+    if has("email") || has("phone") {
+        Some("email")
+    } else if has("username") {
+        Some("username")
+    } else if has("global_name") {
+        Some("global_name")
+    } else if has("password") {
+        Some("password")
+    } else {
+        None
+    }
+}
+
+thread_local! {
+    static FOCUS_NEXT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    static ATTEMPT_TICKET: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 pub fn mark_underage() {
     if let Ok(mut at) = UNDERAGE_AT.lock() {
         *at = Some(Instant::now());
@@ -94,6 +145,7 @@ pub enum RegisterAction {
     OpenDob(DobPart),
     PickDob(DobPart, i32),
     LearnMore,
+    UseSuggestion,
 }
 
 pub fn dob_order(locale: &str) -> [DobPart; 3] {
@@ -185,6 +237,8 @@ pub struct RegisterForm {
     pub busy: bool,
     pub retry_until: Option<Instant>,
     pub reveal: bool,
+    pub availability: Option<(String, Availability)>,
+    pub suggestion: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -246,8 +300,81 @@ fn watch<H: LoginHost>(entity: &Entity<InputState>, key: &'static str, window: &
             }
             f.clear_api(key);
         }
+        if key == "username" {
+            schedule_attempt(value.to_lowercase(), cx);
+        }
+        if key == "global_name" {
+            schedule_suggestion(value, cx);
+        }
         cx.notify();
     })
+}
+
+fn bump_attempt() -> u64 {
+    ATTEMPT_TICKET.with(|t| {
+        t.set(t.get() + 1);
+        t.get()
+    })
+}
+
+fn schedule_attempt<H: LoginHost>(name: String, cx: &mut Context<H>) {
+    let ticket = bump_attempt();
+    if name.is_empty() || username_error(&name).is_some() {
+        return;
+    }
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(ATTEMPT_DEBOUNCE).await;
+        if ATTEMPT_TICKET.with(std::cell::Cell::get) != ticket {
+            return;
+        }
+        let Ok(fut) = this.update(cx, |a, _| a.backend().username_attempt(name.clone())) else { return };
+        let res = fut.await;
+        let _ = this.update(cx, |a, cx| {
+            if let Some(f) = a.login_ui_mut().register.as_mut()
+                && f.username.read(cx).value().as_ref() == name
+                && let Some(av) = Availability::from_attempt(res.map_err(|e| e.0))
+            {
+                f.availability = Some((name, av));
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+fn schedule_suggestion<H: LoginHost>(global_name: String, cx: &mut Context<H>) {
+    if global_name.trim().is_empty() {
+        return;
+    }
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(ATTEMPT_DEBOUNCE).await;
+        let Ok(fut) = this.update(cx, |a, cx| {
+            let same = a.login_ui().register.as_ref().is_some_and(|f| f.global_name.read(cx).value().as_ref() == global_name);
+            same.then(|| a.backend().username_suggestion(global_name.clone()))
+        }) else {
+            return;
+        };
+        let Some(fut) = fut else { return };
+        let res = fut.await;
+        let _ = this.update(cx, |a, cx| {
+            if let Some(f) = a.login_ui_mut().register.as_mut() {
+                f.suggestion = res.ok().flatten().filter(|s| !s.is_empty());
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+fn use_suggestion<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
+    let Some(f) = app.login_ui_mut().register.as_mut() else { return };
+    let Some(s) = f.suggestion.clone() else { return };
+    let username = f.username.clone();
+    username.update(cx, |st, cx| {
+        st.set_value(s, window, cx);
+        st.focus(window, cx);
+    });
+    cx.notify();
 }
 
 pub fn open<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
@@ -282,6 +409,8 @@ pub fn open<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>)
         busy: false,
         retry_until: None,
         reveal: false,
+        availability: None,
+        suggestion: None,
         _subs: subs,
     });
     let fut = app.backend().location_metadata();
@@ -365,6 +494,8 @@ pub fn submit<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
                     if let Some(f) = this.login_ui_mut().register.as_mut() {
                         f.busy = false;
                         f.apply_failure(fail);
+                        let keys: Vec<&str> = f.api.iter().map(|(k, _)| k.as_str()).collect();
+                        FOCUS_NEXT.with(|n| n.set(first_error_field(&keys)));
                     }
                 }
                 Err(e) => {
@@ -386,6 +517,7 @@ pub fn action<H: LoginHost>(app: &mut H, action: RegisterAction, window: &mut Wi
         RegisterAction::Close => close(app, window, cx),
         RegisterAction::Submit => submit(app, cx),
         RegisterAction::LearnMore => cx.open_url(AGE_GATE_ARTICLE),
+        RegisterAction::UseSuggestion => use_suggestion(app, window, cx),
         RegisterAction::ToggleConsent | RegisterAction::TogglePromo | RegisterAction::OpenDob(_) | RegisterAction::PickDob(..) => {
             let Some(f) = app.login_ui_mut().register.as_mut() else { return };
             match action {
@@ -716,9 +848,42 @@ pub fn render<H: LoginHost>(f: &RegisterForm, window: &mut Window, cx: &mut Cont
     let user_focused = f.username.read(cx).focus_handle(cx).is_focused(window);
     let username = f.username.read(cx).value().to_string();
     let local = (!username.is_empty()).then(|| username_error(&username)).flatten();
-    let user_hint = (user_focused || local.is_some()).then(|| match &local {
-        Some(e) => hint(e.clone(), idx::TEXT_FEEDBACK_CRITICAL),
-        None => hint(phoenix_i18n::t!("register.username_hint"), idx::TEXT_DEFAULT),
+    if let Some(k) = FOCUS_NEXT.with(std::cell::Cell::take) {
+        let target = match k {
+            "email" => &f.email,
+            "username" => &f.username,
+            "global_name" => &f.global_name,
+            _ => &f.password,
+        };
+        target.update(cx, |s, cx| s.focus(window, cx));
+    }
+    let remote = f.availability.as_ref().filter(|(n, _)| *n == username).map(|(_, a)| a.message());
+    let global = f.global_name.read(cx).value().to_string();
+    let suggestion = f.suggestion.clone().filter(|_| username.is_empty() && !global.trim().is_empty());
+    let remote_error = remote.as_ref().is_some_and(|(_, e)| *e);
+    let user_hint = (user_focused || local.is_some() || remote_error).then(|| match (&local, &remote, &suggestion) {
+        (Some(e), _, _) => hint(e.clone(), idx::TEXT_FEEDBACK_CRITICAL),
+        (None, Some((m, true)), _) => hint(m.clone(), idx::TEXT_FEEDBACK_CRITICAL),
+        (None, Some((m, false)), _) => hint(m.clone(), idx::TEXT_FEEDBACK_POSITIVE),
+        (None, None, Some(s)) => div()
+            .mt(z(8.))
+            .flex()
+            .flex_wrap()
+            .text_size(z(14.))
+            .line_height(z(18.))
+            .text_color(c(tok(idx::TEXT_DEFAULT)))
+            .child(phoenix_i18n::t!("register.suggestion"))
+            .child(
+                div()
+                    .id("register-suggestion")
+                    .tag(|| "register-suggestion".into())
+                    .text_color(c(tok(idx::TEXT_LINK)))
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child(SharedString::from(s.clone()))
+                    .on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::UseSuggestion), w, cx))),
+            ),
+        (None, None, None) => hint(phoenix_i18n::t!("register.username_hint"), idx::TEXT_DEFAULT),
     });
     let enabled = can_submit(f.meta.is_some(), f.consent, f.rate_limited());
     let submit = button("register-submit", if f.busy { SharedString::from("…") } else { phoenix_i18n::t!("register.submit") }, BtnKind::Primary)
@@ -786,6 +951,21 @@ pub fn render<H: LoginHost>(f: &RegisterForm, window: &mut Window, cx: &mut Cont
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn username_attempts_and_api_errors_follow_the_client() {
+        assert_eq!(Availability::from_attempt(Ok(false)), Some(Availability::Available));
+        assert_eq!(Availability::from_attempt(Ok(true)), Some(Availability::Taken));
+        assert_eq!(Availability::from_attempt(Err(phoenix_backend::types::auth::RATE_LIMITED.into())), Some(Availability::RateLimited));
+        assert_eq!(Availability::from_attempt(Err(String::new())), None);
+        assert_eq!(Availability::from_attempt(Err("bad".into())), Some(Availability::Error("bad".into())));
+        assert!(Availability::Taken.message().1);
+        assert!(!Availability::Available.message().1);
+        assert_eq!(first_error_field(&["password", "username"]), Some("username"));
+        assert_eq!(first_error_field(&["phone", "password"]), Some("email"));
+        assert_eq!(first_error_field(&["global_name", "password"]), Some("global_name"));
+        assert_eq!(first_error_field(&["date_of_birth"]), None);
+    }
 
     #[test]
     fn dob_fields_follow_the_locale_date_order() {

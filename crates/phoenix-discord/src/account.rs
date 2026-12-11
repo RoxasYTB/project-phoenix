@@ -32,6 +32,20 @@ pub(super) fn keep_suspended(inner: &Inner, e: ApiError) -> ApiError {
     e
 }
 
+pub(super) fn fido_err(e: phoenix_api::fido::FidoError) -> BackendError {
+    use phoenix_api::fido::FidoError as F;
+    err(match e {
+        F::NoDevice | F::Unsupported => phoenix_i18n::t!("login_mfa.webauthn_no_device").to_string(),
+        F::Timeout | F::Cancelled => phoenix_i18n::t!("login_mfa.webauthn_cancelled").to_string(),
+        F::NoCredential => phoenix_i18n::t!("login_mfa.webauthn_unknown_key").to_string(),
+        F::PinRequired => phoenix_i18n::t!("login_mfa.webauthn_pin").to_string(),
+        other => {
+            tracing::warn!("security key: {other}");
+            phoenix_i18n::t!("login_mfa.error_generic").to_string()
+        }
+    })
+}
+
 fn phone_err(e: ApiError) -> BackendError {
     match &e {
         ApiError::Api { body, .. } if !body.message.is_empty() => err(body.message.clone()),
@@ -122,6 +136,36 @@ impl DiscordBackend {
                 })?;
             inner.mfa_ticket.lock().take();
             inner.mfa_instance.lock().take();
+            connect(inner, Secret::new(token), true).await
+        })
+    }
+
+    pub(super) fn login_security_key_impl(&self) -> BoxFuture<ReadyData> {
+        self.spawn(move |inner| async move {
+            let options = inner.mfa_webauthn.lock().clone().ok_or_else(|| err(phoenix_i18n::t!("login_mfa.error_generic").to_string()))?;
+            let credential = tokio::task::spawn_blocking(move || phoenix_api::fido::get_assertion(&options)).await.map_err(|e| err(e.to_string()))?.map_err(fido_err)?;
+            let ticket = inner.mfa_ticket.lock().clone().ok_or_else(|| err(phoenix_i18n::t!("login_mfa.error_generic").to_string()))?;
+            let instance = inner.mfa_instance.lock().clone();
+            let rest = RestClient::unauthenticated(inner.props.clone());
+            let token = rest
+                .login_mfa(MfaMethod::Webauthn.api(), ticket.expose(), &credential, instance.as_deref())
+                .await
+                .map_err(|e| keep_suspended(&inner, e))
+                .map_err(mfa_err)?;
+            inner.mfa_ticket.lock().take();
+            inner.mfa_instance.lock().take();
+            inner.mfa_webauthn.lock().take();
+            connect(inner, Secret::new(token), true).await
+        })
+    }
+
+    pub(super) fn login_passkey_impl(&self) -> BoxFuture<ReadyData> {
+        self.spawn(move |inner| async move {
+            let rest = RestClient::unauthenticated(inner.props.clone());
+            rest.ensure_fingerprint().await;
+            let (challenge, ticket) = rest.passwordless_start().await.map_err(mfa_err)?;
+            let credential = tokio::task::spawn_blocking(move || phoenix_api::fido::get_assertion(&challenge)).await.map_err(|e| err(e.to_string()))?.map_err(fido_err)?;
+            let token = rest.webauthn_login(&ticket, &credential).await.map_err(|e| keep_suspended(&inner, e)).map_err(mfa_err)?;
             connect(inner, Secret::new(token), true).await
         })
     }
@@ -388,6 +432,7 @@ pub(super) fn on_gateway(s: &Session, ev: &GatewayEvent) {
         GatewayEvent::Ready(_) => {
             for g in s.cache.guilds() {
                 phoenix_model::guild_live::load(g.id.0, &g.stage_instances, &g.guild_scheduled_events, &g.activity_instances);
+                phoenix_model::guild_live::set_stage_video_limit(g.id.0, g.properties.max_stage_video_channel_users.unwrap_or(0));
             }
         }
         GatewayEvent::ReadySupplemental(r) => {
@@ -399,6 +444,9 @@ pub(super) fn on_gateway(s: &Session, ev: &GatewayEvent) {
         GatewayEvent::GuildCreate(g) | GatewayEvent::GuildUpdate(g) => {
             if matches!(ev, GatewayEvent::GuildCreate(_)) {
                 phoenix_model::guild_live::load(g.id.0, &g.stage_instances, &g.guild_scheduled_events, &g.activity_instances);
+            }
+            if let Some(n) = g.properties.max_stage_video_channel_users {
+                phoenix_model::guild_live::set_stage_video_limit(g.id.0, n);
             }
             if let Some(d) = g.properties.default_message_notifications {
                 std::sync::Arc::make_mut(&mut s.notify.lock()).set_default(g.id.0, phoenix_backend::types::notify_prefs::Level::from_default(Some(d)));

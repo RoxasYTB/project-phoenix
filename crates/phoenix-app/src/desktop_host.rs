@@ -56,6 +56,15 @@ impl DesktopHost for PhoenixApp {
                 incoming: app.parity.incoming_call.is_some(),
                 outgoing: false,
                 activities: voice_activities(channel, ch.and_then(|c| c.guild)),
+                elsewhere: phoenix_model::guild_live::joined_activity(app.me.id.0, channel.map(|c| c.0)),
+                stage_live: ch.is_some_and(|c| c.kind == ChannelKind::Stage && crate::ui::stage::live(c)),
+                stage_speaking: ch.is_some_and(|c| {
+                    c.kind == ChannelKind::Stage
+                        && c.voice_users.iter().any(|u| {
+                            let f = crate::ui::voice_panel::flags(*u);
+                            !f.suppress && !f.self_mute && !f.server_mute
+                        })
+                }),
             },
             dm_alone: ch.is_some_and(|x| x.guild.is_none()) && in_call.len() < 2,
             selected: app.sel.channel.map(|i| i.0),

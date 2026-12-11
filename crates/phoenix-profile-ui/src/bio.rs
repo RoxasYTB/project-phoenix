@@ -182,6 +182,12 @@ mod tests {
         assert_eq!(split_badges(&b, false), (&b[..6], 3));
         assert_eq!(split_badges(&b, true), (&b[..], 0));
         assert_eq!(split_badges(&b[..6], false).1, 0);
+        let badges: Vec<phoenix_backend::types::presence::Badge> = (0..3)
+            .map(|i| phoenix_backend::types::presence::Badge { description: format!("b{i}").into(), link: (i == 0).then(|| "https://discord.com".into()), ..Default::default() })
+            .collect();
+        let items = crate::parts::badge_list_items(&badges);
+        assert_eq!(items.len(), 3);
+        assert!(items.iter().all(|i| matches!(i, phoenix_ui_kit::context_menu::MenuItem::Leading { on_click: Some(_), .. })));
     }
 
     #[test]

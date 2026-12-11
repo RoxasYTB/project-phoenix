@@ -321,7 +321,21 @@ pub fn modal<H: CaptchaHost>(viewport_h: f32, body: AnyElement, close: Action) -
                 .on_click(move |_, w, cx| close_x(w, cx))
                 .child(gpui::svg().path(icons::path("close")).size(z(24.)).text_color(c(tok(idx::CONTROL_ICON_ONLY_ICON_DEFAULT)))),
         );
-    frame("captcha-backdrop", close, card)
+    let keys = gpui::canvas(
+        |_, _, _| (),
+        |_, _, w, _| {
+            w.on_key_event(|ev: &gpui::KeyDownEvent, phase, w, cx| {
+                if phase == gpui::DispatchPhase::Capture && ev.keystroke.key == "escape" && is_open() {
+                    cancel();
+                    w.refresh();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0();
+    frame("captcha-backdrop", close, card.child(keys))
 }
 
 pub fn render<H: CaptchaHost>(window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {

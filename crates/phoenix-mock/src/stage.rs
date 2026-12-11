@@ -40,6 +40,8 @@ pub fn channel(channels: &[Channel]) -> Option<Id> {
     channels.iter().find(|c| c.guild == Some(GUILD) && c.kind == ChannelKind::Stage).map(|c| c.id)
 }
 
+pub const STAGE_VIDEO_LIMIT: u32 = 50;
+
 fn instance(stage: Id, topic: &str) -> serde_json::Value {
     json!({ "id": INSTANCE, "guild_id": GUILD.0.to_string(), "channel_id": stage.0.to_string(), "topic": topic, "privacy_level": 2 })
 }
@@ -48,6 +50,7 @@ pub fn seed(stage: Id) -> Vec<(Id, VoiceFlags)> {
     let all: Vec<(Id, VoiceFlags)> = USERS.iter().map(|u| (*u, initial(*u))).collect();
     *flags() = Some(all.iter().copied().collect());
     phoenix_model::guild_live::load(GUILD.0, &[instance(stage, TOPIC)], &[], &[]);
+    phoenix_model::guild_live::set_stage_video_limit(GUILD.0, STAGE_VIDEO_LIMIT);
     all
 }
 

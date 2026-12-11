@@ -25,6 +25,7 @@ pub const HERO_DETAILS_TOP: f32 = 74.;
 
 thread_local! {
     static EXPANDED: Cell<bool> = const { Cell::new(false) };
+    static BURST: Cell<u32> = const { Cell::new(0) };
     static DECISION: RefCell<Option<Option<Quest>>> = const { RefCell::new(None) };
     static DECISION_REQUESTED: Cell<bool> = const { Cell::new(false) };
     static SHOWN: Cell<Option<Option<bool>>> = const { Cell::new(None) };
@@ -136,8 +137,60 @@ pub fn expanded() -> bool {
 
 fn set_expanded<H: QuestHost>(on: bool, cx: &mut Context<H>) {
     if EXPANDED.with(|e| e.replace(on)) != on {
+        if on {
+            replay_burst();
+        }
         cx.notify();
     }
+}
+
+fn replay_burst() {
+    BURST.with(|b| b.set(b.get().wrapping_add(1)));
+}
+
+pub const BURST_SPARKS: usize = 100;
+pub const BURST_COLOR: u32 = 0x51BC9D;
+const BURST_DRAG: f32 = 0.166;
+const BURST_FRAMES: f32 = 20.;
+
+pub fn burst_at(n: usize, frame: f32) -> (f32, f32, f32, f32) {
+    let mut seed = (n as u64 + 7).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % 10_000) as f32 / 10_000.
+    };
+    let (mut x, mut y) = (RING * rnd(), RING * rnd());
+    let (mut vx, mut vy) = (-20. + 40. * rnd(), -20. + 40. * rnd());
+    let size = 2. + rnd();
+    let mut f = 0.;
+    while f < frame {
+        x += vx;
+        y += vy;
+        vx *= 1. - BURST_DRAG;
+        vy *= 1. - BURST_DRAG;
+        f += 1.;
+    }
+    (x, y, size, (2. - 0.1 * frame).clamp(0., 1.))
+}
+
+fn completion_burst() -> AnyElement {
+    use gpui::{Animation, AnimationExt};
+    let run = BURST.with(Cell::get);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_0()
+        .with_animation(("quest-burst", run as usize), Animation::new(std::time::Duration::from_millis((BURST_FRAMES * 1000. / 60.) as u64)), |d, t| {
+            let frame = t * BURST_FRAMES;
+            d.children((0..BURST_SPARKS).map(|n| {
+                let (x, y, size, alpha) = burst_at(n, frame);
+                div().absolute().left(z(x)).top(z(y)).size(z(size)).rounded_full().bg(c(BURST_COLOR)).opacity(alpha)
+            }))
+        })
+        .into_any_element()
 }
 
 pub const REFRESH_SECS: u64 = 30;
@@ -236,6 +289,7 @@ fn ring(q: &Quest) -> AnyElement {
                 .child(img(reward_art(q)).size_full().rounded_full().object_fit(gpui::ObjectFit::Cover)),
         )
         .child(arc)
+        .when(q.completed && !phoenix_base::prefs::reduced_motion(), |d| d.child(completion_burst()))
         .into_any_element()
 }
 
@@ -377,6 +431,8 @@ fn hover_bar<H: QuestHost>(on: bool, cx: &mut Context<H>) {
     if !on {
         return;
     }
+    replay_burst();
+    cx.notify();
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(std::time::Duration::from_millis(EXPAND_DELAY_MS)).await;
         if HOVER_GEN.with(Cell::get) == generation {
@@ -501,6 +557,21 @@ mod tests {
         let mut v = serde_json::json!({"quests": [raw()]});
         f(&mut v["quests"][0]);
         quests_page::parse(&v, Utc::now()).remove(0)
+    }
+
+    #[test]
+    fn completion_burst_spreads_then_fades_like_the_client() {
+        let (x0, y0, size, a0) = burst_at(3, 0.);
+        assert!((0. ..=RING).contains(&x0) && (0. ..=RING).contains(&y0));
+        assert!((2. ..=3.).contains(&size));
+        assert_eq!(a0, 1.);
+        let (x1, y1, _, a1) = burst_at(3, 10.);
+        assert!((x1 - x0).abs() + (y1 - y0).abs() > 0.);
+        assert_eq!(a1, 1.);
+        assert_eq!(burst_at(3, 20.).3, 0.);
+        let (xa, _, _, _) = burst_at(3, 60.);
+        let (xb, _, _, _) = burst_at(3, 80.);
+        assert!((xa - xb).abs() < 0.01);
     }
 
     #[test]

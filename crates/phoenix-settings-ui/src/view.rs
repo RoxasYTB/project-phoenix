@@ -831,7 +831,7 @@ fn content_header<H: SettingsViewHost>(label: SharedString, nested: Option<Neste
         .justify_between()
         .border_b(z(hair))
         .border_color(c(tok(idx::BORDER_MUTED)))
-        .child(left)
+        .child(phoenix_ui_kit::a11y::named(div().id("settings-breadcrumb"), gpui::Role::Navigation, || phoenix_i18n::t!("a11y.breadcrumbs")).node("navigation", || "settings-breadcrumb".into()).child(left))
         .child(
             phoenix_ui_kit::a11y::named(div().id("settings-close"), gpui::Role::Button, || phoenix_i18n::t!("a11y.close"))
                 .size(z(32.))

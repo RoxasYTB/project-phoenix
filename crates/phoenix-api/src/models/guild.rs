@@ -80,6 +80,8 @@ pub struct GuildProperties {
     #[serde(default)]
     pub max_members: Option<u32>,
     #[serde(default)]
+    pub max_stage_video_channel_users: Option<u32>,
+    #[serde(default)]
     pub default_message_notifications: Option<u8>,
     #[serde(default)]
     pub home_header: Option<String>,

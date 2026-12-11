@@ -21,7 +21,7 @@ use crate::go_live_modal::{group_label, resolution_label};
 use crate::go_live;
 use phoenix_backend::voice_flags::flags;
 
-pub trait CallMenusHost: ModalsHost {
+pub trait CallMenusHost: ModalsHost + phoenix_modals_ui::view::ViewHost + phoenix_settings_ui::host::SettingsHost {
     fn call_region(&self, channel: Id) -> Option<&CallRegion>;
     fn invite_to_call(&mut self, guild: Id, channel: Id, cx: &mut Context<Self>);
     fn open_settings_page(&mut self, page: Page, cx: &mut Context<Self>);
@@ -110,6 +110,64 @@ fn refresh<H: CallMenusHost>(e: &gpui::Entity<H>, cx: &mut App) {
     e.update(cx, |_, cx| cx.notify());
 }
 
+pub const HIDE_SELF_CONFIRM_OFF: &str = "hide-self-confirm-off";
+
+type HideApply = Rc<dyn Fn(&mut App)>;
+
+struct HideConfirm {
+    stream: bool,
+    apply: HideApply,
+    dont_ask: Rc<Cell<bool>>,
+}
+
+pub fn hide_needs_confirm(hiding: bool, disabled: bool) -> bool {
+    hiding && !disabled
+}
+
+fn hide_self<H: CallMenusHost>(e: &gpui::Entity<H>, hiding: bool, stream: bool, apply: HideApply, w: &mut gpui::Window, cx: &mut App) {
+    let disabled = e.read(cx).prefs().local.flag(HIDE_SELF_CONFIRM_OFF, false);
+    if !hide_needs_confirm(hiding, disabled) {
+        apply(cx);
+        refresh(e, cx);
+        return;
+    }
+    phoenix_modals_ui::view::Simple::new(HideConfirm { stream, apply, dont_ask: Rc::new(Cell::new(false)) }, hide_confirm_view::<H>).open(Some(w));
+    refresh(e, cx);
+}
+
+fn hide_confirm_view<H: CallMenusHost>(_: &H, s: &HideConfirm, cx: &mut Context<H>) -> AnyElement {
+    use gpui::prelude::*;
+    let e = cx.entity();
+    let (ok, cancel, tick) = (e.clone(), e.clone(), e);
+    let (apply, dont, flip) = (s.apply.clone(), s.dont_ask.clone(), s.dont_ask.clone());
+    let checkbox = phoenix_ui_kit::controls::checkbox_option("hide-self-dont-ask", t!("call.hide_self_dont_ask"), s.dont_ask.get()).on_click(move |_, _, cx| {
+        flip.set(!flip.get());
+        tick.update(cx, |_, cx| cx.notify());
+    });
+    phoenix_ui_kit::modal::confirm(phoenix_ui_kit::modal::Confirm {
+        title: t!("call.hide_self_title"),
+        body: vec![
+            gpui::div().child(t!(if s.stream { "call.hide_self_stream_body" } else { "call.hide_self_camera_body" })).into_any_element(),
+            gpui::div().pt(z(8.)).child(checkbox).into_any_element(),
+        ],
+        confirm_label: t!("common.okay"),
+        danger: false,
+        on_confirm: Rc::new(move |_, cx| {
+            let remember = dont.get();
+            apply(cx);
+            ok.update(cx, |a, cx| {
+                if remember {
+                    phoenix_settings_ui::blocks::update_local(a, |p| {
+                        p.ui.insert(HIDE_SELF_CONFIRM_OFF.into(), 1);
+                    }, cx);
+                }
+                a.close_modal(cx);
+            });
+        }),
+        on_cancel: Rc::new(move |_, cx| cancel.update(cx, |a, cx| a.close_modal(cx))),
+    })
+}
+
 fn more_items<H: CallMenusHost>(app: &H, channel: Id, cx: &mut Context<H>) -> Vec<MenuItem> {
     use MoreEntry as M;
     let e = cx.entity();
@@ -137,19 +195,21 @@ fn more_items<H: CallMenusHost>(app: &H, channel: Id, cx: &mut Context<H>) -> Ve
                 }
                 M::ShowMyCamera => {
                     let on = !self_video_hidden();
-                    MenuItem::check(t!("call.show_my_camera"), on, move |_, _, cx: &mut App| {
-                        set_self_video_hidden(on);
-                        refresh(&e, cx);
+                    MenuItem::check(t!("call.show_my_camera"), on, move |_, w, cx: &mut App| {
+                        let apply: HideApply = Rc::new(move |_| set_self_video_hidden(on));
+                        hide_self(&e, on, false, apply, w, cx);
                     })
                 }
                 M::ShowMyStream => {
                     let on = !self_stream_hidden(channel);
-                    MenuItem::check(t!("call.show_my_stream"), on, move |_, _, cx: &mut App| {
-                        set_self_stream_hidden(channel, on);
-                        if on && matches!(crate::call::focus(), crate::call::Focus::Tile(u, true) if u == app_me) {
-                            crate::call::set_focus(crate::call::Focus::Auto);
-                        }
-                        refresh(&e, cx);
+                    MenuItem::check(t!("call.show_my_stream"), on, move |_, w, cx: &mut App| {
+                        let apply: HideApply = Rc::new(move |_| {
+                            set_self_stream_hidden(channel, on);
+                            if on && matches!(crate::call::focus(), crate::call::Focus::Tile(u, true) if u == app_me) {
+                                crate::call::set_focus(crate::call::Focus::Auto);
+                            }
+                        });
+                        hide_self(&e, on, true, apply, w, cx);
                     })
                 }
                 M::ShowNoVideo => {
@@ -270,6 +330,13 @@ pub fn render<H: CallMenusHost>(app: &H, channel: Id, cx: &mut Context<H>) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hiding_your_own_camera_or_stream_asks_once_unless_disabled() {
+        assert!(hide_needs_confirm(true, false));
+        assert!(!hide_needs_confirm(true, true));
+        assert!(!hide_needs_confirm(false, false));
+    }
 
     #[test]
     fn more_menu_follows_the_client_groups() {

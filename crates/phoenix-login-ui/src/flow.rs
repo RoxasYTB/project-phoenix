@@ -183,6 +183,7 @@ pub fn on_code_change<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut C
 }
 
 pub fn go_back<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+    app.backend().cancel_security_key();
     app.backend().reset_mfa();
     app.login_mut().mfa_step = false;
     app.login_ui_mut().mfa = MfaFlow::default();
@@ -192,8 +193,60 @@ pub fn go_back<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
 }
 
 pub fn webauthn<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
-    app.login_ui_mut().mfa.error = Some(phoenix_i18n::t!("login_mfa.error_generic"));
+    if app.login_ui().mfa.submitting {
+        return;
+    }
+    let generation = app.login_ui().mfa.generation;
+    let fut = app.backend().login_security_key();
+    app.login_ui_mut().mfa.submitting = true;
+    app.login_ui_mut().mfa.error = None;
     cx.notify();
+    cx.spawn(async move |this, cx| {
+        let res = fut.await;
+        let _ = this.update(cx, |this, cx| {
+            match res {
+                Ok(ready) => {
+                    this.login_mut().mfa_step = false;
+                    *this.login_ui_mut() = LoginUi::default();
+                    this.backend().cancel_remote_auth();
+                    this.finish_login(ready, cx);
+                }
+                Err(e) if this.login_ui_mut().mfa.generation == generation => {
+                    this.login_ui_mut().mfa.submitting = false;
+                    this.login_ui_mut().mfa.error = Some(e.0.into());
+                }
+                Err(_) => {}
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+pub fn passkey<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+    if app.login().busy {
+        return;
+    }
+    let fut = app.backend().login_passkey();
+    app.login_mut().busy = true;
+    app.login_mut().error = None;
+    cx.notify();
+    cx.spawn(async move |this, cx| {
+        let res = fut.await;
+        let _ = this.update(cx, |this, cx| {
+            this.login_mut().busy = false;
+            match res {
+                Ok(ready) => {
+                    *this.login_ui_mut() = LoginUi::default();
+                    this.backend().cancel_remote_auth();
+                    this.finish_login(ready, cx);
+                }
+                Err(e) => this.login_mut().error = Some(e.0.into()),
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 pub fn submit_mfa<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {

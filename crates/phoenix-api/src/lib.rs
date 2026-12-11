@@ -2,6 +2,7 @@ pub mod build_info;
 pub mod captcha;
 pub mod cache;
 pub mod error;
+pub mod fido;
 pub mod gateway;
 pub mod live_revision;
 pub mod models;
