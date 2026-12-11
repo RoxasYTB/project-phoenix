@@ -343,6 +343,7 @@ impl MockBackend {
         let mut settings = phoenix_backend::types::synced::SyncedSettings::default();
         if let Some(p) = parity::load() {
             parity::apply(p, &mut users, &mut guilds, &mut channels, &mut roles, &mut settings);
+            parity::member_groups(p, &mut users, &mut roles, &mut members);
         }
 
         Self {
@@ -1156,6 +1157,17 @@ impl Backend for MockBackend {
         self.delayed(register_mock::location_metadata)
     }
 
+    fn submit_birthday(&self, date_of_birth: String) -> BoxFuture<ReadyData> {
+        if !register_mock::birthday_ok(&date_of_birth, chrono::Local::now().date_naive()) {
+            let wait = self.delayed(|| ());
+            return Box::pin(async move {
+                wait.await?;
+                Err(BackendError(phoenix_i18n::t!("register.birthday_failed").to_string()))
+            });
+        }
+        self.login(Credentials::Token("mock-token".into()))
+    }
+
     fn register(&self, req: phoenix_backend::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, phoenix_backend::types::auth::RegisterFailure>> {
         if let Some(fail) = register_mock::check(&req, chrono::Local::now().date_naive()) {
             return self.delayed(move || Err(fail));
@@ -1194,6 +1206,7 @@ impl Backend for MockBackend {
                 "disabled@phoenix.demo" if !undelete => Some(phoenix_backend::backend::AccountStatus::Disabled),
                 "deleted@phoenix.demo" if !undelete => Some(phoenix_backend::backend::AccountStatus::ScheduledForDeletion),
                 "location@phoenix.demo" if !ip_ok => Some(phoenix_backend::backend::AccountStatus::PhoneAuthorization),
+                register_mock::BIRTHDAY_EMAIL => Some(phoenix_backend::backend::AccountStatus::AgeGate),
                 "suspended@phoenix.demo" | "suspended-expired@phoenix.demo" | "coppa@phoenix.demo" | "underage@phoenix.demo" => Some(phoenix_backend::backend::AccountStatus::Suspended),
                 _ => None,
             }

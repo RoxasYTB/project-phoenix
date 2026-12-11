@@ -1,6 +1,7 @@
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{self, BtnKind};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::blocks::{desc_text, eid, title_text, tr, update_local};
 use crate::state::Prefs;
@@ -232,12 +233,16 @@ pub fn limited_theme<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElemen
 }
 
 pub fn theme_title<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
+    let t = tr("sp.ap.t1");
+    let nid = phoenix_ui_kit::tag::id_for(|| format!("heading-{}", phoenix_ui_kit::tag::slug(&t)));
     div()
         .flex()
         .items_center()
         .justify_between()
-        .pb(z(15.))
-        .child(controls::section_title(tr("sp.ap.t1")).pb_0())
+        .pb(z(24.))
+        .mb(z(-9.))
+        .node_opt("heading", nid)
+        .child(div().text_size(z(24.)).line_height(z(32.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_STRONG))).child(t))
         .child(controls::button(eid("theme-preview"), tr("sp.ap.theme_preview"), BtnKind::Secondary))
         .into_any_element()
 }

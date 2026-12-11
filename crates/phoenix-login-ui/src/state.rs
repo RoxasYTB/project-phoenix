@@ -112,6 +112,7 @@ pub struct LoginUi {
     pub adding: bool,
     pub clear_fields: bool,
     pub register: Option<crate::register::RegisterForm>,
+    pub birthday: Option<crate::register::BirthdayGate>,
 }
 
 pub const QR_BACKOFF_MIN_MS: u64 = 1500;

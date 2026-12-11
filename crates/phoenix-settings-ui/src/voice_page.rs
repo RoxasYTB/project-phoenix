@@ -545,8 +545,12 @@ fn mic_test_controls<H: VoicePageHost>(place: MicTestPlace, in_call: bool, cx: &
             .aria_label(label);
         phoenix_ui_kit::focus_ring::ring(button, phoenix_ui_kit::hover::key("voice-noise-mic-test"), 8.)
     } else {
-        button("vs-mic-test", label, if testing { 0x4E5058 } else { Palette::BLURPLE }, if testing { 0x6D6F78 } else { 0x4752C4 })
+        button("vs-mic-test", label, if testing { 0x4E5058 } else { Palette::BLURPLE }, if testing { 0x6D6F78 } else { 0x4752C4 }).w_full()
     };
+    let sizer = (!compact).then(|| {
+        let other = if testing { t!("voice.lets_check") } else { t!("voice.stop_testing") };
+        controls::button("vs-mic-test-sizer", other, controls::BtnKind::Primary).h(z(0.)).border_0().overflow_hidden().opacity(0.)
+    });
     div()
         .flex()
         .flex_col()
@@ -555,8 +559,8 @@ fn mic_test_controls<H: VoicePageHost>(place: MicTestPlace, in_call: bool, cx: &
                 .flex()
                 .items_center()
                 .gap(z(if compact { 10. } else { 16. }))
-                .child(
-                    button.flex_none().on_click(cx.listener(move |_, _, _, cx| {
+                .child(div().flex_none().flex().flex_col().child(
+                    button.on_click(cx.listener(move |_, _, _, cx| {
                         if testing {
                             stop_mic_test(place);
                         } else {
@@ -567,7 +571,7 @@ fn mic_test_controls<H: VoicePageHost>(place: MicTestPlace, in_call: bool, cx: &
                         }
                         cx.notify();
                     })),
-                )
+                ).children(sizer))
                 .child(meter_bar(level, testing || in_call, if compact { 18. } else { 28. }, idx::BACKGROUND_BASE_LOW)),
         )
         .when(compact && testing, |d| {

@@ -9,6 +9,12 @@ use phoenix_model::Id;
 
 use crate::history::HistoryHost;
 
+pub const SCROLL_GUTTER: f32 = 16.;
+
+pub fn row_width(list: &ListState) -> Pixels {
+    (list.viewport_bounds().size.width - phoenix_theme::z(SCROLL_GUTTER)).max(px(0.))
+}
+
 pub type RenderRow<H> = fn(&Entity<H>, usize, &mut App) -> AnyElement;
 
 pub trait RowsHost: HistoryHost {
@@ -170,7 +176,7 @@ pub fn measure_ahead<H: RowsHost>(entity: Entity<H>, render: RenderRow<H>) -> An
             }
             SETTLED.set(false);
             order.sort_by_key(|ix| ix.abs_diff(top.item_ix));
-            let space = size(AvailableSpace::Definite(view.size.width), AvailableSpace::MinContent);
+            let space = size(AvailableSpace::Definite(row_width(&list)), AvailableSpace::MinContent);
             let started = Instant::now();
             let mut hints = Vec::new();
             for (n, ix) in order.iter().copied().enumerate() {
@@ -240,7 +246,7 @@ pub fn keep_anchor<H: RowsHost>(entity: Entity<H>, render: RenderRow<H>) -> AnyE
             if selected != Some(k.channel) || k.item >= list.item_count() {
                 return;
             }
-            let width = list.viewport_bounds().size.width;
+            let width = row_width(&list);
             if width <= px(0.) {
                 return;
             }

@@ -163,6 +163,10 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         return match status {
             phoenix_backend::backend::AccountStatus::PhoneAuthorization => backdrop().child(crate::gate::phone_form(app, window, cx)).into_any_element(),
             phoenix_backend::backend::AccountStatus::Suspended => crate::gate::suspended_page(app, cx),
+            phoenix_backend::backend::AccountStatus::AgeGate => match app.login_ui().birthday.as_ref() {
+                Some(g) => backdrop().child(crate::register::birthday_modal(g, cx)).into_any_element(),
+                None => backdrop().into_any_element(),
+            },
             _ => backdrop().child(account_status(app, status, cx)).into_any_element(),
         };
     }

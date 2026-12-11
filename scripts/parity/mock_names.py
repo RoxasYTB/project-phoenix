@@ -41,6 +41,39 @@ def under(ns, cls):
     return texts(ns, inside) if root else []
 
 
+def member_groups(ns):
+    by = {n["i"]: n for n in ns}
+    root = next((n for n in ns if "members_86es0b" in (n.get("cls") or "")), None)
+    if not root:
+        return []
+    rows = [n for n in ns if n["p"] == root["i"] or (by.get(n["p"]) or {}).get("p") == root["i"]]
+    kids = {}
+    for n in ns:
+        kids.setdefault(n["p"], []).append(n)
+
+    def first(n, cls):
+        stack = [n]
+        while stack:
+            m = stack.pop(0)
+            if cls in (m.get("cls") or "") and (m.get("text") or "").strip():
+                return m["text"].strip()
+            stack.extend(kids.get(m["i"], []))
+        return None
+
+    groups = []
+    for n in sorted(rows, key=lambda n: n["box"][1]):
+        c = n.get("cls") or ""
+        if "membersGroup" in c and "membersGroupHeader" not in c and "membersGroupName" not in c:
+            name = first(n, "membersGroupName_")
+            if name:
+                groups.append({"role": name, "members": []})
+        elif "member_Iy0c7A" in c and groups:
+            name = first(n, "name_Wo4EpK")
+            if name and name not in groups[-1]["members"]:
+                groups[-1]["members"].append(name)
+    return [g for g in groups if g["members"]]
+
+
 def main():
     ap = argparse.ArgumentParser(description="Build the PHX_MOCK_PARITY file (visible names of the reference dumps) outside git")
     ap.add_argument("--out", type=Path, default=OUT)
@@ -70,13 +103,17 @@ def main():
         "channels": {"general": channel} if channel else {},
         "users": [{"display": u} for u in users],
         "roles": roles,
+        "member_groups": member_groups(nodes("vanilla-guild-chat-busy.json")),
         "permissions": ADMINISTRATOR,
         "developer_mode": True,
         "unread": [1006],
     }
+    if a.out.exists():
+        kept = json.loads(a.out.read_text())
+        data = {**{k: v for k, v in kept.items() if k not in data}, **data}
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(json.dumps(data, ensure_ascii=False, indent=1))
-    print(f"{a.out}: {len(users)} users, {len(roles)} roles, guild {guild!r}, channel {channel!r}")
+    print(f"{a.out}: {len(users)} users, {len(roles)} roles, {len(data['member_groups'])} member groups, guild {guild!r}, channel {channel!r}")
 
 
 if __name__ == "__main__":

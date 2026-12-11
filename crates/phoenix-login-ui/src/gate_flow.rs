@@ -30,6 +30,7 @@ pub fn enter<H: LoginHost>(app: &mut H, status: AccountStatus, cx: &mut Context<
             app.login_ui_mut().phone = PhoneForm { pending_focus: true, generation, ..Default::default() };
         }
         AccountStatus::Suspended => load_hub(app, cx),
+        AccountStatus::AgeGate => app.login_ui_mut().birthday = Some(crate::register::BirthdayGate::new(cx)),
         _ => {}
     }
 }

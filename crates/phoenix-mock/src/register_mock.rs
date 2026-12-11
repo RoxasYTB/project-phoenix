@@ -4,6 +4,7 @@ pub const MINIMUM_AGE: u32 = 13;
 pub const TAKEN_USERNAME: &str = "taken";
 pub const TAKEN_EMAIL: &str = "taken@phoenix.demo";
 pub const SLOW_EMAIL: &str = "slow@phoenix.demo";
+pub const BIRTHDAY_EMAIL: &str = "birthday@phoenix.demo";
 
 pub fn location_metadata() -> LocationMetadata {
     LocationMetadata { consent_required: true, minimum_age: Some(MINIMUM_AGE), promo_email: Some(PromoEmailOptIn { required: true, pre_checked: false }) }
@@ -16,6 +17,10 @@ fn age(dob: chrono::NaiveDate, today: chrono::NaiveDate) -> i32 {
         years -= 1;
     }
     years
+}
+
+pub fn birthday_ok(date_of_birth: &str, today: chrono::NaiveDate) -> bool {
+    chrono::NaiveDate::parse_from_str(date_of_birth, "%Y-%m-%d").is_ok_and(|dob| age(dob, today) >= MINIMUM_AGE as i32)
 }
 
 pub fn check(req: &RegisterRequest, today: chrono::NaiveDate) -> Option<RegisterFailure> {
@@ -68,5 +73,14 @@ mod tests {
         assert_eq!(f.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["email", "username", "password"]);
         r.email = SLOW_EMAIL.into();
         assert_eq!(check(&r, today), Some(RegisterFailure::RetryAfter(5)));
+    }
+
+    #[test]
+    fn the_birthday_gate_accepts_adults_only() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        assert!(birthday_ok("1990-01-01", today));
+        assert!(birthday_ok("2013-12-02", today));
+        assert!(!birthday_ok("2013-12-03", today));
+        assert!(!birthday_ok("garbage", today));
     }
 }

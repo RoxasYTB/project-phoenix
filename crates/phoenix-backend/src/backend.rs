@@ -33,6 +33,7 @@ pub enum AccountStatus {
     ScheduledForDeletion,
     PhoneAuthorization,
     Suspended,
+    AgeGate,
 }
 
 impl AccountStatus {
@@ -51,6 +52,7 @@ impl AccountStatus {
             Self::ScheduledForDeletion => "deletion",
             Self::PhoneAuthorization => "phone",
             Self::Suspended => "suspended",
+            Self::AgeGate => "age_gate",
         }
     }
 }
@@ -124,7 +126,7 @@ impl BackendError {
     }
     pub fn account_status(&self) -> Option<AccountStatus> {
         let key = self.0.strip_prefix(ACCOUNT)?;
-        [AccountStatus::Disabled, AccountStatus::ScheduledForDeletion, AccountStatus::PhoneAuthorization, AccountStatus::Suspended]
+        [AccountStatus::Disabled, AccountStatus::ScheduledForDeletion, AccountStatus::PhoneAuthorization, AccountStatus::Suspended, AccountStatus::AgeGate]
             .into_iter()
             .find(|s| s.key() == key)
     }
@@ -407,6 +409,9 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Ok(crate::types::auth::LocationMetadata::default()) })
     }
     fn register(&self, _req: crate::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, crate::types::auth::RegisterFailure>> {
+        Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.register_unavailable").to_string())) })
+    }
+    fn submit_birthday(&self, _date_of_birth: String) -> BoxFuture<ReadyData> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.register_unavailable").to_string())) })
     }
     fn cancel_remote_auth(&self) {}

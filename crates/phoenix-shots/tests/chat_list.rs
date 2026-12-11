@@ -163,3 +163,28 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
     }
     arm_before_main
 };
+
+#[gpui::test]
+fn the_scroll_gutter_sits_inside_the_list_and_keeps_the_row_width(cx: &mut TestAppContext) {
+    let mut chat = setup(cx);
+    for _ in 0..30 {
+        if rows::is_settled() {
+            break;
+        }
+        chat.draw();
+    }
+    chat.act(|a, _| a.lists.message_list.scroll_to(ListOffset { item_ix: 1, offset_in_item: px(0.) }));
+    chat.draw();
+    let (view, rows_w, measured, count) = chat.read(|a| {
+        let l = &a.lists.message_list;
+        let view = l.viewport_bounds();
+        let widths: Vec<f32> = (0..l.item_count()).filter_map(|ix| l.bounds_for_item(ix)).map(|b| f32::from(b.size.width)).collect();
+        (view, widths, f32::from(rows::row_width(l)), l.item_count())
+    });
+    assert!(count > 0 && !rows_w.is_empty(), "the chat has laid out rows: {count} items, {} widths, view {view:?}", rows_w.len());
+    let gutter = f32::from(phoenix_app::theme::z(rows::SCROLL_GUTTER));
+    for w in &rows_w {
+        assert!((f32::from(view.size.width) - gutter - w).abs() < 0.01, "a row is {w} px wide in a {} px list", f32::from(view.size.width));
+        assert!((measured - w).abs() < 0.01, "rows are measured at {measured} px but laid out at {w} px");
+    }
+}

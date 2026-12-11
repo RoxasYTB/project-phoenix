@@ -520,10 +520,11 @@
    "view": "Group DM"
   },
   "vanilla-guild-chat-busy.json": {
-   "scene": "guild-chat",
+   "scene": "guild-chat-voice",
    "steps": [],
    "pairs": [],
-   "view": "Guild chat: busy guild channel"
+   "view": "Guild chat: busy guild channel, voice panel open",
+   "isolate": true
   },
   "vanilla-guild-menu.json": {
    "scene": "guild-chat",
@@ -3053,6 +3054,21 @@
       "cls": "membersWrap_"
      }
     }
+   ],
+   "detail": [
+    {
+     "glob": "member-row-*",
+     "by": "slug",
+     "scope": {
+      "phoenix": "members",
+      "dump": {
+       "cls": "members_86es0b"
+      }
+     },
+     "dump": {
+      "climb": "member_Iy0c7A"
+     }
+    }
    ]
   },
   "dm": {
@@ -3160,21 +3176,6 @@
       "cls": "scroller_Bce46W"
      }
     }
-   ],
-   "detail": [
-    {
-     "glob": "member-row-*",
-     "by": "slug",
-     "scope": {
-      "phoenix": "members",
-      "dump": {
-       "cls": "members_86es0b"
-      }
-     },
-     "dump": {
-      "climb": "member_Iy0c7A"
-     }
-    }
    ]
   },
   "settings": {
@@ -3199,6 +3200,134 @@
     "content": "panel_nNq2Vb",
     "offset": 64
    }
+  },
+  "guild-chat-voice": {
+   "view": "Guild text channel with the voice panel open (demo guild 100, #general, connected to Lounge)",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/channels/@me/900",
+     "wait": 0.8
+    },
+    {
+     "tool": "navigate",
+     "route": "/channels/100/1006",
+     "wait": 1.5
+    },
+    {
+     "tool": "sleep",
+     "id": "channel-header",
+     "wait": 0.3
+    },
+    {
+     "tool": "click",
+     "id": "channels___1012",
+     "wait": 1.0
+    },
+    {
+     "tool": "navigate",
+     "route": "/channels/100/1006",
+     "wait": 1.0
+    },
+    {
+     "tool": "sleep",
+     "id": "rtc-panel",
+     "wait": 0.3
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "user-panel",
+     "dump": {
+      "cls": "panels_"
+     }
+    },
+    {
+     "phoenix": "sidebar",
+     "dump": {
+      "cls": "scroller_ysO7Gy"
+     }
+    },
+    {
+     "phoenix": "channel-header",
+     "dump": {
+      "cls": "title_z_gUBg"
+     }
+    },
+    {
+     "phoenix": "hdr-search",
+     "dump": {
+      "cls": "search_i16Ad0"
+     }
+    },
+    {
+     "phoenix": "hdr-pin",
+     "dump": {
+      "aria": "Messages épinglés"
+     }
+    },
+    {
+     "phoenix": "hdr-threads",
+     "dump": {
+      "aria": "Fils"
+     }
+    },
+    {
+     "phoenix": "hdr-bell",
+     "dump": {
+      "aria": "Paramètres de notification",
+      "within": [
+       33,
+       82
+      ]
+     }
+    },
+    {
+     "phoenix": "hdr-members",
+     "dump": {
+      "aria": "Masquer la liste des membres"
+     }
+    },
+    {
+     "phoenix": "chat",
+     "dump": {
+      "cls": "scroller_8AE1Qq"
+     }
+    },
+    {
+     "phoenix": "composer",
+     "dump": {
+      "cls": "channelTextArea_z_gUBg"
+     }
+    },
+    {
+     "phoenix": "members",
+     "dump": {
+      "cls": "membersWrap_"
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "wrapper_9U6LUN"
+     }
+    }
+   ],
+   "detail": [
+    {
+     "glob": "member-row-*",
+     "by": "slug",
+     "scope": {
+      "phoenix": "members",
+      "dump": {
+       "cls": "members_86es0b"
+      }
+     },
+     "dump": {
+      "climb": "member_Iy0c7A"
+     }
+    }
+   ]
   }
  },
  "detail": [

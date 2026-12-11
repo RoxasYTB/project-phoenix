@@ -5,8 +5,8 @@ use std::{
 
 use chrono::Datelike as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Focusable, FontWeight, HighlightStyle, InteractiveText, IntoElement, ParentElement, SharedString,
-    StyledText, Styled, Subscription, Window, div, prelude::*,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, InteractiveText, IntoElement, KeyDownEvent, ParentElement,
+    ScrollHandle, SharedString, StyledText, Styled, Subscription, Window, div, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState};
 use phoenix_backend::{
@@ -32,6 +32,8 @@ pub const YEARS: i32 = 101;
 pub const DAYS: u32 = 31;
 pub const VISIBLE_OPTIONS: usize = 6;
 const OPTION_H: f32 = 40.;
+pub const TYPEAHEAD_RESET: Duration = Duration::from_secs(1);
+pub const ERROR_FOCUS_ORDER: [&str; 5] = ["email", "phone", "username", "global_name", "password"];
 
 static UNDERAGE_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -89,7 +91,78 @@ pub enum RegisterAction {
     TogglePromo,
     OpenDob(DobPart),
     PickDob(DobPart, i32),
+    TypeDob(DobPart, char),
     LearnMore,
+    BirthdaySubmit,
+    BirthdayBack,
+}
+
+pub fn push_typed(prev: &str, last: Option<Instant>, now: Instant, ch: char) -> String {
+    let fresh = last.is_none_or(|t| now.saturating_duration_since(t) >= TYPEAHEAD_RESET);
+    let mut out = if fresh { String::new() } else { prev.to_owned() };
+    out.extend(ch.to_lowercase());
+    out
+}
+
+pub fn typeahead_match(options: &[(i32, String)], typed: &str) -> Option<i32> {
+    options.iter().find(|(_, label)| label.to_lowercase().starts_with(typed)).map(|(v, _)| *v)
+}
+
+pub fn first_error_field<'a>(fields: impl IntoIterator<Item = &'a str> + Clone) -> Option<&'static str> {
+    ERROR_FOCUS_ORDER.into_iter().find(|k| fields.clone().into_iter().any(|f| f == *k))
+}
+
+pub struct Dob {
+    pub day: Option<i32>,
+    pub month: Option<i32>,
+    pub year: Option<i32>,
+    pub open: Option<DobPart>,
+    pub typed: String,
+    pub typed_at: Option<Instant>,
+    pub focus: [FocusHandle; 3],
+    pub scroll: ScrollHandle,
+}
+
+impl Dob {
+    pub fn new(cx: &mut gpui::App) -> Self {
+        Self { day: None, month: None, year: None, open: None, typed: String::new(), typed_at: None, focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()], scroll: ScrollHandle::new() }
+    }
+
+    pub fn date(&self) -> Option<Option<chrono::NaiveDate>> {
+        dob_date(self.day, self.month, self.year)
+    }
+
+    pub fn value(&self, part: DobPart) -> Option<i32> {
+        match part {
+            DobPart::Day => self.day,
+            DobPart::Month => self.month,
+            DobPart::Year => self.year,
+        }
+    }
+
+    pub fn set(&mut self, part: DobPart, v: i32) {
+        match part {
+            DobPart::Day => self.day = Some(v),
+            DobPart::Month => self.month = Some(v),
+            DobPart::Year => self.year = Some(v),
+        }
+    }
+
+    pub fn handle(&self, part: DobPart) -> &FocusHandle {
+        &self.focus[part as usize]
+    }
+}
+
+pub struct BirthdayGate {
+    pub dob: Dob,
+    pub error: Option<SharedString>,
+    pub busy: bool,
+}
+
+impl BirthdayGate {
+    pub fn new(cx: &mut gpui::App) -> Self {
+        Self { dob: Dob::new(cx), error: None, busy: false }
+    }
 }
 
 pub fn dob_order(locale: &str) -> [DobPart; 3] {
@@ -168,10 +241,7 @@ pub struct RegisterForm {
     pub global_name: Entity<InputState>,
     pub username: Entity<InputState>,
     pub password: Entity<InputState>,
-    pub day: Option<i32>,
-    pub month: Option<i32>,
-    pub year: Option<i32>,
-    pub open: Option<DobPart>,
+    pub dob: Dob,
     pub meta: Option<LocationMetadata>,
     pub consent: bool,
     pub promo: bool,
@@ -194,7 +264,7 @@ impl RegisterForm {
     }
 
     pub fn date(&self) -> Option<Option<chrono::NaiveDate>> {
-        dob_date(self.day, self.month, self.year)
+        self.dob.date()
     }
 
     pub fn rate_limited(&self) -> bool {
@@ -265,10 +335,7 @@ pub fn open<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>)
         global_name,
         username,
         password,
-        day: None,
-        month: None,
-        year: None,
-        open: None,
+        dob: Dob::new(cx),
         meta: None,
         consent: false,
         promo: false,
@@ -321,7 +388,19 @@ pub fn request(f: &RegisterForm, cx: &gpui::App) -> Option<RegisterRequest> {
     })
 }
 
-pub fn submit<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+fn focus_first_error<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
+    let Some(f) = app.login_ui().register.as_ref() else { return };
+    let Some(key) = first_error_field(f.api.iter().map(|(k, _)| k.as_str())) else { return };
+    let target = match key {
+        "email" | "phone" => &f.email,
+        "username" => &f.username,
+        "global_name" => &f.global_name,
+        _ => &f.password,
+    };
+    target.clone().update(cx, |s, cx| s.focus(window, cx));
+}
+
+pub fn submit<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
     let Some(f) = app.login_ui_mut().register.as_mut() else { return };
     if f.meta.is_none() || f.busy || f.rate_limited() {
         return;
@@ -344,9 +423,9 @@ pub fn submit<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     f.message = None;
     let fut = app.backend().register(req);
     cx.notify();
-    cx.spawn(async move |this, cx| {
+    cx.spawn_in(window, async move |this, cx| {
         let res = fut.await;
-        let _ = this.update(cx, |this, cx| {
+        let _ = this.update_in(cx, |this, window, cx| {
             match res {
                 Ok(Ok(ready)) => {
                     this.login_ui_mut().register = None;
@@ -362,6 +441,7 @@ pub fn submit<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
                         f.busy = false;
                         f.apply_failure(fail);
                     }
+                    focus_first_error(this, window, cx);
                 }
                 Err(e) => {
                     if let Some(f) = this.login_ui_mut().register.as_mut() {
@@ -380,36 +460,120 @@ pub fn action<H: LoginHost>(app: &mut H, action: RegisterAction, window: &mut Wi
     match action {
         RegisterAction::Open => open(app, window, cx),
         RegisterAction::Close => close(app, window, cx),
-        RegisterAction::Submit => submit(app, cx),
+        RegisterAction::Submit => submit(app, window, cx),
         RegisterAction::LearnMore => cx.open_url(AGE_GATE_ARTICLE),
-        RegisterAction::ToggleConsent | RegisterAction::TogglePromo | RegisterAction::OpenDob(_) | RegisterAction::PickDob(..) => {
+        RegisterAction::BirthdaySubmit => submit_birthday(app, cx),
+        RegisterAction::BirthdayBack => {
+            app.login_ui_mut().birthday = None;
+            app.login_mut().account = None;
+            cx.notify();
+        }
+        RegisterAction::ToggleConsent | RegisterAction::TogglePromo => {
             let Some(f) = app.login_ui_mut().register.as_mut() else { return };
-            match action {
-                RegisterAction::ToggleConsent => f.consent = !f.consent,
-                RegisterAction::TogglePromo => f.promo = !f.promo,
-                RegisterAction::OpenDob(part) => f.open = if f.open == Some(part) { None } else { Some(part) },
-                RegisterAction::PickDob(part, v) => {
-                    let before = f.date();
-                    match part {
-                        DobPart::Day => f.day = Some(v),
-                        DobPart::Month => f.month = Some(v),
-                        DobPart::Year => f.year = Some(v),
-                    }
-                    let order = dob_order(phoenix_i18n::locale());
-                    let next = order.iter().position(|p| *p == part).and_then(|i| order.get(i + 1)).copied();
-                    f.open = next;
-                    if let Some(Some(_)) = f.date() {
-                        f.missing.dob = false;
-                    }
-                    if f.date() != before {
-                        f.clear_api("date_of_birth");
-                    }
-                }
-                _ => {}
+            if action == RegisterAction::ToggleConsent {
+                f.consent = !f.consent;
+            } else {
+                f.promo = !f.promo;
             }
             cx.notify();
         }
+        RegisterAction::OpenDob(_) | RegisterAction::PickDob(..) | RegisterAction::TypeDob(..) => dob_action(app, action, window, cx),
     }
+}
+
+fn dob_changed<H: LoginHost>(app: &mut H) {
+    if let Some(f) = app.login_ui_mut().register.as_mut() {
+        if let Some(Some(_)) = f.date() {
+            f.missing.dob = false;
+        }
+        f.clear_api("date_of_birth");
+    } else if let Some(g) = app.login_ui_mut().birthday.as_mut() {
+        g.error = None;
+    }
+}
+
+fn active_dob<H: LoginHost>(app: &mut H) -> Option<&mut Dob> {
+    let ui = app.login_ui_mut();
+    match ui.register.as_mut() {
+        Some(f) => Some(&mut f.dob),
+        None => ui.birthday.as_mut().map(|g| &mut g.dob),
+    }
+}
+
+fn dob_action<H: LoginHost>(app: &mut H, action: RegisterAction, window: &mut Window, cx: &mut Context<H>) {
+    let Some(dob) = active_dob(app) else { return };
+    let before = dob.date();
+    match action {
+        RegisterAction::OpenDob(part) => {
+            dob.open = if dob.open == Some(part) { None } else { Some(part) };
+            window.focus(dob.handle(part));
+        }
+        RegisterAction::PickDob(part, v) => {
+            dob.set(part, v);
+            let order = dob_order(phoenix_i18n::locale());
+            let next = order.iter().position(|p| *p == part).and_then(|i| order.get(i + 1)).copied();
+            dob.open = next;
+            if let Some(n) = next {
+                window.focus(dob.handle(n));
+            }
+        }
+        RegisterAction::TypeDob(part, ch) => {
+            let now = Instant::now();
+            dob.typed = push_typed(&dob.typed, dob.typed_at, now, ch);
+            dob.typed_at = Some(now);
+            let opts: Vec<(i32, String)> = options(part).into_iter().map(|v| (v, option_label(part, v).to_string())).collect();
+            if let Some(v) = typeahead_match(&opts, &dob.typed) {
+                dob.set(part, v);
+                if dob.open == Some(part)
+                    && let Some(ix) = opts.iter().position(|(o, _)| *o == v)
+                {
+                    dob.scroll.scroll_to_item(ix);
+                }
+            }
+        }
+        _ => return,
+    }
+    let changed = active_dob(app).is_some_and(|d| d.date() != before);
+    if changed {
+        dob_changed(app);
+    }
+    cx.notify();
+}
+
+pub fn submit_birthday<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+    let Some(g) = app.login_ui_mut().birthday.as_mut() else { return };
+    if g.busy {
+        return;
+    }
+    let Some(Some(date)) = g.dob.date() else {
+        g.error = Some(phoenix_i18n::t!("register.invalid_dob"));
+        cx.notify();
+        return;
+    };
+    g.busy = true;
+    g.error = None;
+    let fut = app.backend().submit_birthday(dob_string(date));
+    cx.notify();
+    cx.spawn(async move |this, cx| {
+        let res = fut.await;
+        let _ = this.update(cx, |this, cx| {
+            match res {
+                Ok(ready) => {
+                    this.login_ui_mut().birthday = None;
+                    this.login_mut().account = None;
+                    this.finish_login(ready, cx);
+                }
+                Err(e) => {
+                    if let Some(g) = this.login_ui_mut().birthday.as_mut() {
+                        g.busy = false;
+                        g.error = Some(if e.0.is_empty() { phoenix_i18n::t!("register.birthday_failed") } else { e.0.into() });
+                    }
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 fn plain_label(text: SharedString) -> impl IntoElement {
@@ -445,12 +609,8 @@ fn options(part: DobPart) -> Vec<i32> {
     }
 }
 
-fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>) -> AnyElement {
-    let value = match part {
-        DobPart::Day => f.day,
-        DobPart::Month => f.month,
-        DobPart::Year => f.year,
-    };
+fn dob_select<H: LoginHost>(f: &Dob, part: DobPart, cx: &mut Context<H>) -> AnyElement {
+    let value = f.value(part);
     let open = f.open == Some(part);
     let shown: SharedString = value.map_or_else(|| phoenix_i18n::t(part.key(), &[]), |v| option_label(part, v));
     let field = div()
@@ -465,6 +625,16 @@ fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>
         .hover(|s| s.border_color(c(tok(idx::INPUT_BORDER_HOVER))))
         .bg(c(tok(idx::INPUT_BACKGROUND_DEFAULT)))
         .cursor_pointer()
+        .track_focus(f.handle(part))
+        .on_key_down(cx.listener(move |a, ev: &KeyDownEvent, w, cx| {
+            let ks = &ev.keystroke;
+            if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
+                return;
+            }
+            let Some(ch) = ks.key_char.as_deref().and_then(|t| t.chars().next()).filter(char::is_ascii_alphanumeric) else { return };
+            a.login_action(LoginAction::Register(RegisterAction::TypeDob(part, ch)), w, cx);
+            cx.stop_propagation();
+        }))
         .on_click(cx.listener(move |a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::OpenDob(part)), w, cx)))
         .child(
             div()
@@ -522,6 +692,7 @@ fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>
             .child(
                 div()
                     .id(SharedString::from(format!("register-dob-{}-list", part.slug())))
+                    .track_scroll(&f.scroll)
                     .max_h(z(OPTION_H * VISIBLE_OPTIONS as f32))
                     .overflow_y_scroll()
                     .flex()
@@ -538,6 +709,18 @@ fn dob_field<H: LoginHost>(f: &RegisterForm, cx: &mut Context<H>) -> AnyElement 
         _ if f.missing.dob => Some(phoenix_i18n::t!("register.required").to_string()),
         _ => f.api_error("date_of_birth"),
     };
+    div()
+        .mt(z(20.))
+        .mb(z(20.))
+        .flex()
+        .flex_col()
+        .child(label(phoenix_i18n::t!("register.birthday")))
+        .child(dob_inputs(&f.dob, cx))
+        .children(error_line(error.as_deref()))
+        .into_any_element()
+}
+
+fn dob_inputs<H: LoginHost>(f: &Dob, cx: &mut Context<H>) -> gpui::Div {
     let inputs = dob_order(phoenix_i18n::locale()).map(|part| {
         let cell = div().child(dob_select(f, part, cx));
         match part {
@@ -546,14 +729,47 @@ fn dob_field<H: LoginHost>(f: &RegisterForm, cx: &mut Context<H>) -> AnyElement 
             DobPart::Year => cell.w(gpui::relative(0.30)).min_w(z(102.)),
         }
     });
-    div()
-        .mt(z(20.))
-        .mb(z(20.))
+    div().mb(z(4.)).w_full().flex().justify_between().children(inputs)
+}
+
+pub fn birthday_modal<H: LoginHost>(g: &BirthdayGate, cx: &mut Context<H>) -> AnyElement {
+    let body = phoenix_i18n::t!("register.birthday_body");
+    let why = phoenix_i18n::t!("register.birthday_why");
+    let full = format!("{body}{why}");
+    let range = body.len()..full.len();
+    let styled = StyledText::new(full).with_highlights([(range.clone(), HighlightStyle { color: Some(c(tok(idx::TEXT_LINK))), ..Default::default() })]);
+    let text = InteractiveText::new("register-birthday-why", styled).on_click(vec![range], |_, _, cx| cx.open_url(AGE_GATE_ARTICLE));
+    let submit = button("register-birthday-submit", if g.busy { SharedString::from("…") } else { phoenix_i18n::t!("register.birthday_submit") }, BtnKind::Primary)
+        .w_full()
+        .when(g.busy, |b| b.opacity(0.5).cursor_not_allowed())
+        .when(!g.busy, |b| b.on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::BirthdaySubmit), w, cx))));
+    card()
+        .id("register-birthday")
+        .w(z(480.))
+        .p(z(32.))
         .flex()
         .flex_col()
+        .child(
+            div()
+                .mb(z(8.))
+                .text_size(z(24.))
+                .line_height(z(32.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(tok(idx::TEXT_STRONG)))
+                .text_center()
+                .child(phoenix_i18n::t!("register.birthday_title")),
+        )
+        .child(div().mb(z(20.)).text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_DEFAULT))).text_center().child(text))
         .child(label(phoenix_i18n::t!("register.birthday")))
-        .child(div().mb(z(4.)).w_full().flex().justify_between().children(inputs))
-        .children(error_line(error.as_deref()))
+        .child(dob_inputs(&g.dob, cx))
+        .children(error_line(g.error.as_deref()))
+        .child(div().mt(z(20.)).child(submit))
+        .child(
+            div()
+                .mt(z(20.))
+                .flex()
+                .child(text_link("register-birthday-back", phoenix_i18n::t!("register.birthday_back")).on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::BirthdayBack), w, cx)))),
+        )
         .into_any_element()
 }
 
@@ -708,6 +924,11 @@ pub fn render<H: LoginHost>(f: &RegisterForm, window: &mut Window, cx: &mut Cont
         .w_full()
         .when(!enabled, |b| b.opacity(0.5).cursor_not_allowed())
         .when(enabled, |b| b.on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::Submit), w, cx))));
+    let needs_consent = !f.consent && f.meta.is_some_and(|m| m.consent_required);
+    let submit = div()
+        .id("register-submit-wrap")
+        .when(needs_consent, |d| d.tooltip(phoenix_ui_kit::tooltip::tip(phoenix_i18n::t!("register.consent_tooltip"))))
+        .child(submit);
     let message = f.message.clone().map(|m| div().mt(z(20.)).text_size(z(14.)).line_height(z(18.)).text_color(c(tok(idx::TEXT_FEEDBACK_CRITICAL))).child(m));
     let body = div()
         .mt(z(20.))

@@ -586,6 +586,7 @@ pub fn wrap<H: PopoutHost>(
     format: StickerFormat,
     el: AnyElement,
 ) -> AnyElement {
+    use phoenix_ui_kit::tag::Tag as _;
     use phoenix_ui_kit::tooltip::Tipped as _;
     let popped = popout(entity, &key);
     let e = entity.clone();
@@ -593,6 +594,7 @@ pub fn wrap<H: PopoutHost>(
     div()
         .id(ElementId::Name(format!("msg-sticker-{key}").into()))
         .relative()
+        .node("sticker", move || format!("sticker-{id}"))
         .cursor_pointer()
         .on_click(move |_, _, cx| {
             cx.stop_propagation();

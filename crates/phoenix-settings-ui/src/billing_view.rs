@@ -11,12 +11,27 @@ pub struct Billing<H>(PhantomData<H>);
 
 impl<H: SettingsHost> Billing<H> {
     pub const PAGE: &'static [B<H>] = &[
-        B::Title("sp.bl.t1"),
+        B::Custom("sp.bl.t1", heading::<H>),
         B::Custom("sp.bl.t1", sources::<H>),
         B::Divider,
         B::Title("sp.bl.t2"),
         B::Custom("sp.bl.t2", history::<H>),
     ];
+}
+
+fn country(data: &crate::billing::Billing) -> Option<SharedString> {
+    data.country.as_deref().map(|cc| {
+        let key = format!("country.{cc}");
+        let name = tr(&key);
+        let name = if *name == *key { cc.to_owned().into() } else { name };
+        phoenix_i18n::t!("sp.bl.country", name = name)
+    })
+}
+
+fn heading<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
+    let data = crate::billing::get().unwrap_or_default();
+    let lead = country(&data).map(|t| div().pt(z(1.)).child(desc_text(t)).into_any_element());
+    controls::section_heading(tr("sp.bl.t1"), lead).mb(z(-9.)).into_any_element()
 }
 
 fn sources<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
@@ -64,17 +79,10 @@ fn sources<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
                 .on_click(|_, _, cx| cx.open_url(crate::subscriptions::DISCORD_BILLING)))
             .into_any_element()
     });
-    let country = data.country.as_deref().map(|cc| {
-        let key = format!("country.{cc}");
-        let name = tr(&key);
-        let name = if *name == *key { cc.to_owned().into() } else { name };
-        div().mt(z(-20.)).child(desc_text(phoenix_i18n::t!("sp.bl.country", name = name)))
-    });
     div()
-        .mt(z(-1.))
+        .mt(z(if data.country.is_some() { -26. } else { -1. }))
         .flex()
         .flex_col()
-        .children(country)
         .children(source_rows)
         .when(has_sources, |d| d.child(line().mt(z(16.))))
         .child(

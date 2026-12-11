@@ -37,7 +37,6 @@ pub fn group_label(key: &str, nitro: bool) -> Div {
 pub fn tile(id: &str, w: f32, h: f32, locked: bool) -> Stateful<Div> {
     div()
         .id(SharedString::from(format!("pe-tile-{id}")))
-        .tag(|| format!("pe-tile-{id}"))
         .relative()
         .w(z(w))
         .h(z(h))
@@ -53,6 +52,7 @@ pub fn tile(id: &str, w: f32, h: f32, locked: bool) -> Stateful<Div> {
         .border_1()
         .border_color(c(tok(idx::BORDER_MUTED)))
         .when(locked, |d| d.opacity(0.5))
+        .tag(|| format!("pe-tile-{id}"))
 }
 
 pub fn plus_icon(size: f32) -> gpui::Svg {

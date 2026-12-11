@@ -138,7 +138,6 @@ pub fn render(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp
                                 .flex_1()
                                 .min_h_0()
                                 .relative()
-                                .pr(z(16.))
                                 .mb(z(-16.))
                                 .on_mouse_down(gpui::MouseButton::Left, selection::on_down)
                                 .child(rows::keep_anchor(entity.clone(), row))
@@ -146,6 +145,7 @@ pub fn render(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp
                                 .child(
                                     list(app.lists.message_list.clone(), move |ix, _w, cx| row(&entity, ix, cx))
                                         .size_full()
+                                        .pr(z(phoenix_chat_ui::rows::SCROLL_GUTTER))
                                         .pb(z(16.)),
                                 )
                                 .child(rows::load_when_visible(cx.entity()))
