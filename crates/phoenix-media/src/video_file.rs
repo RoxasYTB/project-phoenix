@@ -239,17 +239,9 @@ fn output_config(dev: &cpal::Device) -> Option<cpal::SupportedStreamConfig> {
         .map(|r| r.with_sample_rate(d.sample_rate()))
 }
 
-fn alsa_host() -> cpal::Host {
-    #[cfg(target_os = "linux")]
-    if let Ok(h) = cpal::host_from_id(cpal::HostId::Alsa) {
-        return h;
-    }
-    cpal::default_host()
-}
-
 fn device_format() -> Option<(u32, u16)> {
     use cpal::traits::HostTrait;
-    let dev = alsa_host().default_output_device()?;
+    let dev = phoenix_voice::audio::device::host().default_output_device()?;
     let cfg = output_config(&dev)?;
     Some((cfg.sample_rate(), cfg.channels()))
 }
@@ -257,13 +249,15 @@ fn device_format() -> Option<(u32, u16)> {
 fn run_output(shared: Arc<AudioShared>, ready: SyncSender<bool>) {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let open = || -> Option<cpal::Stream> {
-        let dev = alsa_host().default_output_device()?;
+        let host = phoenix_voice::audio::device::host();
+        let dev = host.default_output_device()?;
         let cfg = output_config(&dev)?;
-        let conf: cpal::StreamConfig = cfg.config();
+        let fmt = cfg.sample_format();
+        let conf = phoenix_voice::audio::device::stream_config(cfg, host.id());
         let ch = usize::from(conf.channels);
         let err = |e| tracing::warn!(error = %e, "video audio output error");
         let s = shared.clone();
-        let stream = match cfg.sample_format() {
+        let stream = match fmt {
             cpal::SampleFormat::F32 => dev.build_output_stream(conf, move |d: &mut [f32], _| fill(&s, d, ch), err, None).ok()?,
             cpal::SampleFormat::I16 => {
                 let mut tmp = Vec::new();

@@ -22,12 +22,121 @@ const MAX_OUT_MS: usize = 120;
 const OUT_TARGET_MS: usize = 60;
 const REOPEN_DELAY: Duration = Duration::from_millis(500);
 
+#[cfg(target_os = "linux")]
+const PULSE_FRAMES: u32 = 960;
+const FALLBACK_DEVICES: usize = 4;
+
 pub fn host() -> cpal::Host {
     #[cfg(target_os = "linux")]
-    if let Ok(h) = cpal::host_from_id(cpal::HostId::Alsa) {
-        return h;
+    {
+        if std::env::var_os("PHOENIX_AUDIO_HOST").is_none_or(|v| v != "alsa")
+            && let Ok(h) = cpal::host_from_id(cpal::HostId::PulseAudio)
+        {
+            log_host(&h);
+            return h;
+        }
+        if let Ok(h) = cpal::host_from_id(cpal::HostId::Alsa) {
+            log_host(&h);
+            return h;
+        }
     }
     cpal::default_host()
+}
+
+#[cfg(target_os = "linux")]
+fn log_host(h: &cpal::Host) {
+    static LOGGED: std::sync::Once = std::sync::Once::new();
+    let id = h.id();
+    LOGGED.call_once(|| {
+        if id == cpal::HostId::PulseAudio {
+            tracing::info!("audio goes through the PulseAudio protocol (PipeWire or PulseAudio server)");
+        } else {
+            tracing::info!(host = ?id, "no PipeWire or PulseAudio server reachable, audio goes through ALSA");
+        }
+    });
+}
+
+fn fallback_hosts(primary: &cpal::Host) -> Vec<cpal::Host> {
+    #[cfg(target_os = "linux")]
+    if primary.id() != cpal::HostId::Alsa
+        && let Ok(h) = cpal::host_from_id(cpal::HostId::Alsa)
+    {
+        return vec![h];
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = primary;
+    Vec::new()
+}
+
+fn device_name(d: &Device) -> String {
+    d.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "unnamed device".to_owned())
+}
+
+fn device_label(host: cpal::HostId, d: &Device) -> String {
+    format!("{host:?}: {}", device_name(d))
+}
+
+fn is_monitor(d: &Device) -> bool {
+    d.id().is_ok_and(|id| id.to_string().ends_with(".monitor"))
+}
+
+fn default_device(host: &cpal::Host, input: bool) -> Option<Device> {
+    if input { host.default_input_device() } else { host.default_output_device() }
+}
+
+fn listed_devices(host: &cpal::Host, input: bool) -> Vec<Device> {
+    let it = if input { host.input_devices().ok() } else { host.output_devices().ok() };
+    it.map(|it| it.filter(|d| !input || !is_monitor(d)).take(FALLBACK_DEVICES).collect()).unwrap_or_default()
+}
+
+pub fn next_untried<'a>(candidates: &'a [String], tried: &[String]) -> Option<&'a String> {
+    candidates.iter().find(|c| !tried.contains(c))
+}
+
+fn open_with_fallback<T>(input: bool, name: Option<&str>, mut build: impl FnMut(&Device, cpal::HostId) -> Option<T>) -> Option<T> {
+    let what = if input { "microphone" } else { "speakers" };
+    let host = host();
+    let mut failed: Vec<String> = Vec::new();
+    if let Some(dev) = find_device(&host, input, name) {
+        if let Some(s) = build(&dev, host.id()) {
+            return Some(s);
+        }
+        failed.push(device_label(host.id(), &dev));
+        std::thread::sleep(REOPEN_DELAY);
+        tracing::info!("retrying the {what} on the other available devices");
+    }
+    let mut tried: Vec<String> = Vec::new();
+    let hosts: Vec<cpal::Host> = fallback_hosts(&host);
+    for h in std::iter::once(&host).chain(hosts.iter()) {
+        let devices: Vec<Device> = default_device(h, input).into_iter().chain(listed_devices(h, input)).collect();
+        let labels: Vec<String> = devices.iter().map(|d| device_label(h.id(), d)).collect();
+        while let Some(label) = next_untried(&labels, &tried).cloned() {
+            tried.push(label.clone());
+            let Some(i) = labels.iter().position(|l| *l == label) else { break };
+            if let Some(s) = build(&devices[i], h.id()) {
+                tracing::info!(device = %label, requested = ?name, failed = ?failed, "{what} opened on a fallback device");
+                return Some(s);
+            }
+            failed.push(label);
+        }
+    }
+    tracing::warn!(tried = ?failed, "no {what} could be opened, check that PipeWire (pipewire-pulse) or PulseAudio is running");
+    None
+}
+
+fn stream_error(what: &'static str) -> impl FnMut(cpal::Error) + Send + 'static {
+    let mut last: Option<Instant> = None;
+    let mut muted = 0u32;
+    move |e| {
+        let now = Instant::now();
+        if last.is_some_and(|t| now.duration_since(t) < Duration::from_secs(10)) {
+            muted += 1;
+            return;
+        }
+        last = Some(now);
+        tracing::warn!(error = %e, repeated = muted, "{what} stream error");
+        muted = 0;
+    }
 }
 
 pub fn input_devices() -> Vec<String> {
@@ -64,8 +173,7 @@ pub fn output_devices() -> Vec<String> {
     v
 }
 
-fn find_device(input: bool, name: Option<&str>) -> Option<Device> {
-    let host = host();
+fn find_device(host: &cpal::Host, input: bool, name: Option<&str>) -> Option<Device> {
     if let Some(name) = name {
         let found = if input { host.input_devices().ok() } else { host.output_devices().ok() }
             .and_then(|mut it| it.find(|d| d.description().is_ok_and(|d| d.name() == name)));
@@ -74,11 +182,22 @@ fn find_device(input: bool, name: Option<&str>) -> Option<Device> {
         }
         if let Some(node) = super::pulse::node_for(input, name) {
             super::pulse::route_own_streams(input, node);
-            return if input { host.default_input_device() } else { host.default_output_device() };
+            return default_device(host, input);
         }
         tracing::warn!(device = name, "audio device not found, using default");
     }
-    if input { host.default_input_device() } else { host.default_output_device() }
+    default_device(host, input)
+}
+
+pub fn stream_config(sc: SupportedStreamConfig, host: cpal::HostId) -> StreamConfig {
+    let mut cfg: StreamConfig = sc.into();
+    #[cfg(target_os = "linux")]
+    if host == cpal::HostId::PulseAudio {
+        cfg.buffer_size = cpal::BufferSize::Fixed(PULSE_FRAMES);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = host;
+    cfg
 }
 
 fn pick_config(dev: &Device, input: bool) -> Option<SupportedStreamConfig> {
@@ -301,21 +420,15 @@ pub(crate) fn open_input(name: Option<&str>, tx: std_mpsc::Sender<Vec<f32>>) -> 
     if route != crate::capture_guard::InputRoute::Devices {
         return None;
     }
-    let dev = find_device(true, name)?;
-    if let Some(s) = build_input(&dev, tx.clone()) {
-        return Some(s);
-    }
-    std::thread::sleep(REOPEN_DELAY);
-    tracing::info!("retrying the microphone on the default input");
-    build_input(&host().default_input_device()?, tx)
+    open_with_fallback(true, name, |dev, host| build_input(dev, host, tx.clone()))
 }
 
-fn build_input(dev: &Device, tx: std_mpsc::Sender<Vec<f32>>) -> Option<(InputStream, (u32, usize))> {
+fn build_input(dev: &Device, host: cpal::HostId, tx: std_mpsc::Sender<Vec<f32>>) -> Option<(InputStream, (u32, usize))> {
     let sc = pick_config(dev, true)?;
     let fmt = sc.sample_format();
-    let cfg: StreamConfig = sc.into();
+    let cfg = stream_config(sc, host);
     let ch = cfg.channels as usize;
-    let err = |e| tracing::warn!(error = %e, "audio input stream error");
+    let err = stream_error("audio input");
     let stream = match fmt {
         SampleFormat::F32 => dev.build_input_stream(
             cfg,
@@ -340,13 +453,29 @@ fn build_input(dev: &Device, tx: std_mpsc::Sender<Vec<f32>>) -> Option<(InputStr
     Some((Box::new(stream) as InputStream, (cfg.sample_rate, ch)))
 }
 
+fn loopback_device(host: &cpal::Host) -> Option<(Device, SupportedStreamConfig)> {
+    let out = host.default_output_device()?;
+    #[cfg(target_os = "linux")]
+    if host.id() == cpal::HostId::PulseAudio {
+        let monitor = format!("{}.monitor", out.id().ok()?);
+        let dev = host.input_devices().ok()?.find(|d| d.id().is_ok_and(|id| id.to_string() == monitor))?;
+        let sc = dev.default_input_config().ok()?;
+        return Some((dev, sc));
+    }
+    let sc = out.default_output_config().ok()?;
+    Some((out, sc))
+}
+
 pub fn open_loopback(tx: std_mpsc::Sender<Vec<f32>>) -> Option<(Stream, u32)> {
-    let dev = host().default_output_device()?;
-    let sc = dev.default_output_config().ok()?;
+    let host = host();
+    let Some((dev, sc)) = loopback_device(&host) else {
+        tracing::warn!(host = ?host.id(), "no loopback source for the default output");
+        return None;
+    };
     let fmt = sc.sample_format();
-    let cfg: StreamConfig = sc.into();
+    let cfg = stream_config(sc, host.id());
     let ch = cfg.channels as usize;
-    let err = |e| tracing::warn!(error = %e, "loopback stream error");
+    let err = stream_error("loopback");
     let stream = match fmt {
         SampleFormat::F32 => dev.build_input_stream(
             cfg,
@@ -372,21 +501,15 @@ pub fn open_loopback(tx: std_mpsc::Sender<Vec<f32>>) -> Option<(Stream, u32)> {
 }
 
 fn open_output(name: Option<&str>, q: Arc<Mutex<VecDeque<f32>>>) -> Option<(Stream, (u32, usize))> {
-    let dev = find_device(false, name)?;
-    if let Some(s) = build_output(&dev, q.clone()) {
-        return Some(s);
-    }
-    std::thread::sleep(REOPEN_DELAY);
-    tracing::info!("retrying the speakers on the default output");
-    build_output(&host().default_output_device()?, q)
+    open_with_fallback(false, name, |dev, host| build_output(dev, host, q.clone()))
 }
 
-fn build_output(dev: &Device, q: Arc<Mutex<VecDeque<f32>>>) -> Option<(Stream, (u32, usize))> {
+fn build_output(dev: &Device, host: cpal::HostId, q: Arc<Mutex<VecDeque<f32>>>) -> Option<(Stream, (u32, usize))> {
     let sc = pick_config(dev, false)?;
     let fmt = sc.sample_format();
-    let cfg: StreamConfig = sc.into();
+    let cfg = stream_config(sc, host);
     let ch = cfg.channels as usize;
-    let err = |e| tracing::warn!(error = %e, "audio output stream error");
+    let err = stream_error("audio output");
     let stream = match fmt {
         SampleFormat::F32 => dev.build_output_stream(
             cfg,
@@ -738,6 +861,22 @@ fn mix_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_skips_devices_already_tried() {
+        let c = vec!["PulseAudio: Speakers".to_owned(), "PulseAudio: HDMI".to_owned()];
+        assert_eq!(next_untried(&c, &[]), Some(&c[0]));
+        assert_eq!(next_untried(&c, &c[..1]), Some(&c[1]));
+        assert_eq!(next_untried(&c, &c), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pulse_streams_ask_for_a_short_buffer() {
+        let sc = SupportedStreamConfig::new(2, RATE, cpal::SupportedBufferSize::Unknown, SampleFormat::F32);
+        assert_eq!(stream_config(sc.clone(), cpal::HostId::PulseAudio).buffer_size, cpal::BufferSize::Fixed(PULSE_FRAMES));
+        assert_eq!(stream_config(sc, cpal::HostId::Alsa).buffer_size, cpal::BufferSize::Default);
+    }
 
     #[test]
     fn no_input_listing_unless_devices_are_allowed() {

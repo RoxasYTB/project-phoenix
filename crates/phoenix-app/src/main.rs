@@ -41,6 +41,9 @@ fn main() {
     }
     let (links, incoming) = phoenix_app::deeplink::channel();
     if single {
+        if restarted {
+            phoenix_app::deeplink::ipc::take_over();
+        }
         phoenix_app::deeplink::ipc::listen(links.clone());
         if let Some(port) = phoenix_app::deeplink::rpc::listen(links.clone()) {
             tracing::info!("rpc server listening on {port}");

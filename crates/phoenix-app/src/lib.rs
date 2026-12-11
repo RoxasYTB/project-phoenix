@@ -153,7 +153,8 @@ pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Opt
             if let Some(view) = weak.upgrade() {
                 view.update(cx, |app, _| app.persist_chat_position());
             }
-            let hide = tray::running() && weak.upgrade().is_some_and(|v| v.read(cx).prefs.local.minimize_to_tray);
+            let pref = weak.upgrade().is_some_and(|v| v.read(cx).prefs.local.minimize_to_tray);
+            let hide = phoenix_desktop::main_window::hides_on_close(pref, tray::running(), w);
             if hide {
                 w.minimize_window();
             }

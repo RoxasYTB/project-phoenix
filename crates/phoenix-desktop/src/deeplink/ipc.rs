@@ -48,6 +48,25 @@ pub fn forward(msg: &Message) -> bool {
     s.write_all(msg.encode().as_bytes()).and_then(|_| s.flush()).is_ok()
 }
 
+#[cfg(target_os = "linux")]
+pub fn owner_pid() -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let stream = std::os::unix::net::UnixStream::connect(endpoint()?).ok()?;
+    let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the descriptor is a connected Unix socket owned by `stream`, and `cred`/`len` describe a writable ucred buffer.
+    let rc = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &raw mut len) };
+    (rc == 0 && cred.pid > 0).then(|| cred.pid as u32)
+}
+
+pub fn take_over() {
+    if cfg!(unix)
+        && let Some(path) = endpoint()
+    {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 #[cfg(unix)]
 pub fn listen(tx: UnboundedSender<Message>) -> bool {
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -143,6 +162,8 @@ mod tests {
         assert!(listen(tx));
         let msg = Message { token: None, url: Some("discord://-/channels/1/2".into()) };
         assert!(forward(&msg));
+        #[cfg(target_os = "linux")]
+        assert_eq!(owner_pid(), Some(std::process::id()));
         let got = futures::executor::block_on(futures::StreamExt::into_future(rx)).0;
         assert_eq!(got, Some(msg));
         let _ = std::fs::remove_dir_all(&dir);

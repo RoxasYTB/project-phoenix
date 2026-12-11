@@ -213,6 +213,7 @@ pub fn exec_pending() {
     if let Some(b) = &r.bounds {
         cmd.env(BOUNDS_ENV, b);
     }
+    cmd.env(crate::updater::RESTART_ENV, std::process::id().to_string());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

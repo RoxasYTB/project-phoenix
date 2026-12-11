@@ -552,15 +552,55 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
 pub const RESTART_ENV: &str = "PHOENIX_RESTART_FROM";
 
 pub fn wait_for_restarted_instance() -> bool {
-    let Some(pid) = std::env::var(RESTART_ENV).ok().and_then(|v| v.parse::<u32>().ok()).filter(|p| *p != std::process::id()) else {
+    let explicit = std::env::var(RESTART_ENV).ok().and_then(|v| v.parse::<u32>().ok());
+    if std::env::var_os(RESTART_ENV).is_some() {
+        // SAFETY: called at the top of `main`, before the UI, audio and network threads exist; the logging worker never reads the environment.
+        unsafe { std::env::remove_var(RESTART_ENV) };
+    }
+    let Some(pid) = explicit.or_else(launching_instance) else {
         return false;
     };
+    if pid == std::process::id() {
+        return true;
+    }
+    tracing::info!(pid, "waiting for the previous instance to exit before starting");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while process_alive(pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
+    if process_alive(pid) {
+        tracing::warn!(pid, "the previous instance is still running 10 s after asking for a restart, stopping it");
+        stop_process(pid);
+    }
     true
 }
+
+#[cfg(target_os = "linux")]
+fn launching_instance() -> Option<u32> {
+    // SAFETY: getppid has no preconditions and cannot fail.
+    let parent = u32::try_from(unsafe { libc::getppid() }).ok()?;
+    let parent_exe = std::fs::read_link(format!("/proc/{parent}/exe")).ok()?;
+    let own_exe = std::env::current_exe().ok()?;
+    if parent_exe.file_name() != own_exe.file_name() {
+        return None;
+    }
+    (crate::deeplink::ipc::owner_pid()? == parent).then_some(parent)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn launching_instance() -> Option<u32> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn stop_process(pid: u32) {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return };
+    // SAFETY: kill only sends a signal; pid is the previous instance that asked to be replaced.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+}
+
+#[cfg(not(target_os = "linux"))]
+fn stop_process(_pid: u32) {}
 
 fn process_alive(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().as_deref().and_then(stat_state).is_some_and(|c| c != 'Z' && c != 'X')

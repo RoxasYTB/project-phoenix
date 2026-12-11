@@ -23,6 +23,21 @@ fn main_window_bounds(display: Option<Bounds<Pixels>>) -> WindowBounds {
     WindowBounds::Maximized(Bounds::new(origin, restored))
 }
 
+const NO_MINIMIZE_SESSIONS: [&str; 4] = ["HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET", "I3SOCK"];
+
+pub fn close_hides(minimize_to_tray: bool, tray_running: bool, can_minimize: bool, no_minimize_session: bool) -> bool {
+    minimize_to_tray && tray_running && can_minimize && !no_minimize_session
+}
+
+pub fn hides_on_close(minimize_to_tray: bool, tray_running: bool, window: &gpui::Window) -> bool {
+    let no_minimize_session = NO_MINIMIZE_SESSIONS.iter().any(|k| std::env::var_os(k).is_some());
+    let hide = close_hides(minimize_to_tray, tray_running, window.window_controls().minimize, no_minimize_session);
+    if minimize_to_tray && tray_running && !hide {
+        tracing::info!("the compositor cannot minimize windows, closing instead of hiding to the tray");
+    }
+    hide
+}
+
 pub fn window_options(cx: &App) -> WindowOptions {
     let display = cx.primary_display();
     WindowOptions {
@@ -60,6 +75,15 @@ mod window_tests {
         let WindowBounds::Maximized(b) = main_window_bounds(Some(area)) else { panic!("not maximized") };
         assert_eq!(b.size, size(px(1024.), px(600.)));
         assert_eq!(b.origin, point(px(0.), px(0.)));
+    }
+
+    #[test]
+    fn close_hides_only_when_the_window_can_really_be_minimized() {
+        assert!(close_hides(true, true, true, false));
+        assert!(!close_hides(false, true, true, false));
+        assert!(!close_hides(true, false, true, false));
+        assert!(!close_hides(true, true, false, false));
+        assert!(!close_hides(true, true, true, true));
     }
 
     #[test]

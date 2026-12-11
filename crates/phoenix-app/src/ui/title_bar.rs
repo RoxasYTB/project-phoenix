@@ -169,7 +169,7 @@ pub fn login_bar(window: &gpui::Window, cx: &mut Context<PhoenixApp>) -> impl In
 
 fn close_window(a: &mut PhoenixApp, w: &mut gpui::Window, _: &mut Context<PhoenixApp>) {
     a.persist_chat_position();
-    if a.prefs.local.minimize_to_tray && crate::tray::running() {
+    if phoenix_desktop::main_window::hides_on_close(a.prefs.local.minimize_to_tray, crate::tray::running(), w) {
         w.minimize_window();
     } else {
         w.remove_window();

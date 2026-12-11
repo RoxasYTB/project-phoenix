@@ -218,12 +218,14 @@ fn output_config(dev: &cpal::Device) -> Option<cpal::SupportedStreamConfig> {
 }
 
 fn open() -> Option<Stream> {
-    let dev = super::device::host().default_output_device()?;
+    let host = super::device::host();
+    let dev = host.default_output_device()?;
     let cfg = output_config(&dev)?;
-    let conf: StreamConfig = cfg.config();
+    let fmt = cfg.sample_format();
+    let conf: StreamConfig = super::device::stream_config(cfg, host.id());
     let (rate, ch) = (conf.sample_rate, conf.channels);
     let err = |e| tracing::warn!(error = %e, "sound effect output error");
-    let stream = match cfg.sample_format() {
+    let stream = match fmt {
         SampleFormat::F32 => dev.build_output_stream(conf, move |d: &mut [f32], _| mix(d), err, None).ok()?,
         SampleFormat::I16 => {
             let mut tmp = Vec::new();
