@@ -37,7 +37,7 @@ impl FrameHost for PhoenixApp {
     }
 
     fn frame_services(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let active = window.is_window_active();
+        let active = crate::automation::window_active(window);
         self.set_window_focused(active, cx);
         crate::sounds::set_focused(active);
         phoenix_api::props::set_app_skeleton(self.screen == Screen::Main);
@@ -48,6 +48,7 @@ impl FrameHost for PhoenixApp {
         crate::media::emoji::sync_motion(self.prefs.synced.flag("anim-emoji"), active);
         crate::ui::settings::effects::sync(self, cx);
         crate::tts::sync(self);
+        self.center_pending_jump(window);
     }
 
     fn frame_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -48,17 +48,17 @@ impl NoiseMode {
 
 #[cfg(windows)]
 pub fn cameras() -> Vec<String> {
-    phoenix_voice::media::camera::windows_cameras()
+    phoenix_voice::media::camera::guarded_cameras(phoenix_voice::media::camera::windows_cameras)
 }
 
 #[cfg(target_os = "linux")]
 pub fn cameras() -> Vec<String> {
-    phoenix_voice::media::camera::v4l2_cameras(std::path::Path::new(phoenix_voice::media::camera::V4L2_SYSFS))
+    phoenix_voice::media::camera::guarded_cameras(|| phoenix_voice::media::camera::v4l2_cameras(std::path::Path::new(phoenix_voice::media::camera::V4L2_SYSFS)))
 }
 
 #[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn cameras() -> Vec<String> {
-    Vec::new()
+    phoenix_voice::media::camera::guarded_cameras(Vec::new)
 }
 
 pub const PRESETS: &[(&str, Option<&str>, bool)] = &[

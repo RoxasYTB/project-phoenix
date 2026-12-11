@@ -116,6 +116,18 @@ pub fn middle_offset(rel: f32, node_h: f32, view_h: f32, zoom: f32) -> f32 {
     (rel - 0.5 * view_h + 0.5 * node_h - 8. * zoom).min(rel - JUMP_BUFFER * zoom)
 }
 
+pub fn center_item(list: &ListState, ix: usize) -> bool {
+    let view = list.viewport_bounds();
+    let Some(node) = list.bounds_for_item(ix).filter(|_| view.size.height > px(0.)) else { return false };
+    let rel = f32::from(node.top() - view.top());
+    let by = middle_offset(rel, f32::from(node.size.height), f32::from(view.size.height), f32::from(phoenix_theme::z(1.)));
+    let by = f64::from(by).clamp(-top_of(list), below_of(list));
+    if by.abs() >= 0.5 {
+        list.scroll_by(px(by as f32));
+    }
+    true
+}
+
 pub fn animate_by(list: &ListState, by: f64, view: EntityId, window: &mut Window, reduced: bool) {
     let by = by.clamp(-top_of(list), below_of(list));
     if by.abs() < 0.5 {

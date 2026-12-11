@@ -129,7 +129,7 @@ impl PhoenixApp {
             let p = crate::voice::prefs::prefs().lock();
             (p.self_mute, p.self_deaf)
         };
-        let window_focused = window.is_window_active();
+        let window_focused = crate::automation::window_active(window);
         backend.set_activity(window_focused, false);
         Self {
             backend,

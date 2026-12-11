@@ -102,6 +102,7 @@ pub enum EmojiTarget {
 
 pub const FLASH_HOLD: std::time::Duration = std::time::Duration::from_millis(2600);
 pub const JUMP_MAX_PAGES: u32 = 10;
+pub const CENTER_TRIES: u8 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewMessages {
@@ -143,6 +144,7 @@ pub struct ChatState {
     pub shift_held: bool,
     pub flash: Option<Id>,
     pub pending_jump: Option<(Id, Id)>,
+    pub center_jump: Option<(Id, Id, u8)>,
     pub hidden_open: std::collections::HashSet<Id>,
     pub quick_reactions: Option<Vec<QuickReaction>>,
     pub next_key: u64,
@@ -192,6 +194,7 @@ impl Default for ChatState {
             shift_held: false,
             flash: None,
             pending_jump: None,
+            center_jump: None,
             hidden_open: Default::default(),
             quick_reactions: None,
             next_key: 0,

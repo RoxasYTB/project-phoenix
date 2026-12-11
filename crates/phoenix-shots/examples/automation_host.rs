@@ -110,6 +110,7 @@ mod imp {
     }
 
     const LOGGED_OUT_ENV: &str = "PHX_LOGGED_OUT";
+    const STILL_ENV: &str = "PHX_STILL_MEDIA";
 
     pub fn main() -> anyhow::Result<()> {
 
@@ -119,6 +120,7 @@ mod imp {
         }
         anyhow::ensure!(phoenix_app::automation::enabled(), "set {}=1 to start the automation host", phoenix_app::automation::AUTOMATION_ENV);
         let qa = qa_mode();
+        phoenix_app::media::set_still_media(std::env::var_os(STILL_ENV).is_none_or(|v| v != "0"));
         let private = transport::addr_from_env();
         if std::env::var_os(transport::ADDR_ENV).is_some() {
             anyhow::ensure!(private.is_some(), "{} must be an absolute socket path", transport::ADDR_ENV);
@@ -134,6 +136,7 @@ mod imp {
         } else {
             phoenix_voice::capture_guard::forbid_devices();
             phoenix_app::demo_account::start_offline();
+            phoenix_app::automation::force_focus(phoenix_app::automation::force_focus_wanted(true));
         }
         let text = gpui_platform::current_platform(true).text_system();
         let mut cx = HeadlessAppContext::with_platform(text, Arc::new(Assets), gpui_platform::current_headless_renderer);

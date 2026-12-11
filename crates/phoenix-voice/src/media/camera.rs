@@ -41,6 +41,9 @@ impl PartialEq for Input {
 
 impl Input {
     pub fn from_name(name: Option<&str>) -> Self {
+        if crate::capture_guard::fake_video() {
+            return Self::TestPattern;
+        }
         match name {
             Some(TEST_PATTERN) => Self::TestPattern,
             #[cfg(windows)]
@@ -68,6 +71,10 @@ impl Input {
 
 #[cfg(target_os = "linux")]
 pub const V4L2_SYSFS: &str = "/sys/class/video4linux";
+
+pub fn guarded_cameras(list: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    if crate::capture_guard::fake_video() { vec![TEST_PATTERN.to_owned()] } else { list() }
+}
 
 #[cfg(target_os = "linux")]
 fn v4l2_capture_nodes(sysfs: &std::path::Path) -> Vec<(bool, u32, String)> {
@@ -322,7 +329,7 @@ impl Camera {
     where
         F: Fn(&VideoEncoderConfig) -> Result<Box<dyn VideoEncoder>> + Send + 'static,
     {
-        if !crate::capture_guard::devices_allowed() {
+        if input.reads_device() && (!crate::capture_guard::devices_allowed() || crate::capture_guard::fake_video()) {
             return Err(crate::Error::Unsupported("capture devices are forbidden in this session".into()));
         }
         let CaptureParams { width, height, fps, bitrate } = params;

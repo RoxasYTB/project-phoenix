@@ -184,7 +184,7 @@ mod sources {
 
     fn discover(screens: bool, devices: bool) -> Result<Vec<Choice>, String> {
         if devices {
-            return Ok(phoenix_voice::media::camera::windows_cameras()
+            return Ok(phoenix_voice::media::camera::guarded_cameras(phoenix_voice::media::camera::windows_cameras)
                 .into_iter()
                 .map(|name| Choice { label: name.clone(), screen: None, source: StreamSource::Camera(name), preview: None })
                 .collect());

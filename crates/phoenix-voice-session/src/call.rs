@@ -1044,6 +1044,7 @@ fn stream_ui(st: &State, e: super::StreamUiEvent) {
 }
 
 fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32, fps: u32, sound: bool) {
+    let source = if phoenix_voice::capture_guard::fake_video() { super::StreamSource::TestPattern } else { source };
     stop_own_stream(st, None);
     let (Some(t), true) = (st.target, st.running.is_some()) else {
         stream_ui(st, super::StreamUiEvent::Failed("not connected to voice".into()));

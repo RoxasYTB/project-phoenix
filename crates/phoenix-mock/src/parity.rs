@@ -129,9 +129,19 @@ fn relative_times(v: &mut Value, now: i64) {
     }
 }
 
+pub const MEMBER_GUILD: Id = Id(105);
+pub const MEMBER_PERMISSIONS: u64 = (1 << 0) | (1 << 6) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 14) | (1 << 16) | (1 << 18) | (1 << 20) | (1 << 21) | (1 << 25) | (1 << 26);
+
+pub fn demo_guild_permissions(guild: Id) -> u64 {
+    if guild == MEMBER_GUILD { MEMBER_PERMISSIONS } else { (1u64 << 52) - 1 }
+}
+
 pub fn guild_permissions(guild: Id) -> u64 {
     let listed = |d: &&Value| guild == crate::PARITY_GUILD || d.get("admin_guilds").and_then(Value::as_array).is_some_and(|a| a.iter().any(|v| v.as_u64() == Some(guild.0)));
-    let base = load().filter(listed).and_then(|d| d.get("permissions")).and_then(Value::as_u64).unwrap_or(0);
+    let base = match load() {
+        Some(d) => Some(d).filter(listed).and_then(|d| d.get("permissions")).and_then(Value::as_u64).unwrap_or(0),
+        None => demo_guild_permissions(guild),
+    };
     let deny = std::env::var(DENY_ENV).ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
     without(base, deny)
 }
@@ -485,6 +495,18 @@ pub fn billing() -> Option<phoenix_backend::types::billing::Billing> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn demo_user_is_admin_except_in_the_member_guild() {
+        use phoenix_backend::perms::{ADMINISTRATOR, BAN_MEMBERS, MANAGE_GUILD, MANAGE_MESSAGES, SEND_MESSAGES, has_perm};
+        let admin = super::demo_guild_permissions(phoenix_model::Id(101));
+        assert!(admin & ADMINISTRATOR != 0 && has_perm(admin, 1 << 49) && has_perm(admin, 1 << 51));
+        let member = super::demo_guild_permissions(super::MEMBER_GUILD);
+        assert!(has_perm(member, SEND_MESSAGES));
+        for bit in [ADMINISTRATOR, MANAGE_GUILD, MANAGE_MESSAGES, BAN_MEMBERS, 1 << 15, 1 << 49] {
+            assert!(!has_perm(member, bit));
+        }
+    }
+
     #[test]
     fn dump_collectibles_go_to_the_target_and_the_next_member() {
         let data = serde_json::json!({"collectibles": [

@@ -6,6 +6,25 @@ use crate::app::{MemberRow, PhoenixApp, SidebarRow};
 use phoenix_api::rest::agent_scope::{SANDBOX, VOICE};
 pub use phoenix_automation::*;
 
+pub const FORCE_FOCUS_ENV: &str = "PHX_FORCE_FOCUS";
+static FORCE_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn force_focus_wanted(default: bool) -> bool {
+    match std::env::var(FORCE_FOCUS_ENV).as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => default,
+    }
+}
+
+pub fn force_focus(on: bool) {
+    FORCE_FOCUS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn window_active(window: &Window) -> bool {
+    window.is_window_active() || FORCE_FOCUS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl AutomationHost for PhoenixApp {
     fn lists(&self) -> [ListView<'_>; 4] {
         let l = &self.lists;

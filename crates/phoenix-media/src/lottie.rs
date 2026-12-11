@@ -664,6 +664,7 @@ struct Store {
 impl Global for Store {}
 
 fn load(url: &SharedString, px: u32, still: bool, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    let still = still || crate::still_media();
     let key: SharedString = format!("{px}:{still}:{url}").into();
     let s = cx.default_global::<Store>();
     if let Some((st, used)) = s.anims.get_mut(&key) {
@@ -714,6 +715,7 @@ fn load(url: &SharedString, px: u32, still: bool, cx: &mut App) -> Option<Result
 }
 
 fn load_bytes(name: &SharedString, bytes: &Arc<Vec<u8>>, px: u32, still: bool, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    let still = still || crate::still_media();
     let key: SharedString = format!("{px}:{still}:bytes:{name}").into();
     let s = cx.default_global::<Store>();
     if let Some((st, used)) = s.anims.get_mut(&key) {

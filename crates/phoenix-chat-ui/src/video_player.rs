@@ -1844,6 +1844,13 @@ fn dvp_attachment(spec: Spec, cx: &App) -> AnyElement {
 }
 
 pub fn gifv(key: SharedString, src: SharedString, poster: SharedString, plays: bool, cx: &App) -> AnyElement {
+    if phoenix_media::still_media() {
+        return div()
+            .relative()
+            .size_full()
+            .when(!poster.is_empty(), |d| d.child(img(poster).absolute().inset_0().size_full().rounded(z(8.)).object_fit(gpui::ObjectFit::Cover)))
+            .into_any_element();
+    }
     let image = cx.try_global::<Store>().and_then(|s| s.players.get(&key)).and_then(|p| p.image.clone());
     let failed = cx.try_global::<Store>().and_then(|s| s.players.get(&key)).is_some_and(|p| matches!(p.load, Load::Failed));
     div()

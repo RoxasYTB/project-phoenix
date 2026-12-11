@@ -19,6 +19,21 @@ use gpui_component::input::TextareaState;
 pub use phoenix_chat_ui::state::*;
 
 impl PhoenixApp {
+    pub(crate) fn center_pending_jump(&mut self, window: &mut gpui::Window) {
+        let Some((channel, id, tries)) = self.chat.center_jump else { return };
+        let ix = (self.sel.channel == Some(channel)).then(|| self.messages.get(&channel).and_then(|e| e.index_of(id))).flatten();
+        let Some(ix) = ix else {
+            self.chat.center_jump = None;
+            return;
+        };
+        if phoenix_chat_ui::page_scroll::center_item(&self.lists.message_list, ix + 1) || tries == 0 {
+            self.chat.center_jump = None;
+        } else {
+            self.chat.center_jump = Some((channel, id, tries - 1));
+            window.request_animation_frame();
+        }
+    }
+
     pub fn chat_sync_style(&mut self) {
         let g = crate::theme::style_generation();
         if self.chat.style_gen == g {

@@ -5,7 +5,7 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use phoenix_backend::backend::{Backend as _, BoxFuture, Upload};
 use phoenix_model::{ChannelKind, Id, Message, Reaction, ThreadRef};
 
-use crate::state::{EditState, FLASH_HOLD, JUMP_MAX_PAGES, PinsState, Sending, ThreadPanel, Tray, apply_reaction, check_direct, read_paths, to_upload};
+use crate::state::{CENTER_TRIES, EditState, FLASH_HOLD, JUMP_MAX_PAGES, PinsState, Sending, ThreadPanel, Tray, apply_reaction, check_direct, read_paths, to_upload};
 use crate::uploads::ChatStateHost;
 
 pub trait DetachChat {
@@ -442,6 +442,7 @@ pub trait ChatActionsHost: ChatStateHost {
         let before = e.msgs.first().map(|m| m.id);
         if let Some(ix) = found {
             self.message_list().scroll_to_reveal_item(ix + 1);
+            self.chat_mut().center_jump = Some((channel, id, CENTER_TRIES));
             self.flash_message(id, cx);
             return;
         }

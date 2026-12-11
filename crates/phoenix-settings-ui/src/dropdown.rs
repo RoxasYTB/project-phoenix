@@ -4,6 +4,10 @@ use phoenix_ui_kit::controls;
 
 use crate::host::SettingsHost;
 
+thread_local! {
+    static OPEN_FIELD: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>> = const { std::cell::Cell::new(None) };
+}
+
 fn eid(s: impl Into<String>) -> ElementId {
     ElementId::Name(SharedString::from(s.into()))
 }
@@ -37,9 +41,11 @@ pub fn dropdown_with<H: SettingsHost>(
     let field = field
         .w_full()
         .when(open, |d| {
-            d.relative().child(
-                div().absolute().top(z(-1.)).bottom(z(-1.)).left(z(-1.)).right(z(-1.)).rounded(z(8.)).border_2().border_color(c(tok(idx::INPUT_BORDER_ACTIVE))),
-            )
+            d.relative()
+                .child(
+                    div().absolute().top(z(-1.)).bottom(z(-1.)).left(z(-1.)).right(z(-1.)).rounded(z(8.)).border_2().border_color(c(tok(idx::INPUT_BORDER_ACTIVE))),
+                )
+                .child(gpui::canvas(|b, _, _| OPEN_FIELD.with(|f| f.set(Some(b))), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
         })
         .on_click(cx.listener(move |a, _, _, cx| {
             if let Some(s) = a.settings_mut() {
@@ -64,6 +70,17 @@ pub fn dropdown_with<H: SettingsHost>(
             .bg(c(tok(idx::BACKGROUND_SURFACE_HIGHER)))
             .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.16), offset: gpui::point(z(0.), z(2.)), blur_radius: z(8.), spread_radius: z(0.), inset: false }])
             .occlude()
+            .on_mouse_down_out(cx.listener(move |a, ev: &gpui::MouseDownEvent, _, cx| {
+                if OPEN_FIELD.with(|f| f.get()).is_some_and(|b| b.contains(&ev.position)) {
+                    return;
+                }
+                if let Some(s) = a.settings_mut()
+                    && s.open_select == Some(id)
+                {
+                    s.open_select = None;
+                    cx.notify();
+                }
+            }))
             .children(opts.into_iter().enumerate().map(|(i, o)| {
                 let f = on_pick.clone();
                 div()

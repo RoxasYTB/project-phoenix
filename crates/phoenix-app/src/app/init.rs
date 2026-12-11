@@ -16,7 +16,7 @@ pub(super) fn wire(
 ) -> Wiring {
     let mut subs = Vec::new();
     subs.push(cx.observe_window_activation(window, |this, window, cx| {
-        let active = window.is_window_active();
+        let active = crate::automation::window_active(window);
         this.profile_fx_clock.set_active(active);
         if !active {
             ui::states::blur_all();

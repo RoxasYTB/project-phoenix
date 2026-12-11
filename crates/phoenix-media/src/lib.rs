@@ -113,6 +113,16 @@ pub fn gif_image_sources(url: &str, original: &str, w: u32, h: u32, play: bool) 
     sources
 }
 
+static STILL_MEDIA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_still_media(on: bool) {
+    STILL_MEDIA.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn still_media() -> bool {
+    STILL_MEDIA.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn gifv_animated(url: &str, w: f32) -> Option<SharedString> {
     let url = url.split('?').next().unwrap_or(url);
     for host in ["media.tenor.com/", "media1.tenor.com/", "c.tenor.com/"] {

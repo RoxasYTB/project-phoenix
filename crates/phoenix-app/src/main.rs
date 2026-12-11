@@ -18,6 +18,12 @@ fn main() {
     phoenix_app::perf::mark("prefs_loaded");
     phoenix_app::autostart::refresh();
     let mock = std::env::var("PHOENIX_MOCK").is_ok_and(|v| !v.is_empty() && v != "0");
+    if mock {
+        phoenix_app::automation::force_focus(phoenix_app::automation::force_focus_wanted(false));
+    }
+    if mock || phoenix_app::automation::enabled() || phoenix_api::rest::guard::env_agent_session() {
+        phoenix_voice::capture_guard::fake_video_only();
+    }
     if phoenix_api::rest::guard::env_agent_session() {
         phoenix_app::discord_backend::NO_ACKS.store(true, std::sync::atomic::Ordering::Relaxed);
     } else if !mock {
