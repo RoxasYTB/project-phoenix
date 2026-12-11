@@ -472,10 +472,14 @@ impl PhoenixApp {
         if guild.is_some() && call_guild == Some(guild) {
             crate::voice::roster::forget(user);
         }
-        let everywhere = user == self.me.id && own && channel.is_some();
+        if user == self.me.id && own && channel.is_some() {
+            for ch in self.channels.values_mut().filter(|c| Some(c.id) != channel) {
+                ch.voice_users.retain(|u| *u != user);
+            }
+        }
         match (guild, channel) {
             (Some(g), _) => {
-                for ch in self.channels.values_mut().filter(|c| everywhere || c.guild == Some(g)) {
+                for ch in self.channels.values_mut().filter(|c| c.guild == Some(g)) {
                     ch.voice_users.retain(|u| *u != user);
                 }
                 self.vc.pending_voice.remove(&user);
