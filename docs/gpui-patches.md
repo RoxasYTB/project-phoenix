@@ -999,3 +999,12 @@ Rev: `21ce35663` (`gpui-perf-scroll` branch of origin), on top of `9e8c5e3c6` an
 - **Region slots (`crates/phoenix-media/src/lru.rs`).** The per-region image cache slots go from 8 to 16: with eight region kinds the composer index clamped onto the header's slot.
 
 Rev: `e3a3b9087` (`gpui-perf-scroll-2` branch of origin), on top of `21ce35663`.
+
+## 32. Blur-only SVGs rasterized at the resolution of their blur (`src/svg_renderer.rs` `blur_only_downscale`, 2026-12-11)
+
+- **Why.** An `img()` SVG is rasterized at twice its own size, and resvg runs each `feGaussianBlur` over the whole filter region. The Nitro Home backdrop (`PAGE_GRADIENT`, `https://discord.com/assets/3ebfa123a3805f56.svg`, 1597×984, three blurred shapes with σ 72 to 132 and filter regions of up to 2605×2247) came to about 50 M pixels of blur at that scale, so opening Nitro Home cost minutes of CPU in a dev build. In the app it ran on a background thread; in `automation_host` the test scheduler runs it on the main thread, which froze the host.
+- **What.** `render_parsed` with a scale factor first checks the tree. When every path either sits under a group whose filters all end with a Gaussian blur, or is a plain solid rectangle covering the canvas, and there is no mask, image, text or clip other than a canvas rectangle, the SVG is rasterized so that its smallest blur is 6 device pixels (never below 64 px on the long side) instead of at 2×. `RenderImage::scale_factor` is lowered by the same amount, so the logical size and the layout stay the same, and the GPU's linear sampler stretches it back. A blur that small hides the upscale. Any other SVG, including one with a sharp shape next to a blur, keeps the 2× path.
+- **Cost.** The Nitro backdrop now rasterizes at 132×81 (filter regions about 216×186) instead of 3194×1968.
+- **Tests.** `rasterizes_a_blur_only_svg_at_low_resolution` and `keeps_full_resolution_when_sharp_shapes_sit_next_to_a_blur` in `svg_renderer.rs`.
+- **Other SVGs checked.** Of the 85 remote SVGs the crates reference, four have blurs: the Nitro backdrop (fixed here), the Themes perk art (σ 0.36 and 3.3 on small shadows next to sharp art), the login artwork (σ 1.5 and 3 inside detailed art) and the community intro house (σ 8 next to sharp art). The last three keep their full resolution: their blurs sit next to sharp content and are small.
+Rev: `5ca1e8fb8` (`gpui-svg-blur` branch of origin), on top of `e3a3b9087`.

@@ -3366,7 +3366,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.10.0"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=e3a3b908763ebed598fecaa3ee90297d71721f6f#e3a3b908763ebed598fecaa3ee90297d71721f6f"
+source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3481,7 +3481,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=e3a3b908763ebed598fecaa3ee90297d71721f6f#e3a3b908763ebed598fecaa3ee90297d71721f6f"
+source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3666,7 +3666,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=e3a3b908763ebed598fecaa3ee90297d71721f6f#e3a3b908763ebed598fecaa3ee90297d71721f6f"
+source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3921,7 +3921,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=e3a3b908763ebed598fecaa3ee90297d71721f6f#e3a3b908763ebed598fecaa3ee90297d71721f6f"
+source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3948,7 +3948,7 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=e3a3b908763ebed598fecaa3ee90297d71721f6f#e3a3b908763ebed598fecaa3ee90297d71721f6f"
+source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "accesskit",
  "accesskit_windows",
