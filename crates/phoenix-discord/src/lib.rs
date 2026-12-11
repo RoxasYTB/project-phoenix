@@ -1831,6 +1831,22 @@ impl Backend for DiscordBackend {
             s.rest.request_json(reqwest::Method::GET, &path, None).await.map_err(api_err)
         })
     }
+    fn activity_launch(&self, channel: Id, application: Id, guild: Option<Id>, session: String) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move {
+            let mut body = serde_json::json!({ "session_id": session });
+            if let Some(g) = guild {
+                body["guild_id"] = serde_json::json!(g.0.to_string());
+            }
+            s.rest.request_json(reqwest::Method::POST, &format!("/activities/{}/{}", channel.0, application.0), Some(body)).await.map_err(api_err)
+        })
+    }
+    fn activity_authorize(&self, query: String, body: Option<serde_json::Value>) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move {
+            let path = format!("/oauth2/authorize?{query}");
+            let method = if body.is_some() { reqwest::Method::POST } else { reqwest::Method::GET };
+            s.rest.request_json(method, &path, body).await.map_err(api_err)
+        })
+    }
     fn channel_summaries(&self, channel: Id) -> BoxFuture<serde_json::Value> {
         self.with_session(move |_, s| async move { s.rest.request_json(reqwest::Method::GET, &format!("/channels/{}/summaries", channel.0), None).await.map_err(api_err) })
     }

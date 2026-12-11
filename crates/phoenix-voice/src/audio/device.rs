@@ -707,6 +707,7 @@ fn mix_loop(
             };
             if played {
                 tap.push(&mixed, 2, ahead_ms);
+                crate::media::clip::push_audio(&mixed);
             }
             if buf.is_empty() {
                 break;

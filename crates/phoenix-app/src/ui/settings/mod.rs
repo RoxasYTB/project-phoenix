@@ -43,6 +43,7 @@ pub fn load_prefs() -> Prefs {
     crate::notifications::set_enabled(local.notifications_on());
     crate::sounds::sync_prefs(&local);
     crate::voice::dave_key::sync_prefs(&local);
+    crate::clips::sync_prefs(&local);
     Prefs { synced: SyncedSettings::default(), local }
 }
 
@@ -142,6 +143,8 @@ pub fn local_prefs_changed(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     crate::notifications::set_enabled(app.prefs.local.notifications_on());
     crate::sounds::sync_prefs(&app.prefs.local);
     crate::voice::dave_key::sync_prefs(&app.prefs.local);
+    crate::clips::sync_prefs(&app.prefs.local);
+    phoenix_settings_ui::video_background::apply(&app.prefs.local, cx);
     crate::automation::sync(app.prefs.local.mcp_automation(), cx);
     app.prefs.local.save();
     cx.notify();

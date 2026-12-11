@@ -65,6 +65,10 @@ fn body_channel(body: Option<&Value>) -> Option<u64> {
     }
 }
 
+fn location_channel(body: Option<&Value>) -> Option<u64> {
+    body_channel(body?.get("location_context"))
+}
+
 fn fields_within(body: Option<&Value>, allowed: &[&str]) -> bool {
     body.and_then(Value::as_object).is_some_and(|o| !o.is_empty() && o.keys().all(|k| allowed.contains(&k.as_str())))
 }
@@ -114,6 +118,8 @@ pub fn allows(method: &Method, path: &str, body: Option<&Value>) -> bool {
         ["users", "@me", "scheduled-messages", m] => (*method == Method::PATCH || *method == Method::DELETE) && known(&SCHEDULED, m),
         ["users", "@me", "scheduled-messages", m, "send"] => post && known(&SCHEDULED, m),
         ["streams", key, "preview"] => post && key.split(':').any(|p| id(p) == Some(VOICE)),
+        ["activities", c, a] => post && id(c) == Some(VOICE) && id(a).is_some(),
+        ["oauth2", "authorize"] => post && location_channel(body) == Some(VOICE),
         ["guilds", g, "members-search"] | ["guilds", g, "members", "supplemental"] => post && id(g).is_some(),
         ["users", "@me", "messages", "search", "tabs"] => post,
         _ => false,
@@ -157,6 +163,17 @@ mod tests {
 
     fn obj(pairs: &[(&str, Value)]) -> Value {
         Value::Object(pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
+    }
+
+    #[test]
+    fn activities_launch_and_authorize_only_in_the_voice_test_channel() {
+        assert!(ok(Method::POST, &format!("/activities/{VOICE}/880218394199220334")));
+        assert!(!ok(Method::POST, &format!("/activities/{GENERAL}/880218394199220334")));
+        assert!(!ok(Method::POST, &format!("/activities/{VOICE}/x")));
+        let at = |c: u64| json!({ "authorize": true, "location_context": { "guild_id": "1", "channel_id": c.to_string(), "channel_type": 2 } });
+        assert!(allows(&Method::POST, "/oauth2/authorize?client_id=1&scope=identify", Some(&at(VOICE))));
+        assert!(!allows(&Method::POST, "/oauth2/authorize?client_id=1&scope=identify", Some(&at(SANDBOX))));
+        assert!(!ok(Method::POST, "/oauth2/authorize?client_id=1&scope=bot"));
     }
 
     #[test]

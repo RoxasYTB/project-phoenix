@@ -31,6 +31,7 @@ pub mod system_view;
 pub mod test_mode;
 pub mod widget_add;
 pub mod voice_page;
+pub mod video_background;
 pub mod view;
 pub mod voice_sounds;
 pub mod voice_video;

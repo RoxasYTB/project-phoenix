@@ -14,10 +14,12 @@ use crate::codec::{Codec, VideoEncoderConfig};
 use crate::{Error, Result};
 
 pub const TEST_PATTERN: &str = "phoenix-test-pattern";
+pub const FAKE_CAMERA_ENV: &str = "PHOENIX_FAKE_CAMERA";
 
 #[derive(Debug)]
 pub enum Input {
     TestPattern,
+    File(String),
     Device(String),
     #[cfg(windows)]
     Selected(super::desktop::Target),
@@ -29,7 +31,7 @@ impl PartialEq for Input {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::TestPattern, Self::TestPattern) => true,
-            (Self::Device(a), Self::Device(b)) => a == b,
+            (Self::File(a), Self::File(b)) | (Self::Device(a), Self::Device(b)) => a == b,
             #[cfg(windows)]
             (Self::Selected(a), Self::Selected(b)) => a == b,
             #[cfg(unix)]
@@ -42,7 +44,10 @@ impl PartialEq for Input {
 impl Input {
     pub fn from_name(name: Option<&str>) -> Self {
         match name {
-            Some(TEST_PATTERN) => Self::TestPattern,
+            Some(TEST_PATTERN) => match std::env::var(FAKE_CAMERA_ENV) {
+                Ok(path) if !path.is_empty() => Self::File(path),
+                _ => Self::TestPattern,
+            },
             #[cfg(windows)]
             other => Self::Device(other.map(str::to_owned).unwrap_or_default()),
             #[cfg(not(windows))]
@@ -62,7 +67,11 @@ impl Input {
         if matches!(self, Self::Selected(_)) {
             return false;
         }
-        !matches!(self, Self::TestPattern)
+        !matches!(self, Self::TestPattern | Self::File(_))
+    }
+
+    fn needs_reader(&self) -> bool {
+        self.reads_device() || matches!(self, Self::File(_))
     }
 }
 
@@ -207,6 +216,7 @@ pub struct Camera {
     reconfig: Arc<Mutex<Option<CaptureParams>>>,
     thread: Option<JoinHandle<()>>,
     pub preview: Preview,
+    effects: bool,
 }
 
 struct DeviceReader {
@@ -222,6 +232,24 @@ impl DeviceReader {
         }
         let mut cmd = super::ffmpeg::ffmpeg_command();
         cmd.args(["-hide_banner", "-loglevel", "error"]);
+        if let Input::File(path) = input {
+            let still = [".png", ".jpg", ".jpeg", ".webp", ".bmp"].iter().any(|e| path.to_ascii_lowercase().ends_with(e));
+            if still {
+                cmd.args(["-loop", "1", "-framerate", &fps.to_string()]);
+            } else {
+                cmd.args(["-re", "-stream_loop", "-1"]);
+            }
+            let fit = format!("fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}");
+            let mut child = cmd
+                .args(["-i", path, "-vf", &fit, "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| Error::Encoder(format!("ffmpeg fake camera: {e}")))?;
+            let stdout = child.stdout.take().ok_or(Error::Encoder("ffmpeg fake camera stdout".into()))?;
+            return Ok(Self { child, stdout });
+        }
         let Input::Device(dev) = input else { return Err(Error::Encoder("invalid capture source".into())) };
         #[cfg(windows)]
         {
@@ -322,7 +350,7 @@ impl Camera {
     where
         F: Fn(&VideoEncoderConfig) -> Result<Box<dyn VideoEncoder>> + Send + 'static,
     {
-        if !crate::capture_guard::devices_allowed() {
+        if input.reads_device() && !crate::capture_guard::devices_allowed() {
             return Err(crate::Error::Unsupported("capture devices are forbidden in this session".into()));
         }
         let CaptureParams { width, height, fps, bitrate } = params;
@@ -334,7 +362,7 @@ impl Camera {
         let mut enc = factory(&cfg)?;
         #[cfg(windows)]
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let needs_reader = input.reads_device();
+        let needs_reader = input.needs_reader();
         let initial_reader = if needs_reader { Some(DeviceReader::open(&input, width, height, fps)?) } else { None };
         let (s2, r2, p2, k2) = (stop.clone(), reconfig.clone(), preview.clone(), keyframe.clone());
         let thread = std::thread::Builder::new()
@@ -407,6 +435,7 @@ impl Camera {
                         (true, None) => break,
                         (false, _) => VideoFrame { pts_us: super::clock_us(), ..pattern.frame() },
                     };
+                    let frame = if screen { frame } else { super::background::process(frame) };
                     if let Ok(mut p) = p2.lock() {
                         *p = Some(frame.clone());
                     }
@@ -466,7 +495,10 @@ impl Camera {
             .map_err(Error::Io)?;
         #[cfg(windows)]
         ready_rx.recv().map_err(|e| Error::Encoder(e.to_string()))??;
-        Ok(Self { stop, keyframe, reconfig, thread: Some(thread), preview })
+        if !screen {
+            super::background::attach();
+        }
+        Ok(Self { stop, keyframe, reconfig, thread: Some(thread), preview, effects: !screen })
     }
 
     pub fn reconfigure(&self, width: u32, height: u32, fps: u32, bitrate: u32) {
@@ -487,6 +519,9 @@ impl Camera {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+            if self.effects {
+                super::background::detach();
+            }
         }
     }
 }

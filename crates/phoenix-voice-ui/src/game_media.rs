@@ -80,7 +80,7 @@ fn text(value: impl Into<SharedString>) -> Div {
 }
 
 fn capture<H: GameMediaHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
-    if !cfg!(windows) {
+    if !clips::SUPPORTED {
         return text(t!("game.windows_only")).into_any_element();
     }
     let enabled = app.local_prefs().flag(clips::ENABLED, false);
@@ -89,7 +89,7 @@ fn capture<H: GameMediaHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
         .flex_col()
         .items_start()
         .gap(z(12.))
-        .child(text(t!("game.clips.capture_d")))
+        .child(text(t!(if clips::FROM_STREAM { "game.clips.capture_stream_d" } else { "game.clips.capture_d" })))
         .child(
             controls::button_sm(
                 "game-clips-enable",
@@ -101,6 +101,19 @@ fn capture<H: GameMediaHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
             })),
         );
     if !enabled {
+        return column.into_any_element();
+    }
+    if clips::FROM_STREAM {
+        let recording = app.clips().active();
+        column = column.child(text(t!(if recording { "game.clips.stream_active" } else { "game.clips.need_stream" })));
+        if recording && !app.clips().saving {
+            column = column.child(
+                controls::button_sm("game-clips-save", t!("game.clips.save"), BtnKind::Primary).on_click(cx.listener(|a, _, _, cx| clips::save(a, cx))),
+            );
+        }
+        if let Some(message) = &app.clips().message {
+            column = column.child(text(message.clone()));
+        }
         return column.into_any_element();
     }
     if let Some(title) = &app.clips().title {
@@ -300,7 +313,7 @@ fn storage<H: GameMediaHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
 }
 
 fn overlay_settings<H: GameMediaHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
-    if !cfg!(windows) {
+    if !overlay::SUPPORTED {
         return text(t!("game.windows_only")).into_any_element();
     }
     let enabled = app.local_prefs().flag(overlay::ENABLED, false);

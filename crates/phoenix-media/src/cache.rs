@@ -132,7 +132,7 @@ impl HttpClient for CachingHttpClient {
     }
 
     fn send(&self, req: Request<AsyncBody>) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
-        let Some(store) = self.store.clone().filter(|_| req.method() == "GET") else {
+        let Some(store) = self.store.clone().filter(|_| req.method() == "GET" && !req.headers().contains_key("authorization")) else {
             return self.inner.send(req);
         };
         let url = req.uri().to_string();

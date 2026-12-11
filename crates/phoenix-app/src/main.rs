@@ -8,6 +8,9 @@ use phoenix_app::{assets::Assets, backend::Backend, discord_backend::DiscordBack
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(phoenix_activity::HOST_FLAG) {
+        std::process::exit(phoenix_activity::host::run());
+    }
     phoenix_app::perf::start();
     phoenix_app::logging::init();
     let restarted = phoenix_desktop::updater::wait_for_restarted_instance();

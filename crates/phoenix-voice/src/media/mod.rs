@@ -1,9 +1,12 @@
+pub mod background;
 pub mod camera;
+pub mod clip;
 #[cfg(windows)]
 pub mod desktop;
 pub mod ffmpeg;
 pub mod mock;
 pub mod testsrc;
+pub mod tflite;
 #[cfg(feature = "opus")]
 pub mod opus;
 #[cfg(feature = "opus")]

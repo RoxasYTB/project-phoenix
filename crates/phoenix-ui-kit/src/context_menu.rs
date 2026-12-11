@@ -533,8 +533,14 @@ fn row(depth: u8, id: (&'static str, usize), label: Option<SharedString>, lit: b
 }
 
 fn row_with(depth: u8, id: (&'static str, usize), label: Option<SharedString>, lit: bool, danger: bool, live: bool) -> gpui::Stateful<gpui::Div> {
+    let spoken = label.clone();
     div()
         .id(id)
+        .when(crate::a11y::on(), |d| {
+            let d = d.role(gpui::Role::MenuItem);
+            let d = match spoken { Some(l) => d.aria_label(l), None => d };
+            if lit { d.aria_active_descendant() } else { d }
+        })
         .flex_none()
         .min_h(z(32.))
         .p(z(8.))
@@ -629,6 +635,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 }
                 let dismiss_row = dismiss.clone();
                 row(depth, ("menu-sub", ix), Some(label.clone()), open || lit, danger)
+                    .when(crate::a11y::on(), |d| d.aria_expanded(open))
                     .on_click(move |ev, w, cx| {
                         if let Some(action) = &on_click {
                             action(ev, w, cx);
@@ -705,6 +712,10 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 };
                 let lit = lit && !disabled;
                 row_with(depth, ("menu-check", ix), Some(label.clone()), lit, danger, !disabled)
+                    .when(crate::a11y::on(), |d| {
+                        d.role(if radio { gpui::Role::MenuItemRadio } else { gpui::Role::MenuItemCheckBox })
+                            .aria_toggled(if checked { gpui::Toggled::True } else { gpui::Toggled::False })
+                    })
                     .when(disabled, |d| d.opacity(0.5).cursor_default())
                     .on_hover(move |h, w, cx| {
                         if *h && !disabled {
@@ -757,8 +768,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                     })
                     .into_any_element()
             }
-            MenuItem::Disabled { label, icon } => div()
-                .id(("menu-item", ix))
+            MenuItem::Disabled { label, icon } => crate::a11y::named(div().id(("menu-item", ix)), gpui::Role::MenuItem, || label.clone())
                 .flex_none()
                 .min_h(z(32.))
                 .p(z(8.))
@@ -861,8 +871,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
             }
         });
     }
-    div()
-        .id(id)
+    crate::a11y::role(div().id(id), gpui::Role::Menu)
         .relative()
         .min_w(z(min_w(depth)))
         .max_w(z(MENU_MAX_W))

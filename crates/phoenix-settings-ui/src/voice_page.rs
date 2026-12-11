@@ -815,7 +815,23 @@ pub fn camera_preview<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElemen
 }
 
 pub fn backgrounds<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
-    let cur = app.settings().and_then(|s| s.picks.get("vo-bg").copied()).unwrap_or(0);
+    let supported = crate::video_background::supported();
+    div()
+        .py(z(10.))
+        .flex()
+        .flex_col()
+        .child(h5(t!("sp.vo.bg")).pb_0())
+        .when(!supported || phoenix_voice::media::background::failed(), |d| {
+            d.child(div().pt(z(8.)).text_size(z(14.)).line_height(z(18.)).text_color(c(tok(idx::TEXT_MUTED))).child(t!("sp.vo.bg_unavailable")))
+        })
+        .child(div().pt(z(24.)).flex().flex_wrap().gap_x(z(16.)).gap_y(z(15.)).children(background_tiles(app, 162., cx)))
+        .into_any_element()
+}
+
+pub fn background_tiles<H: SettingsHost>(app: &H, width: f32, cx: &mut Context<H>) -> Vec<AnyElement> {
+    let height = (width * 94. / 162.).round();
+    let cur = crate::video_background::choice(&app.prefs().local);
+    let supported = crate::video_background::supported();
     let label = |icon: &'static str, t: SharedString| {
         div()
             .absolute()
@@ -831,19 +847,19 @@ pub fn backgrounds<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> AnyElement
         div()
             .id(eid(format!("vo-bg-{i}")))
             .relative()
-            .w(z(162.))
-            .h(z(94.))
-            .when(selectable, |d| {
+            .w(z(width))
+            .h(z(height))
+            .when(selectable && (supported || i == crate::video_background::NONE), |d| {
                 d.cursor_pointer().on_click(cx.listener(move |a, _, _, cx| {
-                    if let Some(s) = a.settings_mut() {
-                        s.picks.insert("vo-bg", i);
-                    }
-                    cx.notify();
+                    crate::blocks::update_local(a, |p| {
+                        p.ui.insert(crate::video_background::PREF.into(), i as u64);
+                    }, cx);
                 }))
             })
+            .when(!supported && i != crate::video_background::NONE, |d| d.opacity(0.5))
             .child(inner.absolute().inset_0().rounded(z(4.)).overflow_hidden())
             .when(cur == i, |d| {
-                d.child(div().absolute().top(z(-4.)).left(z(-4.)).w(z(170.)).h(z(102.)).rounded(z(4.)).border_2().border_color(c(0x5865F2)))
+                d.child(div().absolute().top(z(-4.)).left(z(-4.)).w(z(width + 8.)).h(z(height + 8.)).rounded(z(4.)).border_2().border_color(c(0x5865F2)))
             })
             .when(badge, |d| d.child(new_badge()))
     };
@@ -893,13 +909,7 @@ pub fn backgrounds<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> AnyElement
         };
         tiles.push(tile(i, inner, *badge, true, cx).into_any_element());
     }
-    div()
-        .py(z(10.))
-        .flex()
-        .flex_col()
-        .child(h5(t!("sp.vo.bg")).pb_0())
-        .child(div().pt(z(24.)).flex().flex_wrap().gap_x(z(16.)).gap_y(z(15.)).children(tiles))
-        .into_any_element()
+    tiles
 }
 
 pub fn stream_attenuation<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElement {

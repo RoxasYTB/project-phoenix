@@ -39,9 +39,21 @@ pub struct Clips {
     pub last_saved: Option<PathBuf>,
 }
 
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
+pub const FROM_STREAM: bool = cfg!(target_os = "linux");
+
+pub fn sync_prefs(prefs: &phoenix_backend::types::local_prefs::LocalPrefs) {
+    let length = SECONDS[prefs.pick(LENGTH, 0).min(SECONDS.len() - 1)];
+    phoenix_voice::media::clip::configure(FROM_STREAM && prefs.flag(ENABLED, false), length);
+}
+
+pub fn armed() -> bool {
+    FROM_STREAM && phoenix_voice::media::clip::enabled()
+}
+
 impl Clips {
     pub fn active(&self) -> bool {
-        self.sender.is_some()
+        self.sender.is_some() || (FROM_STREAM && phoenix_voice::media::clip::recording())
     }
 
     pub fn stop(&mut self) {
@@ -121,7 +133,7 @@ pub fn activity<H: ClipsHost>(app: &H, cx: &mut Context<H>) -> impl gpui::IntoEl
     };
     use gpui::{ParentElement, Styled, div, prelude::*};
 
-    let label = app.clips().title.clone().unwrap_or_default();
+    let label = app.clips().title.clone().unwrap_or_else(|| t!("game.clips.stream").to_string());
     div()
         .flex()
         .items_center()
@@ -147,25 +159,49 @@ pub fn activity<H: ClipsHost>(app: &H, cx: &mut Context<H>) -> impl gpui::IntoEl
                     .tip(t!("game.clips.save")),
             )
         })
-        .child(
-            div()
-                .id("game-clip-stop-sidebar")
-                .flex_none()
-                .cursor_pointer()
-                .p(z(4.))
-                .on_click(cx.listener(|a: &mut H, _, _, cx| stop(a, cx)))
-                .tip(t!("game.clips.stop"))
-                .child(icon(Icon::Close, 16., c(tok(idx::TEXT_MUTED)))),
-        )
+        .when(!FROM_STREAM, |d| {
+            d.child(
+                div()
+                    .id("game-clip-stop-sidebar")
+                    .flex_none()
+                    .cursor_pointer()
+                    .p(z(4.))
+                    .on_click(cx.listener(|a: &mut H, _, _, cx| stop(a, cx)))
+                    .tip(t!("game.clips.stop"))
+                    .child(icon(Icon::Close, 16., c(tok(idx::TEXT_MUTED)))),
+            )
+        })
+}
+
+fn clip_path(folder: &std::path::Path) -> PathBuf {
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S-%3f");
+    folder.join(format!("Phoenix_{stamp}-{}.mp4", std::process::id()))
 }
 
 pub fn save<H: ClipsHost>(app: &mut H, cx: &mut Context<H>) {
-    let Some(sender) = app.clips().sender.as_ref().filter(|_| !app.clips().saving) else {
+    if app.clips().saving {
         return;
-    };
+    }
     let (response, result) = futures::channel::oneshot::channel();
-    let length = SECONDS[app.local_prefs().pick(LENGTH, 0).min(SECONDS.len() - 1)];
-    if sender.try_send((folder(app), Duration::from_secs(length), response)).is_err() {
+    let length = Duration::from_secs(SECONDS[app.local_prefs().pick(LENGTH, 0).min(SECONDS.len() - 1)]);
+    if let Some(sender) = app.clips().sender.as_ref() {
+        if sender.try_send((folder(app), length, response)).is_err() {
+            return;
+        }
+    } else if FROM_STREAM {
+        if !phoenix_voice::media::clip::recording() {
+            app.toast(t!("game.clips.need_stream"), cx);
+            return;
+        }
+        let path = clip_path(&folder(app));
+        let spawned = std::thread::Builder::new().name("phoenix-clip-export".into()).spawn(move || {
+            let _ = response.send(phoenix_voice::media::clip::export(&path, length));
+        });
+        if spawned.is_err() {
+            app.toast(t!("game.clips.failed"), cx);
+            return;
+        }
+    } else {
         return;
     }
     app.clips_mut().saving = true;

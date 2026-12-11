@@ -21,4 +21,8 @@ impl LauncherHost for PhoenixApp {
     fn launcher_stub(&mut self, what: &str, cx: &mut Context<Self>) {
         self.stub(what, cx);
     }
+
+    fn launch_activity(&mut self, application: u64, name: gpui::SharedString, cx: &mut Context<Self>) {
+        crate::activities::launch(self, Id(application), name, cx);
+    }
 }

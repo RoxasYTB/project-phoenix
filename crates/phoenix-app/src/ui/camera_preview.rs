@@ -93,7 +93,23 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
         WIDTH,
         crate::t!("voice.camera_preview.title"),
         None,
-        div().flex().flex_col().gap(z(20.)).child(div().flex().justify_center().child(preview)).child(select).into_any_element(),
+        div()
+            .flex()
+            .flex_col()
+            .gap(z(20.))
+            .child(div().flex().justify_center().child(preview))
+            .child(select)
+            .when(phoenix_settings_ui::video_background::supported(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(z(8.))
+                        .child(phoenix_settings_ui::voice_sounds::h5(crate::t!("sp.vo.bg")))
+                        .child(div().flex().flex_wrap().gap(z(16.)).children(phoenix_settings_ui::voice_page::background_tiles(app, 132., cx))),
+                )
+            })
+            .into_any_element(),
         Some(footer.into_any_element()),
         cx,
     )

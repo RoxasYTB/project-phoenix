@@ -47,7 +47,7 @@ fn id(s: &str) -> Option<u64> {
 pub fn targets(path: &str, body: Option<&Value>) -> bool {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let mut seg = path.trim_start_matches('/').split('/');
-    let in_path = seg.next() == Some("channels") && seg.next().and_then(id).is_some_and(is_trap);
+    let in_path = matches!(seg.next(), Some("channels" | "activities")) && seg.next().and_then(id).is_some_and(is_trap);
     let in_body = body.and_then(|b| b.get("channel_id")).is_some_and(|v| match v {
         Value::String(s) => id(s).is_some_and(is_trap),
         Value::Number(n) => n.as_u64().is_some_and(is_trap),

@@ -20,6 +20,16 @@ pub struct Live {
 pub struct Activity {
     pub channel: Option<u64>,
     pub users: Vec<u64>,
+    pub launch_id: Option<String>,
+    pub instance_id: Option<String>,
+}
+
+fn text(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 fn activity_entry(instance: &Value) -> Option<((String, u64), Activity)> {
@@ -30,7 +40,9 @@ fn activity_entry(instance: &Value) -> Option<((String, u64), Activity)> {
         .and_then(Value::as_array)
         .map(|p| p.iter().filter_map(|u| id(u.get("user_id"))).collect())
         .unwrap_or_default();
-    Some((key, Activity { channel: id(location.get("channel_id")), users }))
+    let launch_id = text(instance.get("launch_id"));
+    let instance_id = text(instance.get("composite_instance_id")).or_else(|| text(instance.get("instance_id")));
+    Some((key, Activity { channel: id(location.get("channel_id")), users, launch_id, instance_id }))
 }
 
 fn upsert_activity(l: &mut Live, instance: &Value) -> bool {
@@ -181,13 +193,19 @@ mod tests {
         };
         let l = from_guild(&[], &[], &[inst(&["1", "2"]), json!({ "application_id": "9" })]);
         assert_eq!(l.activities.len(), 1);
-        assert_eq!(l.activities[&("gc-5-50".to_string(), 880218394199220334)], Activity { channel: Some(50), users: vec![1, 2] });
+        assert_eq!(l.activities[&("gc-5-50".to_string(), 880218394199220334)], Activity { channel: Some(50), users: vec![1, 2], ..Default::default() });
         let mut m = HashMap::new();
         assert!(apply(&mut m, "EMBEDDED_ACTIVITY_UPDATE_V2", &inst(&["1"])));
         assert!(!apply(&mut m, "EMBEDDED_ACTIVITY_UPDATE_V2", &inst(&["1"])));
         assert_eq!(m[&5].activities.len(), 1);
         assert!(apply(&mut m, "EMBEDDED_ACTIVITY_UPDATE_V2", &inst(&[])));
         assert!(m[&5].activities.is_empty());
+        let mut launched = inst(&["1"]);
+        launched["launch_id"] = json!("123");
+        launched["composite_instance_id"] = json!("i-123");
+        assert!(apply(&mut m, "EMBEDDED_ACTIVITY_UPDATE_V2", &launched));
+        let a = &m[&5].activities[&("gc-5-50".to_string(), 880218394199220334)];
+        assert_eq!((a.launch_id.as_deref(), a.instance_id.as_deref()), (Some("123"), Some("i-123")));
     }
 
     #[test]

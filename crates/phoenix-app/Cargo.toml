@@ -26,6 +26,7 @@ phoenix-api = { path = "../phoenix-api" }
 phoenix-automation = { path = "../phoenix-automation" }
 phoenix-backend = { path = "../phoenix-backend" }
 phoenix-captcha = { path = "../phoenix-captcha" }
+phoenix-activity = { path = "../phoenix-activity" }
 phoenix-chat-ui = { path = "../phoenix-chat-ui" }
 phoenix-discord = { path = "../phoenix-discord" }
 phoenix-desktop = { path = "../phoenix-desktop" }

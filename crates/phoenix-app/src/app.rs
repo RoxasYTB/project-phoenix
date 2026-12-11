@@ -186,6 +186,7 @@ impl PhoenixApp {
     }
 
     pub fn apply_ready(&mut self, r: ReadyData, cx: &mut Context<Self>) {
+        phoenix_settings_ui::video_background::apply(&self.prefs.local, cx);
         if self.login_ui.adding {
             crate::actions::close_modal();
             crate::ui::modals::add_account::end(self);

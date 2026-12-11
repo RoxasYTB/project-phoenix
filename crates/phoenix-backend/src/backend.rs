@@ -635,6 +635,12 @@ pub trait Backend: Send + Sync + 'static {
     fn activity_shelf(&self, _guild: Option<Id>) -> BoxFuture<serde_json::Value> {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
+    fn activity_launch(&self, _channel: Id, _application: Id, _guild: Option<Id>, _session: String) -> BoxFuture<serde_json::Value> {
+        Box::pin(async { Err(BackendError("read-only backend".into())) })
+    }
+    fn activity_authorize(&self, _query: String, _body: Option<serde_json::Value>) -> BoxFuture<serde_json::Value> {
+        Box::pin(async { Err(BackendError("read-only backend".into())) })
+    }
     fn channel_summaries(&self, _channel: Id) -> BoxFuture<serde_json::Value> {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }

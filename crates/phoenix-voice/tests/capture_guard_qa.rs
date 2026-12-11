@@ -7,5 +7,5 @@ fn qa_exemption_keeps_devices_camera_and_fallback_closed() {
     allow_qa_node_only();
     assert!(!devices_allowed());
     assert_ne!(input_route(), InputRoute::Devices);
-    assert!(Camera::start(Input::TestPattern, 64, 64, 5, |_| {}).is_err());
+    assert!(Camera::start(Input::Device("/dev/video0".into()), 64, 64, 5, |_| {}).is_err());
 }

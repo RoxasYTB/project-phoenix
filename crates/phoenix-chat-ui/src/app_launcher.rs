@@ -20,6 +20,7 @@ pub trait LauncherHost: AppHost + phoenix_home_ui::slices::UiSlices {
     fn launcher_prepare(&mut self, cx: &mut Context<Self>);
     fn launcher_commands(&self, cx: &gpui::App) -> Vec<SlashCommand>;
     fn launcher_stub(&mut self, what: &str, cx: &mut Context<Self>);
+    fn launch_activity(&mut self, application: u64, name: SharedString, cx: &mut Context<Self>);
 }
 
 pub const W: f32 = 500.;
@@ -139,7 +140,7 @@ fn pick<H: LauncherHost>(a: &LauncherApp, cx: &mut Context<H>) -> impl Fn(&gpui:
     cx.listener(move |app, _, w, cx| {
         if voice_open() {
             close(app, w, cx);
-            cx.open_url(&activity_url(id));
+            app.launch_activity(id, name.clone(), cx);
         } else {
             app.launcher_stub(&name, cx)
         }

@@ -1208,6 +1208,7 @@ fn stop_own_stream(st: &mut State, reason: Option<String>) {
     if let Some(c) = o.capture {
         std::thread::spawn(move || c.stop());
     }
+    phoenix_voice::media::clip::end();
     if let Some(s) = o.soundshare {
         std::thread::spawn(move || drop(s));
     }
@@ -1365,7 +1366,12 @@ fn start_capture(st: &mut State) {
             Err(e) => tracing::warn!("stream audio unavailable: {e}"),
         }
     }
-    match phoenix_voice::media::camera::Camera::start_with(input, w, h, fps, bitrate, false, move |e| sink.video(phoenix_voice::connection::VideoOut::Frame(e))) {
+    phoenix_voice::media::clip::begin();
+    let stream = move |e: phoenix_voice::media::EncodedVideo| {
+        phoenix_voice::media::clip::push_video(&e);
+        sink.video(phoenix_voice::connection::VideoOut::Frame(e));
+    };
+    match phoenix_voice::media::camera::Camera::start_with(input, w, h, fps, bitrate, false, stream) {
         Ok(c) => {
             conn.forward_keyframe_requests(c.keyframe_flag());
             o.capture = Some(c);

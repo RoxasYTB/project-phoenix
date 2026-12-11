@@ -37,8 +37,29 @@ pub fn close(cx: &mut App) {
     }
 }
 
+pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
+
 fn widget_enabled<H: OverlayHost>(app: &H) -> bool {
-    cfg!(windows) && app.main_screen() && app.local_prefs().flag(ENABLED, false)
+    SUPPORTED && app.main_screen() && app.local_prefs().flag(ENABLED, false)
+}
+
+#[cfg(target_os = "linux")]
+fn wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) || std::env::var_os("WAYLAND_SOCKET").is_some()
+}
+
+#[cfg(target_os = "linux")]
+fn layer_kind(right: bool) -> WindowKind {
+    use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
+    WindowKind::LayerShell(LayerShellOptions {
+        namespace: "phoenix-overlay".into(),
+        layer: Layer::Overlay,
+        anchor: Anchor::TOP | if right { Anchor::RIGHT } else { Anchor::LEFT },
+        exclusive_zone: None,
+        exclusive_edge: None,
+        margin: Some((px(48.), px(20.), px(0.), px(20.))),
+        keyboard_interactivity: KeyboardInteractivity::None,
+    })
 }
 
 pub fn toggle<H: OverlayHost>(app: &mut H, cx: &mut Context<H>) {
@@ -73,18 +94,35 @@ fn open<H: OverlayHost>(app: Entity<H>, cx: &mut App) {
             }
         },
     );
-    let options = WindowOptions {
+    let display_id = display.map(|display| display.id());
+    let options = move |kind: WindowKind, display_id: Option<gpui::DisplayId>| WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
         focus: false,
-        kind: WindowKind::PopUp,
+        kind,
         is_resizable: false,
         is_minimizable: false,
-        display_id: display.map(|display| display.id()),
+        display_id,
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
+    let layered = wayland().then(|| options(layer_kind(right), None));
+    #[cfg(not(target_os = "linux"))]
+    let layered: Option<WindowOptions> = None;
     let main = app.clone();
-    match cx.open_window(options, move |window, cx| {
+    let opened = match layered.and_then(|layered| build(layered, app.clone(), cx)) {
+        Some(handle) => Some(handle),
+        None => build(options(WindowKind::PopUp, display_id), app, cx),
+    };
+    match opened {
+        Some(handle) => HANDLE.with(|slot| slot.set(Some(handle))),
+        None => main.update(cx, |app, cx| app.toast(t!("game.overlay.failed"), cx)),
+    }
+    main.update(cx, |_, cx| cx.notify());
+}
+
+fn build<H: OverlayHost>(options: WindowOptions, app: Entity<H>, cx: &mut App) -> Option<AnyWindowHandle> {
+    cx.open_window(options, move |window, cx| {
         window.set_window_title("Phoenix — Overlay");
         window.on_window_should_close(cx, |_, _| {
             HANDLE.with(Cell::take);
@@ -94,11 +132,9 @@ fn open<H: OverlayHost>(app: Entity<H>, cx: &mut App) {
             let refresh = cx.observe(&app, |_, _, cx| cx.notify());
             Overlay { app, _refresh: refresh }
         })
-    }) {
-        Ok(handle) => HANDLE.with(|slot| slot.set(Some(handle.into()))),
-        Err(_) => main.update(cx, |app, cx| app.toast(t!("game.overlay.failed"), cx)),
-    }
-    main.update(cx, |_, cx| cx.notify());
+    })
+    .ok()
+    .map(Into::into)
 }
 
 struct Overlay<H: OverlayHost> {
