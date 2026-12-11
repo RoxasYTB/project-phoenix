@@ -578,6 +578,11 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
         match &ev {
             GatewayEvent::Resumed => self_presence::resend(&s),
             GatewayEvent::Unknown { name, data } if name == "USER_SETTINGS_PROTO_UPDATE" => self_presence::on_settings_update(&s, data),
+            GatewayEvent::Unknown { name, data } if name == "SESSIONS_REPLACE" && self_presence::trace_on() => {
+                for line in self_presence::sessions_summary(data, &phoenix_backend::session::session_id()) {
+                    eprintln!("presence-trace: {line}");
+                }
+            }
             _ => {}
         }
         if let GatewayEvent::Ready(r) = &ev {

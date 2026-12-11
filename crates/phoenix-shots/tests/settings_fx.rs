@@ -264,6 +264,35 @@ fn voice_switch_warning_follows_the_setting(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn switching_voice_channels_leaves_no_ghost_behind(cx: &mut TestAppContext) {
+    let mut h = setup(cx);
+    let voice: Vec<(Id, Vec<Id>)> = h.act(|a, _, _| {
+        a.guilds
+            .iter()
+            .map(|g| (g.id, a.guild_channels.get(&g.id).into_iter().flatten().copied().filter(|c| a.channels[c].kind == ChannelKind::Voice).collect::<Vec<_>>()))
+            .filter(|(_, v)| v.len() >= 2)
+            .take(2)
+            .collect()
+    });
+    let ((g1, here), (g2, there)) = ((voice[0].0, voice[0].1[0]), (voice[1].0, voice[1].1[0]));
+    let next = voice[0].1[1];
+    let me = h.act(|a, _, _| a.me.id);
+    let holders = |a: &PhoenixApp| a.channels.values().filter(|c| c.voice_users.contains(&me)).map(|c| c.id).collect::<Vec<_>>();
+    h.act(|a, _, _| a.apply_voice_state(Some(g1), Some(here), me, true));
+    assert_eq!(h.act(|a, _, _| holders(a)), vec![here]);
+    h.act(|a, _, _| a.apply_voice_state(Some(g1), Some(next), me, true));
+    assert_eq!(h.act(|a, _, _| (holders(a), a.vc.voice_channel)), (vec![next], Some(next)));
+    h.act(|a, _, _| a.apply_voice_state(Some(g2), Some(there), me, true));
+    assert_eq!(h.act(|a, _, _| (holders(a), a.vc.voice_channel)), (vec![there], Some(there)));
+    h.act(|a, _, _| a.apply_voice_state(Some(g1), None, me, true));
+    assert_eq!(h.act(|a, _, _| (holders(a), a.vc.voice_channel)), (vec![there], Some(there)));
+    h.act(|a, _, _| a.apply_voice_state(None, Some(there), me, true));
+    assert_eq!(h.act(|a, _, _| holders(a)), vec![there]);
+    h.act(|a, _, _| a.apply_voice_state(None, None, me, true));
+    assert_eq!(h.act(|a, _, _| (holders(a), a.vc.voice_channel)), (vec![], None));
+}
+
+#[gpui::test]
 fn server_preview_opens_a_readable_channel_and_returns_to_discovery(cx: &mut TestAppContext) {
     use phoenix_app::{backend::AppEvent, ui::{discovery, join_flow}};
 

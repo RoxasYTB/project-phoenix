@@ -213,6 +213,9 @@ fn send_with(s: &Arc<super::Session>, force: bool) {
     let gate = SENT.lock().gate(&p, force, Instant::now());
     match gate {
         Gate::Send => {
+            if trace_on() {
+                eprintln!("presence-trace: {}", op3_summary(&p));
+            }
             let _ = s.gateway.send(GatewayCommand::UpdatePresence(p));
         }
         Gate::Skip => {}
@@ -225,6 +228,50 @@ fn send_with(s: &Arc<super::Session>, force: bool) {
             });
         }
     }
+}
+
+pub(super) fn trace_on() -> bool {
+    std::env::var_os("PHOENIX_PRESENCE_TRACE").is_some()
+}
+
+fn activity_kinds(list: &[Value]) -> Vec<String> {
+    list.iter()
+        .map(|a| {
+            let kind = a.get("type").and_then(Value::as_u64).unwrap_or(0);
+            let parts = ["state", "emoji", "timestamps"].into_iter().filter(|k| a.get(*k).is_some_and(|v| !v.is_null())).collect::<Vec<_>>();
+            format!("{kind}[{}]", parts.join(","))
+        })
+        .collect()
+}
+
+pub fn op3_summary(p: &UpdatePresence) -> String {
+    format!("op3 status={} since={} afk={} activities={:?}", p.status, p.since, p.afk, activity_kinds(&p.activities))
+}
+
+pub fn sessions_summary(data: &Value, ours: &str) -> Vec<String> {
+    data.as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            let id = s.get("session_id").and_then(Value::as_str).unwrap_or_default();
+            let who = if id == "all" {
+                "all"
+            } else if !ours.is_empty() && id == ours {
+                "phoenix"
+            } else {
+                "other"
+            };
+            let info = s.get("client_info");
+            let field = |k: &str| info.and_then(|i| i.get(k)).and_then(Value::as_str).unwrap_or("-").to_owned();
+            let acts = s.get("activities").and_then(Value::as_array).map(|a| activity_kinds(a)).unwrap_or_default();
+            format!(
+                "session {who} status={} client={} os={} activities={acts:?}",
+                s.get("status").and_then(Value::as_str).unwrap_or("-"),
+                field("client"),
+                field("os")
+            )
+        })
+        .collect()
 }
 
 pub fn afk_ms(afk_timeout: Option<u32>) -> Option<u32> {
@@ -404,6 +451,23 @@ mod tests {
         assert!(matches!(g.gate(&p("dnd"), false, t0 + Duration::from_secs(6)), Gate::Skip));
         g.retry = false;
         assert!(matches!(g.gate(&p("idle"), false, t0 + Duration::from_secs(20)), Gate::Send));
+    }
+
+    #[test]
+    fn traces_name_the_phoenix_session_and_hide_the_text() {
+        let c = CustomStatusProto { text: "secret".into(), emoji_name: "x".into(), ..Default::default() };
+        let p = Local::from_proto(&settings(Some("dnd"), Some(&c))).payload(0, |_| false);
+        assert_eq!(op3_summary(&p), "op3 status=dnd since=0 afk=false activities=[\"4[state,emoji]\"]");
+        let d = json!([
+            {"session_id": "all", "status": "dnd", "activities": [{"type": 4, "state": "secret"}], "client_info": {"client": "unknown", "os": "unknown"}},
+            {"session_id": "abc", "status": "dnd", "activities": [], "client_info": {"client": "desktop", "os": "linux"}},
+            {"session_id": "def", "status": "idle", "activities": []}
+        ]);
+        let lines = sessions_summary(&d, "abc");
+        assert_eq!(lines[0], "session all status=dnd client=unknown os=unknown activities=[\"4[state]\"]");
+        assert_eq!(lines[1], "session phoenix status=dnd client=desktop os=linux activities=[]");
+        assert_eq!(lines[2], "session other status=idle client=- os=- activities=[]");
+        assert!(lines.iter().all(|l| !l.contains("secret")));
     }
 
     #[test]

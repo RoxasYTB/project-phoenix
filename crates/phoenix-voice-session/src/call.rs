@@ -1590,7 +1590,7 @@ fn on_server_update(st: &mut State, guild: Option<u64>, channel: Option<u64>, en
         Some(g) => guild == Some(g),
         None => channel == Some(target.channel) || guild.is_none(),
     };
-    if !ours {
+    if !ours || channel.is_some_and(|c| c != target.channel) {
         return Step::Nothing;
     }
     match endpoint {
@@ -2000,6 +2000,19 @@ mod voice_state_tests {
         s.join(A2);
         s.server(Some(10), "tok-b");
         s.state(true, "me", Some(10), Some(101));
+        assert_eq!(s.live, live(101, "me", "tok-b"));
+    }
+
+    #[test]
+    fn a_server_update_for_the_channel_we_left_is_ignored() {
+        let mut s = Sim::connected(A);
+        s.join(A2);
+        s.state(true, "me", Some(10), Some(101));
+        let step = on_server_update(&mut s.st, Some(10), Some(100), Some("ep"), "tok-old", false);
+        assert_eq!(step, Step::Nothing);
+        assert!(s.st.server.is_none());
+        let step = on_server_update(&mut s.st, Some(10), Some(101), Some("ep"), "tok-b", false);
+        s.step(step);
         assert_eq!(s.live, live(101, "me", "tok-b"));
     }
 
