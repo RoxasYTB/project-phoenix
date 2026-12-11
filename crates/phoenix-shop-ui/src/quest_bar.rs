@@ -31,6 +31,27 @@ thread_local! {
     static BAR_BOTTOM: Cell<Option<f32>> = const { Cell::new(None) };
     static HOST_BOTTOM: Cell<Option<f32>> = const { Cell::new(None) };
     static HOVER_GEN: Cell<u64> = const { Cell::new(0) };
+    static HIDDEN: RefCell<std::collections::BTreeSet<u64>> = const { RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+pub const HIDDEN_PREF_PREFIX: &str = "quest_bar_hidden.";
+
+pub fn hidden_pref_key(quest: u64) -> String {
+    format!("{HIDDEN_PREF_PREFIX}{quest}")
+}
+
+pub fn load_hidden(ui: &std::collections::BTreeMap<String, u64>) {
+    let ids = ui.iter().filter(|(_, v)| **v != 0).filter_map(|(k, _)| k.strip_prefix(HIDDEN_PREF_PREFIX)?.parse().ok());
+    HIDDEN.with(|h| h.borrow_mut().extend(ids));
+}
+
+pub fn hide(quest: u64) {
+    HIDDEN.with(|h| h.borrow_mut().insert(quest));
+    EXPANDED.with(|e| e.set(false));
+}
+
+pub fn is_hidden(quest: u64) -> bool {
+    HIDDEN.with(|h| h.borrow().contains(&quest))
 }
 
 fn tk(i: usize) -> gpui::Hsla {
@@ -178,7 +199,7 @@ pub fn current<H: QuestHost>(app: &H, cx: &mut Context<H>) -> Option<Quest> {
     ensure_decision(app, cx);
     let d = DECISION.with(|d| d.borrow().clone().flatten())?;
     let q = quests_page::quest(d.id).unwrap_or(d);
-    eligible(&q, Utc::now()).then_some(q)
+    (eligible(&q, Utc::now()) && !is_hidden(q.id)).then_some(q)
 }
 
 fn ring(q: &Quest) -> AnyElement {
@@ -527,6 +548,19 @@ mod tests {
     fn decision_ttl_defaults_to_the_refresh_interval() {
         assert_eq!(ttl(&serde_json::json!({"response_ttl_seconds": 300})).as_secs(), 300);
         assert_eq!(ttl(&Value::Null).as_secs(), REFRESH_SECS);
+    }
+
+    #[test]
+    fn hidden_quests_are_remembered_from_the_local_prefs() {
+        let mut ui = std::collections::BTreeMap::new();
+        ui.insert(hidden_pref_key(41), 1);
+        ui.insert(hidden_pref_key(42), 0);
+        ui.insert("other".into(), 1);
+        load_hidden(&ui);
+        assert!(is_hidden(41));
+        assert!(!is_hidden(42));
+        hide(43);
+        assert!(is_hidden(43));
     }
 
     #[test]

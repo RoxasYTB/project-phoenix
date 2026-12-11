@@ -67,6 +67,7 @@ pub fn svg(path: &str) -> Option<&'static str> {
         "icons/menu/browser.svg" => s!(r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6 6.5h.01M9 6.5h.01"/>"#),
         "icons/link-external.svg" => s!(r#"<path d="M9 6h9v9M18 6 6 18"/>"#),
         "icons/viewer/zoom.svg" => s!(r#"<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M10.5 7.5v6m-3-3h6"/>"#),
+        "icons/viewer/zoom-out.svg" => s!(r#"<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M7.5 10.5h6"/>"#),
         "icons/heart.svg" => s!(r#"<path d="M12 20s-7.5-4.6-9-9.3C2 7.4 4.3 4.5 7.4 4.5c2 0 3.6 1.2 4.6 2.8 1-1.6 2.6-2.8 4.6-2.8 3.1 0 5.4 2.9 4.4 6.2C19.5 15.4 12 20 12 20z"/>"#),
         "icons/heart-outline.svg" => s!(r#"<path d="M12 20s-7.5-4.6-9-9.3C2 7.4 4.3 4.5 7.4 4.5c2 0 3.6 1.2 4.6 2.8 1-1.6 2.6-2.8 4.6-2.8 3.1 0 5.4 2.9 4.4 6.2C19.5 15.4 12 20 12 20z"/>"#),
         "icons/server/badge.svg" => s!(r#"<path d="M6 3h12l-1.5 15L12 21l-4.5-3z"/><circle cx="12" cy="10" r="2.5"/>"#),

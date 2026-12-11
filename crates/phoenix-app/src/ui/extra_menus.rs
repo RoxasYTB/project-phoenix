@@ -187,6 +187,14 @@ impl ExtraMenusHost for PhoenixApp {
         cx.notify();
     }
 
+    fn hide_quest_bar(&mut self, quest: u64, cx: &mut Context<Self>) {
+        crate::ui::quest_bar::hide(quest);
+        self.prefs.local.ui.insert(crate::ui::quest_bar::hidden_pref_key(quest), 1);
+        self.prefs.local.save();
+        self.blocked_write(crate::actions::guard::GuardedWrite::quest_dismiss(quest, crate::ui::quest_bar::QUEST_BAR_V2), cx);
+        cx.notify();
+    }
+
     fn set_synced_flag(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
         let w = crate::ui::settings::synced_map::bool_wire(&self.prefs.synced.proto, key, on);
         crate::ui::settings::save(self, crate::ui::settings::SettingsPatch::Proto(key, w), cx);

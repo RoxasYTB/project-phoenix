@@ -313,7 +313,7 @@ fn nav_item(id: impl Into<String>, icon: &str, label: impl Into<SharedString>, s
                 .path(phoenix_theme::icons::path(icon))
                 .size(z(20.))
                 .flex_none()
-                .text_color(c(tok(fg)))
+                .text_color(c(tok(if destructive { idx::ICON_FEEDBACK_CRITICAL } else { fg })))
                 .when(!destructive, |d| d.group_hover(group, |s| s.text_color(c(tok(idx::TEXT_STRONG))))),
         )
         .child(

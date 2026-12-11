@@ -43,6 +43,7 @@ pub fn load_prefs() -> Prefs {
     crate::notifications::set_enabled(local.notifications_on());
     crate::sounds::sync_prefs(&local);
     crate::voice::dave_key::sync_prefs(&local);
+    crate::ui::quest_bar::load_hidden(&local.ui);
     Prefs { synced: SyncedSettings::default(), local }
 }
 

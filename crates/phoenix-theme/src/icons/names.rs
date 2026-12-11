@@ -89,6 +89,7 @@ pub const MAP: &[(&str, &[&str])] = &[
     ("compass", &["CompassIcon"]),
     ("download", &["DownloadIcon"]),
     ("viewer/zoom", &["MagnifyingGlassPlusIcon"]),
+    ("viewer/zoom-out", &["MagnifyingGlassMinusIcon"]),
     ("viewer/open", &["WindowLaunchIcon"]),
     ("close", &["XLargeIcon", "XLargeBoldIcon"]),
     ("threads", &["ThreadIcon"]),
