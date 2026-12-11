@@ -200,10 +200,11 @@ impl SvgRenderer {
         let (size, image_scale_factor) = match size.into() {
             SvgSize::Size(size) => (SvgSize::Size(size), 1.0),
             SvgSize::ExactSize(size) => (SvgSize::ExactSize(size), 1.0),
-            SvgSize::ScaleFactor(scale_factor) => (
-                SvgSize::ScaleFactor(scale_factor * SMOOTH_SVG_SCALE_FACTOR),
-                SMOOTH_SVG_SCALE_FACTOR,
-            ),
+            SvgSize::ScaleFactor(scale_factor) => {
+                let smooth = SMOOTH_SVG_SCALE_FACTOR
+                    * blur_only_downscale(&svg.0, scale_factor * SMOOTH_SVG_SCALE_FACTOR);
+                (SvgSize::ScaleFactor(scale_factor * smooth), smooth)
+            }
         };
         let pixmap = rasterize_tree(&svg.0, size)?;
         let mut buffer =
@@ -265,6 +266,89 @@ impl SvgRenderer {
         let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
         rasterize_tree(&tree, size)
     }
+}
+
+const BLUR_ONLY_MIN_SIGMA_PX: f32 = 6.0;
+const BLUR_ONLY_MIN_SIDE_PX: f32 = 64.0;
+
+fn blur_only_downscale(tree: &usvg::Tree, scale: f32) -> f32 {
+    let size = tree.size();
+    let mut min_sigma = f32::INFINITY;
+    if !blur_only_group(tree.root(), size, &mut min_sigma, false) || !min_sigma.is_finite() {
+        return 1.0;
+    }
+    let floor = (BLUR_ONLY_MIN_SIDE_PX / (size.width().max(size.height()) * scale)).min(1.0);
+    (BLUR_ONLY_MIN_SIGMA_PX / (min_sigma * scale)).clamp(floor, 1.0)
+}
+
+fn blur_only_group(
+    group: &usvg::Group,
+    size: usvg::Size,
+    min_sigma: &mut f32,
+    blurred: bool,
+) -> bool {
+    if group.mask().is_some() {
+        return false;
+    }
+    if let Some(clip) = group.clip_path()
+        && !is_canvas_clip(clip, size)
+    {
+        return false;
+    }
+    let mut blurred = blurred;
+    if !group.filters().is_empty() {
+        let (sx, sy) = group.abs_transform().get_scale();
+        for filter in group.filters() {
+            let Some(usvg::filter::Kind::GaussianBlur(blur)) =
+                filter.primitives().last().map(|primitive| primitive.kind())
+            else {
+                return false;
+            };
+            let sigma = (blur.std_dev_x().get() * sx).min(blur.std_dev_y().get() * sy);
+            *min_sigma = min_sigma.min(sigma);
+        }
+        blurred = true;
+    }
+    group.children().iter().all(|node| match node {
+        usvg::Node::Group(child) => blur_only_group(child, size, min_sigma, blurred),
+        usvg::Node::Path(path) => blurred || is_canvas_rect(path, size),
+        usvg::Node::Image(_) | usvg::Node::Text(_) => false,
+    })
+}
+
+fn is_canvas_clip(clip: &usvg::ClipPath, size: usvg::Size) -> bool {
+    clip.clip_path().is_none()
+        && clip.transform().is_identity()
+        && clip.root().children().iter().all(|node| match node {
+            usvg::Node::Path(path) => is_canvas_rect(path, size),
+            _ => false,
+        })
+}
+
+fn is_canvas_rect(path: &usvg::Path, size: usvg::Size) -> bool {
+    use usvg::tiny_skia_path::PathVerb;
+    let solid = path.stroke().is_none()
+        && path
+            .fill()
+            .is_none_or(|fill| matches!(fill.paint(), usvg::Paint::Color(_)));
+    let data = path.data();
+    let straight = data
+        .verbs()
+        .iter()
+        .all(|verb| matches!(verb, PathVerb::Move | PathVerb::Line | PathVerb::Close))
+        && data.points().len() <= 5;
+    let bounds = path.abs_bounding_box();
+    let mut points = data.points().to_vec();
+    path.abs_transform().map_points(&mut points);
+    let on_edges = points.iter().all(|point| {
+        ((point.x - bounds.left()).abs() < 0.01 || (point.x - bounds.right()).abs() < 0.01)
+            && ((point.y - bounds.top()).abs() < 0.01 || (point.y - bounds.bottom()).abs() < 0.01)
+    });
+    let covers = bounds.left() <= 0.01
+        && bounds.top() <= 0.01
+        && bounds.right() >= size.width() - 0.01
+        && bounds.bottom() >= size.height() - 0.01;
+    solid && straight && on_edges && covers
 }
 
 fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {
@@ -387,6 +471,35 @@ mod tests {
         )?;
 
         assert_eq!(image.size(0), Size::new(DevicePixels(24), DevicePixels(12)));
+        Ok(())
+    }
+
+    const SOFT_GLOW: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000"><g clip-path="url(#c)"><rect width="1600" height="1000" fill="#101012"/><g opacity="0.6" filter="url(#b)"><circle cx="200" cy="100" r="500" fill="#2020a0"/></g></g><defs><filter id="b" x="-800" y="-800" width="2600" height="2200" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="f"/><feBlend in="SourceGraphic" in2="f"/><feGaussianBlur stdDeviation="80"/></filter><clipPath id="c"><rect width="1600" height="1000" fill="white"/></clipPath></defs></svg>"##;
+
+    #[test]
+    fn rasterizes_a_blur_only_svg_at_low_resolution() -> Result<()> {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let svg = renderer.parse_svg(SOFT_GLOW)?;
+        let started = std::time::Instant::now();
+        let image = renderer.render_parsed(&svg, 1.0)?;
+        let elapsed = started.elapsed();
+        let pixels = image.size(0);
+        assert!(pixels.width.0 <= 200 && pixels.width.0 >= 64, "{pixels:?}");
+        let logical = image.render_size(0);
+        assert!((f32::from(logical.width) - 1600.).abs() < 16., "{logical:?}");
+        assert!((f32::from(logical.height) - 1000.).abs() < 16., "{logical:?}");
+        assert!(elapsed < std::time::Duration::from_millis(500), "{elapsed:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_full_resolution_when_sharp_shapes_sit_next_to_a_blur() -> Result<()> {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let svg = renderer.parse_svg(
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#101012"/><g filter="url(#b)"><circle cx="40" cy="20" r="60" fill="#2020a0"/></g><circle cx="100" cy="50" r="10" fill="#ffffff"/><defs><filter id="b" x="-100" y="-100" width="400" height="300" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="40"/></filter></defs></svg>"##,
+        )?;
+        let image = renderer.render_parsed(&svg, 1.0)?;
+        assert_eq!(image.size(0).width.0, 400);
         Ok(())
     }
 
