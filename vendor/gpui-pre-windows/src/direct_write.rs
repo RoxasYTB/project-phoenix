@@ -521,10 +521,17 @@ impl DirectWriteState {
                     format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
                 }
 
+                // PHOENIX PATCH (bidi): right-to-left lines start at the right edge of the box, so an
+                // infinite box gives NaN metrics and SetMaxWidth fails. NO_WRAP makes zero safe.
+                let max_width = if direction == Some(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT) {
+                    0.0
+                } else {
+                    f32::INFINITY
+                };
                 let layout = components.factory.CreateTextLayout(
                     text_wide,
                     &format,
-                    f32::INFINITY,
+                    max_width,
                     f32::INFINITY,
                 )?;
                 let current_text = &text[utf8_offset..(utf8_offset + first_run.len)];
