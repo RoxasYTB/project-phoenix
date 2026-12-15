@@ -4,6 +4,7 @@ VERSION="$1" BIN="$2" OUT="$3"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$HERE/../.."
 ICON="$HERE/../icons/discord-phoenix.png"
+ICON_NAME="discord-phoenix"
 ARCH=x86_64 DEBARCH=amd64
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
@@ -13,9 +14,9 @@ FHS="$WORK/fhs/usr"
 install -Dm755 "$BIN" "$FHS/bin/discord-phoenix"
 install -Dm644 "$HERE/discord-phoenix.desktop" "$FHS/share/applications/discord-phoenix.desktop"
 if [ -f "$ICON" ]; then
-  install -Dm644 "$ICON" "$FHS/share/icons/hicolor/512x512/apps/io.github.RoxasYTB.DiscordPhoenix.png"
+  install -Dm644 "$ICON" "$FHS/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
   for f in "$HERE"/../icons/hicolor/*/apps/io.github.RoxasYTB.DiscordPhoenix.png; do
-    install -Dm644 "$f" "$FHS/share/icons/hicolor/${f#"$HERE"/../icons/hicolor/}"
+    install -Dm644 "$f" "$FHS/share/icons/hicolor/$(basename "$(dirname "$(dirname "$f")")")/apps/$ICON_NAME.png"
   done
 else
   echo "warning: $ICON missing; packages will have no icon" >&2
@@ -51,8 +52,8 @@ if [ "${SKIP_APPIMAGE:-0}" != 1 ]; then
   cp -r "$WORK/fhs" "$APPDIR"
   chmod 755 "$APPDIR"
   cp "$HERE/discord-phoenix.desktop" "$APPDIR/"
-  if [ -f "$ICON" ]; then cp "$ICON" "$APPDIR/io.github.RoxasYTB.DiscordPhoenix.png"; else
-    printf '\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\x0f\0\0\x01\x01\0\x05\x18\xd8N\0\0\0\0IEND\xaeB`\x82' > "$APPDIR/io.github.RoxasYTB.DiscordPhoenix.png"
+  if [ -f "$ICON" ]; then cp "$ICON" "$APPDIR/$ICON_NAME.png"; else
+    printf '\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\rIDATx\x9cc\xf8\x0f\0\0\x01\x01\0\x05\x18\xd8N\0\0\0\0IEND\xaeB`\x82' > "$APPDIR/$ICON_NAME.png"
   fi
   "$HERE/bundle-libs.sh" "$APPDIR/usr/bin/discord-phoenix" "$APPDIR/usr/lib"
   cat > "$APPDIR/AppRun" <<'RUN'
