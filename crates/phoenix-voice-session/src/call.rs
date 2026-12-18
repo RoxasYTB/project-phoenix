@@ -1045,14 +1045,10 @@ fn stream_ui(st: &State, e: super::StreamUiEvent) {
 
 fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32, fps: u32, sound: bool) {
     stop_own_stream(st, None);
-    let (Some(t), true) = (st.target, st.running.is_some()) else {
+    let (Some(_t), true) = (st.target, st.running.is_some()) else {
         stream_ui(st, super::StreamUiEvent::Failed("not connected to voice".into()));
         return;
     };
-    if t.guild.is_none() {
-        stream_ui(st, super::StreamUiEvent::Failed("Go Live needs a server voice channel".into()));
-        return;
-    }
     if !phoenix_voice::media::ffmpeg::available() {
         screen_failed(st, super::MediaFailure::NoFfmpeg);
         return;
@@ -1148,13 +1144,18 @@ fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32
 }
 
 fn send_stream_create(st: &State) {
-    let (Some(t), Some(gw)) = (st.target, st.gw.as_ref()) else { return };
-    let Some(g) = t.guild else { return };
-    if let Err(e) = gw.stream_create(Snowflake(g), Snowflake(t.channel), st.region.as_deref()) {
+    let (Some(t), Some(gw)) = (st.target, st.gw.as_ref()) else {
+        return;
+    };
+
+    if let Err(e) = gw.stream_create(
+        t.guild.map(Snowflake),
+        Snowflake(t.channel),
+        st.region.as_deref(),
+    ) {
         stream_ui(st, super::StreamUiEvent::Failed(e.to_string()));
     }
 }
-
 fn update_own_stream(st: &mut State, resolution: u32, fps: u32, sound: bool) {
     let Some(o) = st.own.as_mut() else { return };
     let video_changed = o.resolution != resolution || o.fps != fps;

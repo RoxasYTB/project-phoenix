@@ -396,7 +396,6 @@ impl GatewayHandle {
     pub fn guild_channels_resync(&self, guild: GuildId, obfuscated_channel_ids: &[ChannelId]) -> crate::Result<()> {
         self.send(GatewayCommand::Raw { op: op::GUILD_CHANNELS_RESYNC, d: json!({ "guild_id": guild, "obfuscated_channel_ids": obfuscated_channel_ids }) })
     }
-
     pub fn request_channel_member_count(&self, guild: GuildId, channel: ChannelId) -> crate::Result<()> {
         self.send(GatewayCommand::Raw { op: op::REQUEST_CHANNEL_MEMBER_COUNT, d: json!({ "guild_id": guild, "channel_id": channel }) })
     }
@@ -404,16 +403,38 @@ impl GatewayHandle {
     pub fn request_channel_info(&self, guild: GuildId, fields: &[&str]) -> crate::Result<()> {
         self.send(GatewayCommand::Raw { op: op::REQUEST_CHANNEL_INFO, d: json!({ "guild_id": guild, "fields": fields }) })
     }
+    pub fn stream_create(
+        &self,
+        guild: Option<GuildId>,
+        channel: ChannelId,
+        region: Option<&str>,
+    ) -> crate::Result<()> {
+        let stream_type = if guild.is_some() {
+            "guild"
+        } else {
+            "call"
+        };
 
-    pub fn stream_create(&self, guild: GuildId, channel: ChannelId, region: Option<&str>) -> crate::Result<()> {
+        let guild_id = guild.map(|g| g.0.to_string());
+
         self.send(GatewayCommand::Raw {
             op: 18,
-            d: json!({ "type": "guild", "guild_id": guild.0.to_string(), "channel_id": channel.0.to_string(), "preferred_region": region }),
+            d: json!({
+                "type": stream_type,
+                "guild_id": guild_id,
+                "channel_id": channel.0.to_string(),
+                "preferred_region": region
+            }),
         })
     }
 
     pub fn stream_watch(&self, stream_key: &str) -> crate::Result<()> {
-        self.send(GatewayCommand::Raw { op: 20, d: json!({ "stream_key": stream_key }) })
+        self.send(GatewayCommand::Raw {
+            op: 20,
+            d: json!({
+                "stream_key": stream_key
+            }),
+        })
     }
 
     pub fn voice_server_ping(&self) -> crate::Result<()> {
