@@ -4,7 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use rsa::pkcs8::EncodePublicKey;
-use rsa::{Oaep, RsaPrivateKey, RsaPublicKey};
+use rsa::{Oaep, PrivateKey, PublicKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
@@ -35,7 +35,7 @@ impl std::fmt::Debug for RemoteAuthEvent {
 }
 
 pub struct Keys {
-    private: RsaPrivateKey,
+    private: PrivateKey,
     spki_b64: String,
 }
 
@@ -45,9 +45,9 @@ impl Keys {
     }
 
     pub fn generate_bits(bits: usize) -> Result<Self> {
-        let mut rng = rsa::rand_core::OsRng;
-        let private = RsaPrivateKey::new(&mut rng, bits).map_err(|e| Error::Protocol(format!("rsa: {e}")))?;
-        let der = RsaPublicKey::from(&private)
+        let mut rng = rand::rngs::SysRng;
+        let private = PrivateKey::new(&mut rng, bits).map_err(|e| Error::Protocol(format!("rsa: {e}")))?;
+        let der = PublicKey::from(&private)
             .to_public_key_der()
             .map_err(|e| Error::Protocol(format!("spki: {e}")))?;
         Ok(Self { private, spki_b64: STANDARD.encode(der.as_bytes()) })
@@ -57,13 +57,13 @@ impl Keys {
         &self.spki_b64
     }
 
-    pub fn public_key(&self) -> RsaPublicKey {
-        RsaPublicKey::from(&self.private)
+    pub fn public_key(&self) -> PublicKey {
+        PublicKey::from(&self.private)
     }
 
     pub fn decrypt(&self, b64: &str) -> Result<Vec<u8>> {
         let data = STANDARD.decode(b64).map_err(|e| Error::Protocol(format!("base64: {e}")))?;
-        self.private.decrypt(Oaep::new::<Sha256>(), &data).map_err(|e| Error::Protocol(format!("rsa decrypt: {e}")))
+        self.private.decrypt(Oaep::<Sha256>::new(), &data).map_err(|e| Error::Protocol(format!("rsa decrypt: {e}")))
     }
 
     pub fn nonce_proof(&self, encrypted_nonce: &str) -> Result<String> {
@@ -227,8 +227,8 @@ mod tests {
     use super::*;
 
     fn enc(keys: &Keys, data: &[u8]) -> String {
-        let mut rng = rsa::rand_core::OsRng;
-        STANDARD.encode(keys.public_key().encrypt(&mut rng, Oaep::new::<Sha256>(), data).unwrap())
+        let mut rng = rand::rngs::SysRng;
+        STANDARD.encode(keys.public_key().encrypt(&mut rng, Oaep::<Sha256>::new(), data).unwrap())
     }
 
     #[test]
