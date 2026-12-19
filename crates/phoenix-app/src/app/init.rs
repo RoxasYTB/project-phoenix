@@ -1,4 +1,3 @@
-use phoenix_chat_ui::history::HistoryHost as _;
 use super::*;
 
 pub(super) struct Wiring {
@@ -20,6 +19,7 @@ pub(super) fn wire(
         this.profile_fx_clock.set_active(active);
         if !active {
             ui::states::blur_all();
+            crate::memory::release_soon();
         }
         this.set_window_focused(active, cx);
         cx.notify();

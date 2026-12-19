@@ -2,8 +2,7 @@ use crate::ui::chat::state::ChatActionsHost;
 
 use gpui::Context;
 pub use phoenix_chat_ui::history::{
-    PageResolver, load_first_page, load_older, on_refresh, page_resolver, preload, press_target, render_page,
-    unknown_channel_mentions,
+    load_first_page, load_older, on_refresh, preload, press_target, unknown_channel_mentions,
 };
 use phoenix_chat_ui::history::HistoryHost;
 use phoenix_text::markdown::MentionResolver;
@@ -59,17 +58,11 @@ impl HistoryHost for PhoenixApp {
     fn resume_pending_jump(&mut self, id: Id, cx: &mut Context<Self>) {
         ChatActionsHost::resume_pending_jump(self, id, cx);
     }
-    fn layout_inline(&self) -> bool {
-        cfg!(test) || INLINE_LAYOUT.load(std::sync::atomic::Ordering::Relaxed)
-    }
     fn lurking(&self, guild: Id) -> bool {
         crate::ui::join_flow::is_lurking(guild)
     }
     fn save_nav_prefs(&mut self) {
         PhoenixApp::save_nav_prefs(self);
-    }
-    fn render_row(&self, m: &Message, prev: Option<&Message>) -> crate::richtext::RenderedMessage {
-        self.render_msg(m, prev)
     }
     fn insert_latest(&mut self, id: Id, page: Vec<Message>, cx: &mut Context<Self>) {
         self.insert_history(id, page, false, cx);
@@ -117,9 +110,7 @@ mod preload_tests {
                 assert_eq!(super::unknown_channel_mentions(app, std::slice::from_ref(&msg)), vec![thread.id.0]);
                 app.nav.threads.entry(text[0]).or_default().push(thread.clone());
                 assert!(super::unknown_channel_mentions(app, std::slice::from_ref(&msg)).is_empty());
-                let r = super::page_resolver(app, std::slice::from_ref(&msg));
                 use crate::markdown::MentionResolver;
-                assert_eq!(r.channel(thread.id.0).as_deref(), Some("fil-de-test"));
                 assert_eq!(app.resolver().channel(thread.id.0).as_deref(), Some("fil-de-test"));
             })
             .unwrap();
@@ -149,7 +140,6 @@ mod preload_tests {
                 assert_eq!(app.sel.channel, Some(first));
                 let e = &app.messages[&next];
                 assert!(e.loaded_once && !e.loading);
-                assert_eq!(e.msgs.len(), e.rendered.len());
                 let n = e.msgs.len();
                 app.select_channel(next, cx);
                 assert_eq!(app.messages[&next].msgs.len(), n);

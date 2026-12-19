@@ -4,11 +4,21 @@ use std::sync::Arc;
 
 use phoenix_app::{assets::Assets, backend::Backend, discord_backend::DiscordBackend, mock::MockBackend};
 
+#[cfg(all(not(target_os = "linux"), not(feature = "memprof")))]
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL_ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+#[cfg(all(target_os = "linux", feature = "mimalloc", not(feature = "memprof")))]
+#[global_allocator]
+static GLOBAL_ALLOC: phoenix_base::alloc::PhoenixAlloc = phoenix_base::alloc::PhoenixAlloc;
+
+#[cfg(feature = "memprof")]
+#[global_allocator]
+static GLOBAL_ALLOC: phoenix_base::memprof::Prof = phoenix_base::memprof::Prof;
 
 fn main() {
     phoenix_app::perf::start();
+    phoenix_app::memory::tune_allocator();
     phoenix_app::logging::init();
     let restarted = phoenix_desktop::updater::wait_for_restarted_instance();
     phoenix_app::hwaccel::apply_at_startup();

@@ -122,8 +122,15 @@ fn an_older_page_replaces_the_placeholders_and_keeps_the_view(cx: &mut TestAppCo
     let n = chat.read(|a| a.lists.message_list.item_count());
     assert!(n > n0, "the older page was not inserted");
     assert!(!chat.read(rows::skeleton_shown), "the placeholders stayed on screen after the older page arrived");
+    assert!(chat.read(|a| a.messages.contains_key(&ch)), "the channel's history was dropped while merging an older page");
+    assert!(!chat.read(|a| a.messages[&ch].reached_start), "a full page was mistaken for the start of history");
     let y = chat.y_of(first).expect("the old first message is still laid out");
     assert!((y - y0).abs() < 1., "the old first message moved from {y0} to {y}");
+
+    chat.act(|a, cx| a.load_older(cx));
+    chat.draw();
+    let n2 = chat.read(|a| a.lists.message_list.item_count());
+    assert!(n2 > n, "the second older page was never loaded");
 }
 
 #[gpui::test]

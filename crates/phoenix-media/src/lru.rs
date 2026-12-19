@@ -13,10 +13,10 @@ use gpui::{
     ParentElement, Pixels, RenderImage, Resource, SharedString, Styled, WeakEntity, Window, hash,
 };
 
-pub const BUDGET_BYTES: u64 = 80 * 1024 * 1024;
-pub const RECENT_EXTRA_BYTES: u64 = 120 * 1024 * 1024;
-const HOT_IDLE_BYTES: u64 = 32 * 1024 * 1024;
-const COLD_MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+pub const BUDGET_BYTES: u64 = 32 * 1024 * 1024;
+pub const RECENT_EXTRA_BYTES: u64 = 16 * 1024 * 1024;
+const HOT_IDLE_BYTES: u64 = 16 * 1024 * 1024;
+const COLD_MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 const COLD_LEVEL: i32 = 1;
 const RECENT_CONTEXTS: usize = 14;
 const KEEP_FRAMES: u64 = 2;

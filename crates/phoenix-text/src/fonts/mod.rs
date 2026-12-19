@@ -519,6 +519,7 @@ fn register_faces(threaded: bool, cx: &mut gpui::App) {
     let cached = out_dir().map(|d| load_decoded(&d)).unwrap_or_default();
     install(cached, cx);
     apply_theme_fonts(cx);
+    phoenix_base::memory::trim_font_pages();
     if std::env::var_os("PHX_NO_FONT_EXTRACT").is_some() {
         EXTRACTED.store(true, Ordering::Relaxed);
         return;
@@ -537,6 +538,7 @@ fn register_faces(threaded: bool, cx: &mut gpui::App) {
         cx.update(|cx| {
             let changed = install(fonts, cx);
             EXTRACTED.store(true, Ordering::Relaxed);
+            phoenix_base::memory::trim_font_pages();
             phoenix_base::perf::mark("fonts_extracted");
             if changed {
                 cx.refresh_windows();

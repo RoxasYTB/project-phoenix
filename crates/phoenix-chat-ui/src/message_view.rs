@@ -30,6 +30,7 @@ pub enum BlockedRow {
 pub trait ChatViewHost: ChatHeaderHost + ComponentsHost + InviteHost + AppHost<Chat = ChatState> {
     fn mv_suppress_embeds(&mut self, channel: Id, id: Id, shift: bool, cx: &mut Context<Self>);
     fn mv_messages(&self, ch: Id) -> Option<&ChannelMessages>;
+    fn mv_render_row(&self, m: &Message, prev: Option<&Message>) -> RenderedMessage;
     fn mv_blocked_row(&self, entity: &Entity<Self>, entry: &ChannelMessages, i: usize) -> BlockedRow;
     fn mv_wave_block(&self, entity: &Entity<Self>, ch: Id, entry: &ChannelMessages) -> Option<AnyElement>;
     fn mv_top_row_probe() -> AnyElement;
@@ -107,15 +108,16 @@ pub fn row<H: ChatViewHost>(entity: &Entity<H>, ix: usize, cx: &mut App) -> AnyE
             .into_any_element();
     }
     let i = ix - 1;
-    let (Some(msg), Some(r)) = (entry.msgs.get(i), entry.rendered.get(i)) else {
+    let Some(msg) = entry.msgs.get(i) else {
         return div().into_any_element();
     };
+    let r = rendered_message(app, ch_id, entry, i);
     let el = match app.mv_blocked_row(entity, entry, i) {
-        BlockedRow::Normal => message(app, entity, msg, r, entry, cx),
+        BlockedRow::Normal => message(app, entity, msg, &r, entry, cx),
         BlockedRow::Hidden => div().into_any_element(),
         BlockedRow::Collapsed(bar) => bar,
         BlockedRow::Expanded(bar) => {
-            let m = message(app, entity, msg, r, entry, cx);
+            let m = message(app, entity, msg, &r, entry, cx);
             row_wrapper().bg(tk(idx::MESSAGE_BACKGROUND_HOVER)).children(bar).child(m).into_any_element()
         }
     };
@@ -123,6 +125,12 @@ pub fn row<H: ChatViewHost>(entity: &Entity<H>, ix: usize, cx: &mut App) -> AnyE
         return row_wrapper().pb(z(24.)).child(el).children(app.mv_wave_block(entity, ch_id, entry)).into_any_element();
     }
     el
+}
+
+pub fn rendered_message<H: ChatViewHost>(app: &H, ch: Id, entry: &ChannelMessages, i: usize) -> std::rc::Rc<RenderedMessage> {
+    let msg = &entry.msgs[i];
+    let prev = i.checked_sub(1).map(|p| &entry.msgs[p]);
+    crate::rendered::get_or(ch, msg.id, || app.mv_render_row(msg, prev))
 }
 
 pub fn message<H: ChatViewHost>(
@@ -304,7 +312,10 @@ pub fn message<H: ChatViewHost>(
         let (ru, (preview, mranges), rnick) = match found {
             Some(p) => (
                 app.member_user(app.selected_guild(), entry.msgs[p].author),
-                (entry.rendered[p].preview.clone(), entry.rendered[p].preview_mentions.clone()),
+                {
+                    let r = rendered_message(app, msg.channel, entry, p);
+                    (r.preview.clone(), r.preview_mentions.clone())
+                },
                 entry.msgs[p].author_nick.clone().or_else(|| app.member_nick(entry.msgs[p].author)).or_else(|| {
                     let a = entry.msgs[p].author;
                     entry.msgs.iter().rev().take(64).filter(|m| m.author == a).find_map(|m| m.author_nick.clone())
@@ -442,7 +453,7 @@ pub fn message<H: ChatViewHost>(
             let replied = replied.flatten();
             let mut accessories: Vec<SharedString> = msg.attachments.iter().map(H::mv_a11y_attachment).collect();
             accessories.extend(msg.embeds.iter().filter_map(|e| e.title.clone().or_else(|| e.description.clone())));
-            let content = phoenix_text::richtext::plain_text(&r.parsed);
+            let content = phoenix_text::richtext::plain_text_blocks(&r.blocks);
             let label = H::mv_a11y_message(&a11y_name, replied.as_deref(), &content, msg.edited, &accessories, if r.group_start { &r.time_full } else { &r.time_short });
             let d = d.role(gpui::Role::Article).aria_label(label);
             if H::mv_focused() == Some(id) { d.aria_active_descendant() } else { d }

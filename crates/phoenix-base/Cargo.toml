@@ -8,6 +8,10 @@ description = "Discord Phoenix - paths, logging, perf probes and effective prefe
 name = "phoenix_base"
 path = "src/lib.rs"
 
+[features]
+mimalloc = ["dep:libmimalloc-sys"]
+memprof = []
+
 [dependencies]
 phoenix-api = { path = "../phoenix-api" }
 memchr = "2"
@@ -17,6 +21,7 @@ parking_lot = "0.13"
 regex = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "registry", "env-filter", "tracing-log", "smallvec"] }
+libmimalloc-sys = { version = "0.1", features = ["extended"], optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["async-io"] }

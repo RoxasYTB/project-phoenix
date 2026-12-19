@@ -13,6 +13,7 @@ pub mod editor_view;
 pub mod fade_image;
 pub mod fx;
 pub mod game_draft;
+mod image_lru;
 pub mod games;
 pub mod header;
 pub mod note;

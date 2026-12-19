@@ -26,14 +26,7 @@ impl PhoenixApp {
         }
         self.chat.style_gen = g;
         super::clear_reply_previews();
-        let ids: Vec<Id> = self.messages.keys().copied().collect();
-        for ch in ids {
-            let Some(mut entry) = self.messages.remove(&ch) else { continue };
-            entry.rendered = (0..entry.msgs.len())
-                .map(|i| self.render_msg(&entry.msgs[i], i.checked_sub(1).map(|p| &entry.msgs[p])))
-                .collect();
-            self.messages.insert(ch, entry);
-        }
+        phoenix_chat_ui::rendered::clear();
         self.lists.message_list.remeasure();
     }
 

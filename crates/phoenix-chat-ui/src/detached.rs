@@ -93,13 +93,12 @@ fn request_around<H: HistoryHost>(app: &mut H, channel: Id, id: Id, offset: Opti
 }
 
 fn set_detached_page<H: HistoryHost>(app: &mut H, channel: Id, page: Vec<Message>) {
-    let rendered = (0..page.len()).map(|i| app.render_row(&page[i], i.checked_sub(1).map(|p| &page[p]))).collect();
     let mut e = app.take_history(channel).unwrap_or_default();
     e.loaded_once = true;
     e.reached_start = false;
     e.detached = true;
     e.msgs = page;
-    e.rendered = rendered;
+    crate::rendered::invalidate_channel(channel);
     let len = e.msgs.len();
     *app.history_entry(channel) = e;
     app.set_chat_at_bottom(false);
@@ -182,9 +181,7 @@ fn append_newer<H: HistoryHost>(app: &mut H, ch: Id, page: Vec<Message>, cx: &mu
         if e.msgs.last().is_some_and(|l| l.id.0 >= m.id.0) {
             continue;
         }
-        let r = app.render_row(&m, e.msgs.last());
         e.msgs.push(m);
-        e.rendered.push(r);
     }
     if caught_up {
         e.detached = false;

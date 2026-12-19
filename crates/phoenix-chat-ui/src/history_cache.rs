@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use phoenix_model::{FLAG_EPHEMERAL, FLAG_LOADING, Id, Message, SendState, ThreadRef};
 
@@ -6,7 +7,7 @@ use crate::history::ChannelMessages;
 
 const MAX_CACHED_CHANNELS: usize = 32;
 pub const MAX_BG_CHANNEL_MSGS: usize = 200;
-const FULL_HISTORY_CHANNELS: usize = 8;
+const FULL_HISTORY_CHANNELS: usize = 2;
 
 pub const PAGE_LEN: usize = 50;
 
@@ -17,41 +18,71 @@ pub fn local_only(e: &ChannelMessages) -> bool {
 pub fn unload_left(messages: &mut HashMap<Id, ChannelMessages>, shown: &[Id], reloadable: impl Fn(Id, &ChannelMessages) -> bool) {
     let previous = messages.iter().filter(|(k, _)| !shown.contains(k)).max_by_key(|(_, e)| e.last_used).map(|(k, _)| *k);
     messages.retain(|k, e| {
-        shown.contains(k) || Some(*k) == previous || e.loading || e.detached || !e.loaded_once || local_only(e) || !reloadable(*k, e)
+        let keep = shown.contains(k) || Some(*k) == previous || e.loading || e.detached || !e.loaded_once || local_only(e) || !reloadable(*k, e);
+        if !keep {
+            crate::rendered::invalidate_channel(*k);
+        }
+        keep
     });
 }
 
-pub fn trim(messages: &mut HashMap<Id, ChannelMessages>, current: Id) {
-    if messages.len() > MAX_CACHED_CHANNELS {
+fn env_usize(name: &str, default: usize, min: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default).max(min)
+}
+
+fn max_cached_channels() -> usize {
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| env_usize("PHX_HISTORY_CHANNELS", MAX_CACHED_CHANNELS, 2))
+}
+
+pub fn max_bg_msgs() -> usize {
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| env_usize("PHX_BG_MSG_CAP", MAX_BG_CHANNEL_MSGS, 20))
+}
+
+fn full_history_channels() -> usize {
+    static V: OnceLock<usize> = OnceLock::new();
+    *V.get_or_init(|| env_usize("PHX_FULL_HISTORY_CHANNELS", FULL_HISTORY_CHANNELS, 1))
+}
+
+pub fn trim(messages: &mut HashMap<Id, ChannelMessages>, current: Id, open_thread: Option<Id>) {
+    let protected = |k: Id| k == current || Some(k) == open_thread;
+    let cap = max_cached_channels();
+    if messages.len() > cap {
         let evict = messages
             .iter()
-            .filter(|(k, e)| **k != current && !e.loading)
+            .filter(|(k, e)| !protected(**k) && !e.loading)
             .min_by_key(|(_, e)| e.last_used)
             .map(|(k, _)| *k);
         if let Some(old) = evict {
             messages.remove(&old);
+            crate::rendered::invalidate_channel(old);
         }
     }
-    trim_old_histories(messages, current);
+    trim_old_histories(messages, protected);
 }
 
-fn trim_old_histories(messages: &mut HashMap<Id, ChannelMessages>, current: Id) {
-    let mut recent: Vec<u64> = messages.iter().filter(|(k, _)| **k != current).map(|(_, e)| e.last_used).collect();
-    if recent.len() <= FULL_HISTORY_CHANNELS {
+fn trim_old_histories(messages: &mut HashMap<Id, ChannelMessages>, protected: impl Fn(Id) -> bool) {
+    let mut recent: Vec<u64> = messages.iter().filter(|(k, _)| !protected(**k)).map(|(_, e)| e.last_used).collect();
+    let keep_full = full_history_channels();
+    if recent.len() <= keep_full {
         return;
     }
     recent.sort_unstable_by_key(|u| std::cmp::Reverse(*u));
-    let cutoff = recent[FULL_HISTORY_CHANNELS - 1];
+    let cutoff = recent[keep_full - 1];
+    let bg_cap = max_bg_msgs();
     for (k, e) in messages.iter_mut() {
-        if *k == current || e.last_used >= cutoff || e.loading || e.detached || e.msgs.len() <= MAX_BG_CHANNEL_MSGS {
+        let keep = protected(*k) || e.detached || e.loading || e.last_used >= cutoff;
+        if keep {
             continue;
         }
-        let drop_n = e.msgs.len() - MAX_BG_CHANNEL_MSGS;
-        e.msgs.drain(..drop_n);
-        e.rendered.drain(..drop_n.min(e.rendered.len()));
-        e.msgs.shrink_to_fit();
-        e.rendered.shrink_to_fit();
-        e.reached_start = false;
+        if e.msgs.len() > bg_cap {
+            let drop_n = e.msgs.len() - bg_cap;
+            e.msgs.drain(..drop_n);
+            e.msgs.shrink_to_fit();
+            e.reached_start = false;
+            crate::rendered::invalidate_channel(*k);
+        }
     }
 }
 
