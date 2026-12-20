@@ -554,7 +554,9 @@ pub fn start_playback(key: &SharedString, cx: &mut App) {
     }
     let rate = vm::PLAYBACK_RATES[ix];
     let ch = usize::from(src.channels.max(1));
-    let off = ((from / rate) * src.rate as f32) as usize * ch;
+    let src_duration = src.duration().as_secs_f32();
+    let from = from.min(duration).min(src_duration).max(0.);
+    let off = (((from / rate) * src.rate as f32) as usize).saturating_mul(ch).min(src.samples.len());
     let samples = src.samples.get(off..).map(<[f32]>::to_vec).unwrap_or_default();
     let volume = effective_volume(st, key);
     let handle = effects::play(Arc::new(Pcm { rate: src.rate, channels: src.channels, samples }), volume, false);
@@ -1911,7 +1913,8 @@ pub fn attachment_controls(url: &SharedString, cx: &App) -> AnyElement {
     let track = div()
         .relative()
         .flex_1()
-        .h(z(24.))
+        .h(z(32.))
+        .my(z(-4.))
         .mx(z(7.))
         .cursor_pointer()
         .child(attachment_track(key.clone(), frac, v.duration, cx).size_full())
