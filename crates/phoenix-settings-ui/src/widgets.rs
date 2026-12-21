@@ -100,9 +100,9 @@ pub fn session_row(icon: &'static str, muted: bool, label: SharedString, sub: Op
                                 .child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_SUBTLE, s))
                         })),
                 )
-                .child(desc),
+                .child(div().min_w_0().max_w_full().child(desc)),
         )
-        .children(trailing)
+        .children(trailing.map(|t| div().flex_none().child(t)))
 }
 
 pub fn group(title: SharedString, rows: Vec<AnyElement>) -> Div {

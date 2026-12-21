@@ -273,7 +273,7 @@ pub fn pop_row(id: &'static str, icon: AnyElement, label: AnyElement, trailing: 
                 .items_center()
                 .justify_between()
                 .gap(z(4.))
-                .child(div().text_size(z(14.)).line_height(z(16.)).font_weight(FontWeight::MEDIUM).child(label))
+                .child(div().min_w_0().truncate().text_size(z(14.)).line_height(z(16.)).font_weight(FontWeight::MEDIUM).child(label))
                 .children(trailing),
         )
         .when(caret, |d| d.child(div().pl(z(8.)).flex_none().child(svg().path(phoenix_theme::icons::path("chevron-right")).size(z(16.)).text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT))))))
