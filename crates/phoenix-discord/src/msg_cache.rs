@@ -159,21 +159,6 @@ fn trim(d: &std::path::Path) {
     }
 }
 
-pub fn recent_on_disk(n: usize) -> Vec<u64> {
-    let Some(d) = dir() else { return Vec::new() };
-    let mut files: Vec<(SystemTime, u64)> = fs::read_dir(d)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let id = e.file_name().to_str()?.strip_suffix(".json")?.parse().ok()?;
-            Some((e.metadata().ok()?.modified().ok()?, id))
-        })
-        .collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.into_iter().take(n).map(|f| f.1).collect()
-}
-
 fn mark_stale(channel: u64) {
     if let Some(p) = STATE.lock().pages.get_mut(&channel) {
         p.fresh = false;
