@@ -6267,6 +6267,7 @@ impl Window {
         self.layout_engine.as_mut().is_some_and(TaffyLayoutEngine::trim_unused)
     }
 
+    /// Returns the element's bounds during prepaint, including its current offset.
     pub fn layout_bounds(&mut self, layout_id: LayoutId) -> Bounds<Pixels> {
         self.invalidator.debug_assert_prepaint();
 
