@@ -7754,7 +7754,6 @@ dependencies = [
  "serde_json",
  "symphonia",
  "tracing",
- "zstd-safe 7.4.2",
 ]
 
 [[package]]

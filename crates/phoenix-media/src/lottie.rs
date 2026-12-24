@@ -656,98 +656,98 @@ enum State {
     Failed,
 }
 
+struct Animation {
+    state: State,
+    used: Instant,
+    seen: super::lru::Seen,
+}
+
 #[derive(Default)]
 struct Store {
-    anims: HashMap<SharedString, (State, Instant)>,
+    anims: HashMap<SharedString, Animation>,
 }
 
 impl Global for Store {}
 
-fn load(url: &SharedString, px: u32, still: bool, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
-    let key: SharedString = format!("{px}:{still}:{url}").into();
-    let s = cx.default_global::<Store>();
-    if let Some((st, used)) = s.anims.get_mut(&key) {
-        *used = Instant::now();
-        return match st {
-            State::Loading => None,
-            State::Ready(img) => Some(Ok(img.clone())),
-            State::Failed => Some(Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!("lottie sticker failed"))))),
-        };
+pub(super) fn sweep(cx: &mut App) -> u64 {
+    if !cx.has_global::<Store>() {
+        return 0;
     }
-    let evicted = if s.anims.len() >= MAX_ANIMS
-        && let Some(old) = s.anims.iter().filter(|(_, (st, _))| !matches!(st, State::Loading)).min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone())
-    {
-        match s.anims.remove(&old) {
-            Some((State::Ready(img), _)) => Some(img),
-            _ => None,
+    let mut dropped = Vec::new();
+    let anims = &mut cx.global_mut::<Store>().anims;
+    let over_budget = anims.len() > MAX_ANIMS;
+    anims.retain(|_, anim| {
+        let stale = over_budget && anim.seen.untracked() && anim.used.elapsed() >= super::lru::KEEP_FOR;
+        if !stale && !anim.seen.left_screen() {
+            return true;
         }
-    } else {
-        None
-    };
-    s.anims.insert(key.clone(), (State::Loading, Instant::now()));
-    if let Some(img) = evicted {
+        match &anim.state {
+            State::Loading => return true,
+            State::Ready(img) if Arc::strong_count(img) > 1 => return true,
+            State::Ready(img) => dropped.push(img.clone()),
+            State::Failed => {}
+        }
+        false
+    });
+    let mut released = 0;
+    for img in dropped {
+        released += img.resident_byte_len();
         cx.drop_image(img, None);
     }
-    let http = cx.http_client();
-    let renderer = cx.svg_renderer();
-    let fetch = url.clone();
-    cx.spawn(async move |cx| {
-        use futures::AsyncReadExt;
-        let mut bytes = Vec::new();
-        let ok = match http.get(&fetch, Default::default(), true).await {
-            Ok(mut r) => r.status().is_success() && r.body_mut().read_to_end(&mut bytes).await.is_ok(),
-            Err(_) => false,
-        };
-        let img = if ok { cx.background_spawn(async move { rasterize(&bytes, &renderer, px, still) }).await } else { None };
-        cx.update(|cx| {
-            if let Some(e) = cx.default_global::<Store>().anims.get_mut(&key) {
-                e.0 = match img {
-                    Some(i) => State::Ready(Arc::new(i)),
-                    None => State::Failed,
-                };
-            }
-            cx.refresh_windows();
-        });
-    })
-    .detach();
-    None
+    released
 }
 
-fn load_bytes(name: &SharedString, bytes: &Arc<Vec<u8>>, px: u32, still: bool, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
-    let key: SharedString = format!("{px}:{still}:bytes:{name}").into();
+fn load(name: &SharedString, bytes: Option<&Arc<Vec<u8>>>, px: u32, still: bool, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    let prefix = if bytes.is_some() { "bytes:" } else { "" };
+    let key: SharedString = format!("{px}:{still}:{prefix}{name}").into();
     let s = cx.default_global::<Store>();
-    if let Some((st, used)) = s.anims.get_mut(&key) {
-        *used = Instant::now();
-        return match st {
+    if let Some(anim) = s.anims.get_mut(&key) {
+        anim.used = Instant::now();
+        anim.seen.mark();
+        return match &anim.state {
             State::Loading => None,
             State::Ready(img) => Some(Ok(img.clone())),
             State::Failed => Some(Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!("lottie sticker failed"))))),
         };
     }
-    let evicted = if s.anims.len() >= MAX_ANIMS
-        && let Some(old) = s.anims.iter().filter(|(_, (st, _))| !matches!(st, State::Loading)).min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone())
-    {
-        match s.anims.remove(&old) {
-            Some((State::Ready(img), _)) => Some(img),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    s.anims.insert(key.clone(), (State::Loading, Instant::now()));
-    if let Some(img) = evicted {
-        cx.drop_image(img, None);
+    // Completion refreshes the window and admits the next visible sticker.
+    if s.anims.values().filter(|a| matches!(a.state, State::Loading)).count() >= MAX_ANIMS {
+        return None;
     }
+    let mut seen = super::lru::Seen::default();
+    seen.mark();
+    s.anims.insert(key.clone(), Animation { state: State::Loading, used: Instant::now(), seen });
     let renderer = cx.svg_renderer();
-    let bytes = bytes.clone();
+    let source = bytes.cloned();
+    let url = name.clone();
     cx.spawn(async move |cx| {
-        let img = cx.background_spawn(async move { rasterize(&bytes, &renderer, px, still) }).await;
+        use futures::AsyncReadExt;
+        let data = match source {
+            Some(bytes) => Some(bytes),
+            None => {
+                let http = cx.update(|cx| cx.http_client());
+                let mut data = Vec::new();
+                match http.get(&url, Default::default(), true).await {
+                    Ok(mut r) if r.status().is_success() => r.body_mut().read_to_end(&mut data).await.ok().map(|_| Arc::new(data)),
+                    _ => None,
+                }
+            }
+        };
+        let img = match data {
+            Some(data) => cx.background_spawn(async move { rasterize(&data, &renderer, px, still) }).await,
+            None => None,
+        };
         cx.update(|cx| {
-            if let Some(e) = cx.default_global::<Store>().anims.get_mut(&key) {
-                e.0 = match img {
-                    Some(i) => State::Ready(Arc::new(i)),
-                    None => State::Failed,
-                };
+            let anims = &mut cx.default_global::<Store>().anims;
+            let Some(anim) = anims.get_mut(&key) else { return };
+            if anim.seen.left_screen() {
+                anims.remove(&key);
+            } else {
+                anim.state = img.map_or(State::Failed, |i| State::Ready(Arc::new(i)));
+            }
+            // Evicting a visible sticker here would reload it on every refresh.
+            if anims.len() > MAX_ANIMS {
+                sweep(cx);
             }
             cx.refresh_windows();
         });
@@ -757,16 +757,40 @@ fn load_bytes(name: &SharedString, bytes: &Arc<Vec<u8>>, px: u32, still: bool, c
 }
 
 pub fn image_bytes(name: SharedString, bytes: Arc<Vec<u8>>, px: u32, still: bool) -> gpui::Img {
-    gpui::img(move |_: &mut gpui::Window, cx: &mut App| load_bytes(&name, &bytes, px, still, cx))
+    gpui::img(move |_: &mut gpui::Window, cx: &mut App| load(&name, Some(&bytes), px, still, cx))
 }
 
 pub fn image(url: SharedString, px: u32, still: bool) -> gpui::Img {
-    gpui::img(move |_: &mut gpui::Window, cx: &mut App| load(&url, px, still, cx))
+    gpui::img(move |_: &mut gpui::Window, cx: &mut App| load(&url, None, px, still, cx))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn unmounted_stickers_release_their_frames(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_empty_window();
+        let space = gpui::AvailableSpace::Definite(gpui::px(100.));
+        let image = Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(64, 64))]));
+        let weak = Arc::downgrade(&image);
+        window.draw(gpui::Point::default(), gpui::size(space, space), |_, _| {
+            super::super::lru::tracked(4, gpui::img(move |_: &mut gpui::Window, cx: &mut App| {
+                let mut seen = super::super::lru::Seen::default();
+                seen.mark();
+                let anim = Animation { state: State::Ready(image.clone()), used: Instant::now(), seen };
+                cx.default_global::<Store>().anims.insert("sticker".into(), anim);
+                Some(Ok(image.clone()))
+            }))
+        });
+        window.update(|_, cx| {
+            sweep(cx);
+            assert!(weak.upgrade().is_some());
+            super::super::lru::unmount(4, cx);
+            sweep(cx);
+            assert!(weak.upgrade().is_none());
+        });
+    }
 
     #[test]
     fn eases_and_interpolates() {

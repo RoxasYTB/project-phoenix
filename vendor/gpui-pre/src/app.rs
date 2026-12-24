@@ -3969,7 +3969,7 @@ mod test {
 
 // PHOENIX PATCH: bounded cache of the images GPUI decodes for `img` sources that
 // have no image cache of their own.
-const IMAGE_ASSET_BUDGET: u64 = 64 * 1024 * 1024;
+const IMAGE_ASSET_BUDGET: u64 = 16 * 1024 * 1024;
 const IMAGE_ASSET_GRACE: Duration = Duration::from_secs(5);
 const IMAGE_ASSET_SWEEP: Duration = Duration::from_secs(1);
 
@@ -4101,7 +4101,7 @@ mod image_asset_lru_tests {
     fn only_images_idle_past_the_grace_are_evicted_and_only_down_to_the_budget() {
         let mut lru = ImageAssetLru::default();
         let t0 = Instant::now();
-        let big = 2048;
+        let big = 1024;
         let ids: Vec<(TypeId, u64)> = (0..10).map(|i| (TypeId::of::<u8>(), i)).collect();
         for id in &ids[..5] {
             lru.touch(*id, &decoded(big), t0);
