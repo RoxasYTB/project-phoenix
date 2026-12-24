@@ -1,4 +1,4 @@
-use std::{cell::Cell, collections::HashMap};
+use std::{cell::Cell, collections::HashMap, sync::Arc};
 
 use gpui::{Entity, Pixels, Point, SharedString};
 use gpui_component::input::InputState;
@@ -68,7 +68,7 @@ impl People {
                     && m.user == user
                     && m.presence != p
                 {
-                    m.presence = p;
+                    Arc::make_mut(m).presence = p;
                     changed = true;
                 }
             }
@@ -82,7 +82,10 @@ impl People {
                 if let ListEntry::Member(m, _) = r
                     && let Some(acts) = self.activities.get(&m.user)
                 {
-                    m.activity = summary(acts);
+                    let activity = summary(acts);
+                    if m.activity != activity {
+                        Arc::make_mut(m).activity = activity;
+                    }
                 }
             }
         }
@@ -97,7 +100,7 @@ impl People {
                     && m.user == user
                     && m.activity != sum
                 {
-                    m.activity = sum.clone();
+                    Arc::make_mut(m).activity = sum.clone();
                     changed = true;
                 }
             }
