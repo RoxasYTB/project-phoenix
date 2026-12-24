@@ -8,16 +8,28 @@ version = "0.1.0-beta.3.3"
 edition = "2024"
 
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 panic = "abort"
 strip = true
+opt-level = "s"
+
+# Keep rendering, codecs and other external dependencies optimized for throughput.
+[profile.release.package."*"]
 opt-level = 3
+
+[profile.release.package.phoenix-voice]
+opt-level = 3
+
+# Shader translation and desktop IPC are mostly startup/control paths.
+[profile.release.package.naga]
+opt-level = "s"
+
+[profile.release.package.zbus]
+opt-level = "s"
 
 [profile.bench]
 inherits = "release"
-lto = "thin"
-codegen-units = 16
 debug = "line-tables-only"
 strip = "none"
 
