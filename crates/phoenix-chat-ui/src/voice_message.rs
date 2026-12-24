@@ -1768,23 +1768,22 @@ pub fn attachment_track(key: SharedString, frac: f32, duration: Option<f32>, cx:
                     window.refresh();
                 }
             });
-            if cx.try_global::<Store>().and_then(|s| s.seek.as_ref()).is_some_and(|s| s.key == key) {
-                let drag_b = cx.try_global::<Store>().and_then(|s| s.seek.as_ref()).map_or(b, |s| s.bounds);
-                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture {
-                        return;
-                    }
-                    let Some(s) = cx.try_global::<Store>().and_then(|s| s.seek.as_ref()) else { return };
-                    let (k, d) = (s.key.clone(), s.duration);
-                    seek_to(&k, frac_in(drag_b, e.position.x), d, cx);
-                    window.refresh();
-                });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Bubble {
-                        seek_end(cx);
-                    }
-                });
-            }
+            let k = key.clone();
+            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    return;
+                }
+                let Some(s) = cx.try_global::<Store>().and_then(|s| s.seek.as_ref()).filter(|s| s.key == k) else { return };
+                let (d, bounds) = (s.duration, s.bounds);
+                seek_to(&k, frac_in(bounds, e.position.x), d, cx);
+                window.refresh();
+            });
+            let k = key.clone();
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && cx.try_global::<Store>().and_then(|s| s.seek.as_ref()).is_some_and(|s| s.key == k) {
+                    seek_end(cx);
+                }
+            });
         },
     )
 }
@@ -1911,7 +1910,8 @@ pub fn attachment_controls(url: &SharedString, cx: &App) -> AnyElement {
     let track = div()
         .relative()
         .flex_1()
-        .h(z(24.))
+        .h(z(32.))
+        .my(z(-4.))
         .mx(z(7.))
         .cursor_pointer()
         .child(attachment_track(key.clone(), frac, v.duration, cx).size_full())
