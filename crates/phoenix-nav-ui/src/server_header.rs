@@ -12,6 +12,37 @@ use crate::{
     rail_host::{RailHost, RailMenu},
 };
 
+#[derive(IntoElement)]
+struct Banner {
+    guild: u64,
+    hash: SharedString,
+    height: f32,
+}
+
+impl gpui::RenderOnce for Banner {
+    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+        let Self { guild, hash, height } = self;
+        let url = |ext: &str| -> SharedString {
+            format!("https://cdn.discordapp.com/banners/{guild}/{hash}.{ext}?size=480").into()
+        };
+        let key = ("banner-hover", guild);
+        let hovered = window.use_keyed_state(key, cx, |_, _| false);
+        let play = *hovered.read(cx) && window.is_window_active() && window.is_visible()
+            && !cx.reduce_motion() && !phoenix_base::prefs::reduced_motion();
+        div().id(key).absolute().bottom_0().left_0().right_0().h(px(height))
+            .child(gpui::img(url("png")).size_full().object_fit(gpui::ObjectFit::Cover))
+            .when(hash.starts_with("a_"), |d| {
+                d.on_hover(move |on, _, cx| hovered.update(cx, |state, cx| {
+                    if *state != *on {
+                        *state = *on;
+                        cx.notify();
+                    }
+                }))
+                .when(play, |d| d.child(gpui::img(url("gif")).id("banner-frames").absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover)))
+            })
+    }
+}
+
 pub fn render<H: RailHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
     match app.selected_guild().and_then(|g| app.guild(g)) {
         None => div()
@@ -63,7 +94,6 @@ pub fn render<H: RailHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
             let guild_badge_el = crate::guild_badge::element(badge_kind, crate::guild_badge::premium(g.boosts, g.boost_tier), 18.);
             div()
                 .id("guild-banner")
-                .group("guild-banner")
                 .flex_none()
                 .relative()
                 .when_some(banner, |d, col| {
@@ -71,21 +101,7 @@ pub fn render<H: RailHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
                         .bg(c(col))
                         .overflow_hidden()
                         .when_some(hash.clone(), |d, hash| {
-                            let url = |ext: &str| -> SharedString {
-                                format!("https://cdn.discordapp.com/banners/{gid}/{hash}.{ext}?size=480").into()
-                            };
-                            let animated = hash.starts_with("a_");
-                            d.child(gpui::img(url("png")).absolute().bottom_0().left_0().right_0().w_full().h(px(full_h)).object_fit(gpui::ObjectFit::Cover))
-                                .when(animated, |d| {
-                                    d.child(
-                                        div()
-                                            .absolute()
-                                            .inset_0()
-                                            .opacity(0.)
-                                            .group_hover("guild-banner", |s| s.opacity(1.))
-                                            .child(gpui::img(url("gif")).id("banner-frames").size_full().object_fit(gpui::ObjectFit::Cover)),
-                                    )
-                                })
+                            d.child(Banner { guild: gid, hash: hash.into(), height: full_h })
                         })
                         .child(
                             div().absolute().top_0().left_0().right_0().h(z(56.)).bg(gpui::linear_gradient(
@@ -187,5 +203,65 @@ pub fn render<H: RailHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
                 .when(banner.is_none(), |d| d.h(px(m::HEADER_H + 1.)))
                 .into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{App, ImageCache, ImageCacheError, Render, RenderImage, Resource, TestAppContext, Window};
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct Requests { png: usize, gif: usize }
+
+    impl ImageCache for Requests {
+        fn load(&mut self, resource: &Resource, _: &mut Window, _: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+            if let Resource::Uri(uri) = resource {
+                if uri.contains(".gif?") { self.gif += 1; }
+                if uri.contains(".png?") { self.png += 1; }
+            }
+            None
+        }
+    }
+
+    struct Header(gpui::Entity<Requests>);
+    impl Render for Header {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(gpui::image_cache(self.0.clone()).size(px(100.)).absolute().left(px(25.)).top(px(10.))
+                .child(Banner { guild: 1, hash: "a_banner".into(), height: 100. }))
+        }
+    }
+
+    #[gpui::test]
+    fn gif_requested_only_while_hovered(cx: &mut TestAppContext) {
+        let requests = cx.new(|_| Requests::default());
+        let handle = cx.add_window(|_, _| Header(requests.clone()));
+        let mut window = gpui::VisualTestContext::from_window(handle.into(), cx);
+        window.deactivate_window();
+        window.update(|w, _| w.activate_window());
+        window.run_until_parked();
+        window.update(|w, _| assert!(w.is_window_active()));
+        let draw = |w: &mut gpui::VisualTestContext| w.update(|w, cx| w.draw(cx).clear(cx));
+        let hover = |w: &mut gpui::VisualTestContext, x| w.simulate_mouse_move(gpui::point(px(x), px(20.)), None::<gpui::MouseButton>, gpui::Modifiers::none());
+        hover(&mut window, 200.);
+        draw(&mut window);
+        window.update(|_, cx| {
+            assert!(requests.read(cx).png > 0);
+            assert_eq!(requests.read(cx).gif, 0);
+        });
+        hover(&mut window, 50.);
+        draw(&mut window);
+        window.update(|_, cx| assert!(requests.read(cx).gif > 0));
+        window.deactivate_window();
+        window.update(|_, cx| requests.update(cx, |r, _| r.gif = 0));
+        draw(&mut window);
+        window.update(|_, cx| assert_eq!(requests.read(cx).gif, 0));
+        window.update(|w, _| w.activate_window());
+        window.run_until_parked();
+        hover(&mut window, 200.);
+        window.update(|_, cx| requests.update(cx, |r, _| r.gif = 0));
+        draw(&mut window);
+        window.update(|_, cx| assert_eq!(requests.read(cx).gif, 0));
     }
 }
