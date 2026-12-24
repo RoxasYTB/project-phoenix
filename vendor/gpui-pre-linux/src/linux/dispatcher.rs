@@ -30,21 +30,56 @@ const MIN_THREADS: usize = 2;
 impl LinuxDispatcher {
     pub fn new(main_sender: PriorityQueueCalloopSender<RunnableVariant>) -> Self {
         let (background_sender, background_receiver) = PriorityQueueReceiver::new();
-        let thread_count =
+        let reclaim = gpui::RECLAIM_PAGES.get().copied();
+        let mut thread_count =
             std::thread::available_parallelism().map_or(MIN_THREADS, |i| i.get().max(MIN_THREADS));
+        // Sharing image jobs across fewer heaps limits partially occupied pages
+        // per size class. Leave the default pool unchanged for other GPUI hosts.
+        if reclaim.is_some() {
+            thread_count = thread_count.min(6);
+        }
 
         let mut background_threads = (0..thread_count)
             .map(|i| {
-                let receiver: PriorityQueueReceiver<RunnableVariant> = background_receiver.clone();
+                let mut receiver: PriorityQueueReceiver<RunnableVariant> = background_receiver.clone();
                 std::thread::Builder::new()
                     .name(format!("Worker-{i}"))
                     .spawn(move || {
-                        for runnable in receiver.iter() {
+                        let mut last_collect = std::time::Instant::now();
+                        let mut idle = true;
+                        loop {
+                            let runnable = if let Some(collect) = reclaim {
+                                // Even a parked worker can receive frees from other
+                                // threads long after its last task finished.
+                                let wait = Duration::from_secs(if idle { 30 } else { 2 });
+                                match receiver.pop_timeout(wait) {
+                                    Err(_) => break,
+                                    Ok(None) => {
+                                        collect();
+                                        last_collect = std::time::Instant::now();
+                                        idle = true;
+                                        continue;
+                                    }
+                                    Ok(Some(task)) => task,
+                                }
+                            } else {
+                                let Ok(task) = receiver.pop() else { break };
+                                task
+                            };
                             let location = runnable.metadata().location;
                             let spawned = runnable.metadata().spawned;
                             profiler::update_running_task(spawned, location);
                             runnable.run();
                             profiler::save_task_timing();
+                            idle = false;
+                            // A stream of small tasks can prevent a timeout forever.
+                            if let Some(collect) = reclaim
+                                && last_collect.elapsed() >= Duration::from_secs(5)
+                                && receiver.is_empty()
+                            {
+                                collect();
+                                last_collect = std::time::Instant::now();
+                            }
                         }
                     })
                     .unwrap()

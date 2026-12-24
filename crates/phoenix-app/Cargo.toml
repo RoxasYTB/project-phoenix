@@ -19,6 +19,7 @@ gpui-component = "0.10.0"
 gpui-base = "0.10.0"
 futures = "0.3"
 mimalloc = { version = "0.1", default-features = false }
+libmimalloc-sys = { version = "0.1.49", default-features = false, features = ["extended"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 phoenix-actions = { path = "../phoenix-actions" }
