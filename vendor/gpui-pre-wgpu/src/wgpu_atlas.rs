@@ -221,9 +221,12 @@ impl WgpuAtlasTextures {
         min_size: Size<DevicePixels>,
         kind: AtlasTextureKind,
     ) -> &mut WgpuAtlasTexture {
-        const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
-            width: DevicePixels(1024),
-            height: DevicePixels(1024),
+        // Small glyph sets and secondary windows often need just one sheet.
+        // Keep packing at the original density once the first sheet fills.
+        let edge = if self.storage[kind].textures.is_empty() { 512 } else { 1024 };
+        let default_size = Size {
+            width: DevicePixels(edge),
+            height: DevicePixels(edge),
         };
         let max_texture_size = self.max_texture_size as i32;
         let max_atlas_size = Size {
@@ -231,7 +234,7 @@ impl WgpuAtlasTextures {
             height: DevicePixels(max_texture_size),
         };
 
-        let size = min_size.min(&max_atlas_size).max(&DEFAULT_ATLAS_SIZE);
+        let size = min_size.max(&default_size).min(&max_atlas_size);
         let format = match kind {
             AtlasTextureKind::Monochrome => wgpu::TextureFormat::R8Unorm,
             AtlasTextureKind::Subpixel | AtlasTextureKind::Polychrome => self.color_texture_format,
@@ -572,9 +575,11 @@ mod tests {
             width: DevicePixels(64),
             height: DevicePixels(64),
         };
+        // Two of these cannot fit together on the first sheet, but one
+        // must fit beside the keeper so the test exercises tile reuse.
         let big = Size {
-            width: DevicePixels(700),
-            height: DevicePixels(700),
+            width: DevicePixels(350),
+            height: DevicePixels(350),
         };
 
         let make_key = |image_id: usize| {
