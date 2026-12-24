@@ -218,9 +218,10 @@ La liste des salons et la liste des membres sont des `list` GPUI (seules les lig
 
 ## Allocateur mimalloc (01/12, cible 5)
 
-- `discord-phoenix` et l'example `frames` utilisent `mimalloc::MiMalloc` (`default-features = false`, 2 crates de plus : `mimalloc`, `libmimalloc-sys`). Le réglage glibc `mallopt(M_ARENA_MAX, 2)` de `main.rs` est retiré, il ne s'applique plus.
+- Historique : `discord-phoenix` et l'example `frames` ont utilisé `mimalloc::MiMalloc`, puis le build par défaut est revenu à glibc (RSS plus bas ici). `crates/phoenix-base/src/alloc.rs` garde l'allocateur Phoenix (mimalloc 3, purge immédiate) en option `--features mimalloc`. Le réglage glibc `mallopt(M_ARENA_MAX, 1)` est appliqué par `phoenix-base/src/memory.rs` pour le build par défaut.
+- A/B au repos (12/12, `frames 2000` mock, build dev, `MALLOC_ARENA_MAX=1`) : glibc 607 Mo au chargement et 664 Mo après `malloc_trim` contre 637 Mo et 703 Mo pour l'allocateur Phoenix après `mi_collect` ; les temps de frame restent dans le bruit. glibc reste le défaut Linux, l'allocateur Phoenix reste pour musl et les A/B.
 - Profils Cargo : déjà au maximum utile. `[profile.dev.package."*"]` opt-level 2 sans debug, `[profile.dev]` debug line-tables-only, `dev-fast` (Cranelift, voir DEV_LOOP.md), release LTO fat + codegen-units 1 + panic abort + strip. Rien d'autre retenu sans mesure.
-- Mesure A/B à faire au repos : `~/.cache/frames-system-1d3f20373` (System, int-bin 1d3f20373) contre `int-bin/frames` après merge, même commande hors écran (Xvfb), p50/p95 et RSS.
+- La mesure A/B au repos est faite (voir ci-dessus) ; prochaine étape éventuelle : un profil `heaptrack`/`perf` sur une vraie session, pas disponible sur cette machine (`perf_event_paranoid = 3`).
 
 ## Dépendances lourdes et coûts par frame (01/12)
 

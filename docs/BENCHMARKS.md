@@ -129,9 +129,11 @@ why idle CPU stays near zero.
 
 - **Bounded chat image cache** (`media/lru.rs`). GPUI's default `img()` keeps every decoded
   image and its texture for the life of the window. Chat attachments and embeds now go
-  through an LRU with a 128 MiB budget of decoded pixels. Images drawn in the last 256 loads
-  are never evicted. Images are requested from Discord's media proxy at 2× their display size,
-  and GPUI decodes them on its background executor, never on the UI thread.
+  through an LRU with a 32 MiB budget of decoded pixels, plus a 16 MiB allowance while
+  recent channels are on screen. Images drawn in the last frames of a recent context are
+  never evicted, and the idle sweep compresses the rest to ~16 MiB of hot decoded frames.
+  Images are requested from Discord's media proxy at 2× their display size, and GPUI decodes
+  them on its background executor, never on the UI thread.
 - **Embed markdown is parsed once.** Embed descriptions and field values used to be parsed and
   laid out on every frame while visible. They are now cached by text and theme generation
   (512 entries).
@@ -140,8 +142,11 @@ why idle CPU stays near zero.
   `MESSAGE_CREATE` used to scan the whole channel. They now use a binary search over the
   snowflake-ordered history, falling back to a scan only for out-of-order entries. Updates no
   longer clone the previous message.
-- **mimalloc**: tried as the global allocator, then dropped. Idle RSS was 199/204 MiB against
-  217/193 MiB with glibc, inside the run-to-run noise, and the binary grew by 0.3 MiB.
+- **mimalloc**: an early mimalloc 2 build measured higher/noisy RSS than glibc here. Phoenix keeps
+  a mimalloc 3 wrapper in `phoenix-base/src/alloc.rs` (immediate purge, on-demand commit) as an
+  opt-in (`--features mimalloc`). In the settled `frames 2000` A/B it ends at 703 MB against
+  664 MB for glibc with one arena, and the frame times are within run-to-run noise, so glibc
+  remains the default on Linux; the wrapper is kept for A/B and musl targets.
 - **Not done yet**: per-frame allocations, about 6000 for a full window. Most come from
   building GPUI element trees, which is inherent to an immediate-mode UI. No sampling
   profiler is available on this machine (`perf_event_paranoid = 3`, no perf or heaptrack), so

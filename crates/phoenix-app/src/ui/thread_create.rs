@@ -30,8 +30,9 @@ impl ThreadCreateHost for PhoenixApp {
     fn thread_source_preview(&self, channel: Id, msg: Id, cx: &mut Context<Self>) -> Option<AnyElement> {
         let entry = self.messages.get(&channel)?;
         let i = entry.index_of(msg)?;
+        let r = phoenix_chat_ui::message_view::rendered_message(self, channel, entry, i);
         let entity = cx.entity();
-        Some(crate::ui::chat::message(self, &entity, &entry.msgs[i], &entry.rendered[i], entry, cx).into_any_element())
+        Some(crate::ui::chat::message(self, &entity, &entry.msgs[i], &r, entry, cx).into_any_element())
     }
 }
 

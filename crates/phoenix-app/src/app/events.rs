@@ -59,14 +59,14 @@ impl PhoenixApp {
                 self.parity.inbox.mentions.retain(|m| m.id != id);
                 if let Some(mut e) = self.messages.remove(&channel) {
                     if let Some(ix) = e.index_of(id) {
+                        phoenix_chat_ui::rendered::invalidate(channel, id);
                         e.msgs.remove(ix);
-                        e.rendered.remove(ix);
                         let selected = self.sel.channel == Some(channel);
                         if selected {
                             self.lists.message_list.splice(ix + 1..ix + 2, 0);
                         }
-                        if ix < e.msgs.len() {
-                            e.rendered[ix] = self.render_msg(&e.msgs[ix], ix.checked_sub(1).map(|p| &e.msgs[p]));
+                        if let Some(next) = e.msgs.get(ix) {
+                            phoenix_chat_ui::rendered::invalidate(channel, next.id);
                             if selected {
                                 ui::chat::rows::refresh(&self.lists.message_list, ix + 1);
                             }

@@ -1,8 +1,9 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{App, ImageCacheError, ImageSource, RenderImage, SharedString, Window};
+
+use crate::image_lru::ImageLru;
 
 pub const TO_LEFT: [(f32, f32); 17] = [
     (0., 0.), (0.047, 0.013), (0.092, 0.049), (0.136, 0.104), (0.18, 0.175), (0.226, 0.259),
@@ -11,11 +12,10 @@ pub const TO_LEFT: [(f32, f32); 17] = [
 ];
 
 const MAX_SIDE: u32 = 512;
-
-type Cache = HashMap<String, Option<Arc<RenderImage>>>;
+const CACHE_ENTRIES: usize = 24;
 
 thread_local! {
-    static CACHE: RefCell<Cache> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<ImageLru<String, Option<Arc<RenderImage>>>> = RefCell::new(ImageLru::new(CACHE_ENTRIES));
 }
 
 pub fn alpha_at(x: f32) -> f32 {
@@ -35,18 +35,24 @@ pub fn source(url: SharedString) -> ImageSource {
 }
 
 fn get(url: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
-    if let Some(hit) = CACHE.with(|c| c.borrow().get(url).cloned()) {
+    let key = url.to_owned();
+    if let Some(hit) = CACHE.with(|c| c.borrow_mut().get(&key).cloned()) {
         return hit;
     }
-    CACHE.with(|c| c.borrow_mut().insert(url.to_owned(), None));
+    let dropped = CACHE.with(|c| c.borrow_mut().insert(key.clone(), None));
+    for img in dropped.into_iter().flatten() {
+        cx.drop_image(img, None);
+    }
     let http = cx.http_client();
-    let key = url.to_owned();
     cx.spawn(async move |cx| {
         let Some(bytes) = crate::fetch_bytes(http, &key).await else { return };
         let baked = cx.background_executor().spawn(async move { bake(&bytes) }).await;
         let Some(img) = baked else { return };
         cx.update(|cx| {
-            CACHE.with(|c| c.borrow_mut().insert(key, Some(Arc::new(img))));
+            let dropped = CACHE.with(|c| c.borrow_mut().insert(key, Some(Arc::new(img))));
+            for img in dropped.into_iter().flatten() {
+                cx.drop_image(img, None);
+            }
             cx.refresh_windows();
         });
     })
