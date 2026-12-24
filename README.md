@@ -180,8 +180,10 @@ Full method and caveats: [docs/perf.md](docs/perf.md) and [docs/BENCHMARKS.md](d
 | Wakeups per second | 243 to 303 | 186 | 127 |
 | On disk | 560 MB install + 708 MB profile | | **55.9 MB** binary |
 
-PSS counts shared pages once, so it is the fair number for memory: Phoenix uses 2.6 to 2.8 times
-less than Discord on a real account, and 4.4 to 4.8 times less in the release build.
+PSS divides shared pages among processes; RSS counts each process's full resident pages.
+The 202 MiB PSS run used mock data without real avatars or media. It is not a memory target
+for a signed-in session. A [later real-account release run](docs/BENCHMARKS.md#first-series-2026-12-01t2354-loaded-machine-to-redo)
+measured 539 MiB PSS and 589 MiB RSS at idle on a loaded machine.
 The CPU columns are not like for like (the real-account run is an unoptimized dev build).
 
 | Start-up | |
