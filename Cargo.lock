@@ -7402,6 +7402,7 @@ dependencies = [
  "gpui-base",
  "gpui-component",
  "gpui-pre",
+ "gpui-pre-linux",
  "gpui-pre-platform",
  "image",
  "libc",

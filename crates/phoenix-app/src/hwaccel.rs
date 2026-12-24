@@ -65,15 +65,27 @@ pub fn only_nvidia_gpus(drm: &Path) -> bool {
     !vendors.is_empty() && vendors.iter().all(|v| v == "0x10de")
 }
 
+fn prefer_nvidia(only_nvidia: bool, compositor: Option<u32>) -> bool {
+    only_nvidia || compositor == Some(0x10de)
+}
+
 pub fn apply_at_startup() {
     let dirs: Vec<&Path> = ICD_DIRS.iter().map(Path::new).collect();
     if enabled(&crate::ui::settings::LocalPrefs::load()) {
-        if DRIVER_VARS.iter().any(|k| std::env::var_os(k).is_some()) {
+        if DRIVER_VARS.iter().chain(["ZED_DEVICE_ID", "DRI_PRIME", "__NV_PRIME_RENDER_OFFLOAD", "LIBGL_ALWAYS_SOFTWARE", "VK_ADD_DRIVER_FILES", "VK_LOADER_DRIVERS_FORCE"].iter())
+            .any(|k| std::env::var_os(k).is_some()) {
             return;
         }
         let egl: Vec<&Path> = EGL_VENDOR_DIRS.iter().map(Path::new).collect();
-        let nvidia_only = Path::new("/proc/driver/nvidia/version").exists() && only_nvidia_gpus(Path::new("/sys/class/drm"));
-        set_startup_env(nvidia_only_env(&dirs, &egl, nvidia_only));
+        if !Path::new("/proc/driver/nvidia/version").exists() {
+            return;
+        }
+        let only_nvidia = only_nvidia_gpus(Path::new("/sys/class/drm"));
+        #[cfg(target_os = "linux")]
+        let compositor = if only_nvidia { None } else { gpui_linux::wayland_compositor_vendor() };
+        #[cfg(not(target_os = "linux"))]
+        let compositor = None;
+        set_startup_env(nvidia_only_env(&dirs, &egl, prefer_nvidia(only_nvidia, compositor)));
         return;
     }
     set_startup_env(software_env(lavapipe_icd(&dirs).as_deref()).into_iter().filter(|(k, _)| std::env::var_os(k).is_none()).collect());
@@ -135,6 +147,15 @@ mod tests {
         let env = nvidia_only_env(&[icd.as_path()], &[egl.as_path()], true);
         assert_eq!(env[1], ("__EGL_VENDOR_LIBRARY_FILENAMES", egl.join("10_nvidia.json").to_string_lossy().into_owned()));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn hybrid_driver_filter_requires_a_matching_compositor() {
+        assert!(prefer_nvidia(true, None));
+        assert!(prefer_nvidia(false, Some(0x10de)));
+        assert!(!prefer_nvidia(false, Some(0x1002)));
+        assert!(!prefer_nvidia(false, Some(0x8086)));
+        assert!(!prefer_nvidia(false, None));
     }
 
     #[test]
