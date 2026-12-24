@@ -484,13 +484,11 @@ fn fetch(cx: &mut App, key: &SharedString) {
             (Some(p), _) => Some(p),
             (None, Some(page)) => cx.background_spawn(async move { phoenix_media::ytdlp::stream_source(&page) }).await,
             (None, None) => {
-                use futures::AsyncReadExt;
-                let mut bytes = Vec::new();
-                let ok = match http.get(&src, Default::default(), true).await {
-                    Ok(mut r) if r.status().is_success() => r.body_mut().take(video_file::MAX_DOWNLOAD as u64 + 1).read_to_end(&mut bytes).await.is_ok(),
-                    _ => false,
+                let bytes = match http.get(&src, Default::default(), true).await {
+                    Ok(r) if r.status().is_success() => phoenix_media::cache::body_bytes(r.into_body(), video_file::MAX_DOWNLOAD as u64 + 1).await.ok(),
+                    _ => None,
                 };
-                if ok && bytes.len() <= video_file::MAX_DOWNLOAD {
+                if let Some(bytes) = bytes.filter(|b| b.len() <= video_file::MAX_DOWNLOAD) {
                     let target = video_file::temp_path(&src);
                     cx.background_spawn(async move {
                         std::fs::create_dir_all(video_file::temp_dir()).ok()?;

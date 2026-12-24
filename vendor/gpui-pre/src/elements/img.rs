@@ -704,19 +704,28 @@ impl Asset for ImageAssetLoader {
                     use anyhow::Context as _;
                     use futures::AsyncReadExt as _;
 
-                    let mut response = client
+                    let response = client
                         .get(uri.as_ref(), ().into(), true)
                         .await
                         .with_context(|| format!("loading image asset from {uri:?}"))?;
-                    let mut body = Vec::new();
-                    response.body_mut().read_to_end(&mut body).await?;
-                    if !response.status().is_success() {
+                    let status = response.status();
+                    let body = match response.into_body() {
+                        http_client::AsyncBody(http_client::Inner::Bytes(cursor)) if cursor.position() == 0 => {
+                            Vec::from(cursor.into_inner())
+                        }
+                        mut reader => {
+                            let mut bytes = Vec::new();
+                            reader.read_to_end(&mut bytes).await?;
+                            bytes
+                        }
+                    };
+                    if !status.is_success() {
                         let mut body = String::from_utf8_lossy(&body).into_owned();
                         let first_line = body.lines().next().unwrap_or("").trim_end();
                         body.truncate(first_line.len());
                         return Err(ImageCacheError::BadStatus {
                             uri,
-                            status: response.status(),
+                            status,
                             body,
                         });
                     }
@@ -725,7 +734,7 @@ impl Asset for ImageAssetLoader {
                 Resource::Embedded(path) => {
                     let data = asset_source.load(&path).ok().flatten();
                     if let Some(data) = data {
-                        data.to_vec()
+                        data.into_owned()
                     } else {
                         return Err(ImageCacheError::Asset(
                             format!("Embedded resource not found: {}", path).into(),
