@@ -29,6 +29,7 @@ mod action;
 mod app;
 mod arena;
 mod asset_cache;
+mod animation_frames;
 mod assets;
 mod bounds_tree;
 mod color;

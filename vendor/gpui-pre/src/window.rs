@@ -5798,6 +5798,20 @@ impl Window {
         frame_index: usize,
         grayscale: bool,
     ) -> Result<()> {
+        self.paint_image_frame(bounds, image_bounds, corner_radii, data, frame_index, None, grayscale)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_image_frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        selected: Option<&image::Frame>,
+        grayscale: bool,
+    ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
         let visible_bounds = bounds.intersect(&image_bounds);
@@ -5814,8 +5828,14 @@ impl Window {
         };
 
         let pixels = std::cell::OnceCell::new();
-        let (pixels_ref, image) = (&pixels, &data);
+        let animated = std::cell::OnceCell::new();
+        let (pixels_ref, animated_ref, image) = (&pixels, &animated, &data);
         let mut build = move || {
+            if let Some(animation) = &image.animation {
+                let frame = selected.or_else(|| animated_ref.get_or_init(|| animation.frame(frame_index)).as_deref())
+                    .context("animation frame unavailable")?;
+                return Ok(Some((image.size(frame_index), Cow::Borrowed(frame.buffer().as_raw().as_slice()))));
+            }
             let frames = pixels_ref.get_or_init(|| image.upload_pixels());
             Ok(Some((
                 image.size(frame_index),
@@ -5919,6 +5939,21 @@ impl Window {
         filter: crate::image_blur::ImageFilter,
         mask: &[(f32, f32)],
     ) -> Result<()> {
+        self.paint_filtered_frame(bounds, image_bounds, data, frame_index, None, grayscale, filter, mask)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_filtered_frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        selected: Option<&image::Frame>,
+        grayscale: bool,
+        filter: crate::image_blur::ImageFilter,
+        mask: &[(f32, f32)],
+    ) -> Result<()> {
         let scale = self.scale_factor();
         let width = (f32::from(image_bounds.size.width) * scale).round().max(0.) as u32;
         let height = (f32::from(image_bounds.size.height) * scale).round().max(0.) as u32;
@@ -5926,9 +5961,9 @@ impl Window {
             sigma: filter.sigma * scale,
             ..filter
         };
-        let Some(blurred) = crate::image_blur::blurred(&data, frame_index, width, height, device)
+        let Some(blurred) = crate::image_blur::blurred_frame(&data, frame_index, selected, width, height, device)
         else {
-            return self.paint_image(bounds, image_bounds, Corners::default(), data, frame_index, grayscale);
+            return self.paint_image_frame(bounds, image_bounds, Corners::default(), data, frame_index, selected, grayscale);
         };
         for image in blurred.evicted {
             self.drop_image(image).log_err();
@@ -6124,16 +6159,12 @@ impl Window {
     /// Returns whether every frame of an image is present in the sprite atlas.
     #[cfg(any(test, feature = "test-support"))]
     pub fn has_image_atlas_entry(&self, data: &RenderImage) -> bool {
-        data.frame_count() > 0
-            && (0..data.frame_count()).all(|frame_index| {
-                self.sprite_atlas.contains(
-                    &RenderImageParams {
-                        image_id: data.id,
-                        frame_index,
-                    }
-                    .into(),
-                )
-            })
+        data.frame_count() > 0 && (0..data.frame_count()).all(|index| self.has_image_frame(data, index))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn has_image_frame(&self, data: &RenderImage, frame_index: usize) -> bool {
+        self.sprite_atlas.contains(&RenderImageParams { image_id: data.id, frame_index }.into())
     }
 
     /// Add a node to the layout tree for the current frame. Takes the `Style` of the element for which

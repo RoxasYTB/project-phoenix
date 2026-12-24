@@ -105,6 +105,17 @@ pub fn blurred(
     height: u32,
     filter: ImageFilter,
 ) -> Option<BlurredImage> {
+    blurred_frame(source, frame, None, width, height, filter)
+}
+
+pub(crate) fn blurred_frame(
+    source: &Arc<RenderImage>,
+    frame: usize,
+    selected: Option<&Frame>,
+    width: u32,
+    height: u32,
+    filter: ImageFilter,
+) -> Option<BlurredImage> {
     if filter.sigma <= 0.0 || width == 0 || height == 0 {
         return None;
     }
@@ -129,8 +140,16 @@ pub fn blurred(
             evicted: Vec::new(),
         });
     }
-    let pixels = source.transient_pixels();
-    let bytes = pixels.get(frame)?.buffer().as_raw().as_slice();
+    let (pixels, animated);
+    let bytes = if let Some(frame) = selected {
+        frame.buffer().as_raw().as_slice()
+    } else if let Some(stream) = &source.animation {
+        animated = stream.frame(frame)?;
+        animated.buffer().as_raw().as_slice()
+    } else {
+        pixels = source.transient_pixels();
+        pixels.get(frame)?.buffer().as_raw().as_slice()
+    };
     let size = source.size(frame);
     let (image, pad) = blur_bgra(
         bytes,

@@ -53,8 +53,7 @@ use collections::FxHashMap;
 use futures::channel::oneshot;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
 use image::RgbaImage;
-use image::codecs::{gif::GifDecoder, webp::WebPDecoder};
-use image::{DynamicImage, Frame, Rgba};
+use image::{DynamicImage, Frame};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use scheduler::Instant;
 pub use scheduler::RunnableMeta;
@@ -3471,105 +3470,6 @@ pub(crate) fn decode_static_image_from_decoder(
     Ok(SmallVec::from_elem(Frame::new(data), 1))
 }
 
-const ANIMATION_BYTE_BUDGET: usize = 96 << 20;
-
-fn frame_ms(frame: &Frame) -> f64 {
-    let (numer, denom) = frame.delay().numer_denom_ms();
-    if denom == 0 {
-        0.
-    } else {
-        f64::from(numer) / f64::from(denom)
-    }
-}
-
-fn with_extra_delay(frame: Frame, extra_ms: f64) -> Frame {
-    let ms = frame_ms(&frame) + extra_ms;
-    let (left, top) = (frame.left(), frame.top());
-    let delay = image::Delay::from_numer_denom_ms((ms * 1000.).round() as u32, 1000);
-    Frame::from_parts(frame.into_buffer(), left, top, delay)
-}
-
-fn decode_animated_frames<'a>(
-    decoder: impl image::AnimationDecoder<'a>,
-    format_name: &str,
-) -> Result<SmallVec<[Frame; 1]>> {
-    let mut frames: SmallVec<[Frame; 1]> = SmallVec::new();
-    let mut stride = 1usize;
-    let mut seen = 0usize;
-    let mut bytes = 0usize;
-
-    for frame in decoder.into_frames() {
-        match frame {
-            Ok(mut frame) => {
-                seen += 1;
-                if !(seen - 1).is_multiple_of(stride) {
-                    if let Some(last) = frames.pop() {
-                        frames.push(with_extra_delay(last, frame_ms(&frame)));
-                    }
-                    continue;
-                }
-                let size = frame.buffer().len();
-                while bytes + size > ANIMATION_BYTE_BUDGET && frames.len() > 1 {
-                    let mut kept = std::mem::take(&mut frames).into_iter();
-                    bytes = 0;
-                    while let Some(first) = kept.next() {
-                        let merged = match kept.next() {
-                            Some(second) => with_extra_delay(first, frame_ms(&second)),
-                            None => first,
-                        };
-                        bytes += merged.buffer().len();
-                        frames.push(merged);
-                    }
-                    stride *= 2;
-                }
-                for pixel in frame.buffer_mut().chunks_exact_mut(4) {
-                    pixel.swap(0, 2);
-                }
-                bytes += size;
-                frames.push(frame);
-            }
-            Err(err) => {
-                log::debug!("Skipping {format_name} frame due to decode error: {err}");
-            }
-        }
-    }
-
-    if frames.is_empty() {
-        anyhow::bail!("{format_name} could not be decoded: all frames failed");
-    }
-
-    Ok(frames)
-}
-
-// PHOENIX PATCH: one decode path for the first decode and for the ones that
-// bring freed pixels back, so both give the same frames.
-pub(crate) fn decode_raster_image(
-    bytes: &[u8],
-    format: image::ImageFormat,
-) -> Result<SmallVec<[Frame; 1]>> {
-    match format {
-        image::ImageFormat::Gif => decode_gif_image(bytes),
-        image::ImageFormat::WebP => decode_webp_image(bytes),
-        _ => decode_static_image(bytes, format),
-    }
-}
-
-pub(crate) fn decode_gif_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
-    let decoder = GifDecoder::new(Cursor::new(bytes))?;
-    decode_animated_frames(decoder, "GIF")
-}
-
-pub(crate) fn decode_webp_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
-    let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
-
-    if decoder.has_animation() {
-        let _ = decoder.set_background_color(Rgba([0, 0, 0, 0]));
-        decode_animated_frames(decoder, "WebP")
-    } else {
-        decode_static_image_from_decoder(decoder)
-    }
-}
-
 impl Hash for Image {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.id);
@@ -3647,20 +3547,15 @@ impl Image {
             ImageFormat::Pnm => image::ImageFormat::Pnm,
             ImageFormat::Svg => return self.to_image_data(svg_renderer),
         };
-        let frames = decode_raster_image(&self.bytes, format)?;
-        let source = self.clone();
-        Ok(Arc::new(RenderImage::new(frames).with_redecode(move || {
-            decode_raster_image(&source.bytes, format).ok()
-        })))
+        RenderImage::from_raster(crate::animation_frames::Source::Embedded(self.clone()), format)
     }
 
     /// Convert the clipboard image to an `ImageData` object.
     pub fn to_image_data(&self, svg_renderer: SvgRenderer) -> Result<Arc<RenderImage>> {
         let frames = match self.format {
-            ImageFormat::Gif => decode_gif_image(&self.bytes)?,
+            ImageFormat::Gif | ImageFormat::Webp => return Arc::new(self.clone()).to_releasable_image_data(svg_renderer),
             ImageFormat::Png => decode_static_image(&self.bytes, image::ImageFormat::Png)?,
             ImageFormat::Jpeg => decode_static_image(&self.bytes, image::ImageFormat::Jpeg)?,
-            ImageFormat::Webp => decode_webp_image(&self.bytes)?,
             ImageFormat::Bmp => decode_static_image(&self.bytes, image::ImageFormat::Bmp)?,
             ImageFormat::Tiff => decode_static_image(&self.bytes, image::ImageFormat::Tiff)?,
             ImageFormat::Ico => decode_static_image(&self.bytes, image::ImageFormat::Ico)?,
@@ -3808,6 +3703,10 @@ mod image_tests {
 
         assert_eq!(render_image.frame_count(), 2);
         assert_eq!(render_image.size(0), size(1.into(), 1.into()));
+        assert_eq!(render_image.resident_byte_len(), 0);
+        let red = render_image.as_bytes(0).unwrap();
+        let blue = render_image.as_bytes(1).unwrap();
+        assert!(red[2] > red[0] && blue[0] > blue[2]);
         assert_eq!(
             Duration::from(render_image.delay(0)),
             Duration::from_millis(100)
