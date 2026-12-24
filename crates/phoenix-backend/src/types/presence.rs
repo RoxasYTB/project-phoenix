@@ -79,7 +79,6 @@ impl Activity {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListEntry {
     Group { id: SharedString, count: u32 },
-    // Loading rows dominate large guilds; only materialized rows need a Member.
     Member(std::sync::Arc<Member>, Option<SharedString>),
     Loading,
 }

@@ -33,8 +33,6 @@ impl LinuxDispatcher {
         let reclaim = gpui::RECLAIM_PAGES.get().copied();
         let mut thread_count =
             std::thread::available_parallelism().map_or(MIN_THREADS, |i| i.get().max(MIN_THREADS));
-        // Sharing image jobs across fewer heaps limits partially occupied pages
-        // per size class. Leave the default pool unchanged for other GPUI hosts.
         if reclaim.is_some() {
             thread_count = thread_count.min(6);
         }
@@ -49,8 +47,6 @@ impl LinuxDispatcher {
                         let mut idle = true;
                         loop {
                             let runnable = if let Some(collect) = reclaim {
-                                // Even a parked worker can receive frees from other
-                                // threads long after its last task finished.
                                 let wait = Duration::from_secs(if idle { 30 } else { 2 });
                                 match receiver.pop_timeout(wait) {
                                     Err(_) => break,
@@ -72,7 +68,6 @@ impl LinuxDispatcher {
                             runnable.run();
                             profiler::save_task_timing();
                             idle = false;
-                            // A stream of small tasks can prevent a timeout forever.
                             if let Some(collect) = reclaim
                                 && last_collect.elapsed() >= Duration::from_secs(5)
                                 && receiver.is_empty()

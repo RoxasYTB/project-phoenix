@@ -221,8 +221,6 @@ impl WgpuAtlasTextures {
         min_size: Size<DevicePixels>,
         kind: AtlasTextureKind,
     ) -> &mut WgpuAtlasTexture {
-        // Small glyph sets and secondary windows often need just one sheet.
-        // Keep packing at the original density once the first sheet fills.
         let edge = if self.storage[kind].textures.is_empty() { 512 } else { 1024 };
         let default_size = Size {
             width: DevicePixels(edge),
@@ -575,8 +573,6 @@ mod tests {
             width: DevicePixels(64),
             height: DevicePixels(64),
         };
-        // Two of these cannot fit together on the first sheet, but one
-        // must fit beside the keeper so the test exercises tile reuse.
         let big = Size {
             width: DevicePixels(350),
             height: DevicePixels(350),

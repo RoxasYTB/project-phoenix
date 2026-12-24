@@ -381,7 +381,6 @@ impl<T> PriorityQueueReceiver<T> {
         Self::take_queued(queues, &mut self.rand)
     }
 
-    // Loaded die algorithm from https://www.keithschwarz.com/darts-dice-coins/
     fn take_queued(
         mut queues: MutexGuard<'_, PriorityQueues<T>>,
         rand: &mut SmallRng,

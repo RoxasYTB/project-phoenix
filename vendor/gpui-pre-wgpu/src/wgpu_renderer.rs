@@ -17,7 +17,6 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-// Larger scenes grow on demand; avoid reserving the same large buffer for popouts.
 const INITIAL_INSTANCE_BUFFER_SIZE: u64 = 512 * 1024;
 const MAX_INSTANCE_BUFFER_SIZE: u64 = 256 * 1024 * 1024;
 
@@ -2174,7 +2173,6 @@ impl WgpuRendererCore {
                     resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        // Only the resolved texture is sampled by the compositing pass.
                         store: if resolve_target.is_some() {
                             wgpu::StoreOp::Discard
                         } else {
@@ -2878,8 +2876,6 @@ fn create_context<W: HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 
         Ok((context, surface))
     };
 
-    // GL enumeration initializes EGL and can load an entire second driver
-    // stack. Avoid it only when Vulkan actually configures the target GPU.
     #[cfg(target_os = "linux")]
     if std::env::var_os("ZED_DEVICE_ID").is_none()
         && let Ok((context, surface)) = open(WgpuContext::instance_for(

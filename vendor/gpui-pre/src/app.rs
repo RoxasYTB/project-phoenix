@@ -1428,8 +1428,6 @@ impl App {
         }
         self.render_trim_pending = true;
         self.spawn(async move |cx| {
-            // The first interval includes the frame that armed the timer.
-            // The next one distinguishes a burst from sustained rendering.
             loop {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 let active = cx.update(|cx| {

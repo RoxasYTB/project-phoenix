@@ -80,7 +80,6 @@ fn page_content(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Phoe
         return crate::ui::favorites::empty_page(cx);
     }
     if app.sel.guild.is_none() && app.nav.home != HomeView::Dm {
-        // These cached regions disappear rather than laying out an empty list.
         use crate::ui::region::Kind;
         for kind in [Kind::Messages, Kind::Members, Kind::Composer, Kind::Header] {
             crate::media::lru::unmount(kind as usize + 1, cx);

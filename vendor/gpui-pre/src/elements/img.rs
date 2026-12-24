@@ -873,7 +873,6 @@ mod tests {
                     .into_any_element()
             });
         };
-        // The first draw uploads frame 0 and selects frame 1 for all later draws.
         draw(0., 1., window);
         assert!(window.update(|w, _| w.has_image_frame(&image, 0)));
         draw(120., 1., window);

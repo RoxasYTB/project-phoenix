@@ -128,8 +128,6 @@ pub fn output_fps(probe_fps: f64) -> f64 {
 }
 
 pub fn video_args(path: &Path, start: f64, rate: f64, fps: f64, max: (u32, u32), looped: bool, decoder: Option<&str>) -> Vec<String> {
-    // Auto-sized decoder pools keep extra full-resolution frames per CPU,
-    // even when the player only displays a small downscaled preview.
     let mut a = ["-hide_banner", "-loglevel", "error", "-nostdin", "-filter_threads", "2", "-threads:v", "2"].map(String::from).to_vec();
     if let Some(d) = decoder {
         a.extend(["-c:v".into(), d.to_owned()]);
@@ -418,14 +416,11 @@ impl Session {
             .spawn()
             .ok()?;
         let stdout = child.stdout.take()?;
-        // The reader also owns a frame while blocked on send, and poll holds
-        // the next timed frame. One queued frame still allows read-ahead.
         let (tx, rx) = sync_channel::<Frame>(1);
         let (start, step) = (spec.start, spec.rate / spec.fps.max(1.));
         std::thread::Builder::new()
             .name("phoenix-video-in".into())
             .spawn(move || {
-                // Buffer PAM headers only; read_exact can bypass it for pixel data.
                 let mut r = std::io::BufReader::new(stdout);
                 let mut k = 0u64;
                 while let Some((width, height, data)) = ffmpeg::read_pam(&mut r) {

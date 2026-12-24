@@ -85,7 +85,6 @@ pub fn tracked(region: usize, child: impl IntoElement) -> Tracked {
     Tracked { region: region.min(REGIONS - 1), child: child.into_any_element() }
 }
 
-/// Invalidate the last layout of a cached view that is no longer in the tree.
 pub fn unmount(region: usize, cx: &mut App) {
     if !MOUNTED.with_borrow_mut(|m| m.get_mut(region).is_some_and(std::mem::take)) {
         return;
@@ -298,8 +297,6 @@ impl LruImageCache {
         (shown, left, packed)
     }
 
-    // A scroll burst can end before any of its images age out. Keep one timer
-    // per cache until a whole grace period passes without another load.
     fn schedule_sweep(&mut self, cx: &mut App) {
         if self.sweep_pending {
             return;
@@ -337,8 +334,6 @@ impl LruImageCache {
             let idle = Some(*key) != protected && (off || e.frame < fresh) && e.used.elapsed() >= KEEP_FOR;
             let result = e.item.get();
             if idle && current == 0 && e.context != 0 && off {
-                // Home has no adjacent chat to keep warm. Cancel pending
-                // loads too, rather than decoding them into an abandoned view.
                 if let Some(Ok(img)) = result {
                     if Arc::strong_count(&img) > 2 {
                         return true;
@@ -358,8 +353,6 @@ impl LruImageCache {
                     } else {
                         Tier::Fresh
                     };
-                    // Charge the larger of encoded and decoded sizes even
-                    // after upload, so GPU-only entries remain bounded.
                     let bytes = img.byte_len().max(img.encoded_byte_len());
                     entries.push(Candidate { tier, frame: e.frame, key: *key, bytes });
                     true
@@ -385,8 +378,6 @@ impl LruImageCache {
                 continue;
             }
             if let Some(Ok(img)) = e.item.get() {
-                // GPUI keeps the original encoded file. Reading as_bytes here
-                // would re-decode already uploaded images and pin their pixels.
                 self.released += img.discard_decoded_pixels();
                 cx.drop_image(img, window.as_deref_mut());
                 e.cooled = true;

@@ -323,8 +323,6 @@ pub fn plan(
         }
     }
     for f in sorted {
-        // The dedicated emoji passes build presentation and selector cmaps.
-        // A renamed text copy shadows those faces and loses the color font ID.
         if f.family == EMOJI_FAMILY || out.iter().any(|e| e.files.contains(&f.file)) {
             continue;
         }
@@ -640,8 +638,6 @@ fn build(reads: &std::cell::RefCell<Vec<String>>) -> Built {
             blobs.push((None, all));
             chain.push(selector);
         }
-        // fontdb already loads the system face. Only register the two
-        // filtered variants here, not another full copy of the source file.
     }
     for name in preferred_script_fonts(phoenix_i18n::locale()) {
         let _ = fc(&[name], "%{family[0]}\n");
@@ -869,8 +865,6 @@ mod tests {
     fn renamed_bitmap_emoji_are_shaped_and_rasterized_in_color() {
         let Some(bytes) = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"]
             .iter().find_map(|path| std::fs::read(path).ok()) else { return };
-        // Older caches contained a generic renamed face before the dedicated
-        // emoji face. Its PostScript name no longer identifies a color font.
         let family = "Phx Noto Color Emoji";
         let old = super::text_face(&bytes, family).unwrap();
         let system = gpui_platform::current_platform(true).text_system();

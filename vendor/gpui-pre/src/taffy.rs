@@ -72,7 +72,6 @@ impl TaffyLayoutEngine {
         self.peak_nodes >= 2048
     }
 
-    // TaffyTree::clear drops the nodes, but its slot maps never shrink.
     pub(crate) fn trim_unused(&mut self) -> bool {
         let recent = std::mem::take(&mut self.recent_nodes);
         if !self.oversized() || recent * 2 >= self.peak_nodes || self.taffy.total_node_count() != 0 {

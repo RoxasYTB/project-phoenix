@@ -271,8 +271,6 @@ fn shape_fallback(
     missing
 }
 
-// Only prune last-resort faces for simple, independent missing scalars.
-// For substitutions, complex clusters or mirrored text, let HarfRust decide.
 #[cfg(feature = "swash")]
 fn missing_scalars(line: &str, glyphs: &[ShapeGlyph]) -> Vec<u32> {
     use swash::text::{Category, Codepoint};
@@ -284,7 +282,7 @@ fn missing_scalars(line: &str, glyphs: &[ShapeGlyph]) -> Vec<u32> {
         };
         if cluster.len() != c.len_utf8()
             || c.is_whitespace()
-            || c == '\u{2011}' // HarfRust may substitute U+2010.
+            || c == '\u{2011}'
             || c.is_control()
             || c.decompose().chars() != [c]
             || c.mirror().is_some()
@@ -350,8 +348,6 @@ fn shape_run(
         )
     };
 
-    // A single missing character can probe every installed face. Cache the
-    // winning IDs, not their glyphs: spans, colours and spacing may differ.
     let key = if !missing.is_empty() && end_run - start_run <= 128 {
         Some((
             alloc::string::String::from(&line[start_run..end_run]),

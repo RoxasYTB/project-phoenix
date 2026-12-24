@@ -9,28 +9,23 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[cfg(target_os = "linux")]
 fn configure_memory() {
-    // mimalloc v3's mi_option_purge_delay (mimalloc.h); the Rust bindings
-    // expose the setter but not this option's name. Respect both env names.
     const PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
     if std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() && std::env::var_os("MIMALLOC_RESET_DELAY").is_none() {
         // SAFETY: startup runs before spawning threads; the option takes milliseconds.
         unsafe { libmimalloc_sys::mi_option_set(PURGE_DELAY, 50) };
     }
     if std::env::var_os("MIMALLOC_ALLOW_THP").is_none() {
-        // With THP=always, touching a small part of an arena faults in 2 MiB.
         // SAFETY: this process-local prctl takes four scalar arguments, no pointers.
         unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1usize, 0usize, 0usize, 0usize) };
     }
 }
 
 fn collect_pages() {
-    // SAFETY: mi_collect takes no pointers and operates on the calling thread's
-    // default heap. A separate malloc_trim still handles native glibc allocations.
+    // SAFETY: mi_collect takes no pointers and collects the calling thread's default heap.
     unsafe { libmimalloc_sys::mi_collect(true) };
 }
 
 fn collect_network_pages() {
-    // Parking can happen after every packet. Bound the frequency per worker.
     thread_local! {
         static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     }

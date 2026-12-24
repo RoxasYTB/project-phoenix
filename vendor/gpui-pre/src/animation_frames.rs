@@ -1,5 +1,3 @@
-//! GIF and animated WebP playback. Only the decoder thread owns image::Frames
-//! (which is not Send). Layout needs just the canvas and frame delays.
 use crate::{Image, ImageId};
 use anyhow::{Context as _, Result, ensure};
 use image::{
@@ -19,7 +17,6 @@ const IDLE: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
 pub(crate) enum Source {
-    // Kept for re-decoding after atlas eviction. Don't retain download buffer slack.
     File(Arc<Box<[u8]>>),
     Embedded(Arc<Image>),
 }
@@ -28,9 +25,6 @@ impl Source {
     pub(crate) fn file(bytes: Vec<u8>) -> Self {
         use std::hash::{DefaultHasher, Hasher};
 
-        // Different attachment URLs can serve identical media. Share the encoded
-        // data, not playback state. A weak reference keeps only the box header
-        // after eviction, and a collision can cost a hit but never change pixels.
         if bytes.len() < 64 * 1024 {
             return Self::File(Arc::new(bytes.into_boxed_slice()));
         }
@@ -66,7 +60,6 @@ pub(crate) struct Animation {
     pub delays: Vec<Delay>,
     frame_bytes: usize,
     playback: Mutex<Playback>,
-    // Only callers of the explicit borrowed-pixel API can pin a frame.
     pinned: OnceLock<Vec<OnceLock<Option<Frame>>>>,
 }
 
@@ -193,7 +186,6 @@ impl Animation {
             return Some(frame);
         }
         drop(state);
-        // Direct paint, clipboard or an atlas rebuilt after device loss.
         self.decode_at(index).map(Arc::new)
     }
 
@@ -210,8 +202,6 @@ impl Animation {
         now: scheduler::Instant,
     ) -> (Option<(usize, Arc<Frame>)>, Option<scheduler::Instant>) {
         let mut state = self.playback.lock();
-        // Take the pixels and their index under the same lock. A worker can
-        // replace the pool entry as soon as we release it, before atlas upload.
         let selected = state.current.zip(state.ready.upgrade());
         if selected.is_none() {
             state.current = None;
@@ -235,11 +225,7 @@ impl Animation {
             }
         }
         if !state.pending {
-            // After eviction restart at the first frame instead of replaying
-            // the entire prefix of a long animation just to resume it.
             let index = state.current.map_or(0, |i| (i + 1) % self.delays.len());
-            // Base each deadline on the last one, not the eventual paint:
-            // decoding and waiting for v-sync must not lengthen every frame.
             let delay = self.delay(index);
             let deadline = state.deadline.map(|due| {
                 let next = due + delay;
@@ -325,9 +311,6 @@ impl Pool {
         if let Some(p) = &prior {
             self.bytes -= p.bytes;
         }
-        // The decoder holds its disposal/compositing canvas, plus one BGRA
-        // output frame. A single larger canvas can play, but never alongside
-        // another resident player. No allocation depends on frame count.
         let bytes = image.frame_bytes.saturating_mul(2);
         while self.bytes.saturating_add(bytes) > BUDGET {
             let Some(old) = self.players.pop_front() else {
@@ -385,8 +368,6 @@ static SENDER: std::sync::LazyLock<mpsc::SyncSender<Job>> = std::sync::LazyLock:
                 let Some(image) = job.image.upgrade() else {
                     continue;
                 };
-                // Pool::decode replaces the old player before publishing the
-                // next one. Keep the last visible frame paintable in between.
                 let _previous = {
                     let state = image.playback.lock();
                     if state.generation != job.generation {
@@ -560,7 +541,6 @@ mod tests {
         pool.expire(Instant::now() + IDLE);
         assert_eq!(index, 1);
         assert_eq!(pixels.buffer().get_pixel(1, 0).0, [0, 255, 0, 255]);
-        // The old deadline is still in the future. Never return its stale index.
         let (selected, wake) = image.present(id, true, now);
         assert!(selected.is_none());
         assert!(wake.is_some());

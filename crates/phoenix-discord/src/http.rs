@@ -69,8 +69,6 @@ impl HttpClient for CdnHttpClient {
             let mut bytes = Vec::new();
             body.read_to_end(&mut bytes).await?;
             let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes())?;
-            // Bound outstanding bodies, not just idle connections. Hold the
-            // permit through handoff so a slow consumer cannot queue full GIFs.
             let permit = downloads.acquire_owned().await?;
             let task = rt.spawn(async move {
                 let mut rb = client.request(method, &url);
@@ -84,8 +82,6 @@ impl HttpClient for CdnHttpClient {
                 let status = resp.status().as_u16();
                 let headers: Vec<(String, Vec<u8>)> =
                     resp.headers().iter().map(|(k, v)| (k.as_str().to_owned(), v.as_bytes().to_vec())).collect();
-                // Consume transport chunks immediately instead of retaining a
-                // list of chunks alongside the final contiguous body.
                 let hint = resp.content_length().unwrap_or(0).min(4 << 20) as usize;
                 let mut body = Vec::with_capacity(hint);
                 while let Some(chunk) = resp.chunk().await? {

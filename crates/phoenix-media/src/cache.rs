@@ -122,8 +122,6 @@ impl CachingHttpClient {
     }
 }
 
-/// Transfer a buffered response without copying it, or read up to `limit`
-/// bytes from an arbitrary stream. Respect a partially consumed body.
 pub async fn body_bytes(body: AsyncBody, limit: u64) -> std::io::Result<Vec<u8>> {
     match body {
         AsyncBody(gpui::http_client::Inner::Bytes(cursor)) if cursor.position() == 0 => {

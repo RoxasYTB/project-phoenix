@@ -1,6 +1,5 @@
 use std::{future::Future, sync::OnceLock, time::Duration};
 
-/// Optional host allocator hook. Tokio calls this on the worker about to park.
 pub static ON_WORKER_PARK: OnceLock<fn()> = OnceLock::new();
 
 pub fn runtime() -> &'static tokio::runtime::Runtime {

@@ -50,8 +50,6 @@ struct CosmicTextSystemState {
     font_system: FontSystem,
     scratch: ShapeBuffer,
     swash_scale_context: ScaleContext,
-    // Bounds queries need not be followed by an upload (e.g. atlas hits).
-    // Keep only the immediate bounds-to-raster handoff, never an image history.
     pending_glyph: Option<(RenderGlyphParams, swash::scale::image::Image)>,
     /// Contains all already loaded fonts, including all faces. Indexed by `FontId`.
     loaded_fonts: Vec<LoadedFont>,
@@ -328,8 +326,6 @@ impl CosmicTextSystemState {
             };
             let primary_attributes =
                 properties.attributes(font_id, &properties.primary_family_name);
-            // Each match list contains the entire system font database. Only
-            // build fallback lists for families that actually supply glyphs.
             self.font_system.get_font_matches(&primary_attributes);
         }
     }
@@ -367,8 +363,6 @@ impl CosmicTextSystemState {
             Some(fallbacks) if !fallbacks.fallback_list().is_empty() => {
                 let mut chain: Vec<(FontId, SharedString)> = Vec::new();
                 for fallback_name in fallbacks.fallback_list() {
-                    // Coverage needs one face, not every width and weight in
-                    // the family. Cosmic opens the selected face when shaping.
                     if let Some(cached) = self.fallback_representatives.get(fallback_name.as_str()) {
                         chain.extend(cached.iter().cloned());
                         continue;
@@ -413,8 +407,6 @@ impl CosmicTextSystemState {
                 continue;
             }
 
-            // Check eligibility before creating a permanent shaper and mmap.
-            // Many system script families have no Latin metrics at all.
             let db = self.font_system.db();
             let face = db.face(database_id).context("font face not found")?;
             let icon = matches!(face.post_script_name.as_str(), "SegoeFluentIcons" | "Segoe Fluent Icons");

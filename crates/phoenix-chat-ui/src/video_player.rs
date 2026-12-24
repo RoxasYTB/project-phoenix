@@ -576,8 +576,6 @@ fn set_state(cx: &mut App, key: &SharedString, state: State, user: bool) {
         p.pop = Some((now, state));
     }
     p.state = state;
-    // The frame ticker stops while paused. Keep the displayed frame and seek
-    // position, but don't keep both FFmpeg processes alive indefinitely.
     p.pause_cleanup = None;
     if state == State::Paused && p.session.is_some() {
         let k = key.clone();
@@ -589,7 +587,6 @@ fn set_state(cx: &mut App, key: &SharedString, state: State, user: bool) {
                 p.session.take()
             });
             if let Some(session) = session {
-                // Dropping a Session waits for its child processes.
                 cx.background_spawn(async move { drop(session) }).detach();
             }
         });

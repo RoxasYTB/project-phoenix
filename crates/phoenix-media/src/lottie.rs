@@ -710,7 +710,6 @@ fn load(name: &SharedString, bytes: Option<&Arc<Vec<u8>>>, px: u32, still: bool,
             State::Failed => Some(Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!("lottie sticker failed"))))),
         };
     }
-    // Completion refreshes the window and admits the next visible sticker.
     if s.anims.values().filter(|a| matches!(a.state, State::Loading)).count() >= MAX_ANIMS {
         return None;
     }
@@ -745,7 +744,6 @@ fn load(name: &SharedString, bytes: Option<&Arc<Vec<u8>>>, px: u32, still: bool,
             } else {
                 anim.state = img.map_or(State::Failed, |i| State::Ready(Arc::new(i)));
             }
-            // Evicting a visible sticker here would reload it on every refresh.
             if anims.len() > MAX_ANIMS {
                 sweep(cx);
             }

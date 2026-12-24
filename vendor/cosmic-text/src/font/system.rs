@@ -199,7 +199,6 @@ type Coverage = Box<[(u32, u32)]>;
 pub(super) struct FontProbe {
     id: fontdb::ID,
     weight: fontdb::Weight,
-    // Another weight or face of the same collection may already own a mapping.
     #[cfg(feature = "std")]
     mapped: bool,
 }
@@ -435,8 +434,6 @@ impl FontSystem {
         weight: fontdb::Weight,
         word: &str,
     ) -> Option<usize> {
-        // Without monospace metadata Font::unicode_codepoints is always empty.
-        // Ranking must not map every installed monospace face just to return 0.
         if !cfg!(feature = "monospace_fallback") {
             return self.db.face(id).map(|_| 0);
         }

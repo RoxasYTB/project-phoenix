@@ -34,8 +34,6 @@ impl ZstdStream {
         if self.out.is_empty() {
             return Ok(None);
         }
-        // Transfer large READY payloads directly instead of cloning them just
-        // before dropping the decompression buffer. Reuse small buffers.
         let bytes = if self.out.capacity() > 1024 * 1024 {
             std::mem::take(&mut self.out)
         } else {

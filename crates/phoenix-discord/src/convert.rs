@@ -1108,7 +1108,6 @@ impl ListSlot {
 
 #[derive(Default)]
 struct MemberList {
-    // Indexed by the full remote roster, including ranges never downloaded.
     items: Vec<Option<Box<ListSlot>>>,
 }
 
