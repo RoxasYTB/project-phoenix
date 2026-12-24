@@ -28,3 +28,6 @@ phoenix-text = { path = "../phoenix-text" }
 phoenix-theme = { path = "../phoenix-theme" }
 phoenix-ui-kit = { path = "../phoenix-ui-kit" }
 phoenix-voice-ui = { path = "../phoenix-voice-ui" }
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }

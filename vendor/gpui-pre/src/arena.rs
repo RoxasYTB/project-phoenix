@@ -83,6 +83,7 @@ pub struct Arena {
     elements: Vec<ArenaElement>,
     valid: Rc<Cell<bool>>,
     current_chunk_index: usize,
+    recent_chunks: usize,
     chunk_size: NonZeroUsize,
     scope_depth: usize,
 }
@@ -101,6 +102,7 @@ impl Arena {
             elements: Vec::new(),
             valid: Rc::new(Cell::new(true)),
             current_chunk_index: 0,
+            recent_chunks: 0,
             chunk_size,
             scope_depth: 0,
         }
@@ -154,7 +156,20 @@ impl Arena {
         for chunk_index in 0..=self.current_chunk_index {
             self.chunks[chunk_index].reset();
         }
+        self.recent_chunks = self.recent_chunks.max(self.current_chunk_index + 1);
         self.current_chunk_index = 0;
+    }
+
+    pub(crate) fn trim_unused(&mut self) -> bool {
+        if self.scope_depth != 0 || !self.elements.is_empty() {
+            return false;
+        }
+        let keep = std::mem::take(&mut self.recent_chunks).max(2);
+        if self.chunks.len() < keep * 2 {
+            return false;
+        }
+        self.chunks.truncate(keep);
+        true
     }
 
     #[inline(always)]
@@ -309,6 +324,24 @@ mod tests {
         arena.alloc(|| 4u32);
 
         assert_eq!(arena.capacity(), 24);
+    }
+
+    #[test]
+    fn trim_preserves_active_and_recent_frames_but_releases_old_peaks() {
+        let mut arena = Arena::new(8);
+        arena.begin_scope();
+        for i in 0..16u64 {
+            arena.alloc(|| i);
+        }
+        let live = arena.alloc(|| 123u64);
+        assert!(!arena.trim_unused());
+        assert_eq!(*live, 123);
+        arena.end_scope();
+        arena.clear();
+        assert!(!arena.trim_unused());
+        assert!(arena.trim_unused());
+        assert_eq!(arena.capacity(), 16);
+        assert_eq!(*arena.alloc(|| 456u64), 456);
     }
 
     #[test]

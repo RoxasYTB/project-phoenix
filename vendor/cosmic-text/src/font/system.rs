@@ -166,7 +166,14 @@ pub struct FontSystem {
     /// Cache for font matches.
     font_matches_cache: HashMap<FontMatchAttrs, Arc<Vec<FontMatchKey>>>,
 
+    /// Only successful fallback faces, in shaping order. Empty means that
+    /// even an exhaustive search couldn't supply the missing clusters.
+    pub(crate) fallback_matches: HashMap<FallbackKey, Arc<[fontdb::ID]>>,
+
     font_wght_axis_cache: HashMap<fontdb::ID, Option<(f32, f32)>>,
+
+    /// Sorted ranges of mapped scalars, independent of requested weight.
+    coverage: HashMap<fontdb::ID, Option<Coverage>>,
 
     /// Scratch buffer for shaping and laying out.
     pub(crate) shape_buffer: ShapeBuffer,
@@ -183,6 +190,17 @@ pub struct FontSystem {
 
     /// List of fallbacks
     pub(crate) fallbacks: Fallbacks,
+}
+
+pub(crate) type FallbackKey = (String, FontMatchAttrs, crate::FontFeatures, bool);
+type Coverage = Box<[(u32, u32)]>;
+
+#[derive(Debug)]
+pub(super) struct FontProbe {
+    id: fontdb::ID,
+    weight: fontdb::Weight,
+    #[cfg(feature = "std")]
+    mapped: bool,
 }
 
 impl fmt::Debug for FontSystem {
@@ -277,7 +295,9 @@ impl FontSystem {
             per_script_monospace_font_ids,
             font_cache: HashMap::default(),
             font_matches_cache: HashMap::default(),
+            fallback_matches: HashMap::default(),
             font_wght_axis_cache: HashMap::default(),
+            coverage: HashMap::default(),
             font_codepoint_support_info_cache: HashMap::default(),
             monospace_fallbacks_buffer: BTreeSet::default(),
             #[cfg(feature = "shape-run-cache")]
@@ -306,6 +326,8 @@ impl FontSystem {
     /// Get a mutable reference to the database.
     pub fn db_mut(&mut self) -> &mut fontdb::Database {
         self.font_matches_cache.clear();
+        self.fallback_matches.clear();
+        self.coverage.clear();
         &mut self.db
     }
 
@@ -336,6 +358,58 @@ impl FontSystem {
             .clone()
     }
 
+    pub(super) fn may_cover(&mut self, id: fontdb::ID, needed: &[u32]) -> bool {
+        if needed.is_empty() {
+            return true;
+        }
+        let ranges = self.coverage.entry(id).or_insert_with(|| {
+            self.db
+                .with_face_data(id, |data, index| {
+                    let face = skrifa::FontRef::from_index(data, index).ok()?;
+                    let map = face.charmap();
+                    if map.is_symbol() || map.has_variant_map() {
+                        return None;
+                    }
+                    let mut ranges: Vec<(u32, u32)> = Vec::new();
+                    for (cp, _) in map.mappings() {
+                        match ranges.last_mut() {
+                            Some((_, end)) if end.checked_add(1) == Some(cp) => *end = cp,
+                            Some((_, end)) if cp <= *end => return None,
+                            _ => ranges.push((cp, cp)),
+                        }
+                    }
+                    Some(ranges.into_boxed_slice())
+                })
+                .flatten()
+        });
+        ranges.as_ref().is_none_or(|ranges| {
+            needed.iter().any(|cp| {
+                let i = ranges.partition_point(|(_, end)| end < cp);
+                ranges.get(i).is_some_and(|(start, _)| start <= cp)
+            })
+        })
+    }
+
+    pub(super) fn new_probe(&self, id: fontdb::ID, weight: fontdb::Weight) -> Option<FontProbe> {
+        if self.font_cache.contains_key(&(id, weight)) {
+            return None;
+        }
+        Some(FontProbe {
+            id,
+            weight,
+            #[cfg(feature = "std")]
+            mapped: matches!(self.db.face(id)?.source, fontdb::Source::File(_)),
+        })
+    }
+
+    pub(super) fn discard_probe(&mut self, probe: FontProbe) {
+        self.font_cache.remove(&(probe.id, probe.weight));
+        #[cfg(feature = "std")]
+        if probe.mapped {
+            self.db.make_face_data_unshared(probe.id);
+        }
+    }
+
     pub fn is_monospace(&self, id: fontdb::ID) -> bool {
         self.monospace_font_ids.binary_search(&id).is_ok()
     }
@@ -360,7 +434,11 @@ impl FontSystem {
         weight: fontdb::Weight,
         word: &str,
     ) -> Option<usize> {
-        self.get_font(id, weight).map(|font| {
+        if !cfg!(feature = "monospace_fallback") {
+            return self.db.face(id).map(|_| 0);
+        }
+        let probe = self.new_probe(id, weight);
+        let count = self.get_font(id, weight).map(|font| {
             let code_points = font.unicode_codepoints();
             let cache = self
                 .font_codepoint_support_info_cache
@@ -369,7 +447,11 @@ impl FontSystem {
             word.chars()
                 .filter(|ch| cache.has_codepoint(code_points, u32::from(*ch)))
                 .count()
-        })
+        });
+        if let Some(probe) = probe {
+            self.discard_probe(probe);
+        }
+        count
     }
 
     pub fn get_font_matches(&mut self, attrs: &Attrs<'_>) -> Arc<Vec<FontMatchKey>> {

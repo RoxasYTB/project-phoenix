@@ -120,7 +120,7 @@ pub fn list_row(item: Option<&MemberListItem>) -> (ListEntry, Option<(Id, Vec<Ac
     let status = p.and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("offline");
     let uid = Id(u.id.0);
     let row = ListEntry::Member(
-        Member {
+        std::sync::Arc::new(Member {
             user: uid,
             roles: m.member.roles.iter().map(|r| Id(r.0)).collect(),
             presence: crate::convert::presence(status),
@@ -132,7 +132,7 @@ pub fn list_row(item: Option<&MemberListItem>) -> (ListEntry, Option<(Id, Vec<Ac
             joined_at: m.member.joined_at.as_deref().and_then(iso_to_unix),
             rejoined: m.member.flags & 1 != 0,
             premium_since: m.member.premium_since.as_deref().and_then(iso_to_unix),
-        },
+        }),
         m.member.nick.clone().filter(|n| !n.is_empty()).map(Into::into),
     );
     (row, Some((uid, a)))

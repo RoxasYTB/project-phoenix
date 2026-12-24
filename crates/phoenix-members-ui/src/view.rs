@@ -57,7 +57,7 @@ pub fn thread_rows<H: MembersHost>(app: &H, g: Id, mut members: Vec<Member>) -> 
             continue;
         }
         out.push(ListEntry::Group { id: gid.into(), count: ms.len() as u32 });
-        out.extend(ms.into_iter().map(|m| ListEntry::Member(m.clone(), m.nick.clone())));
+        out.extend(ms.into_iter().map(|m| ListEntry::Member(std::sync::Arc::new(m.clone()), m.nick.clone())));
     }
     out
 }

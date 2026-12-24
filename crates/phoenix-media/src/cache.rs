@@ -122,6 +122,23 @@ impl CachingHttpClient {
     }
 }
 
+pub async fn body_bytes(body: AsyncBody, limit: u64) -> std::io::Result<Vec<u8>> {
+    match body {
+        AsyncBody(gpui::http_client::Inner::Bytes(cursor)) if cursor.position() == 0 => {
+            let mut bytes = cursor.into_inner();
+            if (bytes.len() as u64) > limit {
+                bytes.truncate(limit as usize);
+            }
+            Ok(Vec::from(bytes))
+        }
+        reader => {
+            let mut bytes = Vec::new();
+            reader.take(limit).read_to_end(&mut bytes).await?;
+            Ok(bytes)
+        }
+    }
+}
+
 impl HttpClient for CachingHttpClient {
     fn user_agent(&self) -> Option<&HeaderValue> {
         self.inner.user_agent()
@@ -149,9 +166,8 @@ impl HttpClient for CachingHttpClient {
             if !resp.status().is_success() {
                 return Ok(resp);
             }
-            let (parts, mut body) = resp.into_parts();
-            let mut bytes = Vec::new();
-            body.read_to_end(&mut bytes).await?;
+            let (parts, body) = resp.into_parts();
+            let mut bytes = body_bytes(body, u64::MAX).await?;
             store.write(&url, &bytes);
             super::frame_delay::normalize(&mut bytes);
             Ok(Response::from_parts(parts, AsyncBody::from(bytes)))
@@ -163,6 +179,19 @@ impl HttpClient for CachingHttpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_and_streamed_reads_respect_position_and_limit() {
+        futures::executor::block_on(async {
+            let mut body = AsyncBody::from(vec![1, 2, 3, 4]);
+            body.read_exact(&mut [0]).await.unwrap();
+            assert_eq!(body_bytes(body, 2).await.unwrap(), [2, 3]);
+            let body = AsyncBody::from(vec![1, 2, 3, 4]);
+            assert_eq!(body_bytes(body, 2).await.unwrap(), [1, 2]);
+            let stream = AsyncBody::from_reader(futures::io::Cursor::new(vec![1, 2, 3, 4]));
+            assert_eq!(body_bytes(stream, 2).await.unwrap(), [1, 2]);
+        });
+    }
 
     #[test]
     fn evicts_oldest_first() {

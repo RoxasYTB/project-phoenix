@@ -5,7 +5,7 @@ pub mod remote;
 pub mod stamps;
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::SharedString;
@@ -20,15 +20,9 @@ static CURRENT: OnceLock<AtomicUsize> = OnceLock::new();
 
 type Table = HashMap<&'static str, &'static str>;
 
-fn local_tables() -> &'static (Table, Table) {
-    static T: OnceLock<(Table, Table)> = OnceLock::new();
-    T.get_or_init(|| (parse_yml(LOCAL_EN), parse_yml(LOCAL_FR)))
-}
-
-fn arabic_table() -> &'static Table {
-    static T: OnceLock<Table> = OnceLock::new();
-    T.get_or_init(|| parse_yml(LOCAL_AR))
-}
+static EN: LazyLock<Table> = LazyLock::new(|| parse_yml(LOCAL_EN));
+static FR: LazyLock<Table> = LazyLock::new(|| parse_yml(LOCAL_FR));
+static AR: LazyLock<Table> = LazyLock::new(|| parse_yml(LOCAL_AR));
 
 fn phoenix_table() -> &'static HashMap<(&'static str, &'static str), &'static str> {
     static T: OnceLock<HashMap<(&'static str, &'static str), &'static str>> = OnceLock::new();
@@ -146,17 +140,16 @@ pub fn decimal(n: f64, frac: usize) -> String {
 }
 
 fn local_lookup(code: &str, key: &str) -> Option<&'static str> {
-    let (en, fr) = local_tables();
     if let Some(s) = phoenix_table().get(&(code, key)) {
         return Some(s);
     }
-    if code == "ar" {
-        arabic_table().get(key).or_else(|| en.get(key)).copied()
-    } else if code == "fr" {
-        fr.get(key).or_else(|| en.get(key)).copied()
-    } else {
-        en.get(key).copied()
+    match code {
+        "ar" => AR.get(key),
+        "fr" => FR.get(key),
+        _ => None,
     }
+    .or_else(|| EN.get(key))
+    .copied()
 }
 
 fn fill(s: &str, args: &[(&str, &str)]) -> String {
@@ -269,7 +262,7 @@ mod tests {
 
     #[test]
     fn every_english_key_exists_in_french() {
-        let (en, fr) = local_tables();
+        let (en, fr) = (&*EN, &*FR);
         let missing: Vec<_> = en.keys().filter(|k| !fr.contains_key(*k)).collect();
         assert!(missing.is_empty(), "fr.yml is missing keys: {missing:?}");
         let extra: Vec<_> = fr.keys().filter(|k| !en.contains_key(*k)).collect();
@@ -278,7 +271,7 @@ mod tests {
 
     #[test]
     fn every_discord_mapped_key_has_an_english_fallback() {
-        let (en, _) = local_tables();
+        let en = &*EN;
         let mut missing: Vec<_> = messages::mappings()
             .keys()
             .filter(|k| !en.contains_key(*k) && !phoenix_table().contains_key(&("en-US", **k)))
@@ -298,7 +291,7 @@ mod tests {
             v.sort();
             v
         };
-        let (en, fr) = local_tables();
+        let (en, fr) = (&*EN, &*FR);
         for (k, ev) in en {
             if let Some(fv) = fr.get(k) {
                 assert_eq!(holes(ev), holes(fv), "placeholder mismatch for {k} in fr");
@@ -317,7 +310,7 @@ mod tests {
         assert!(!t_in("fr", "gs.eng.afk_desc", &[]).contains('\n'));
         assert_eq!(t_in("en-US", "cs.change_avatar", &[]).as_ref(), "Change\nAvatar");
         let glued = regex::Regex::new(r"[a-z][.?!][A-Z]").expect("regex");
-        let (en, fr) = local_tables();
+        let (en, fr) = (&*EN, &*FR);
         for (k, v) in en.iter().chain(fr.iter()) {
             assert!(!glued.is_match(v) || v.contains("://") || v.contains('`'), "glued sentences in {k}: {v}");
         }
@@ -325,7 +318,7 @@ mod tests {
 
     #[test]
     fn phoenix_only_strings_exist_in_every_language() {
-        let (en, _) = local_tables();
+        let en = &*EN;
         for key in ["sp.dv.mcp", "sp.dv.mcp_d"] {
             let base = en.get(key).copied().unwrap_or_else(|| panic!("en.yml is missing {key}"));
             for lang in languages::LANGUAGES {
@@ -361,8 +354,8 @@ mod tests {
 
     #[test]
     fn arabic_keys_exist_and_keep_placeholders() {
-        let (en, _) = local_tables();
-        let ar = arabic_table();
+        let en = &*EN;
+        let ar = &*AR;
         assert!(ar.len() >= 500, "first Arabic batch has {} keys", ar.len());
         for (k, av) in ar {
             let ev = en.get(k).unwrap_or_else(|| panic!("ar.yml has a key not in en.yml: {k}"));
@@ -385,7 +378,7 @@ mod tests {
         assert_eq!(t_in("ar", "status.online", &[]).as_ref(), "متصل");
         assert_eq!(t_in("ar", "chat.typing_one", &[("a", "Bob")]).as_ref(), "Bob يكتب...");
         assert_eq!(t_in("ar", "settings.theme.ash", &[]).as_ref(), "رمادي");
-        let en_only = local_tables().0.keys().find(|k| !arabic_table().contains_key(*k)).expect("untranslated key");
+        let en_only = EN.keys().find(|k| !AR.contains_key(*k)).expect("untranslated key");
         assert_eq!(t_in("ar", en_only, &[]), t_in("en-US", en_only, &[]));
         assert!(intl::data("ar").rtl);
         assert_eq!(intl::plural("ar", 0.0), "zero");

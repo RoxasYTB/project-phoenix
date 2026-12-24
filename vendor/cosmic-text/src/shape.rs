@@ -271,6 +271,31 @@ fn shape_fallback(
     missing
 }
 
+#[cfg(feature = "swash")]
+fn missing_scalars(line: &str, glyphs: &[ShapeGlyph]) -> Vec<u32> {
+    use swash::text::{Category, Codepoint};
+    let mut needed = Vec::new();
+    for glyph in glyphs.iter().filter(|g| g.glyph_id == 0) {
+        let cluster = &line[glyph.start..glyph.end];
+        let Some(c) = cluster.chars().next() else {
+            return Vec::new();
+        };
+        if cluster.len() != c.len_utf8()
+            || c.is_whitespace()
+            || c == '\u{2011}'
+            || c.is_control()
+            || c.decompose().chars() != [c]
+            || c.mirror().is_some()
+            || Codepoint::script(c).is_complex()
+            || matches!(c.category(), Category::Format | Category::SpacingMark | Category::NonspacingMark | Category::EnclosingMark)
+        {
+            return Vec::new();
+        }
+        needed.push(u32::from(c));
+    }
+    needed
+}
+
 fn shape_run(
     glyphs: &mut Vec<ShapeGlyph>,
     font_system: &mut FontSystem,
@@ -323,11 +348,38 @@ fn shape_run(
         )
     };
 
-    //TODO: improve performance!
+    let key = if !missing.is_empty() && end_run - start_run <= 128 {
+        Some((
+            alloc::string::String::from(&line[start_run..end_run]),
+            crate::FontMatchAttrs::from(&attrs),
+            attrs.font_features,
+            span_rtl,
+        ))
+    } else {
+        None
+    };
+    let cached = key
+        .as_ref()
+        .and_then(|key| font_iter.system().fallback_matches.get(key).cloned());
+    let mut replay = cached.as_deref().map(<[_]>::iter);
+    let mut winners = Vec::new();
+    #[cfg(feature = "swash")]
+    let needed = if !missing.is_empty() && !span_rtl && cached.is_none() {
+        missing_scalars(line, &glyphs[glyph_start..])
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "swash"))]
+    let needed = [];
     while !missing.is_empty() {
-        let Some(font) = font_iter.next() else {
-            break;
+        let candidate = match &mut replay {
+            Some(ids) => ids
+                .next()
+                .and_then(|&id| font_iter.system().get_font(id, attrs.weight)),
+            None => font_iter.next_for(&needed),
         };
+        let Some(font) = candidate else { break };
+        let before = missing.len();
 
         log::trace!(
             "Evaluating fallback with font '{}'",
@@ -398,6 +450,18 @@ fn shape_run(
                 }
             }
         }
+        if missing.len() == before {
+            font_iter.discard_probe();
+        } else if cached.is_none() && key.is_some() {
+            winners.push(font.id());
+        }
+    }
+    if let (Some(key), None) = (key, cached) {
+        let cache = &mut font_iter.system().fallback_matches;
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(key, winners.into());
     }
 
     // Debug missing font fallbacks

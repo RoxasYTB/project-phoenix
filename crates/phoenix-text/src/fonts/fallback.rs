@@ -323,7 +323,7 @@ pub fn plan(
         }
     }
     for f in sorted {
-        if out.iter().any(|e| e.files.contains(&f.file)) {
+        if f.family == EMOJI_FAMILY || out.iter().any(|e| e.files.contains(&f.file)) {
             continue;
         }
         if out.iter().any(|e| e.family == f.family) {
@@ -638,7 +638,6 @@ fn build(reads: &std::cell::RefCell<Vec<String>>) -> Built {
             blobs.push((None, all));
             chain.push(selector);
         }
-        blobs.push((Some(file), bytes));
     }
     for name in preferred_script_fonts(phoenix_i18n::locale()) {
         let _ = fc(&[name], "%{family[0]}\n");
@@ -806,6 +805,7 @@ mod tests {
         let stack = vec![("Noto Sans".to_string(), "noto-r".to_string())];
         let sorted = vec![
             face("Noto Sans", "Regular", "noto-r"),
+            face(super::EMOJI_FAMILY, "Regular", "emoji"),
             face("DejaVu Sans", "Book", "dv-r"),
             face("DejaVu Sans", "Bold", "dv-b"),
             face("DejaVu Sans", "Oblique", "dv-i"),
@@ -858,6 +858,33 @@ mod tests {
         assert_eq!(face.glyph_index('C').map(|g| g.0), Some(38));
         assert_eq!(face.glyph_index('❄').map(|g| g.0), Some(900));
         assert!(face.glyph_index('D').is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn renamed_bitmap_emoji_are_shaped_and_rasterized_in_color() {
+        let Some(bytes) = ["/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"]
+            .iter().find_map(|path| std::fs::read(path).ok()) else { return };
+        let family = "Phx Noto Color Emoji";
+        let old = super::text_face(&bytes, family).unwrap();
+        let system = gpui_platform::current_platform(true).text_system();
+        system.add_fonts(vec![old.into()]).unwrap();
+        let id = system.font_id(&gpui::font(family)).unwrap();
+        for (ch, size) in [('\u{1f30d}', 14.), ('\u{1f3ab}', 14.), ('\u{1f4a1}', 14.), ('\u{2753}', 14.), ('\u{1f389}', 12.)] {
+            let text = ch.to_string();
+            let font_size = gpui::px(size);
+            let line = system.layout_line(&text, font_size, &[gpui::FontRun { font_id: id, len: text.len() }]);
+            let run = &line.runs[0];
+            let glyph = &run.glyphs[0];
+            assert!(glyph.is_emoji);
+            let params = gpui::RenderGlyphParams {
+                font_id: run.font_id, glyph_id: glyph.id, font_size, subpixel_variant: Default::default(),
+                scale_factor: 1., is_emoji: glyph.is_emoji, subpixel_rendering: false, dilation: 0,
+            };
+            let bounds = system.glyph_raster_bounds(&params).unwrap();
+            let (_, pixels) = system.rasterize_glyph(&params, bounds).unwrap();
+            assert!(pixels.as_chunks::<4>().0.iter().any(|&[r, g, b, a]| a != 0 && (r != g || g != b)));
+        }
     }
 
     #[test]

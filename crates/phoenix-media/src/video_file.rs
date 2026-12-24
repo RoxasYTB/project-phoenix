@@ -128,7 +128,7 @@ pub fn output_fps(probe_fps: f64) -> f64 {
 }
 
 pub fn video_args(path: &Path, start: f64, rate: f64, fps: f64, max: (u32, u32), looped: bool, decoder: Option<&str>) -> Vec<String> {
-    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin"].map(String::from).to_vec();
+    let mut a = ["-hide_banner", "-loglevel", "error", "-nostdin", "-filter_threads", "2", "-threads:v", "2"].map(String::from).to_vec();
     if let Some(d) = decoder {
         a.extend(["-c:v".into(), d.to_owned()]);
     }
@@ -416,12 +416,12 @@ impl Session {
             .spawn()
             .ok()?;
         let stdout = child.stdout.take()?;
-        let (tx, rx) = sync_channel::<Frame>(3);
+        let (tx, rx) = sync_channel::<Frame>(1);
         let (start, step) = (spec.start, spec.rate / spec.fps.max(1.));
         std::thread::Builder::new()
             .name("phoenix-video-in".into())
             .spawn(move || {
-                let mut r = std::io::BufReader::with_capacity(1 << 20, stdout);
+                let mut r = std::io::BufReader::new(stdout);
                 let mut k = 0u64;
                 while let Some((width, height, data)) = ffmpeg::read_pam(&mut r) {
                     if tx.send(Frame { time: start + k as f64 * step, width, height, data }).is_err() {

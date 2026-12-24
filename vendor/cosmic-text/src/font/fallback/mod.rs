@@ -192,6 +192,7 @@ pub struct FontFallbackIter<'a> {
     script_i: (usize, usize),
     common_i: usize,
     other_i: usize,
+    probe: Option<super::system::FontProbe>,
     end: bool,
     ideal_weight: fontdb::Weight,
 }
@@ -219,8 +220,19 @@ impl<'a> FontFallbackIter<'a> {
             script_i: (0, 0),
             common_i: 0,
             other_i: 0,
+            probe: None,
             end: false,
             ideal_weight,
+        }
+    }
+
+    pub(crate) fn system(&mut self) -> &mut FontSystem {
+        self.font_system
+    }
+
+    pub(crate) fn discard_probe(&mut self) {
+        if let Some(probe) = self.probe.take() {
+            self.font_system.discard_probe(probe);
         }
     }
 
@@ -286,18 +298,36 @@ impl<'a> FontFallbackIter<'a> {
             .find(|m_key| self.face_contains_family(m_key.id, default_family_name))
     }
 
-    fn next_item(&mut self, fallbacks: &Fallbacks) -> Option<<Self as Iterator>::Item> {
-        if let Some(fallback_info) = self.font_system.monospace_fallbacks_buffer.pop_first() {
-            if let Some(font) = self
-                .font_system
-                .get_font(fallback_info.id, self.ideal_weight)
-            {
+    fn probe_face(&mut self, id: fontdb::ID, needed: &[u32]) -> Option<Arc<Font>> {
+        if !self.font_system.may_cover(id, needed) {
+            return None;
+        }
+        self.probe = self.font_system.new_probe(id, self.ideal_weight);
+        let font = self.font_system.get_font(id, self.ideal_weight);
+        if font.is_none() {
+            self.discard_probe();
+        }
+        font
+    }
+
+    fn next_monospace(&mut self, needed: &[u32]) -> Option<Arc<Font>> {
+        while let Some(info) = self.font_system.monospace_fallbacks_buffer.pop_first() {
+            if let Some(font) = self.probe_face(info.id, needed) {
                 return Some(font);
             }
         }
+        None
+    }
 
+    fn next_item(&mut self, fallbacks: &Fallbacks, needed: &[u32]) -> Option<Arc<Font>> {
+        self.probe = None;
+        if let Some(font) = self.next_monospace(needed) {
+            return Some(font);
+        }
+
+        let keys = self.font_match_keys;
         let font_match_keys_iter = |is_mono| {
-            self.font_match_keys.iter().filter(move |m_key| {
+            keys.iter().filter(move |m_key| {
                 m_key.font_weight_diff == 0 || m_key.variable_weight_match || is_mono
             })
         };
@@ -413,13 +443,8 @@ impl<'a> FontFallbackIter<'a> {
                 }
             }
             // If default family is Monospace fallback to first monospaced font
-            if let Some(fallback_info) = self.font_system.monospace_fallbacks_buffer.pop_first() {
-                if let Some(font) = self
-                    .font_system
-                    .get_font(fallback_info.id, self.ideal_weight)
-                {
-                    return Some(font);
-                }
+            if let Some(font) = self.next_monospace(needed) {
+                return Some(font);
             }
         }
 
@@ -474,7 +499,7 @@ impl<'a> FontFallbackIter<'a> {
                 .iter()
                 .all(|family_name| !self.face_contains_family(id, family_name))
             {
-                if let Some(font) = self.font_system.get_font(id, self.ideal_weight) {
+                if let Some(font) = self.probe_face(id, needed) {
                     return Some(font);
                 }
             }
@@ -485,12 +510,18 @@ impl<'a> FontFallbackIter<'a> {
     }
 }
 
+impl FontFallbackIter<'_> {
+    pub(crate) fn next_for(&mut self, needed: &[u32]) -> Option<Arc<Font>> {
+        let mut fallbacks = mem::take(&mut self.font_system.fallbacks);
+        let item = self.next_item(&fallbacks, needed);
+        mem::swap(&mut fallbacks, &mut self.font_system.fallbacks);
+        item
+    }
+}
+
 impl Iterator for FontFallbackIter<'_> {
     type Item = Arc<Font>;
     fn next(&mut self) -> Option<Self::Item> {
-        let mut fallbacks = mem::take(&mut self.font_system.fallbacks);
-        let item = self.next_item(&fallbacks);
-        mem::swap(&mut fallbacks, &mut self.font_system.fallbacks);
-        item
+        self.next_for(&[])
     }
 }

@@ -242,6 +242,64 @@ impl Font {
 
 #[cfg(test)]
 mod test {
+    #[cfg(feature = "std")]
+    #[test]
+    fn fallback_releases_rejected_files_and_retries_after_font_install() {
+        use crate::{Attrs, AttrsList, Family, FontSystem, ShapeLine, Shaping};
+
+        let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-assets/fonts");
+        let mut db = fontdb::Database::new();
+        db.load_font_file(fonts.join("ibm-plex-sans/IBMPlexSans-Regular.ttf"))
+            .unwrap();
+        let mut system = FontSystem::new_with_locale_and_db("en-US".into(), db);
+        let attrs = AttrsList::new(&Attrs::new().family(Family::Name("IBM Plex Sans")));
+        let shape = |system: &mut FontSystem, text: &str| {
+            ShapeLine::new(system, text, &attrs, Shaping::Advanced, 4).spans[0].words[0].glyphs[0]
+                .glyph_id
+        };
+        assert_eq!(shape(&mut system, "\u{2500}"), 0);
+        system
+            .db_mut()
+            .load_font_file(fonts.join("lilex/Lilex-Regular.ttf"))
+            .unwrap();
+        assert_eq!(shape(&mut system, "\u{10ffff}\u{301}"), 0);
+        let unused = system
+            .db()
+            .faces()
+            .find(|face| face.post_script_name.starts_with("Lilex"))
+            .unwrap();
+        assert!(matches!(unused.source, fontdb::Source::File(_)));
+        let glyph = shape(&mut system, "\u{2500}");
+        assert_ne!(glyph, 0);
+        assert_eq!(shape(&mut system, "\u{2500}"), glyph);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn monospace_missing_glyph_does_not_pin_other_weights() {
+        use crate::{Attrs, AttrsList, Family, FontSystem, ShapeLine, Shaping};
+
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test-assets/fonts/lilex");
+        let mut db = fontdb::Database::new();
+        db.load_font_file(dir.join("Lilex-Regular.ttf")).unwrap();
+        db.load_font_file(dir.join("Lilex-Bold.ttf")).unwrap();
+        db.set_monospace_family("Lilex");
+        let mut system = FontSystem::new_with_locale_and_db("en-US".into(), db);
+        let attrs = AttrsList::new(&Attrs::new().family(Family::Monospace));
+        let text = "a\u{10ffff}";
+        let line = ShapeLine::new(&mut system, text, &attrs, Shaping::Advanced, 4);
+        let glyphs = &line.spans[0].words[0].glyphs;
+        assert_ne!(glyphs[0].glyph_id, 0);
+        assert_eq!(glyphs[1].glyph_id, 0);
+        let bold = system
+            .db()
+            .faces()
+            .find(|face| face.weight == fontdb::Weight::BOLD)
+            .unwrap();
+        assert!(matches!(bold.source, fontdb::Source::File(_)));
+    }
+
     #[test]
     fn test_fonts_load_time() {
         use crate::FontSystem;

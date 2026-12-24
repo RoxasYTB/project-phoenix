@@ -79,7 +79,7 @@ impl Activity {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListEntry {
     Group { id: SharedString, count: u32 },
-    Member(Member, Option<SharedString>),
+    Member(std::sync::Arc<Member>, Option<SharedString>),
     Loading,
 }
 

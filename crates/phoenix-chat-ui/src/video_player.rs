@@ -298,6 +298,7 @@ struct Player {
     state: State,
     looped: bool,
     session: Option<Session>,
+    pause_cleanup: Option<gpui::Task<()>>,
     spawning: bool,
     started: bool,
     position: f64,
@@ -334,6 +335,7 @@ impl Player {
             state: State::Paused,
             looped,
             session: None,
+            pause_cleanup: None,
             spawning: false,
             started: false,
             position: 0.,
@@ -484,13 +486,11 @@ fn fetch(cx: &mut App, key: &SharedString) {
             (Some(p), _) => Some(p),
             (None, Some(page)) => cx.background_spawn(async move { phoenix_media::ytdlp::stream_source(&page) }).await,
             (None, None) => {
-                use futures::AsyncReadExt;
-                let mut bytes = Vec::new();
-                let ok = match http.get(&src, Default::default(), true).await {
-                    Ok(mut r) if r.status().is_success() => r.body_mut().take(video_file::MAX_DOWNLOAD as u64 + 1).read_to_end(&mut bytes).await.is_ok(),
-                    _ => false,
+                let bytes = match http.get(&src, Default::default(), true).await {
+                    Ok(r) if r.status().is_success() => phoenix_media::cache::body_bytes(r.into_body(), video_file::MAX_DOWNLOAD as u64 + 1).await.ok(),
+                    _ => None,
                 };
-                if ok && bytes.len() <= video_file::MAX_DOWNLOAD {
+                if let Some(bytes) = bytes.filter(|b| b.len() <= video_file::MAX_DOWNLOAD) {
                     let target = video_file::temp_path(&src);
                     cx.background_spawn(async move {
                         std::fs::create_dir_all(video_file::temp_dir()).ok()?;
@@ -529,6 +529,7 @@ fn fetch(cx: &mut App, key: &SharedString) {
 }
 
 const EVICT_AFTER: Duration = Duration::from_secs(60);
+const PAUSE_GRACE: Duration = Duration::from_secs(3);
 
 fn evict(cx: &mut App, now: Instant) {
     let stale: Vec<SharedString> = store(cx)
@@ -575,6 +576,22 @@ fn set_state(cx: &mut App, key: &SharedString, state: State, user: bool) {
         p.pop = Some((now, state));
     }
     p.state = state;
+    p.pause_cleanup = None;
+    if state == State::Paused && p.session.is_some() {
+        let k = key.clone();
+        let cleanup = cx.spawn(async move |cx| {
+            cx.background_executor().timer(PAUSE_GRACE).await;
+            let session = cx.update(|cx| {
+                let p = store(cx).players.get_mut(&k)?;
+                p.started = false;
+                p.session.take()
+            });
+            if let Some(session) = session {
+                cx.background_spawn(async move { drop(session) }).detach();
+            }
+        });
+        store(cx).players.get_mut(key).unwrap().pause_cleanup = Some(cleanup);
+    }
     ensure_ticker(cx);
 }
 
@@ -2360,6 +2377,45 @@ pub fn shot_time(cx: &App) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn paused_decoder_expires_without_another_frame(cx: &mut gpui::TestAppContext) {
+        if !video_file::available() {
+            return;
+        }
+        let key = SharedString::from("pause-test");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../phoenix-app/assets/icon.png");
+        let session = Session::spawn(&SessionSpec {
+            path: &path, start: 0., rate: 1., fps: 10., max: (64, 64), looped: true, audio: false, volume: 0.,
+        }).unwrap();
+        cx.update(|cx| {
+            let mut p = Player::new(key.clone(), true);
+            p.session = Some(session);
+            p.state = State::Playing;
+            p.painted = Some(Instant::now());
+            p.position = 2.;
+            store(cx).players.insert(key.clone(), p);
+            set_state(cx, &key, State::Paused, false);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(PAUSE_GRACE / 2);
+        cx.update(|cx| {
+            assert!(store(cx).players[&key].session.is_some());
+            set_state(cx, &key, State::Playing, false);
+            set_state(cx, &key, State::Paused, false);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(PAUSE_GRACE / 2);
+        cx.run_until_parked();
+        cx.update(|cx| assert!(store(cx).players[&key].session.is_some()));
+        cx.executor().advance_clock(PAUSE_GRACE);
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let p = &store(cx).players[&key];
+            assert!(p.session.is_none());
+            assert_eq!(p.current(), 2.);
+        });
+    }
 
     #[test]
     fn times_follow_the_client_format() {

@@ -79,31 +79,6 @@ async fn refresh(inner: Arc<Inner>, s: Arc<Session>, channel: Id) {
     msg_cache::share(channel.0, &s.cache);
 }
 
-pub(super) fn warm_recent(inner: &Arc<Inner>, s: &Arc<Session>) {
-    let (inner, s) = (inner.clone(), s.clone());
-    tokio::spawn(async move {
-        let mut todo: Vec<u64> = {
-            let a = s.adapter.lock();
-            let mut m: Vec<(u64, u64)> =
-                a.prefs.reads.iter().filter(|(_, r)| r.mentions > 0).map(|(c, _)| (*c, s.cache.channel(api::Snowflake(*c)).and_then(|ch| ch.last_message_id).map_or(0, |l| l.0))).collect();
-            m.sort_by_key(|x| std::cmp::Reverse(x.1));
-            m.into_iter().take(8).map(|x| x.0).collect()
-        };
-        let recent = tokio::task::spawn_blocking(|| msg_cache::recent_on_disk(8)).await.unwrap_or_default();
-        for c in recent {
-            if !todo.contains(&c) {
-                todo.push(c);
-            }
-        }
-        phoenix_base::perf::mark(&format!("warm_channels {}", todo.len()));
-        for c in todo {
-            if s.cache.channel(api::Snowflake(c)).is_some() && !msg_cache::has_fresh(c) {
-                refresh(inner.clone(), s.clone(), Id(c)).await;
-            }
-        }
-    });
-}
-
 async fn pre_session(inner: &Arc<Inner>, channel: Id, before: Option<Id>, limit: u32) -> Option<Vec<Message>> {
     let mut rest = None;
     for _ in 0..100 {

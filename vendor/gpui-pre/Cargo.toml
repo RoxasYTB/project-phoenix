@@ -185,6 +185,9 @@ version = "2.3.0"
 features = ["compiled_data"]
 default-features = false
 
+[dependencies.gif]
+version = "0.14.2"
+
 [dependencies.image]
 version = "0.25.1"
 features = [

@@ -1065,15 +1065,14 @@ struct ListConv {
     member: Option<(phoenix_model::Member, phoenix_model::User)>,
 }
 
-#[derive(Clone)]
 struct ListSlot {
     item: MemberListItem,
-    conv: std::sync::OnceLock<std::sync::Arc<ListConv>>,
+    conv: std::sync::OnceLock<Box<ListConv>>,
 }
 
 impl ListSlot {
-    fn new(item: &MemberListItem) -> Self {
-        Self { item: item.clone(), conv: std::sync::OnceLock::new() }
+    fn new(item: &MemberListItem) -> Box<Self> {
+        Box::new(Self { item: item.clone(), conv: std::sync::OnceLock::new() })
     }
 
     fn conv(&self, guild: api::GuildId) -> &ListConv {
@@ -1102,20 +1101,20 @@ impl ListSlot {
                 }),
                 MemberListItem::Group { .. } => None,
             };
-            std::sync::Arc::new(ListConv { row, acts, member })
+            Box::new(ListConv { row, acts, member })
         })
     }
 }
 
 #[derive(Default)]
 struct MemberList {
-    items: Vec<Option<ListSlot>>,
+    items: Vec<Option<Box<ListSlot>>>,
 }
 
 impl MemberList {
     fn ensure(&mut self, len: usize) {
         if self.items.len() < len {
-            self.items.resize(len, None);
+            self.items.resize_with(len, || None);
         }
     }
     fn apply(&mut self, ops: &[MemberListOp]) {
@@ -1156,7 +1155,7 @@ impl MemberList {
     fn rows(&self, guild: api::GuildId) -> (Vec<phoenix_backend::types::presence::ListEntry>, Vec<(Id, Vec<phoenix_backend::types::presence::Activity>)>) {
         let (mut rows, mut acts) = (Vec::with_capacity(self.items.len()), Vec::new());
         for slot in &self.items {
-            match slot {
+            match slot.as_deref() {
                 Some(ListSlot { item: item @ MemberListItem::Group { .. }, .. }) => rows.push(crate::presence_parse::list_row(Some(item)).0),
                 Some(slot) => {
                     let c = slot.conv(guild);
@@ -1296,7 +1295,7 @@ impl Adapter {
         }
         let total: usize = l.groups.iter().filter(|g| g.count > 0).map(|g| g.count as usize + 1).sum();
         if total > 0 {
-            list.items.resize(total, None);
+            list.items.resize_with(total, || None);
         }
         let shown = self.shown.entry(l.guild_id.0).or_insert_with(|| l.id.clone());
         if *shown != l.id {

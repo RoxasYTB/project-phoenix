@@ -938,6 +938,8 @@ pub struct App {
     pub(crate) element_arena: Rc<RefCell<Arena>>,
     /// Per-App event arena.
     pub(crate) event_arena: Arena,
+    render_trim_pending: bool,
+    render_trim_active: bool,
 
     // Drop globals last. We need to ensure all tasks owned by entities and
     // callbacks are marked cancelled at this point as this will also shutdown
@@ -1097,6 +1099,8 @@ impl App {
                 name: None,
                 element_arena: Rc::new(RefCell::new(Arena::new(1024 * 1024))),
                 event_arena: Arena::new(1024 * 1024),
+                render_trim_pending: false,
+                render_trim_active: false,
 
                 #[cfg(any(test, gpui_leak_detection))]
                 _ref_counts,
@@ -1415,6 +1419,34 @@ impl App {
             self.reduce_motion = reduce_motion;
             self.refresh_windows();
         }
+    }
+
+    pub(crate) fn schedule_render_trim(&mut self) {
+        self.render_trim_active = true;
+        if self.render_trim_pending {
+            return;
+        }
+        self.render_trim_pending = true;
+        self.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                let active = cx.update(|cx| {
+                    let mut released = cx.element_arena.borrow_mut().trim_unused();
+                    for window in cx.windows.values_mut().flatten() {
+                        released |= window.trim_unused_layout();
+                    }
+                    let active = std::mem::take(&mut cx.render_trim_active);
+                    if (released || !active) && let Some(reclaim) = RECLAIM_PAGES.get() {
+                        reclaim();
+                    }
+                    active
+                });
+                if !active {
+                    break;
+                }
+            }
+            cx.update(|cx| cx.render_trim_pending = false);
+        }).detach();
     }
 
     /// Schedules all windows in the application to be redrawn. This can be called
@@ -3935,9 +3967,13 @@ mod test {
 
 // PHOENIX PATCH: bounded cache of the images GPUI decodes for `img` sources that
 // have no image cache of their own.
-const IMAGE_ASSET_BUDGET: u64 = 64 * 1024 * 1024;
+const IMAGE_ASSET_BUDGET: u64 = 16 * 1024 * 1024;
 const IMAGE_ASSET_GRACE: Duration = Duration::from_secs(5);
 const IMAGE_ASSET_SWEEP: Duration = Duration::from_secs(1);
+
+/// Process allocator hook. Install before platform startup; each thread must
+/// collect its own pages, without holding a queue or playback lock.
+pub static RECLAIM_PAGES: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 #[derive(Default)]
 pub(crate) struct ImageAssetLru {
@@ -4063,7 +4099,7 @@ mod image_asset_lru_tests {
     fn only_images_idle_past_the_grace_are_evicted_and_only_down_to_the_budget() {
         let mut lru = ImageAssetLru::default();
         let t0 = Instant::now();
-        let big = 2048;
+        let big = 1024;
         let ids: Vec<(TypeId, u64)> = (0..10).map(|i| (TypeId::of::<u8>(), i)).collect();
         for id in &ids[..5] {
             lru.touch(*id, &decoded(big), t0);

@@ -80,6 +80,10 @@ fn page_content(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Phoe
         return crate::ui::favorites::empty_page(cx);
     }
     if app.sel.guild.is_none() && app.nav.home != HomeView::Dm {
+        use crate::ui::region::Kind;
+        for kind in [Kind::Messages, Kind::Members, Kind::Composer, Kind::Header] {
+            crate::media::lru::unmount(kind as usize + 1, cx);
+        }
         friends::render(app, window, cx).into_any_element()
     } else {
         crate::ui::chat::render(app, window, cx, false).into_any_element()

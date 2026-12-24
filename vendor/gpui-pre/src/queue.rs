@@ -314,41 +314,31 @@ impl<T> PriorityQueueReceiver<T> {
     ///
     /// Returns [`RecvError`] if the queue is empty and the sender has been dropped.
     pub fn spin_try_pop(&mut self) -> Result<Option<T>, RecvError> {
-        use Priority as P;
-
-        let Some(mut queues) = self.state.spin_try_recv()? else {
+        let Some(queues) = self.state.spin_try_recv()? else {
             return Ok(None);
         };
+        Self::take_queued(queues, &mut self.rand)
+    }
 
-        let high = P::High.weight() * !queues.high_priority.is_empty() as u32;
-        let medium = P::Medium.weight() * !queues.medium_priority.is_empty() as u32;
-        let low = P::Low.weight() * !queues.low_priority.is_empty() as u32;
-        let mut mass = high + medium + low;
-
-        if !queues.high_priority.is_empty() {
-            let flip = self.rand.random_ratio(P::High.weight(), mass);
-            if flip {
-                return Ok(queues.high_priority.pop_front());
-            }
-            mass -= P::High.weight();
+    /// Wait for work for at most `timeout`. A timeout is distinct from a
+    /// disconnected, drained queue, which still returns `RecvError`.
+    pub fn pop_timeout(&mut self, timeout: std::time::Duration) -> Result<Option<T>, RecvError> {
+        let state = &self.state;
+        let queues = state.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        let (queues, _) = state
+            .condvar
+            .wait_timeout_while(queues, timeout, |q| {
+                q.is_empty() && state.sender_count.load(std::sync::atomic::Ordering::Acquire) != 0
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        if queues.is_empty() {
+            return if state.sender_count.load(std::sync::atomic::Ordering::Acquire) == 0 {
+                Err(RecvError)
+            } else {
+                Ok(None)
+            };
         }
-
-        if !queues.medium_priority.is_empty() {
-            let flip = self.rand.random_ratio(P::Medium.weight(), mass);
-            if flip {
-                return Ok(queues.medium_priority.pop_front());
-            }
-            mass -= P::Medium.weight();
-        }
-
-        if !queues.low_priority.is_empty() {
-            let flip = self.rand.random_ratio(P::Low.weight(), mass);
-            if flip {
-                return Ok(queues.low_priority.pop_front());
-            }
-        }
-
-        Ok(None)
+        Self::take_queued(queues, &mut self.rand)
     }
 
     /// Pops an element from the priority queue blocking if necessary.
@@ -379,12 +369,8 @@ impl<T> PriorityQueueReceiver<T> {
     }
 
     #[inline(always)]
-    // algorithm is the loaded die from biased coin from
-    // https://www.keithschwarz.com/darts-dice-coins/
     fn pop_inner(&mut self, block: bool) -> Result<Option<T>, RecvError> {
-        use Priority as P;
-
-        let mut queues = if !block {
+        let queues = if !block {
             let Some(queues) = self.state.try_recv()? else {
                 return Ok(None);
             };
@@ -392,6 +378,14 @@ impl<T> PriorityQueueReceiver<T> {
         } else {
             self.state.recv()?
         };
+        Self::take_queued(queues, &mut self.rand)
+    }
+
+    fn take_queued(
+        mut queues: MutexGuard<'_, PriorityQueues<T>>,
+        rand: &mut SmallRng,
+    ) -> Result<Option<T>, RecvError> {
+        use Priority as P;
 
         let high = P::High.weight() * !queues.high_priority.is_empty() as u32;
         let medium = P::Medium.weight() * !queues.medium_priority.is_empty() as u32;
@@ -399,7 +393,7 @@ impl<T> PriorityQueueReceiver<T> {
         let mut mass = high + medium + low; //%
 
         if !queues.high_priority.is_empty() {
-            let flip = self.rand.random_ratio(P::High.weight(), mass);
+            let flip = rand.random_ratio(P::High.weight(), mass);
             if flip {
                 return Ok(queues.high_priority.pop_front());
             }
@@ -407,7 +401,7 @@ impl<T> PriorityQueueReceiver<T> {
         }
 
         if !queues.medium_priority.is_empty() {
-            let flip = self.rand.random_ratio(P::Medium.weight(), mass);
+            let flip = rand.random_ratio(P::Medium.weight(), mass);
             if flip {
                 return Ok(queues.medium_priority.pop_front());
             }
@@ -415,7 +409,7 @@ impl<T> PriorityQueueReceiver<T> {
         }
 
         if !queues.low_priority.is_empty() {
-            let flip = self.rand.random_ratio(P::Low.weight(), mass);
+            let flip = rand.random_ratio(P::Low.weight(), mass);
             if flip {
                 return Ok(queues.low_priority.pop_front());
             }
@@ -470,6 +464,19 @@ mod tests {
     use collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn timeout_preserves_the_receiver_and_drains_before_disconnect() {
+        use std::time::Duration;
+        let (tx, mut rx) = PriorityQueueReceiver::new();
+        assert_eq!(rx.pop_timeout(Duration::ZERO).unwrap(), None);
+        tx.send(Priority::Medium, 7).unwrap();
+        tx.send(Priority::Medium, 8).unwrap();
+        drop(tx);
+        assert_eq!(rx.pop_timeout(Duration::ZERO).unwrap(), Some(7));
+        assert_eq!(rx.pop_timeout(Duration::ZERO).unwrap(), Some(8));
+        assert!(rx.pop_timeout(Duration::ZERO).is_err());
+    }
 
     #[test]
     fn blocked_receivers_end_when_the_sender_drops() {

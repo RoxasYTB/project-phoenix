@@ -26,6 +26,7 @@ pub fn host_allowed(url: &str) -> bool {
 pub struct CdnHttpClient {
     client: reqwest::Client,
     rt: tokio::runtime::Handle,
+    downloads: std::sync::Arc<tokio::sync::Semaphore>,
     user_agent: HeaderValue,
 }
 
@@ -40,6 +41,7 @@ impl CdnHttpClient {
         Self {
             client,
             rt,
+            downloads: std::sync::Arc::new(tokio::sync::Semaphore::new(8)),
             user_agent: HeaderValue::from_str(user_agent).unwrap_or(HeaderValue::from_static("discord-phoenix")),
         }
     }
@@ -62,10 +64,12 @@ impl HttpClient for CdnHttpClient {
         let (parts, mut body) = req.into_parts();
         let client = self.client.clone();
         let rt = self.rt.clone();
+        let downloads = self.downloads.clone();
         async move {
             let mut bytes = Vec::new();
             body.read_to_end(&mut bytes).await?;
             let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes())?;
+            let permit = downloads.acquire_owned().await?;
             let task = rt.spawn(async move {
                 let mut rb = client.request(method, &url);
                 for (k, v) in parts.headers.iter() {
@@ -74,19 +78,23 @@ impl HttpClient for CdnHttpClient {
                 if !bytes.is_empty() {
                     rb = rb.body(bytes);
                 }
-                let resp = rb.send().await?;
+                let mut resp = rb.send().await?;
                 let status = resp.status().as_u16();
                 let headers: Vec<(String, Vec<u8>)> =
                     resp.headers().iter().map(|(k, v)| (k.as_str().to_owned(), v.as_bytes().to_vec())).collect();
-                let body = resp.bytes().await?;
-                Ok::<_, reqwest::Error>((status, headers, body))
+                let hint = resp.content_length().unwrap_or(0).min(4 << 20) as usize;
+                let mut body = Vec::with_capacity(hint);
+                while let Some(chunk) = resp.chunk().await? {
+                    body.extend_from_slice(&chunk);
+                }
+                Ok::<_, reqwest::Error>((status, headers, body, permit))
             });
-            let (status, headers, body) = task.await??;
+            let (status, headers, body, _permit) = task.await??;
             let mut b = http_client::http::Response::builder().status(status);
             for (k, v) in headers {
                 b = b.header(k, v);
             }
-            Ok(b.body(AsyncBody::from(body.to_vec()))?)
+            Ok(b.body(AsyncBody::from(body))?)
         }
         .boxed()
     }

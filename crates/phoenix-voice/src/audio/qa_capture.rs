@@ -314,9 +314,9 @@ pub fn open(wanted: &str, tx: Sender<Vec<f32>>) -> Result<QaStream, Refusal> {
             return;
         }
         carry.extend_from_slice(buf);
-        let whole = carry.len() / 4 * 4;
-        let samples: Vec<f32> = carry[..whole].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-        carry.drain(..whole);
+        let (frames, tail) = carry.as_chunks::<4>();
+        let samples: Vec<f32> = frames.iter().copied().map(f32::from_le_bytes).collect();
+        carry.drain(..carry.len() - tail.len());
         if !samples.is_empty() {
             feed.push(samples);
         }

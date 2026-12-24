@@ -59,6 +59,8 @@ pub struct RenderImage {
     // flashes. `as_bytes` pins the pixels for good, since it hands out a borrow.
     frames: SmallVec<[FrameInfo; 1]>,
     byte_len: u64,
+    pub(crate) encoded_len: usize,
+    pub(crate) animation: Option<Arc<crate::animation_frames::Animation>>,
     resident: Mutex<Resident>,
     pinned: OnceLock<Arc<SmallVec<[Frame; 1]>>>,
     redecode: Option<Redecode>,
@@ -118,6 +120,8 @@ impl RenderImage {
             stream: None,
             frames,
             byte_len,
+            encoded_len: 0,
+            animation: None,
             resident: Mutex::new(Resident {
                 pixels: Some(Arc::new(data)),
                 ..Resident::default()
@@ -125,6 +129,29 @@ impl RenderImage {
             pinned: OnceLock::new(),
             redecode: None,
         }
+    }
+
+    pub(crate) fn from_raster(source: crate::animation_frames::Source, format: image::ImageFormat) -> Result<Arc<Self>> {
+        if matches!(format, image::ImageFormat::Gif | image::ImageFormat::WebP)
+            && let Some(animation) = crate::animation_frames::Animation::parse(source.clone(), format)?
+        {
+            let (w, h) = animation.size;
+            let mut image = Self::new(SmallVec::<[Frame; 1]>::new());
+            image.frames = animation.delays.iter().map(|&delay| FrameInfo {
+                size: size(w.into(), h.into()), delay,
+            }).collect();
+            image.byte_len = u64::from(w) * u64::from(h) * 4 * 2;
+            image.encoded_len = animation.encoded_len();
+            image.animation = Some(animation);
+            image.stream = Some(!(image.id.0 as u64));
+            return Ok(Arc::new(image));
+        }
+        let frames = crate::decode_static_image(source.as_ref(), format)?;
+        let mut image = Self::new(frames);
+        image.encoded_len = source.as_ref().len();
+        Ok(Arc::new(image.with_redecode(move || {
+            crate::decode_static_image(source.as_ref(), format).ok()
+        })))
     }
 
     /// Lets the decoded pixels go once every frame is in the sprite atlas.
@@ -138,8 +165,8 @@ impl RenderImage {
         self
     }
 
-    // PHOENIX PATCH: decoded size, used by the bounded image asset cache.
-    pub(crate) fn byte_len(&self) -> u64 {
+    /// Decoded footprint charged to caches, including the working set of streamed images.
+    pub fn byte_len(&self) -> u64 {
         self.byte_len
     }
 
@@ -153,6 +180,9 @@ impl RenderImage {
     pub fn as_bytes(&self, frame_index: usize) -> Option<&[u8]> {
         if frame_index >= self.frames.len() {
             return None;
+        }
+        if let Some(animation) = &self.animation {
+            return animation.bytes(frame_index);
         }
         self.pinned
             .get_or_init(|| self.pixels(true))
@@ -237,18 +267,36 @@ impl RenderImage {
         drop(freed);
     }
 
-    #[cfg(test)]
-    pub(crate) fn resident_byte_len(&self) -> u64 {
-        let resident = self.resident.lock().pixels.clone();
-        self.pinned
-            .get()
-            .or(resident.as_ref())
-            .map_or(0, |pixels| {
-                pixels
-                    .iter()
-                    .map(|frame| frame.buffer().as_raw().len() as u64)
-                    .sum()
-            })
+    /// Pixel bytes currently held on the CPU, without triggering a decode.
+    pub fn resident_byte_len(&self) -> u64 {
+        if let Some(animation) = &self.animation {
+            return animation.resident();
+        }
+        if self.pinned.get().is_some() || self.resident.lock().pixels.is_some() {
+            self.byte_len
+        } else {
+            0
+        }
+    }
+
+    /// Size of the original raster file held by the image asset loader.
+    pub fn encoded_byte_len(&self) -> u64 {
+        self.encoded_len as u64
+    }
+
+    /// Release an idle image's pixels even if only part of an animation
+    /// reached the atlas. Missing tiles can be rebuilt from the original file.
+    pub fn discard_decoded_pixels(&self) -> u64 {
+        if let Some(animation) = &self.animation {
+            let before = animation.resident();
+            animation.discard();
+            return before.saturating_sub(animation.resident());
+        }
+        if self.redecode.is_none() || keep_pixels() || self.pinned.get().is_some() {
+            return 0;
+        }
+        let old = std::mem::take(&mut *self.resident.lock());
+        if old.pixels.is_some() { self.byte_len } else { 0 }
     }
 
     /// Get the size of this image, in pixels.
@@ -365,6 +413,23 @@ mod tests {
     }
 
     #[test]
+    fn idle_partial_animation_drops_without_decoding_and_restores_on_demand() {
+        let (image, decodes) = redecodable(3);
+        image.note_uploaded(0);
+        assert_eq!(image.discard_decoded_pixels(), 72);
+        assert_eq!(image.discard_decoded_pixels(), 0);
+        assert_eq!(image.resident_byte_len(), 0);
+        assert_eq!(decodes.load(SeqCst), 0);
+        assert_eq!(raw(&image.upload_pixels()), raw(&frames(3)));
+        assert_eq!(decodes.load(SeqCst), 1);
+        image.note_uploaded(1);
+        image.note_uploaded(2);
+        assert_eq!(image.resident_byte_len(), 72);
+        image.note_uploaded(0);
+        assert_eq!(image.resident_byte_len(), 0);
+    }
+
+    #[test]
     fn as_bytes_pins_the_pixels() {
         let (image, _) = redecodable(1);
         image.note_uploaded(0);
@@ -373,6 +438,7 @@ mod tests {
         assert_eq!(bytes, raw(&frames(1))[0]);
         image.note_uploaded(0);
         assert_eq!(image.resident_byte_len(), 24);
+        assert_eq!(image.discard_decoded_pixels(), 0);
         assert_eq!(image.as_bytes(0).unwrap(), &bytes[..]);
         assert_eq!(image.as_bytes(1), None);
     }
@@ -382,6 +448,7 @@ mod tests {
         let image = RenderImage::new(frames(2));
         image.note_uploaded(0);
         image.note_uploaded(1);
+        assert_eq!(image.discard_decoded_pixels(), 0);
         assert_eq!(image.resident_byte_len(), 48);
         assert_eq!(raw(&image.upload_pixels()), raw(&frames(2)));
     }
