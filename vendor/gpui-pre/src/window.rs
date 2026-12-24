@@ -3958,7 +3958,11 @@ impl Window {
                 });
         }
 
-        self.layout_engine.as_mut().unwrap().clear();
+        let layout = self.layout_engine.as_mut().unwrap();
+        layout.clear();
+        if layout.oversized() || RefCell::borrow(&cx.element_arena).capacity() >= 4 * 1024 * 1024 {
+            cx.schedule_render_trim();
+        }
         self.text_system().finish_frame();
         if !cx.mode.skip_drawing() {
             let now = crate::gradient_clock(Instant::now());
@@ -6226,6 +6230,10 @@ impl Window {
     pub(crate) fn layout_unsnapped_origin(&mut self, layout_id: LayoutId) -> Point<f32> {
         let scale_factor = self.scale_factor();
         self.layout_engine.as_mut().unwrap().unsnapped_origin(layout_id, scale_factor)
+    }
+
+    pub(crate) fn trim_unused_layout(&mut self) -> bool {
+        self.layout_engine.as_mut().is_some_and(TaffyLayoutEngine::trim_unused)
     }
 
     pub fn layout_bounds(&mut self, layout_id: LayoutId) -> Bounds<Pixels> {
