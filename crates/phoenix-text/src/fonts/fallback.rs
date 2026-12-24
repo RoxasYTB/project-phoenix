@@ -889,7 +889,7 @@ mod tests {
             };
             let bounds = system.glyph_raster_bounds(&params).unwrap();
             let (_, pixels) = system.rasterize_glyph(&params, bounds).unwrap();
-            assert!(pixels.chunks_exact(4).any(|p| p[3] != 0 && (p[0] != p[1] || p[1] != p[2])));
+            assert!(pixels.as_chunks::<4>().0.iter().any(|&[r, g, b, a]| a != 0 && (r != g || g != b)));
         }
     }
 
