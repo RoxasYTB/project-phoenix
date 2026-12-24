@@ -554,9 +554,7 @@ pub fn start_playback(key: &SharedString, cx: &mut App) {
     }
     let rate = vm::PLAYBACK_RATES[ix];
     let ch = usize::from(src.channels.max(1));
-    let src_duration = src.duration().as_secs_f32();
-    let from = from.min(duration).min(src_duration).max(0.);
-    let off = (((from / rate) * src.rate as f32) as usize).saturating_mul(ch).min(src.samples.len());
+    let off = ((from / rate) * src.rate as f32) as usize * ch;
     let samples = src.samples.get(off..).map(<[f32]>::to_vec).unwrap_or_default();
     let volume = effective_volume(st, key);
     let handle = effects::play(Arc::new(Pcm { rate: src.rate, channels: src.channels, samples }), volume, false);
