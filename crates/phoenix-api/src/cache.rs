@@ -501,7 +501,7 @@ impl Cache {
                 if !m.author.username.is_empty() {
                     s.users.insert(m.author.id, Arc::new(m.author.clone()));
                 }
-                if let (Some(g), Some(member), None) = (m.guild_id, &m.member, m.webhook_id) {
+                if let (Some(g), Some(member), None) = (m.guild_id, m.member.as_deref(), m.webhook_id) {
                     let mut member = member.clone();
                     if member.user.is_none() {
                         member.user = Some(m.author.clone());

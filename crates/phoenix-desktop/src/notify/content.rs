@@ -557,7 +557,7 @@ mod tests {
         let mut bot = sys(7, "");
         bot.author.bot = true;
         assert_eq!(system(&f, c, &bot).unwrap(), phoenix_i18n::t!("notif.app_added", app = "alice").to_string());
-        bot.actor = Some(user(11, "bob"));
+        bot.actor = Some(Box::new(user(11, "bob")));
         assert_eq!(system(&f, c, &bot).unwrap(), phoenix_i18n::t!("notif.app_added_by", username = "bob", app = "alice").to_string());
         let mut am = sys(24, "brut");
         assert_eq!(system(&f, c, &am).unwrap(), "brut");
