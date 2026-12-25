@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 
 use super::dsp::{Resampler, convert_channels};
@@ -218,7 +218,7 @@ fn output_config(dev: &cpal::Device) -> Option<cpal::SupportedStreamConfig> {
 }
 
 fn open() -> Option<Stream> {
-    let dev = super::device::host().default_output_device()?;
+    let dev = super::device::default_device(false)?;
     let cfg = output_config(&dev)?;
     let conf: StreamConfig = cfg.config();
     let (rate, ch) = (conf.sample_rate, conf.channels);

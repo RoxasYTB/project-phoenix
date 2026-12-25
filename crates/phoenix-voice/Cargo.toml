@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 [features]
 default = []
 opus = ["dep:audiopus"]
-audio = ["opus", "dep:cpal", "dep:sonora", "dep:nnnoiseless", "dep:pulseaudio"]
+audio = ["opus", "dep:cpal", "dep:sonora", "dep:nnnoiseless", "dep:pulseaudio", "dep:windows", "dep:windows-core"]
 deepfilter = ["audio", "dep:deep-filter-rt", "dep:ndarray"]
 ffmpeg = []
 vaapi = []
@@ -43,6 +43,8 @@ pulseaudio = { version = "0.3", optional = true }
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "global_shortcuts", "screencast"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant"], optional = true }
+windows-core = { version = "0.62", optional = true }
 xcap = { version = "0.9.10", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 

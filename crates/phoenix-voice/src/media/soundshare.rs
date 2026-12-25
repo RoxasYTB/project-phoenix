@@ -134,9 +134,26 @@ fn loopback_or(e: std::io::Error) -> Result<Feed> {
     Err(Error::Encoder(format!("parec: {e}")))
 }
 
+#[cfg(any(test, all(windows, feature = "audio")))]
+fn send_frames(pending: &mut Vec<i16>, pcm: &[i16], send: &mut dyn FnMut(&[i16]) -> bool) -> bool {
+    pending.extend_from_slice(pcm);
+    let whole = pending.len() - pending.len() % (FRAME_SAMPLES * 2);
+    let go_on = pending[..whole].chunks(FRAME_SAMPLES * 2).all(send);
+    pending.drain(..whole);
+    go_on
+}
+
 #[cfg(feature = "audio")]
 fn loopback_loop(stop: &AtomicBool, send: &mut dyn FnMut(&[i16]) -> bool) {
     use crate::audio::dsp::{Resampler, to_i16};
+    #[cfg(windows)]
+    {
+        let mut pending = Vec::new();
+        match super::app_loopback::capture(stop, &mut |pcm| send_frames(&mut pending, pcm, send)) {
+            Ok(()) => return,
+            Err(e) => tracing::warn!(error = %e, "stream sound without the app's own output unavailable, capturing the whole output"),
+        }
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let Some((stream, rate)) = crate::audio::device::open_loopback(tx) else {
         tracing::warn!("no output loopback for the stream sound");
@@ -174,6 +191,16 @@ impl Drop for Soundshare {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn packets_are_cut_into_whole_frames_and_stop_on_a_closed_sink() {
+        let frame = super::FRAME_SAMPLES * 2;
+        let (mut pending, mut sizes) = (Vec::new(), Vec::new());
+        assert!(super::send_frames(&mut pending, &vec![1; frame - 2], &mut |f| { sizes.push(f.len()); true }));
+        assert!(super::send_frames(&mut pending, &vec![1; frame + 4], &mut |f| { sizes.push(f.len()); true }));
+        assert_eq!((sizes, pending.len()), (vec![frame, frame], 2));
+        assert!(!super::send_frames(&mut pending, &vec![1; frame], &mut |_| false));
+    }
+
     #[test]
     fn tone_frames_are_20ms_stereo() {
         let f = super::tone_frame(3);

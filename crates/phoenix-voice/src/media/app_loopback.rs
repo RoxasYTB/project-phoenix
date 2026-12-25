@@ -1,0 +1,146 @@
+use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use windows::Win32::Foundation::{CloseHandle, E_FAIL, HANDLE, WAIT_FAILED};
+use windows::Win32::Media::Audio::{
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDIOCLIENT_ACTIVATION_PARAMS, AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS,
+    ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVE_FORMAT_PCM, WAVEFORMATEX,
+};
+use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
+use windows::Win32::System::Com::{BLOB, COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::Variant::VT_BLOB;
+use windows::core::{Error, HRESULT, IUnknown, Interface, Ref, Result, implement};
+
+const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(3);
+const BUFFER_HNS: i64 = 2_000_000;
+const WAIT_MS: u32 = 100;
+const CHANNELS: usize = 2;
+const RATE: u32 = 48_000;
+
+struct Com(bool);
+
+impl Com {
+    fn new() -> Self {
+        // SAFETY: COM is initialised on the current thread and released on the same thread by Drop.
+        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+    }
+}
+
+impl Drop for Com {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: balances the successful CoInitializeEx made by `new` on this thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+struct Event(HANDLE);
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        // SAFETY: the handle was created by CreateEventW and is closed once.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(mpsc::Sender<Result<IUnknown>>);
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
+    fn ActivateCompleted(&self, operation: Ref<'_, IActivateAudioInterfaceAsyncOperation>) -> Result<()> {
+        let result = operation.ok().and_then(|op| {
+            let mut status = HRESULT::default();
+            let mut interface = None;
+            // SAFETY: both out pointers are valid for the duration of the call.
+            unsafe { op.GetActivateResult(&mut status, &mut interface)? };
+            status.ok()?;
+            interface.ok_or_else(|| Error::from(E_FAIL))
+        });
+        let _ = self.0.send(result);
+        Ok(())
+    }
+}
+
+fn activate_without(pid: u32) -> Result<IAudioClient> {
+    let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+        ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+        Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+            ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE },
+        },
+    };
+    let blob = BLOB { cbSize: size_of_val(&params) as u32, pBlobData: (&raw mut params).cast() };
+    let variant = ManuallyDrop::new(PROPVARIANT {
+        Anonymous: PROPVARIANT_0 {
+            Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 { vt: VT_BLOB, Anonymous: PROPVARIANT_0_0_0 { blob }, ..Default::default() }),
+        },
+    });
+    let (tx, rx) = mpsc::channel();
+    let handler: IActivateAudioInterfaceCompletionHandler = Activated(tx).into();
+    // SAFETY: `params`, `variant` and `handler` outlive the call, which copies the activation parameters.
+    let _operation = unsafe { ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*variant), &handler)? };
+    rx.recv_timeout(ACTIVATION_TIMEOUT).map_err(|_| Error::new(E_FAIL, "audio activation timed out"))??.cast()
+}
+
+pub fn capture(stop: &AtomicBool, on_pcm: &mut dyn FnMut(&[i16]) -> bool) -> Result<()> {
+    let _com = Com::new();
+    let client = activate_without(std::process::id())?;
+    let align = (CHANNELS * size_of::<i16>()) as u16;
+    let format = WAVEFORMATEX {
+        wFormatTag: WAVE_FORMAT_PCM as u16,
+        nChannels: CHANNELS as u16,
+        nSamplesPerSec: RATE,
+        nAvgBytesPerSec: RATE * u32::from(align),
+        nBlockAlign: align,
+        wBitsPerSample: 16,
+        cbSize: 0,
+    };
+    let flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
+    // SAFETY: `format` is a complete PCM description and `event` outlives the running client.
+    let (event, packets) = unsafe {
+        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_HNS, 0, &format, None)?;
+        let event = Event(CreateEventW(None, false, false, None)?);
+        client.SetEventHandle(event.0)?;
+        let packets: IAudioCaptureClient = client.GetService()?;
+        client.Start()?;
+        (event, packets)
+    };
+    let result = pump(stop, &event, &packets, on_pcm);
+    // SAFETY: the client was started above and is stopped before its event handle is closed.
+    let _ = unsafe { client.Stop() };
+    result
+}
+
+fn pump(stop: &AtomicBool, event: &Event, packets: &IAudioCaptureClient, on_pcm: &mut dyn FnMut(&[i16]) -> bool) -> Result<()> {
+    let mut silence = Vec::new();
+    while !stop.load(Ordering::Relaxed) {
+        // SAFETY: the event handle stays open for the whole loop.
+        if unsafe { WaitForSingleObject(event.0, WAIT_MS) } == WAIT_FAILED {
+            return Err(Error::from_thread());
+        }
+        // SAFETY: each buffer is read only between GetBuffer and ReleaseBuffer, within the frame count reported by Windows.
+        unsafe {
+            while packets.GetNextPacketSize()? > 0 {
+                let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
+                packets.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                let samples = frames as usize * CHANNELS;
+                let go_on = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                    silence.resize(samples, 0);
+                    on_pcm(&silence[..samples])
+                } else {
+                    on_pcm(std::slice::from_raw_parts(data.cast::<i16>(), samples))
+                };
+                packets.ReleaseBuffer(frames)?;
+                if !go_on {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Ok(())
+}
