@@ -14,7 +14,7 @@ Recount of 02/12: every "present, not verified" feature was checked against the 
 
 Update of 28/11 (overnight QA): the #phoenix test channel, deleted on 27/11, was recreated identically (`1576039645127385188`). The whole input QA in `docs/qa.md` passes again (39/39), and seven features move to "verified for real" through real writes in that channel, checked with GET: polls (creation and vote), GIFs, forwarding, threads, polls and scheduled messages, pins, voice message (generated tone) and keyboard shortcuts.
 
-<!-- real-progress {"score":97.6,"low":96.3,"high":98.8,"features":122,"verified":114,"unverified":8,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3303,"parity_done":3242,"at":"2026-12-26"} -->
+<!-- real-progress {"score":97.7,"low":96.3,"high":98.8,"features":122,"verified":115,"unverified":7,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3303,"parity_done":3242,"at":"2026-12-26"} -->
 
 ## Result
 
@@ -261,9 +261,9 @@ The work backlog drawn from this list is kept outside the repository.
 |---|---|---|---|---|
 | 110 | Discover (servers, apps) | detail | verified for real | 03/12 QA host `PHX_QA_REAL=1` (int-bin `60c516a0`, phoenix-mcp only, read only, 20 s+ between actions, no 403/429/captcha): Discover opened from the rail, live featured servers with banners, icons and member counts, Gaming category loads its own list; partial comparison (inventory.md ⚠) |
 | 111 | Shop and Nitro (browsing) | detail | verified for real | `shop_*.rs`; 03/12 QA host `PHX_QA_REAL=1` (int-bin `60c516a0`, phoenix-mcp only, read only, 20 s+ between actions, no 403/429/captcha): Shop opens with the live collection, prices and Orbs balance, Nitro page shows the real subscription; gap: one product card preview (Yule Cat) is drawn small and offset |
-| 112 | Quests (list, accept, progress) | detail | present, not verified | page present; no quest completed; demo 23/12/2026 (`PHX_MOCK_QUEST=0.5`): the Quests page lists the Phoenix quest (700 Orbs) and the user panel shows "Quest 50% complete" (`captures/qu-2..5`); accepting and claiming a quest were not exercised |
+| 112 | Quests (list, accept, progress) | detail | present, not verified | page present; no quest completed; demo 23/12/2026 (`PHX_MOCK_QUEST=0.5`): the Quests page lists the Phoenix quest (700 Orbs) and the user panel shows "Quest 50% complete" (`captures/qu-2..5`); accepting and claiming a quest were not exercised; 26/12/2026, 1ee9b50b: the quest window plays the video and reports only time actually watched, state updates from the gateway (tests); not yet seen on screen, play quests cannot progress |
 | 113 | Channel summaries, ICYMI | detail | verified | 10/12: channel summaries added (topics pill on the new messages bar, topic list, click jumps to the first message), exercised on the demo (int-bin, dashboard capture of 10/12 17:25); ICYMI still absent |
-| 114 | App directory and installing apps | detail | present, not verified | `app_profile.rs`, `modals/app_install.rs`; directory page button opens the install screen, click tests on the mock (`modals/app_install_tests.rs`); not exercised on a real account |
+| 114 | App directory and installing apps | detail | verified | `app_profile.rs`, `modals/app_install.rs`; 26/12/2026, test account, build cf6af023: directory opened from the test server, Wordle page, Add App, Add to Server, Authorize, confirmed by the server audit log; needs the Allow protected actions setting; the directory staying hidden behind a voice channel view is fixed in 1ee9b50b (test, not seen on screen); adding to My Apps not tried; the server Integrations page did not list the new app, its data is fetched once per run |
 
 ### Platform
 
