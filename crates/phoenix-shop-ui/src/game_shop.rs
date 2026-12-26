@@ -327,6 +327,26 @@ fn icon_button(id: &'static str, icon: &'static str) -> gpui::Stateful<gpui::Div
         .child(glyph(icon, 16., tk(idx::CONTROL_SECONDARY_TEXT_DEFAULT)))
 }
 
+fn shop_items(shops: &[GameShop], current: Option<u64>) -> Vec<phoenix_ui_kit::context_menu::MenuItem> {
+    use phoenix_ui_kit::context_menu::{Handler, MenuItem};
+    shops
+        .iter()
+        .map(|g| {
+            let id = g.id;
+            let on_click: Handler = Rc::new(move |_: &gpui::ClickEvent, w: &mut Window, _: &mut gpui::App| {
+                open_game_shop(id);
+                w.refresh();
+            });
+            let leading = match &g.icon {
+                Some(u) => img(u.clone()).size(z(20.)).rounded(z(4.)).flex_none().into_any_element(),
+                None => div().size(z(20.)).flex_none().into_any_element(),
+            };
+            let label: SharedString = g.name.clone();
+            MenuItem::Leading { label, leading, subtext: None, trailing: (current == Some(id)).then(|| phoenix_theme::icons::path("check")), on_click: Some(on_click) }
+        })
+        .collect()
+}
+
 fn header<H: ShopHost>(front: &Storefront, page: usize, window_w: f32, shops: &[GameShop], orbs: Option<u64>, cx: &mut Context<H>) -> AnyElement {
     let open_menu = MENU.with(Cell::get);
     let underline = |d: gpui::Stateful<gpui::Div>, on: bool| {
@@ -380,23 +400,8 @@ fn header<H: ShopHost>(front: &Storefront, page: usize, window_w: f32, shops: &[
         }))
     });
     let menu = open_menu.then(|| TRIGGER.with(Cell::get)).flatten().map(|b| {
-        use phoenix_ui_kit::context_menu::{Dismiss, Handler, MenuItem};
-        let items: Vec<MenuItem> = shops
-            .iter()
-            .map(|g| {
-                let id = g.id;
-                let on_click: Handler = Rc::new(move |_: &gpui::ClickEvent, w: &mut Window, _: &mut gpui::App| {
-                    open_game_shop(id);
-                    w.refresh();
-                });
-                let leading = match &g.icon {
-                    Some(u) => img(u.clone()).size(z(20.)).rounded(z(4.)).flex_none().into_any_element(),
-                    None => div().size(z(20.)).flex_none().into_any_element(),
-                };
-                let label: SharedString = g.name.clone();
-                MenuItem::Leading { label, leading, subtext: None, on_click: Some(on_click) }
-            })
-            .collect();
+        use phoenix_ui_kit::context_menu::Dismiss;
+        let items = shop_items(shops, open().map(|o| o.0));
         let dismiss: Dismiss = Rc::new(|w: &mut Window, _: &mut gpui::App| {
             bump();
             let on_trigger = TRIGGER.with(Cell::get).is_some_and(|b| b.contains(&w.mouse_position()));
@@ -813,6 +818,20 @@ mod tests {
                 {"sku": {"id": "3", "name": "Three"}}
             ]
         })
+    }
+
+    #[test]
+    fn the_dropdown_checks_the_current_shop() {
+        use phoenix_ui_kit::context_menu::MenuItem;
+        let shop = |id: u64| GameShop { id, name: format!("shop {id}").into(), icon: None };
+        let marks = |current| {
+            shop_items(&[shop(1), shop(2)], current)
+                .into_iter()
+                .map(|i| matches!(i, MenuItem::Leading { trailing: Some(t), .. } if t == phoenix_theme::icons::path("check")))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(marks(Some(2)), vec![false, true]);
+        assert_eq!(marks(None), vec![false, false]);
     }
 
     #[test]

@@ -242,7 +242,7 @@ calls `switchAccountToken`, which only then dispatches `LOGOUT {isSwitchingAccou
 | Header modal sm, blue wash, graphic, title, subtitle | 198725 / 772707 | `phoenix_captcha::modal` (`header_wash::wash` with `EXPRESSIVE_GRADIENT_BLUE_*`) | ✅ (02/12) |
 | hCaptcha widget inside the modal | iframe in the modal | Windows and macOS with `--features captcha-webview`: transparent wry child webview with the same modal (`/embed` page) | ✅ code, ❌ not built by the Linux integrator |
 | Linux | same | native modal; the widget slot opens the challenge in the browser (wry needs WebKitGTK and X11 for child views; GPUI has no GTK widget tree) | ❌ (browser) |
-| Escape closes | `LAYER_POP_ESCAPE_KEY` | backdrop click and × only in the native modal; Escape in the webview page | ❌ native Escape |
+| Escape closes | `LAYER_POP_ESCAPE_KEY` | backdrop click, × and Escape in the native modal (`Step::Captcha`, first in `phoenix_desktop::escape::escape_stack`, calls `phoenix_captcha::cancel`); Escape in the webview page | ✅ native Escape (checked in the code 26/12, measured 02/12, see « Captcha modal details ») |
 
 ## Captcha modal details (02/12)
 
