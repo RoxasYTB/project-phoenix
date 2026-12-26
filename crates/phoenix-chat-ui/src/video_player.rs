@@ -313,6 +313,9 @@ struct Player {
     pop: Option<(Instant, State)>,
     remaining: bool,
     rate: f64,
+    seeks: u32,
+    windowed: bool,
+    offscreen: bool,
     want_max: (u32, u32),
     seek: Option<Seek>,
     track_hover: Option<f32>,
@@ -349,6 +352,9 @@ impl Player {
             pop: None,
             remaining: false,
             rate: 1.,
+            seeks: 0,
+            windowed: false,
+            offscreen: false,
             want_max: (640, 360),
             seek: None,
             track_hover: None,
@@ -626,12 +632,20 @@ fn seek_to(cx: &mut App, key: &SharedString, secs: f64) {
     let Some(p) = store(cx).players.get_mut(key) else { return };
     let d = p.duration().unwrap_or(0.);
     p.position = secs.clamp(0., d.max(0.));
+    p.seeks += 1;
     p.session = None;
     p.started = false;
     if p.state == State::Ended && p.position < d {
         p.state = State::Paused;
     }
     ensure_ticker(cx);
+}
+
+fn drag_to(cx: &mut App, key: &SharedString, secs: f64) {
+    if let Some(p) = store(cx).players.get_mut(key) {
+        p.position = secs;
+        p.seeks += 1;
+    }
 }
 
 fn skip(cx: &mut App, key: &SharedString, delta: f64) {
@@ -692,7 +706,14 @@ fn shown_volume(cx: &App) -> f32 {
     if cx.try_global::<Store>().is_some_and(|s| s.muted) { 0. } else { volume(cx) }
 }
 
+fn windowed(cx: &App, key: &SharedString) -> bool {
+    cx.try_global::<Store>().and_then(|s| s.players.get(key)).is_some_and(|p| p.windowed)
+}
+
 fn set_fullscreen(cx: &mut App, window: &mut Window, key: Option<SharedString>) {
+    if key.as_ref().is_some_and(|k| windowed(cx, k)) {
+        return;
+    }
     let st = store(cx);
     let was = st.fullscreen.is_some();
     st.fullscreen = key.clone();
@@ -800,6 +821,9 @@ fn tick(cx: &mut App) -> bool {
     for key in keys {
         let offscreen = store(cx).players.get(&key).is_some_and(|p| p.state == State::Playing && p.painted.is_none_or(|t| now.duration_since(t) > OFFSCREEN));
         if offscreen && fullscreen.as_ref() != Some(&key) {
+            if let Some(p) = store(cx).players.get_mut(&key) {
+                p.offscreen = true;
+            }
             set_state(cx, &key, State::Paused, false);
             restart_session(cx, &key);
             dirty = true;
@@ -1102,8 +1126,8 @@ fn timeline(t: Track) -> gpui::Canvas<Hitbox> {
                 if phase == DispatchPhase::Capture {
                     return;
                 }
+                drag_to(cx, &k, f64::from(frac_in(drag_b, e.position.x)) * duration);
                 if let Some(p) = store(cx).players.get_mut(&k) {
-                    p.position = f64::from(frac_in(drag_b, e.position.x)) * duration;
                     p.track_hover = Some(frac_in(drag_b, e.position.x));
                 }
                 window.refresh();
@@ -1534,10 +1558,10 @@ fn controls(v: &View, cx: &App) -> AnyElement {
                 window.refresh();
             }))
         })
-        .child(button(format!("dvp-fs-{key}"), fs_icon, &cfg, phoenix_i18n::t!("video.fullscreen")).on_click(move |_, window, cx| {
+        .when(!windowed(cx, &key), |d| d.child(button(format!("dvp-fs-{key}"), fs_icon, &cfg, phoenix_i18n::t!("video.fullscreen")).on_click(move |_, window, cx| {
             let on = cx.try_global::<Store>().and_then(|s| s.fullscreen.clone()).is_none();
             set_fullscreen(cx, window, on.then(|| kfs.clone()));
-        }));
+        })));
     let pad = v.controls * v.controls * cfg.timeline_pad;
     let frac = match v.duration {
         Some(d) if d > 0. => (v.current / d).clamp(0., 1.) as f32,
@@ -1694,6 +1718,7 @@ fn tracker(key: SharedString, src: SharedString, looped: bool, plays: Option<boo
             }
             let Some(p) = st.players.get_mut(&key) else { return };
             p.painted = Some(Instant::now());
+            p.offscreen = false;
             p.want_max = want;
             if !fullscreen {
                 p.measured = Some(f32::from(b.size.width) / f32::from(z(1.)).max(0.01));
@@ -2121,7 +2146,7 @@ fn legacy_controls(b: LegacyBar, cx: &App) -> AnyElement {
         .when(b.fullscreen || b.width > 250., |d| d.child(time))
         .child(track)
         .child(volume)
-        .child(fullscreen)
+        .when(!windowed(cx, &b.key), |d| d.child(fullscreen))
         .into_any_element()
 }
 
@@ -2282,6 +2307,44 @@ pub fn open_in_viewer(cx: &mut App, key: &SharedString, mut viewer: phoenix_medi
     fetch(cx, &vk);
 }
 
+pub fn play_at(cx: &mut App, key: &SharedString, src: &SharedString, secs: f64) {
+    let others: Vec<SharedString> = store(cx).players.iter().filter(|(k, p)| *k != key && p.state == State::Playing).map(|(k, _)| k.clone()).collect();
+    for k in others {
+        set_state(cx, &k, State::Paused, false);
+        restart_session(cx, &k);
+    }
+    let mut player = Player::new(src.clone(), false);
+    player.position = secs;
+    player.active = true;
+    player.clicked = true;
+    player.painted = Some(Instant::now());
+    player.windowed = true;
+    if let Some(old) = store(cx).players.insert(key.clone(), player) {
+        retire(cx, old.image);
+    }
+    set_state(cx, key, State::Playing, false);
+    fetch(cx, key);
+    ensure_ticker(cx);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Playback {
+    pub state: State,
+    pub position: f64,
+    pub rate: f64,
+    pub seeks: u32,
+}
+
+pub fn playback(cx: &App, key: &SharedString) -> Option<Playback> {
+    let p = cx.try_global::<Store>()?.players.get(key)?;
+    let stale = p.state == State::Playing && p.painted.is_none_or(|t| t.elapsed() > OFFSCREEN);
+    (p.image.is_some() && !p.offscreen && !stale).then(|| Playback { state: p.state, position: p.current(), rate: p.rate, seeks: p.seeks })
+}
+
+pub fn rewind(cx: &mut App, key: &SharedString, secs: f64) {
+    seek_keep(cx, key, secs);
+}
+
 pub fn viewer_element(key: &SharedString, poster: SharedString, (w, h): (f32, f32), portrait: bool, cx: &App) -> AnyElement {
     let vk = viewer_key(key);
     let src = cx.try_global::<Store>().and_then(|s| s.players.get(&vk)).map_or_else(|| key.clone(), |p| p.src.clone());
@@ -2359,6 +2422,31 @@ pub fn shot_time(cx: &App) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn an_inline_only_player_never_goes_fullscreen_and_reports_only_a_visible_picture(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let key: SharedString = "quest:1".into();
+            play_at(cx, &key, &"local//nonexistent.mp4".into(), 3.);
+            set_fullscreen(cx, window, Some(key.clone()));
+            assert!(store(cx).fullscreen.is_none());
+            assert_eq!(playback(cx, &key), None, "no picture yet");
+            let frame = frame_image(video_file::Frame { time: 0., width: 1, height: 1, data: vec![0; 4] });
+            store(cx).players.get_mut(&key).unwrap().image = frame;
+            assert_eq!(playback(cx, &key).map(|p| (p.position, p.seeks)), Some((3., 0)));
+            store(cx).players.get_mut(&key).unwrap().painted = None;
+            assert_eq!(playback(cx, &key), None, "not painted");
+            let p = store(cx).players.get_mut(&key).unwrap();
+            (p.painted, p.offscreen) = (Some(Instant::now()), true);
+            assert_eq!(playback(cx, &key), None, "paused because it left the screen");
+            store(cx).players.get_mut(&key).unwrap().offscreen = false;
+            seek_to(cx, &key, 1.);
+            assert_eq!(playback(cx, &key).map(|p| p.seeks), Some(1));
+            drag_to(cx, &key, 1.2);
+            assert_eq!(playback(cx, &key).map(|p| (p.position, p.seeks)), Some((1.2, 2)));
+        });
+    }
 
     #[test]
     fn times_follow_the_client_format() {

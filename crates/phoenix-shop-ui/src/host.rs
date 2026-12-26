@@ -19,7 +19,7 @@ pub trait QuestHost: ShopHost {
     fn verified_check_badge() -> AnyElement;
     fn quest_enroll(&mut self, id: u64, location: u8, cx: &mut Context<Self>);
     fn quest_claim(&mut self, id: u64, location: u8, cx: &mut Context<Self>);
-    fn quest_video_progress(&mut self, id: u64, progress: f64, cx: &mut Context<Self>);
+    fn quest_video_player(key: gpui::SharedString, src: gpui::SharedString, poster: gpui::SharedString, portrait: bool, width: f32, cx: &gpui::App) -> Option<AnyElement>;
     fn open_quest_bar_menu(quest: crate::quests::Quest, at: gpui::Point<gpui::Pixels>, window: &mut Window);
     fn quest_bar_menu_open() -> bool;
     fn close_quest_modal();

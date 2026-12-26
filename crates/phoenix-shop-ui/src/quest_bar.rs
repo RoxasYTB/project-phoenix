@@ -46,6 +46,10 @@ pub fn pick(list: &[Quest], now: DateTime<Utc>) -> Option<Quest> {
     list.iter().filter(|q| q.enrolled && eligible(q, now)).max_by_key(|q| q.enrolled_at).cloned()
 }
 
+pub fn set_status(us: &serde_json::Value) -> bool {
+    DECISION.with(|d| d.borrow_mut().as_mut().and_then(Option::as_mut).is_some_and(|q| quests_page::update_from_status(q, us)))
+}
+
 pub fn parse_decision(v: &Value, now: DateTime<Utc>) -> Option<Quest> {
     let creative = &v["creative"];
     let config = if creative.is_object() {
@@ -182,7 +186,7 @@ pub fn current<H: QuestHost>(app: &H, cx: &mut Context<H>) -> Option<Quest> {
     eligible(&q, Utc::now()).then_some(q)
 }
 
-fn ring(q: &Quest) -> AnyElement {
+pub(crate) fn ring(q: &Quest, size: f32) -> AnyElement {
     let pct = if q.completed { 1. } else { q.progress };
     let arc = gpui::canvas(
         |_, _, _| {},
@@ -223,7 +227,7 @@ fn ring(q: &Quest) -> AnyElement {
     div()
         .relative()
         .flex_none()
-        .size(z(RING))
+        .size(z(size))
         .p(z(STROKE + 2.))
         .flex()
         .items_center()
@@ -250,7 +254,7 @@ fn progress_row(q: &Quest, expanded: bool) -> AnyElement {
         .flex()
         .items_center()
         .gap(z(8.))
-        .child(ring(q))
+        .child(ring(q, RING))
         .child(
             div()
                 .flex_1()

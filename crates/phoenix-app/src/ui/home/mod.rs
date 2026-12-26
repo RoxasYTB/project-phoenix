@@ -44,8 +44,15 @@ fn framed_top(page: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
+fn call_page(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp>) -> Option<AnyElement> {
+    if crate::ui::discovery::current().is_some() {
+        return None;
+    }
+    crate::ui::call_view::render(app, window, cx)
+}
+
 fn page_content(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp>) -> AnyElement {
-    if let Some(call) = crate::ui::call_view::render(app, window, cx) {
+    if let Some(call) = call_page(app, window, cx) {
         return call;
     }
     if crate::ui::discovery::current().is_some() {
@@ -293,6 +300,29 @@ mod tests {
     use phoenix_modals_ui::form::FormHost as _;
 
     use crate::{app::PhoenixApp, backend::Backend as _};
+
+    #[gpui::test]
+    fn discover_covers_the_voice_view_it_was_opened_from(cx: &mut gpui::TestAppContext) {
+        let mock = crate::mock::MockBackend::synchronous();
+        let ready = futures::executor::block_on(mock.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let backend: std::sync::Arc<dyn crate::backend::Backend> = std::sync::Arc::new(mock);
+        let (app, vcx) = cx.add_window_view(move |w, cx| PhoenixApp::new(backend, w, cx));
+        app.update_in(vcx, |app, window, cx| {
+            app.apply_ready(ready, cx);
+            let (g, voice) = app
+                .guilds
+                .iter()
+                .find_map(|g| app.guild_channels.get(&g.id)?.iter().copied().find(|c| app.channels[c].kind == crate::model::ChannelKind::Voice).map(|c| (g.id, c)))
+                .unwrap();
+            app.select_guild(Some(g), cx);
+            app.enter_voice_channel(voice, cx);
+            assert!(super::call_page(app, window, cx).is_some());
+            crate::ui::discovery::open(crate::ui::discovery::Tab::Apps);
+            assert!(super::call_page(app, window, cx).is_none());
+            crate::ui::discovery::close();
+        });
+    }
 
     #[gpui::test]
     fn leaving_a_group_dm_asks_first(cx: &mut gpui::TestAppContext) {

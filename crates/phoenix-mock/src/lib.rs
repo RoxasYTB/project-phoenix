@@ -1196,6 +1196,19 @@ impl Backend for MockBackend {
         self.emit_later(self.latency, move || AppEvent::ChannelUnread { channel, unread, mentions });
         Box::pin(async { Ok(()) })
     }
+    fn quest_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
+        let events = self.inner.lock().ok().and_then(|mut i| writes_mock::guarded(&mut i, &w));
+        let status = events.iter().flatten().find_map(|e| match e {
+            AppEvent::QuestStatus(v) => Some(v.clone()),
+            _ => None,
+        });
+        let (Some(events), Some(status)) = (events, status) else {
+            let refused = BackendError(w.refusal().to_string());
+            return Box::pin(async move { Err(refused) });
+        };
+        self.emit_all(events);
+        Box::pin(async move { Ok(status) })
+    }
     fn shop_storefront(&self) -> BoxFuture<serde_json::Value> {
         let v = parity::shop("storefront");
         Box::pin(async move { Ok(v) })
@@ -1678,6 +1691,12 @@ impl Backend for MockBackend {
         })
     }
     fn quests(&self) -> BoxFuture<serde_json::Value> {
+        if std::env::var("PHX_MOCK_QUEST").as_deref() == Ok("video")
+            && let Ok(mut i) = self.inner.lock()
+        {
+            let v = writes_mock::video_quest(i.writes.quest.get_or_insert(serde_json::Value::Null));
+            return Box::pin(async move { Ok(v) });
+        }
         let v = std::env::var("PHX_MOCK_QUEST").ok().and_then(|p| p.parse::<f64>().ok()).map_or(serde_json::Value::Null, |p| {
             serde_json::json!({"quests": [{"id": "1", "config": {"expires_at": "2999-01-01T00:00:00+00:00",
                 "messages": {"quest_name": "Phoenix", "game_title": "Ferris Quest", "game_publisher": "Phoenix"},

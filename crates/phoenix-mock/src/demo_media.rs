@@ -87,6 +87,21 @@ pub fn alias(url: &str) -> Option<String> {
     })
 }
 
+pub const QUEST_VIDEO_URL: &str = "https://quest.invalid/phoenix.mp4";
+
+fn quest_video() -> Vec<u8> {
+    let path = std::env::temp_dir().join(format!("phoenix-demo-quest-{}.mp4", std::process::id()));
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=15:d=33", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"])
+        .arg(&path)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let bytes = if ok { std::fs::read(&path).unwrap_or_default() } else { Vec::new() };
+    let _ = std::fs::remove_file(&path);
+    bytes
+}
+
 struct AliasClient(Arc<dyn HttpClient>);
 
 impl HttpClient for AliasClient {
@@ -101,6 +116,9 @@ impl HttpClient for AliasClient {
     fn send(&self, mut req: Request<AsyncBody>) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
         if let Some((mime, bytes)) = req.uri().host().and_then(|host| crate::stickers::media(host, req.uri().path())) {
             return Box::pin(async move { Ok(Response::builder().header("Content-Type", mime).body(AsyncBody::from(bytes))?) });
+        }
+        if *req.uri() == QUEST_VIDEO_URL {
+            return Box::pin(async { Ok(Response::builder().header("Content-Type", "video/mp4").body(AsyncBody::from(quest_video()))?) });
         }
         if let Some(uri) = alias(&req.uri().to_string()).and_then(|u| u.parse().ok()) {
             *req.uri_mut() = uri;

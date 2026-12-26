@@ -1736,6 +1736,11 @@ impl Adapter {
                     out.push(AppEvent::GuildMutes(Id(g)));
                 }
             }
+            GatewayEvent::Unknown { name, data } if name == "QUESTS_USER_STATUS_UPDATE" => {
+                if let Some(status) = data.get("user_status") {
+                    out.push(AppEvent::QuestStatus(status.clone()));
+                }
+            }
             GatewayEvent::Fatal { code, reason } => {
                 out.push(AppEvent::Disconnected(fatal_message(*code, reason)));
             }

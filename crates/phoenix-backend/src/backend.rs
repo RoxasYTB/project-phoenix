@@ -229,6 +229,7 @@ pub enum AppEvent {
     MemberListRows { guild: Id, rows: Vec<crate::types::presence::ListEntry> },
     Activities { user: Id, activities: Vec<crate::types::presence::Activity> },
     PresenceReset(Id),
+    QuestStatus(serde_json::Value),
     RemoteAuth(crate::types::auth::RemoteAuthUpdate),
     Resync(crate::types::commands::Resync),
     Parity(crate::types::commands_state::ParityEvent),
@@ -605,6 +606,9 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn guarded_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<()> {
+        Box::pin(async move { Err(BackendError(w.refusal().to_string())) })
+    }
+    fn quest_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
         Box::pin(async move { Err(BackendError(w.refusal().to_string())) })
     }
     fn auth_sessions(&self) -> BoxFuture<Option<Vec<crate::types::sessions::Session>>> {

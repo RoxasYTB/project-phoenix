@@ -51,6 +51,8 @@ pub struct Quest {
     pub enrolled_at: Option<DateTime<Utc>>,
     pub reward_types: Vec<u64>,
     pub tasks: Vec<String>,
+    pub targets: Vec<(String, f64)>,
+    pub video_url: Option<SharedString>,
     pub video_thumb: Option<SharedString>,
     pub video_portrait: bool,
     pub dismissed_content: u64,
@@ -427,6 +429,50 @@ fn task_of(tasks: &serde_json::Map<String, Value>) -> Task {
     Task::Other
 }
 
+fn apply_status(q: &mut Quest, us: &Value) {
+    q.enrolled = !us["enrolled_at"].is_null();
+    q.completed = !us["completed_at"].is_null();
+    q.claimed = !us["claimed_at"].is_null();
+    q.enrolled_at = date(&us["enrolled_at"]);
+    q.progress = q.targets.iter().map(|(k, target)| (us["progress"][k]["value"].as_f64().unwrap_or(0.) / target).clamp(0., 1.) as f32).fold(0f32, f32::max);
+    if let Some(d) = us["dismissed_quest_content"].as_u64() {
+        q.dismissed_content = d;
+    }
+}
+
+pub fn update_from_status(q: &mut Quest, us: &Value) -> bool {
+    if us["quest_id"].as_str().and_then(|s| s.parse::<u64>().ok()) != Some(q.id) {
+        return false;
+    }
+    let before = q.clone();
+    apply_status(q, us);
+    *q != before
+}
+
+pub fn set_status(us: &Value) -> bool {
+    let (listed, claimed) = QUESTS.with(|list| {
+        let mut list = list.borrow_mut();
+        let Some(list) = list.as_mut() else { return (false, false) };
+        let Some(at) = list.iter().position(|q| update_from_status(&mut q.clone(), us)) else { return (false, false) };
+        update_from_status(&mut list[at], us);
+        let claimed = list[at].claimed;
+        if claimed {
+            list.remove(at);
+        }
+        (true, claimed)
+    });
+    if claimed {
+        CLAIMED.with(|c| *c.borrow_mut() = None);
+        CLAIMED_REQUESTED.with(|r| r.set(false));
+    }
+    let barred = crate::quest_bar::set_status(us);
+    listed || barred
+}
+
+fn video_url(tasks: &serde_json::Map<String, Value>) -> Option<SharedString> {
+    VIDEO_TASKS.iter().find_map(|k| asset(&tasks.get(*k)?["assets"]["video"]["url"]))
+}
+
 pub fn parse(v: &Value, now: DateTime<Utc>) -> Vec<Quest> {
     let list = v.get("quests").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut out = Vec::new();
@@ -440,16 +486,9 @@ pub fn parse(v: &Value, now: DateTime<Utc>) -> Vec<Quest> {
         let reward = &cfg["rewards_config"]["rewards"][0];
         let us = &q["user_status"];
         let tasks = cfg["task_config_v2"]["tasks"].as_object().cloned().unwrap_or_default();
-        let progress = tasks
-            .iter()
-            .filter_map(|(k, t)| {
-                let target = t["target"].as_f64().filter(|t| *t > 0.)?;
-                let value = us["progress"][k]["value"].as_f64().unwrap_or(0.);
-                Some((value / target).clamp(0., 1.) as f32)
-            })
-            .fold(0f32, f32::max);
+        let targets = tasks.iter().filter_map(|(k, t)| Some((k.clone(), t["target"].as_f64().filter(|t| *t > 0.)?))).collect();
         let features: Vec<u64> = cfg["features"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-        out.push(Quest {
+        let mut quest = Quest {
             id: q["id"].as_str().and_then(|s| s.parse().ok()).unwrap_or_default(),
             name: msgs["quest_name"].as_str().unwrap_or_default().to_owned().into(),
             game: msgs["game_title"].as_str().unwrap_or_default().to_owned().into(),
@@ -464,21 +503,25 @@ pub fn parse(v: &Value, now: DateTime<Utc>) -> Vec<Quest> {
             app_quest: features.contains(&APP_FEATURE),
             cta: cfg["cta_config"]["button_label"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_owned().into()),
             cta_link: cfg["cta_config"]["link"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_owned().into()),
-            enrolled: !us["enrolled_at"].is_null(),
-            completed: !us["completed_at"].is_null(),
-            claimed: !us["claimed_at"].is_null(),
-            progress,
+            enrolled: false,
+            completed: false,
+            claimed: false,
+            progress: 0.,
             starts: date(&cfg["starts_at"]),
-            enrolled_at: date(&us["enrolled_at"]),
+            enrolled_at: None,
             reward_types: cfg["rewards_config"]["rewards"].as_array().map(|r| r.iter().filter_map(|x| x["type"].as_u64()).collect()).unwrap_or_default(),
             tasks: tasks.keys().cloned().collect(),
+            targets,
+            video_url: video_url(&tasks),
             video_thumb: asset(&tasks.get("WATCH_VIDEO").map_or(Value::Null, |t| t["assets"]["video"]["thumbnail"].clone())).or_else(|| asset(&cfg["assets"]["hero"])),
             video_portrait: tasks
                 .get("WATCH_VIDEO")
                 .is_some_and(|t| t["assets"]["video"]["height"].as_u64().unwrap_or(0) > t["assets"]["video"]["width"].as_u64().unwrap_or(u64::MAX)),
-            dismissed_content: us["dismissed_quest_content"].as_u64().unwrap_or(0),
+            dismissed_content: 0,
             rewards_expire: date(&cfg["rewards_config"]["rewards_expire_at"]),
-        });
+        };
+        apply_status(&mut quest, us);
+        out.push(quest);
     }
     out.retain(|q| !q.claimed);
     out
@@ -579,6 +622,21 @@ pub enum Cta {
     Open(SharedString),
     Preview(SharedString),
     Video { quest: u64, enroll: bool },
+}
+
+pub fn primary_label(q: &Quest) -> SharedString {
+    match q.task {
+        Task::Video { seconds } if !q.completed => {
+            let left = (seconds as f64 * f64::from(1. - q.progress.clamp(0., 1.))).round() as u64;
+            if q.enrolled && q.progress > 0. {
+                phoenix_i18n::t!("quests.resume_video", d = duration_short(left))
+            } else {
+                phoenix_i18n::t!("quests.watch", d = duration_short(left))
+            }
+        }
+        _ if !q.enrolled => phoenix_i18n::t!("quests.accept"),
+        _ => phoenix_i18n::t!("quests.view"),
+    }
 }
 
 pub fn primary_cta(q: &Quest, label: &SharedString) -> Cta {
@@ -762,11 +820,7 @@ fn tile<H: QuestHost>(q: &Quest, premium: bool, cx: &mut Context<H>) -> AnyEleme
                         .child(text(12., 16., FontWeight::MEDIUM, tk(idx::TEXT_MUTED), description(q, &reward_label))),
                 ),
         );
-    let primary: SharedString = match q.task {
-        Task::Video { seconds } if !q.enrolled => phoenix_i18n::t!("quests.watch", d = duration_short(seconds)),
-        _ if !q.enrolled => phoenix_i18n::t!("quests.accept"),
-        _ => phoenix_i18n::t!("quests.view"),
-    };
+    let primary = primary_label(q);
     let cta = div()
         .w_full()
         .min_h(z(62.))
@@ -1301,6 +1355,36 @@ mod tests {
         assert!(REQUESTED.with(|r| r.get()));
     }
 
+    #[test]
+    fn a_status_updates_the_listed_quest_and_its_button() {
+        let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap().with_timezone(&Utc);
+        QUESTS.with(|q| *q.borrow_mut() = Some(parse(&sample(), now)));
+        let before = quest(3).unwrap();
+        assert!(!before.enrolled);
+        assert_eq!(primary_label(&before), phoenix_i18n::t!("quests.watch", d = duration_short(35)));
+
+        assert!(!set_status(&serde_json::json!({"quest_id": "99", "enrolled_at": "2026-01-01T00:00:00+00:00"})));
+        assert_eq!(quest(3).unwrap(), before);
+
+        assert!(set_status(&serde_json::json!({"quest_id": "3", "enrolled_at": "2026-01-01T00:00:00+00:00", "progress": {}})));
+        assert!(quest(3).unwrap().enrolled);
+
+        assert!(set_status(&serde_json::json!({"quest_id": "3", "enrolled_at": "2026-01-01T00:00:00+00:00", "progress": {"WATCH_VIDEO": {"value": 17.5}}})));
+        let half = quest(3).unwrap();
+        assert_eq!(half.progress, 0.5);
+        assert_eq!(primary_label(&half), phoenix_i18n::t!("quests.resume_video", d = duration_short(18)));
+
+        assert!(set_status(&serde_json::json!({"quest_id": "3", "enrolled_at": "2026-01-01T00:00:00+00:00", "completed_at": "x", "claimed_at": "x"})));
+        assert!(quest(3).is_none());
+        QUESTS.with(|q| *q.borrow_mut() = None);
+    }
+
+    #[test]
+    fn the_video_url_is_read_from_the_watch_task() {
+        let v = serde_json::json!({"quests": [{"id": "5", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 30, "assets": {"video": {"url": "quests/5/v.mp4"}}}}}}}]});
+        assert_eq!(parse(&v, Utc::now())[0].video_url.as_deref(), Some("https://cdn.discordapp.com/quests/5/v.mp4"));
+    }
+
     fn sample() -> Value {
         serde_json::json!({"quests": [
             {"id": "2", "config": {"expires_at": "2030-01-01T00:00:00+00:00", "features": [26, 15], "messages": {"quest_name": "A", "game_title": "G", "game_publisher": "P"},
@@ -1368,6 +1452,8 @@ mod tests {
             enrolled_at: None,
             reward_types: Vec::new(),
             tasks: Vec::new(),
+            targets: Vec::new(),
+            video_url: None,
             video_thumb: None,
             video_portrait: false,
             dismissed_content: 0,

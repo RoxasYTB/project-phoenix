@@ -33,6 +33,36 @@ pub struct State {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub authorizations: Vec<(u64, Value)>,
+    pub quest: Option<Value>,
+}
+
+pub const VIDEO_QUEST_SECS: u32 = 33;
+
+pub fn video_quest(status: &Value) -> Value {
+    json!({"quests": [{"id": "1", "config": {"expires_at": "2999-01-01T00:00:00+00:00",
+        "messages": {"quest_name": "Phoenix", "game_title": "Ferris Quest", "game_publisher": "Phoenix"},
+        "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700, "messages": {"name": "700 Orbs"}}]},
+        "task_config_v2": {"tasks": {"WATCH_VIDEO": {"target": VIDEO_QUEST_SECS, "assets": {"video": {"url": crate::demo_media::QUEST_VIDEO_URL, "width": 640, "height": 360}}}}}},
+        "user_status": status}]})
+}
+
+fn quest_enroll(i: &mut Inner) -> Option<Vec<AppEvent>> {
+    let status = i.writes.quest.as_mut()?;
+    if status.is_null() {
+        *status = json!({"quest_id": "1", "enrolled_at": chrono::Utc::now().to_rfc3339(), "completed_at": null, "claimed_at": null, "progress": {}});
+    }
+    Some(vec![AppEvent::QuestStatus(status.clone())])
+}
+
+fn quest_watched(i: &mut Inner, body: &Value) -> Option<Vec<AppEvent>> {
+    let seconds = body["timestamp"].as_f64()?;
+    let status = i.writes.quest.as_mut().filter(|s| !s.is_null())?;
+    let value = status["progress"]["WATCH_VIDEO"]["value"].as_f64().unwrap_or(0.).max(seconds);
+    status["progress"] = json!({"WATCH_VIDEO": {"value": value}});
+    if value >= f64::from(VIDEO_QUEST_SECS) && status["completed_at"].is_null() {
+        status["completed_at"] = json!(chrono::Utc::now().to_rfc3339());
+    }
+    Some(vec![AppEvent::QuestStatus(status.clone())])
 }
 
 fn id_of(v: &Value) -> u64 {
@@ -155,6 +185,8 @@ pub(crate) fn guarded(i: &mut Inner, w: &GuardedWrite) -> Option<Vec<AppEvent>> 
     let num = |s: &str| s.parse::<u64>().ok().map(Id);
     let body = w.body.clone().unwrap_or(Value::Null);
     match (w.method.as_str(), parts.as_slice()) {
+        ("POST", ["quests", "1", "enroll"]) => quest_enroll(i),
+        ("POST", ["quests", "1", "video-progress"]) => quest_watched(i, &body),
         ("POST", ["oauth2", "authorize"]) => authorize(i, query_id(&w.path, "client_id")?, body),
         ("PATCH", ["guilds", g, "channels"]) => {
             let g = num(g)?;
@@ -686,6 +718,19 @@ mod tests {
     use phoenix_api::models::Snowflake;
     use phoenix_api::rest::guild_manage::RoleEdit;
     use phoenix_backend::backend::Backend;
+
+    #[test]
+    fn the_video_quest_answers_enrollment_and_progress() {
+        let b = MockBackend::synchronous();
+        let write = |w| futures::executor::block_on(b.quest_write(w));
+        assert!(write(GuardedWrite::quest_enroll(1, 11)).is_err());
+        b.inner.lock().unwrap().writes.quest = Some(Value::Null);
+        assert!(write(GuardedWrite::quest_video_progress(1, 5.)).is_err(), "not enrolled");
+        assert_eq!(write(GuardedWrite::quest_enroll(1, 11)).unwrap()["quest_id"], "1");
+        let done = write(GuardedWrite::quest_video_progress(1, 33.)).unwrap();
+        assert_eq!(done["progress"]["WATCH_VIDEO"]["value"], 33.);
+        assert!(!done["completed_at"].is_null());
+    }
     use phoenix_backend::types::actions::ActionReply;
     use phoenix_backend::types::commands::{ParityReply, ParityRequest};
     use phoenix_backend::types::home::{NavReply, NavRequest};

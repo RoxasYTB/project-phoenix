@@ -86,6 +86,28 @@ fn first_field_error(v: &serde_json::Value) -> Option<String> {
     obj.values().find_map(first_field_error)
 }
 
+async fn send_quest_write(rest: &phoenix_api::rest::RestClient, w: &phoenix_backend::guard::GuardedWrite) -> Result<serde_json::Value, BackendError> {
+    rest.guarded_write(w).await.map_err(api_err)
+}
+
+#[cfg(test)]
+mod quest_write_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn quest_writes_are_refused_while_writes_are_disabled() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let rest = phoenix_api::rest::RestClient::with_base(Some("test-token".into()), ClientProperties::linux_desktop(), base);
+        for w in [phoenix_backend::guard::GuardedWrite::quest_enroll(1, 11), phoenix_backend::guard::GuardedWrite::quest_video_progress(1, 5.)] {
+            let refused = send_quest_write(&rest, &w).await.unwrap_err();
+            assert_eq!(refused.user_message(), api_err(w.refusal()).user_message());
+        }
+        let accepted = tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept()).await;
+        assert!(accepted.is_err(), "a refused write opened a connection");
+    }
+}
+
 fn api_err(e: ApiError) -> BackendError {
     match &e {
         ApiError::CaptchaRequired { .. } => err(phoenix_i18n::t!("login.captcha_failed").to_string()),
@@ -2030,6 +2052,9 @@ impl Backend for DiscordBackend {
             s.rest.guarded_write(&w).await.map_err(api_err)?;
             Ok(())
         })
+    }
+    fn quest_write(&self, w: phoenix_backend::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move { send_quest_write(&s.rest, &w).await })
     }
     fn auth_sessions(&self) -> BoxFuture<Option<Vec<phoenix_backend::types::sessions::Session>>> {
         self.auth_sessions_impl()
