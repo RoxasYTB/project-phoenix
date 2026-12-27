@@ -711,7 +711,7 @@ pub fn premium_multiplier() -> Option<f64> {
     QUESTS.with(|q| {
         q.borrow().as_ref()?.iter().find_map(|x| {
             let (base, boosted) = (x.orbs?, x.premium_orbs?);
-            (base > 0 && boosted > base).then(|| boosted as f64 / base as f64)
+            (base > 0 && boosted > base).then_some(boosted as f64 / base as f64)
         })
     })
 }
