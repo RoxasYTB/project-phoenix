@@ -14,6 +14,7 @@ use phoenix_ui_kit::icon::{Icon, icon};
 use phoenix_ui_kit::tooltip::Tipped as _;
 
 use crate::call::name_key;
+use crate::call_bar::{camera_button, screen_button};
 use crate::call_controls::{FULLSCREEN, Look, POPOUT, center_button, center_button_ex, glyph, named, section, t, tray_icon};
 use crate::stage::*;
 
@@ -30,6 +31,10 @@ pub trait StageHost: AppHost {
     fn open_stage_topic(&mut self, ch: Id, cx: &mut Context<Self>);
     fn stage_set_everyone_requests(&mut self, ch: Id, on: bool, cx: &mut Context<Self>);
     fn stage_leave(&mut self, cx: &mut Context<Self>);
+    fn stage_music_muted(&self) -> bool;
+    fn stage_set_music_muted(&mut self, muted: bool);
+    fn stage_deafened(&self) -> bool;
+    fn stage_can_create_event(&self, guild: Id) -> bool;
 }
 
 pub fn voice_user_name<H: AppHost>(app: &H, user: Id) -> SharedString {
@@ -56,7 +61,62 @@ thread_local! {
     static SIDEBAR: Cell<Option<Id>> = const { Cell::new(None) };
     static START_SKIPPED: Cell<Option<Id>> = const { Cell::new(None) };
     static LEAVE_MENU: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+    static FORCED_MUSIC: Cell<Option<Id>> = const { Cell::new(None) };
+    static MUSIC: std::cell::RefCell<Option<phoenix_desktop::sounds::Handle>> = const { std::cell::RefCell::new(None) };
     static QUERY: std::cell::RefCell<Option<gpui::Entity<InputState>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn music_state<H: StageHost>(app: &H, chan: &Channel) -> (Music, Room) {
+    let room = Room {
+        connected: app.voice_channel() == Some(chan.id),
+        deaf: app.stage_deafened(),
+        live: H::stage_live(chan),
+        speaking: speakers(chan).iter().any(|u| {
+            let f = flags(*u);
+            !f.self_mute && !f.server_mute
+        }),
+    };
+    (Music { muted: app.stage_music_muted(), forced: FORCED_MUSIC.with(|f| f.get()) == Some(chan.id) }, room)
+}
+
+pub fn sync_music<H: StageHost>(app: &H) {
+    let voice = app.voice_channel();
+    if FORCED_MUSIC.with(|f| f.get()) != voice {
+        FORCED_MUSIC.with(|f| f.set(None));
+    }
+    let play = voice.and_then(|c| stage_channel(app, c)).is_some_and(|c| {
+        let (music, room) = music_state(app, c);
+        music_plays(music, room)
+    });
+    MUSIC.with(|h| {
+        let mut h = h.borrow_mut();
+        if play && h.as_ref().is_none_or(phoenix_desktop::sounds::Handle::is_stopped) {
+            *h = phoenix_desktop::sounds::play_loop("stage_waiting", 0.25);
+        } else if !play && let Some(x) = h.take() {
+            x.stop();
+        }
+    });
+}
+
+fn music_button<H: StageHost>(app: &H, chan: &Channel, cx: &mut Context<H>) -> AnyElement {
+    let (music, room) = music_state(app, chan);
+    let on = music_on(music, room);
+    let ch = chan.id;
+    center_button(
+        "stage-music",
+        named(if on { "music" } else { "music-slash" }, 20., t(if on { idx::GREEN_300 } else { idx::WHITE })),
+        if on { Look::Green } else { Look::Dark },
+        false,
+        if on { phoenix_i18n::t!("stage.music_mute") } else { phoenix_i18n::t!("stage.music_unmute") },
+        move |a: &mut H, cx| {
+            let next = music_toggle(music, room);
+            a.stage_set_music_muted(next.muted);
+            FORCED_MUSIC.with(|f| f.set(next.forced.then_some(ch)));
+            sync_music(a);
+            cx.notify();
+        },
+        cx,
+    )
 }
 
 pub fn ensure_search<H: StageHost>(window: &mut Window, cx: &mut Context<H>) {
@@ -144,24 +204,32 @@ pub fn header_summary<H: StageHost>(app: &H, ch: Id) -> Option<AnyElement> {
     )
 }
 
-pub fn header_topic<H: StageHost>(app: &H, ch: Id, cx: &mut Context<H>) -> Option<AnyElement> {
+pub fn header_heading<H: StageHost>(app: &H, ch: Id, name: SharedString, cx: &mut Context<H>) -> Option<AnyElement> {
     let chan = stage_channel(app, ch)?;
-    let topic = H::stage_topic(chan)?;
-    let edit = is_moderator(app, chan);
+    let topic = H::stage_topic(chan);
+    let edit = topic.is_some() && is_moderator(app, chan);
+    let title = div()
+        .id("stage-topic")
+        .min_w_0()
+        .max_w(z(480.))
+        .text_size(z(16.))
+        .line_height(z(20.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t(idx::TEXT_STRONG))
+        .text_ellipsis()
+        .child(SharedString::from(header_title(topic, name.to_string())))
+        .when(edit, |d| {
+            d.cursor_pointer().tip(phoenix_i18n::t!("stage.edit")).a11y_button(|| phoenix_i18n::t!("stage.edit")).on_click(cx.listener(move |a, _, _, cx| a.open_stage_topic(ch, cx)))
+        });
     Some(
         div()
-            .id("stage-topic")
-            .flex_none()
-            .max_w(z(320.))
             .min_w_0()
-            .text_size(z(14.))
-            .line_height(z(18.))
-            .text_color(t(idx::TEXT_DEFAULT))
-            .text_ellipsis()
-            .child(SharedString::from(topic))
-            .when(edit, |d| {
-                d.cursor_pointer().tip(phoenix_i18n::t!("stage.edit")).a11y_button(|| phoenix_i18n::t!("stage.edit")).on_click(cx.listener(move |a, _, _, cx| a.open_stage_topic(ch, cx)))
-            })
+            .flex()
+            .items_center()
+            .gap(z(10.))
+            .child(title)
+            .child(div().flex_none().w(z(1.)).h(z(24.)).bg(t(idx::BORDER_SUBTLE)))
+            .children(header_summary(app, ch))
             .into_any_element(),
     )
 }
@@ -411,7 +479,7 @@ fn waiting_line(names: &[SharedString]) -> SharedString {
     }
 }
 
-fn prompt_card(id: &'static str, icon: &str, title: SharedString, body: Option<SharedString>) -> gpui::Stateful<gpui::Div> {
+fn prompt_card(id: &'static str, icon: &str, title: SharedString, body: SharedString) -> gpui::Stateful<gpui::Div> {
     let spoken = title.clone();
     div()
         .id(id)
@@ -419,33 +487,25 @@ fn prompt_card(id: &'static str, icon: &str, title: SharedString, body: Option<S
         .w(z(400.))
         .mt(z(8.))
         .p(z(16.))
-        .rounded(z(8.))
+        .rounded(z(12.))
         .flex()
         .items_center()
-        .gap(z(16.))
-        .bg(t(idx::BACKGROUND_MOD_SUBTLE))
-        .hover(|s| s.bg(t(idx::BACKGROUND_MOD_NORMAL)))
+        .bg(t(idx::OPACITY_BLACK_52))
+        .hover(|s| s.bg(t(idx::OPACITY_BLACK_64)))
+        .active(|s| s.bg(t(idx::OPACITY_BLACK_48)))
         .cursor_pointer()
-        .child(
-            div()
-                .size(z(40.))
-                .flex_none()
-                .rounded_full()
-                .bg(t(idx::BACKGROUND_BASE_LOW))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(named(icon, 20., t(idx::INTERACTIVE_TEXT_ACTIVE))),
-        )
+        .child(div().flex_none().p(z(6.)).child(named(icon, 20., t(idx::INTERACTIVE_TEXT_ACTIVE))))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
+                .ml(z(16.))
                 .flex()
                 .flex_col()
-                .child(text(16., 20., FontWeight::SEMIBOLD, t(idx::TEXT_STRONG), title))
-                .children(body.map(|b| text(14., 18., FontWeight::NORMAL, t(idx::TEXT_DEFAULT), b))),
+                .child(text(14., 18., FontWeight::SEMIBOLD, t(idx::TEXT_STRONG), title))
+                .child(text(12., 16., FontWeight::NORMAL, t(idx::TEXT_STRONG), body)),
         )
+        .child(div().flex_none().child(named("chevron-right", 16., t(idx::INTERACTIVE_TEXT_DEFAULT))))
 }
 
 pub fn start_screen<H: StageHost>(app: &H, ch: Id, cx: &mut Context<H>) -> Option<AnyElement> {
@@ -470,15 +530,22 @@ pub fn start_screen<H: StageHost>(app: &H, ch: Id, cx: &mut Context<H>) -> Optio
                     .child(text(32., 40., FontWeight::MEDIUM, t(idx::TEXT_STRONG), phoenix_i18n::t!("stage.waiting_title")))
                     .child(text(20., 24., FontWeight::MEDIUM, t(idx::TEXT_DEFAULT), phoenix_i18n::t!("stage.waiting_sub")).mt(z(8.))),
             )
-            .child(prompt_card("stage-start", "stage", phoenix_i18n::t!("stage.start"), None).on_click(cx.listener(move |a, _, _, cx| a.open_stage_topic(ch, cx))))
             .child(
-                prompt_card("stage-continue", "mic", phoenix_i18n::t!("stage.continue_without"), Some(phoenix_i18n::t!("stage.continue_without_body"))).on_click(cx.listener(
-                    move |_, _, _, cx| {
-                        START_SKIPPED.with(|s| s.set(Some(ch)));
-                        cx.notify();
-                    },
-                )),
+                prompt_card("stage-start", "stage", phoenix_i18n::t!("stage.start_prompt"), phoenix_i18n::t!("stage.start_prompt_body"))
+                    .on_click(cx.listener(move |a, _, _, cx| a.open_stage_topic(ch, cx))),
             )
+            .when_some(chan.guild.filter(|g| app.stage_can_create_event(*g)), |d, g| {
+                d.child(
+                    prompt_card("stage-event", "calendar", phoenix_i18n::t!("stage.create_event"), phoenix_i18n::t!("stage.create_event_body"))
+                        .on_click(cx.listener(move |a, _, _, cx| a.open_create_event(g, cx))),
+                )
+            })
+            .child(prompt_card("stage-continue", "mic", phoenix_i18n::t!("stage.continue_without"), phoenix_i18n::t!("stage.continue_without_body")).on_click(cx.listener(
+                move |_, _, _, cx| {
+                    START_SKIPPED.with(|s| s.set(Some(ch)));
+                    cx.notify();
+                },
+            )))
             .when(!names.is_empty(), |d| {
                 d.child(
                     div()
@@ -638,9 +705,14 @@ pub fn tray<H: StageHost>(app: &H, chan: &Channel, cx: &mut Context<H>) -> AnyEl
     let mute = can_mute(app, chan);
     let row = div().flex().items_center().gap(z(12.));
     if show_start(app, chan) {
-        return row.child(leave_button(app, chan, cx)).into_any_element();
+        return row.child(section().child(music_button(app, chan, cx))).child(leave_button(app, chan, cx)).into_any_element();
     }
+    let on_stage = connected && !me.suppress;
     let mut buttons = section();
+    if on_stage {
+        buttons = buttons.child(screen_button(app, cx));
+    }
+    buttons = buttons.child(music_button(app, chan, cx));
     if connected {
         buttons = buttons.child(hand_button(app, chan, cx));
     }
@@ -667,7 +739,7 @@ pub fn tray<H: StageHost>(app: &H, chan: &Channel, cx: &mut Context<H>) -> AnyEl
                 cx,
             ));
         }
-        row.when(connected && !me.suppress, |r| r.child(section().child(mic_button(app, cx))))
+        row.when(on_stage, |r| r.child(section().child(mic_button(app, cx)).child(camera_button(app, cx))))
     } else {
         row
     };

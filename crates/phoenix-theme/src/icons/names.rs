@@ -204,6 +204,7 @@ pub const MAP: &[(&str, &[&str])] = &[
     ("game-controller", &["GameControllerIcon"]),
     ("steam", &["SteamNeutralIcon"]),
     ("music", &["MusicIcon"]),
+    ("music-slash", &["MusicSlashIcon"]),
     ("tv", &["TvIcon"]),
     ("more-horizontal", &["MoreHorizontalIcon"]),
     ("medal", &["NewUserSimpleIcon", "MedalIcon"]),

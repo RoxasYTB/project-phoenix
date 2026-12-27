@@ -108,6 +108,10 @@ mod quest_write_tests {
     }
 }
 
+fn file_upload(f: phoenix_backend::backend::Upload) -> phoenix_api::rest::FileUpload {
+    phoenix_api::rest::FileUpload { filename: f.filename, bytes: f.bytes, description: f.description, spoiler: f.spoiler, ..Default::default() }
+}
+
 fn api_err(e: ApiError) -> BackendError {
     match &e {
         ApiError::CaptchaRequired { .. } => err(phoenix_i18n::t!("login.captcha_failed").to_string()),
@@ -1574,16 +1578,7 @@ impl Backend for DiscordBackend {
             }
             let pres: Vec<Option<preupload::Pre>> = files.iter().map(|f| f.pre.and_then(preupload::take)).collect();
             let hero = files.iter().position(|f| f.hero);
-            let mut files: Vec<phoenix_api::rest::FileUpload> = files
-                .into_iter()
-                .map(|f| phoenix_api::rest::FileUpload {
-                    filename: f.filename,
-                    bytes: f.bytes,
-                    description: f.description,
-                    spoiler: f.spoiler,
-                    ..Default::default()
-                })
-                .collect();
+            let mut files: Vec<phoenix_api::rest::FileUpload> = files.into_iter().map(file_upload).collect();
             if let Some(hero) = hero {
                 phoenix_api::rest::uploads::unique_filenames(&mut files);
                 msg.components = phoenix_api::rest::uploads::announcement_components(&msg.content, &files, hero);
@@ -1618,6 +1613,18 @@ impl Backend for DiscordBackend {
             };
             s.adapter.lock().mark_read(m.channel_id.0, m.id.0);
             Ok(convert::message(&m))
+        })
+    }
+
+    fn upload_attachments(&self, channel: Id, files: Vec<phoenix_backend::backend::Upload>) -> BoxFuture<Vec<serde_json::Value>> {
+        self.with_session(move |_, s| async move {
+            let pres: Vec<Option<preupload::Pre>> = files.iter().map(|f| f.pre.and_then(preupload::take)).collect();
+            let files: Vec<phoenix_api::rest::FileUpload> = files.into_iter().map(file_upload).collect();
+            let slots = preupload::resolve(&s.rest, sf(channel), &files, pres, None).await.map_err(|e| match e {
+                e @ ApiError::Api { status: 400..=499, .. } => BackendError::rejected(api_err(e)),
+                e => api_err(e),
+            })?;
+            Ok(phoenix_api::rest::uploads::message_attachments(&files, &slots).as_array().cloned().unwrap_or_default())
         })
     }
 

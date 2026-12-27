@@ -16,6 +16,7 @@ pub const MANAGE_EVENTS: u64 = 1 << 33;
 pub const SERVER_SETTINGS_PERMS: u64 = (1 << 2)
     | (1 << 5)
     | (1 << 7)
+    | (1 << 19)
     | (1 << 27)
     | (1 << 28)
     | (1 << 29)

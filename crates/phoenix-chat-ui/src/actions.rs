@@ -32,7 +32,7 @@ pub trait ChatActionsHost: ChatStateHost {
     fn ca_append_message(&mut self, m: Message, cx: &mut Context<Self>);
     fn ca_insert_history(&mut self, ch: Id, page: Vec<Message>, older: bool, cx: &mut Context<Self>);
     fn ca_send_optimistic(&mut self, ch: Id, text: String, reply: Option<(Id, bool)>, files: Vec<Upload>, upload: Option<u64>, cx: &mut Context<Self>) -> u64;
-    fn ca_send_scheduled(&mut self, ch: Id, at: i64, msg: phoenix_api::rest::CreateMessage, cx: &mut Context<Self>);
+    fn ca_send_scheduled(&mut self, ch: Id, at: i64, msg: phoenix_api::rest::CreateMessage, files: Vec<Upload>, cx: &mut Context<Self>);
     fn ca_leave_detached(&mut self, cx: &mut Context<Self>) -> bool;
     fn ca_select_channel(&mut self, ch: Id, cx: &mut Context<Self>);
     fn ca_open_channel_chat(&mut self, ch: Id, cx: &mut Context<Self>);
@@ -662,7 +662,7 @@ pub trait ChatActionsHost: ChatStateHost {
             cx.notify();
             return true;
         }
-        if let Some(at) = crate::scheduled::draft(ch).filter(|_| self.chat().uploads.is_empty()) {
+        if let Some(at) = crate::scheduled::draft(ch) {
             let text = crate::rich_input::take_plain(&text);
             let text = if self.synced().flag("emoticons") { phoenix_text::emoticons::convert(&text) } else { text };
             self.composer().update(cx, |s, cx| s.set_value("", window, cx));
@@ -673,7 +673,8 @@ pub trait ChatActionsHost: ChatStateHost {
                     .in_guild(self.channel(ch).and_then(|c| c.guild).map(|g| phoenix_api::models::Snowflake(g.0)));
             }
             self.chat_mut().reply_mention = true;
-            self.ca_send_scheduled(ch, at, msg, cx);
+            let files = self.take_uploads(cx);
+            self.ca_send_scheduled(ch, at, msg, files, cx);
             return true;
         }
         crate::composer::note_sent(ch);
@@ -682,8 +683,16 @@ pub trait ChatActionsHost: ChatStateHost {
         self.composer().update(cx, |s, cx| s.set_value("", window, cx));
         let reply = self.take_replying_to().map(|r| (r, self.chat().reply_mention));
         self.chat_mut().reply_mention = true;
+        let files = self.take_uploads(cx);
+        self.send_uploads(ch, text, reply, files, cx);
+        self.message_list().scroll_to_end();
+        cx.notify();
+        true
+    }
+
+    fn take_uploads(&mut self, cx: &mut Context<Self>) -> Vec<Upload> {
         let hero_channel = self.ca_hero_channel();
-        let files: Vec<Upload> = std::mem::take(&mut self.chat_mut().uploads)
+        std::mem::take(&mut self.chat_mut().uploads)
             .into_iter()
             .inspect(|f| f.release(cx))
             .map(|f| Upload {
@@ -694,11 +703,7 @@ pub trait ChatActionsHost: ChatStateHost {
                 description: Some(f.description).filter(|d| !d.trim().is_empty()),
                 pre: f.pre,
             })
-            .collect();
-        self.send_uploads(ch, text, reply, files, cx);
-        self.message_list().scroll_to_end();
-        cx.notify();
-        true
+            .collect()
     }
 
     fn send_uploads(&mut self, ch: Id, text: String, reply: Option<(Id, bool)>, files: Vec<Upload>, cx: &mut Context<Self>) {

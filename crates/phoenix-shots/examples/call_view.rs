@@ -19,6 +19,7 @@ fn main() -> anyhow::Result<()> {
     let toasts = rest.iter().any(|a| a == "toasts");
     let stage = rest.iter().any(|a| a == "stage");
     let audience = rest.iter().any(|a| a == "audience");
+    let nolive = rest.iter().any(|a| a == "nolive");
     let stage_modal = rest.iter().any(|a| a == "stagemodal");
     let audq = rest.iter().find_map(|a| a.strip_prefix("audq=").map(str::to_owned));
     let voice_only = rest.iter().any(|a| a == "voiceonly");
@@ -140,6 +141,9 @@ fn main() -> anyhow::Result<()> {
                 app.open_channel_chat(lounge, cx);
                 phoenix_app::ui::call_view::show(lounge);
                 phoenix_app::ui::call_view::set_chat_open(lounge, with_chat);
+                if nolive {
+                    phoenix_app::guild_live::load(100, &[], &[], &[]);
+                }
                 if stage_modal {
                     app.open_stage_topic(lounge, cx);
                 }

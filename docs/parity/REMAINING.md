@@ -140,7 +140,7 @@ Reste :
 | real-compare | coupe du placeholder du compositeur, position verticale du compositeur | zone de wt/placeholder-cut |
 | text | soulignement du nom sans émoji | survol en direct |
 | message-content | carte longue : cas limite Lofi Girl (1,6 px) | mesure en direct |
-| composer | fond du lanceur d'apps dans les autres thèmes ; bannière des apps promues | ⚠ ne plus ouvrir le lanceur d'apps (il écrit settings-proto) |
+| composer | bannière des apps promues (le fond est confirmé par le CSS du client, voir composer.md) | ⚠ ne plus ouvrir le lanceur d'apps (il écrit settings-proto) |
 | chat | modale de sondage : sélecteur d'émoji | le chunk est lazy et l'ouvrir demande d'aller sur Aperture (POST migrate-command-scope) |
 | call-view | effet d'émoji sur la tuile, Go Live (qualité) | dans le vocal de test |
 | voice-messages | cadence des niveaux, débit du client | enregistrement dans le client |

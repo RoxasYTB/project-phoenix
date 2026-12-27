@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use phoenix_voice::audio::effects::{self, Handle, Pcm};
+pub use phoenix_voice::audio::effects::Handle;
+use phoenix_voice::audio::effects::{self, Pcm};
 
 use phoenix_backend::types::local_prefs::LocalPrefs;
 

@@ -213,15 +213,35 @@ impl PhoenixApp {
         &mut self,
         channel: Id,
         at: i64,
-        message: phoenix_api::rest::CreateMessage,
+        mut message: phoenix_api::rest::CreateMessage,
+        files: Vec<phoenix_backend::backend::Upload>,
         cx: &mut Context<Self>,
     ) {
         set_draft(channel, None);
-        let call = create_call(channel, at, &message);
+        if files.is_empty() {
+            self.create_scheduled(channel, at, &message, cx);
+        } else {
+            let upload = self.backend.upload_attachments(channel, files);
+            cx.spawn(async move |this, cx| {
+                let res = upload.await;
+                let _ = this.update(cx, |a, cx| match res {
+                    Ok(attachments) => {
+                        message.attachments = attachments;
+                        a.create_scheduled(channel, at, &message, cx);
+                    }
+                    Err(e) => a.parity_toast(crate::t!("sched.failed", e = e.0), cx),
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn create_scheduled(&mut self, channel: Id, at: i64, message: &phoenix_api::rest::CreateMessage, cx: &mut Context<Self>) {
+        let call = create_call(channel, at, message);
         self.action(ActionRequest::Admin(call), cx, move |a, r, cx| match r {
             Ok(_) => a.parity_toast(done_text(at), cx),
             Err(e) => a.parity_toast(crate::t!("sched.failed", e = e.0), cx),
         });
-        cx.notify();
     }
 }

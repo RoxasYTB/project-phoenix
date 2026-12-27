@@ -2394,6 +2394,10 @@ impl Backend for MockBackend {
         Box::pin(async { Ok(Some(114_444)) })
     }
 
+    fn upload_attachments(&self, _channel: Id, files: Vec<Upload>) -> BoxFuture<Vec<serde_json::Value>> {
+        Box::pin(async move { Ok(files.iter().enumerate().map(|(i, f)| serde_json::json!({"id": i.to_string(), "filename": f.filename, "uploaded_filename": f.filename})).collect()) })
+    }
+
     fn send_voice_message(&self, channel: Id, voice: phoenix_backend::backend::VoiceUpload, reply: Option<(Id, bool)>, nonce: u64) -> BoxFuture<Message> {
         let _ = nonce;
         let inner = self.inner.clone();

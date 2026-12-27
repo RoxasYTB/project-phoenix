@@ -29,6 +29,7 @@ impl PhoenixApp {
     pub fn handle_event(&mut self, ev: AppEvent, cx: &mut Context<Self>) {
         if self.unchanged_by(&ev) {
             crate::sounds::watch::watch(self);
+            crate::ui::stage::sync_music(self);
             return;
         }
         match ev {
@@ -280,6 +281,7 @@ impl PhoenixApp {
             }
         }
         crate::sounds::watch::watch(self);
+        crate::ui::stage::sync_music(self);
         NOTIFIED_AT.set(Some(phoenix_backend::live_revision::get()));
         cx.notify();
     }

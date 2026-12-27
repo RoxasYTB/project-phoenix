@@ -315,6 +315,10 @@ pub trait Backend: Send + Sync + 'static {
         let _ = (files, nonce, progress);
         self.send_message(channel, content, reply.map(|r| r.0))
     }
+    fn upload_attachments(&self, channel: Id, files: Vec<Upload>) -> BoxFuture<Vec<serde_json::Value>> {
+        let _ = (channel, files);
+        Box::pin(async { Err(BackendError("attachments are not supported by this backend".into())) })
+    }
     fn preupload(&self, channel: Id, key: u64, filename: String, bytes: Arc<Vec<u8>>) {
         let _ = (channel, key, filename, bytes);
     }

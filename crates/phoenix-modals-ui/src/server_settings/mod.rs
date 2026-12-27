@@ -62,8 +62,20 @@ const GROUPS: [(Option<&str>, &[&str]); 7] = [
 pub const KICK_MEMBERS: u64 = 1 << 1;
 pub const BAN_MEMBERS: u64 = 1 << 2;
 pub const VIEW_AUDIT_LOG: u64 = 1 << 7;
+pub const VIEW_GUILD_ANALYTICS: u64 = 1 << 19;
+pub const MANAGE_WEBHOOKS: u64 = 1 << 29;
 pub const MANAGE_GUILD_EXPRESSIONS: u64 = 1 << 30;
 pub const CREATE_GUILD_EXPRESSIONS: u64 = 1 << 43;
+
+const ACCESS_SETTINGS: u64 = BAN_MEMBERS
+    | phoenix_backend::perms::MANAGE_GUILD
+    | VIEW_AUDIT_LOG
+    | VIEW_GUILD_ANALYTICS
+    | phoenix_backend::perms::MANAGE_NICKNAMES
+    | phoenix_backend::perms::MANAGE_ROLES
+    | MANAGE_WEBHOOKS
+    | MANAGE_GUILD_EXPRESSIONS
+    | CREATE_GUILD_EXPRESSIONS;
 
 pub fn section_index(key: &str) -> usize {
     SECTIONS.iter().position(|k| *k == key).unwrap_or(0)
@@ -105,7 +117,7 @@ pub fn section_label(key: &str) -> SharedString {
 }
 
 pub fn visible_for(perms: u64, owner: bool, community: bool, key: &str) -> bool {
-    use phoenix_backend::perms::{ADMINISTRATOR, MANAGE_GUILD, MANAGE_ROLES, MODERATE_MEMBERS};
+    use phoenix_backend::perms::{ADMINISTRATOR, MANAGE_GUILD, MANAGE_NICKNAMES, MANAGE_ROLES, MODERATE_MEMBERS};
     if !SECTIONS.contains(&key) { return false; }
     if key == "menu.gs.delete" { return owner; }
     if owner || perms & ADMINISTRATOR != 0 {
@@ -113,12 +125,16 @@ pub fn visible_for(perms: u64, owner: bool, community: bool, key: &str) -> bool 
     }
     let has = |b: u64| perms & b != 0;
     match key {
+        "menu.gs.profile" | "menu.gs.engagement" | "menu.gs.boost_perks" | "menu.gs.app_directory" | "menu.gs.community" => has(ACCESS_SETTINGS),
         "menu.gs.emoji" | "menu.gs.stickers" | "menu.gs.soundboard" => has(MANAGE_GUILD_EXPRESSIONS | CREATE_GUILD_EXPRESSIONS),
-        "menu.gs.members" => has(MANAGE_GUILD | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | MANAGE_ROLES),
+        "menu.gs.members" => has(MANAGE_GUILD | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | MANAGE_ROLES | MANAGE_NICKNAMES),
         "menu.gs.roles" => has(MANAGE_ROLES),
         "menu.gs.audit_log" => has(VIEW_AUDIT_LOG),
-        "menu.gs.bans" => has(BAN_MEMBERS),
-        "menu.gs.onboarding" | "menu.gs.analytics" | "menu.gs.discovery" => community && has(MANAGE_GUILD),
+        "menu.gs.bans" => has(BAN_MEMBERS | VIEW_AUDIT_LOG),
+        "menu.gs.integrations" => has(MANAGE_GUILD | MANAGE_WEBHOOKS),
+        "menu.gs.onboarding" => community && has(MANAGE_GUILD) && has(MANAGE_ROLES),
+        "menu.gs.analytics" => community && has(VIEW_GUILD_ANALYTICS),
+        "menu.gs.discovery" => community && has(MANAGE_GUILD),
         _ => has(MANAGE_GUILD),
     }
 }
@@ -1055,7 +1071,16 @@ mod tests {
         assert!(!visible_for(ADMINISTRATOR, false, false, "menu.gs.onboarding"));
         assert!(visible_for(MANAGE_ROLES, false, true, "menu.gs.roles"));
         assert!(visible_for(MANAGE_ROLES, false, true, "menu.gs.members"));
-        assert!(!visible_for(MANAGE_ROLES, false, true, "menu.gs.profile"));
+        assert!(visible_for(MANAGE_ROLES, false, true, "menu.gs.profile"));
+        assert!(!visible_for(MANAGE_ROLES, false, true, "menu.gs.invites"));
+        assert!(!visible_for(KICK_MEMBERS, false, true, "menu.gs.profile"));
+        assert!(visible_for(VIEW_AUDIT_LOG, false, true, "menu.gs.bans"));
+        assert!(visible_for(MANAGE_WEBHOOKS, false, true, "menu.gs.integrations"));
+        assert!(visible_for(phoenix_backend::perms::MANAGE_NICKNAMES, false, true, "menu.gs.members"));
+        assert!(!visible_for(MANAGE_GUILD, false, true, "menu.gs.onboarding"));
+        assert!(visible_for(MANAGE_GUILD | MANAGE_ROLES, false, true, "menu.gs.onboarding"));
+        assert!(!visible_for(MANAGE_GUILD, false, true, "menu.gs.analytics"));
+        assert!(visible_for(VIEW_GUILD_ANALYTICS, false, true, "menu.gs.analytics"));
         assert!(visible_for(MANAGE_GUILD, false, true, "menu.gs.profile"));
         assert!(!visible_for(MANAGE_GUILD, false, true, "menu.gs.bans"));
         assert!(visible_for(BAN_MEMBERS, false, true, "menu.gs.bans"));

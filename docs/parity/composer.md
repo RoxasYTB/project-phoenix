@@ -89,7 +89,7 @@ Measured 2026-11-24 on the live client (1536x788, Onyx, French), plus the older 
 
 | Element | Live value | Phoenix | Status |
 |---|---|---|---|
-| popout | `contentWrapper_` 500x680, right edge = button right, bottom 8px above the button, radius 8, `--shadow-border` + `--shadow-high`, bg black in Onyx (`--background-base-lower` family) | `app_launcher::render`, anchor from a probe painted in the button | ✅ geometry; ⚠ bg token chosen among several equal ones in Onyx, other themes not compared |
+| popout | `contentWrapper_` 500x680, right edge = button right, bottom 8px above the button, radius 8, `--shadow-border` + `--shadow-high`, bg black in Onyx (`--background-base-lower` family) | `app_launcher::render`, anchor from a probe painted in the button | ✅ geometry; ✅ background token read from the client CSS (`contentWrapper_Z0Mo0M`: `--background-base-lower`, so right in every theme), demo capture |
 | search | `searchBarContainer_` padding 16, 468x40 field, radius 8, `--input-background-default`, 1px `--input-border-active` (focused on open), 30px icon box, 16/20 text | reuses the expression picker's `search_box`, focused on open | ✅ |
 | sections | `scrollableContent_` padding 0 16 16, 32px between sections, header 24px (pt 4, 16/20 medium `--text-strong`), 8px to the content | same | ✅ |
 | Promoted (`type` 5) | two columns of 224x180 cards, gap 12, `--card-background-default` radius 12, 126px banner, details padding 8: 38px icon radius 12 with 1px `--border-subtle`, gap 12, name 16/20 600 `--text-strong`, one line 14/18 `--text-subtle` | `card` | ✅ layout; ⚠ banner uses the app `cover_image`, not checked against the client's banner source |

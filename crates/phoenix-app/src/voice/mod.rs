@@ -24,4 +24,5 @@ pub fn sync_self_state(app: &crate::app::PhoenixApp) {
     let (m, d) = (app.vc.mic_muted, app.vc.deafened);
     prefs::update(|p| (p.self_mute, p.self_deaf) = (m, d), true);
     crate::sounds::watch::on_self_toggle(app);
+    crate::ui::stage::sync_music(app);
 }

@@ -357,8 +357,8 @@ impl ChatActionsHost for PhoenixApp {
     fn ca_send_optimistic(&mut self, ch: Id, text: String, reply: Option<(Id, bool)>, files: Vec<Upload>, upload: Option<u64>, cx: &mut Context<Self>) -> u64 {
         self.send_optimistic(ch, text, reply, files, upload, cx)
     }
-    fn ca_send_scheduled(&mut self, ch: Id, at: i64, msg: phoenix_api::rest::CreateMessage, cx: &mut Context<Self>) {
-        self.send_scheduled(ch, at, msg, cx);
+    fn ca_send_scheduled(&mut self, ch: Id, at: i64, msg: phoenix_api::rest::CreateMessage, files: Vec<phoenix_backend::backend::Upload>, cx: &mut Context<Self>) {
+        self.send_scheduled(ch, at, msg, files, cx);
     }
     fn ca_leave_detached(&mut self, cx: &mut Context<Self>) -> bool {
         self.leave_detached(cx)

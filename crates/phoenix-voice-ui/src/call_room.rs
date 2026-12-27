@@ -16,7 +16,7 @@ use crate::call_controls::{POPOUT, glyph, named, t as col};
 use crate::call_header::{header_stream_title, header_viewers, header_warning, live_indicator, lobby_bg, lobby_subtitle};
 use crate::call_tile::STREAM_MENU;
 use crate::panel_host::VoicePanelHost;
-use crate::stage_view::{StageHost, audience_toggle, header_summary, header_topic};
+use crate::stage_view::{StageHost, audience_toggle, header_heading};
 
 fn c(i: usize) -> gpui::Hsla {
     phoenix_theme::c(tok(i))
@@ -390,19 +390,21 @@ pub fn top_bar<H: CallRoomHost>(app: &H, name: SharedString, selected: Option<(I
         .items_center()
         .gap(z(10.))
         .children(voice.map(|ch| named(header_icon(app, ch, stage.is_some()), 20., col(idx::CHANNEL_ICON))))
-        .child(
-            div()
-                .when(stage.is_none() && streamer.is_none(), |d| d.flex_1())
-                .min_w_0()
-                .text_size(z(16.))
-                .line_height(z(20.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(col(idx::TEXT_STRONG))
-                .text_ellipsis()
-                .child(name),
-        )
+        .when(stage.is_none(), |d| {
+            d.child(
+                div()
+                    .when(streamer.is_none(), |d| d.flex_1())
+                    .min_w_0()
+                    .text_size(z(16.))
+                    .line_height(z(20.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(col(idx::TEXT_STRONG))
+                    .text_ellipsis()
+                    .child(name.clone()),
+            )
+        })
         .when_some(streamer.filter(|_| stage.is_none()), |d, owner| d.child(header_stream_title(app, owner)).child(div().flex_1()))
-        .when_some(stage, |d, ch| d.children(header_summary(app, ch)).children(header_topic(app, ch, cx)).child(div().flex_1()))
+        .when_some(stage, |d, ch| d.children(header_heading(app, ch, name, cx)).child(div().flex_1()))
         .child(
             div()
                 .flex()

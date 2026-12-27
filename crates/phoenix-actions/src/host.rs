@@ -131,12 +131,11 @@ pub trait ActionHost: AppHost + phoenix_host::SharedHost {
     }
 
     fn thread_member_settings(&mut self, thread: Id, patch: ThreadMemberPatch, cx: &mut Context<Self>) {
-        let patch = AdminCall::ThreadMemberSettings { thread: sf(thread), patch };
-        if self.thread_state(thread).joined {
+        let (join, patch) = thread_member_calls(self.thread_state(thread).joined, thread, patch);
+        let Some(join) = join else {
             self.thread_call(patch, cx);
             return;
-        }
-        let join = AdminCall::JoinThread { thread: sf(thread), location: "Change Notification Settings".into() };
+        };
         self.admin(join, cx, move |a, r, cx| match r {
             Ok(_) => a.thread_call(patch, cx),
             Err(e) => a.toast(e.into(), cx),
@@ -145,5 +144,29 @@ pub trait ActionHost: AppHost + phoenix_host::SharedHost {
 
     fn unmute_thread(&mut self, thread: Id, cx: &mut Context<Self>) {
         self.thread_call(AdminCall::ThreadMemberSettings { thread: sf(thread), patch: ThreadMemberPatch::Muted(false) }, cx);
+    }
+}
+
+fn thread_member_calls(joined: bool, thread: Id, patch: ThreadMemberPatch) -> (Option<AdminCall>, AdminCall) {
+    let join = (!joined).then(|| AdminCall::JoinThread { thread: sf(thread), location: "Change Notification Settings".into() });
+    (join, AdminCall::ThreadMemberSettings { thread: sf(thread), patch })
+}
+
+#[cfg(test)]
+mod notify_tests {
+    use phoenix_api::rest::guild_manage::build;
+
+    use super::*;
+
+    #[test]
+    fn thread_notification_level_joins_first_then_patches_the_flags() {
+        for flags in [2, 4, 8] {
+            let (join, patch) = thread_member_calls(false, Id(5), ThreadMemberPatch::Flags(flags));
+            assert!(build(&join.unwrap()).path.starts_with("/channels/5/thread-members/@me?location="));
+            let r = build(&patch);
+            assert_eq!(r.path, "/channels/5/thread-members/@me/settings");
+            assert_eq!(r.body.unwrap(), serde_json::json!({ "flags": flags }));
+        }
+        assert!(thread_member_calls(true, Id(5), ThreadMemberPatch::Flags(2)).0.is_none());
     }
 }
