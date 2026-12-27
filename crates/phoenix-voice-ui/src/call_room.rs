@@ -424,12 +424,15 @@ pub struct Lobby {
     pub names: Vec<String>,
     pub tiles: Vec<AnyElement>,
     pub can_connect: bool,
+    pub reconnect: bool,
     pub chat: Option<AnyElement>,
 }
 
 pub fn lobby<H: 'static>(l: Lobby, on_join: fn(&mut H, Id, &mut Context<H>), cx: &mut Context<H>) -> AnyElement {
     let ch_id = l.ch;
     let can_connect = l.can_connect;
+    let join_label = if !can_connect { t!("call.lobby_locked") } else if l.reconnect { t!("voice.reconnect") } else { t!("call.lobby_join") };
+    let a11y_label = join_label.clone();
     let tiles_el = (!l.tiles.is_empty()).then(|| {
         let row = |slice: Vec<AnyElement>| div().flex().flex_row().items_center().justify_center().gap(z(8.)).children(slice);
         let mut tiles = l.tiles;
@@ -504,8 +507,8 @@ pub fn lobby<H: 'static>(l: Lobby, on_join: fn(&mut H, Id, &mut Context<H>), cx:
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(gpui::rgba(0x060607ff))
                 .when(!can_connect, |d| d.opacity(0.5))
-                .when(can_connect, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0xe3e5e8ff))).a11y_button(|| if can_connect { t!("call.lobby_join") } else { t!("call.lobby_locked") }).on_click(cx.listener(move |a, _, _, cx| on_join(a, ch_id, cx))))
-                .child(if can_connect { t!("call.lobby_join") } else { t!("call.lobby_locked") }),
+                .when(can_connect, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0xe3e5e8ff))).a11y_button(move || a11y_label.clone()).on_click(cx.listener(move |a, _, _, cx| on_join(a, ch_id, cx))))
+                .child(join_label),
         );
 
     let lobby = div()

@@ -17,7 +17,13 @@ impl PhoenixApp {
         if ch.is_some() {
             crate::ui::voice_effects::prewarm();
         }
-        self.backend.join_voice(ch).detach_ok_chat();
+        let request = self.backend.join_voice(ch);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = request.await {
+                tracing::warn!(error = %error.0, "voice request failed");
+                let _ = this.update(cx, |app, cx| app.parity_toast(crate::t!("voice.request_failed"), cx));
+            }
+        }).detach();
         crate::voice::on_join_clicked(self, ch);
         cx.notify();
     }

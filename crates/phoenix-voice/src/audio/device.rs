@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc as std_mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ const RATE: u32 = 48_000;
 const MAX_OUT_MS: usize = 120;
 const OUT_TARGET_MS: usize = 60;
 const REOPEN_DELAY: Duration = Duration::from_millis(500);
+const MAX_REOPEN_DELAY: Duration = Duration::from_secs(10);
 
 pub fn host() -> cpal::Host {
     #[cfg(target_os = "linux")]
@@ -163,6 +164,7 @@ impl AudioEngine {
         let bypass = input.as_deref() == Some(SYNTHETIC_INPUT);
 
         let mut threads = Vec::new();
+        let (format_tx, format_rx) = std_mpsc::channel();
         let oq = out_queue.clone();
         let output_name = output.clone();
         threads.push(
@@ -179,10 +181,60 @@ impl AudioEngine {
                     } else {
                         open_input(input.as_deref(), cap_tx).unzip()
                     };
-                    let (ostream, ofmt) = open_output(output.as_deref(), oq).unzip();
-                    let _ = ready_tx.send((ifmt, ofmt));
-                    let _keep = (istream, ostream);
-                    let _ = io_stop_rx.recv();
+                    let _input = istream;
+                    let mut output_stream = None;
+                    let mut health = Arc::new(OutputHealth::default());
+                    let mut failures = 0u32;
+                    let mut outage = false;
+                    let mut ready = Some(ready_tx);
+                    let stopped = |delay| !matches!(io_stop_rx.recv_timeout(delay), Err(std_mpsc::RecvTimeoutError::Timeout));
+                    loop {
+                        if output_stream.is_none() {
+                            health = Arc::new(OutputHealth::default());
+                            lock(&oq).clear();
+                            let (stream, fmt) = try_output(output.as_deref(), &oq, &health).unzip();
+                            output_stream = stream;
+                            if let Some(tx) = ready.take()
+                                && tx.send((ifmt, fmt)).is_err()
+                            {
+                                break;
+                            }
+                            if format_tx.send(fmt).is_err() {
+                                break;
+                            }
+                            if let Some((rate, channels)) = fmt {
+                                tracing::info!(rate, channels, "voice playback started");
+                            } else {
+                                failures = failures.saturating_add(1);
+                                if !outage {
+                                    outage = true;
+                                    tracing::warn!("voice output unavailable, retrying");
+                                }
+                            }
+                        }
+                        let delay = if output_stream.is_some() { REOPEN_DELAY } else { reopen_delay(failures) };
+                        if stopped(delay) {
+                            break;
+                        }
+                        if output_stream.is_none() {
+                            continue;
+                        }
+                        if health.needs_restart() {
+                            if !outage {
+                                outage = true;
+                                tracing::warn!("voice output interrupted, reopening the speakers");
+                            }
+                            output_stream = None;
+                            let _ = format_tx.send(None);
+                            failures = failures.saturating_add(1);
+                            if stopped(reopen_delay(failures)) {
+                                break;
+                            }
+                        } else if health.running() {
+                            failures = 0;
+                            outage = false;
+                        }
+                    }
                     tone_stop.store(true, Ordering::Relaxed);
                 })
                 .map_err(Error::Io)?,
@@ -205,18 +257,16 @@ impl AudioEngine {
             tracing::warn!("no microphone: voice will be receive-only");
             control.set_input_detected(Some(false));
         }
-        if let Some((rate, ch)) = ofmt {
+        {
             let control = control.clone();
             let stop = stop.clone();
             let mixer = mixer.clone();
             threads.push(
                 std::thread::Builder::new()
                     .name("phoenix-audio-mix".into())
-                    .spawn(move || mix_loop(control, stop, mixer, out_queue, rate, ch, tap))
+                    .spawn(move || mix_loop(control, stop, mixer, out_queue, format_rx, tap))
                     .map_err(Error::Io)?,
             );
-        } else {
-            tracing::warn!("no output device: incoming audio is discarded");
         }
         Ok(Self { stop, io_stop: Some(io_stop_tx), threads, sink: PlaybackSink { mixer } })
     }
@@ -372,49 +422,109 @@ pub fn open_loopback(tx: std_mpsc::Sender<Vec<f32>>) -> Option<(Stream, u32)> {
     Some((stream, cfg.sample_rate))
 }
 
-fn open_output(name: Option<&str>, q: Arc<Mutex<VecDeque<f32>>>) -> Option<(Stream, (u32, usize))> {
-    let dev = find_device(false, name)?;
-    if let Some(s) = build_output(&dev, q.clone()) {
-        return Some(s);
-    }
-    std::thread::sleep(REOPEN_DELAY);
-    tracing::info!("retrying the speakers on the default output");
-    build_output(&host().default_output_device()?, q)
+#[derive(Default)]
+struct OutputHealth {
+    failed: AtomicBool,
+    active: AtomicBool,
+    missed: AtomicUsize,
 }
 
-fn build_output(dev: &Device, q: Arc<Mutex<VecDeque<f32>>>) -> Option<(Stream, (u32, usize))> {
-    let sc = pick_config(dev, false)?;
-    let fmt = sc.sample_format();
-    let cfg: StreamConfig = sc.into();
-    let ch = cfg.channels as usize;
-    let err = |e| tracing::warn!(error = %e, "audio output stream error");
-    let stream = match fmt {
-        SampleFormat::F32 => dev.build_output_stream(
-            cfg,
-            move |d: &mut [f32], _: &_| {
-                let mut q = lock(&q);
-                for s in d.iter_mut() {
-                    *s = q.pop_front().unwrap_or(0.0);
-                }
-            },
-            err,
-            None,
-        ),
-        _ => dev.build_output_stream(
-            cfg,
-            move |d: &mut [i16], _: &_| {
-                let mut q = lock(&q);
-                for s in d.iter_mut() {
-                    *s = (q.pop_front().unwrap_or(0.0).clamp(-1.0, 1.0) * 32767.0) as i16;
-                }
-            },
-            err,
-            None,
-        ),
-    };
-    let stream = stream.map_err(|e| tracing::warn!(error = %e, "open speakers")).ok()?;
-    stream.play().map_err(|e| tracing::warn!(error = %e, "start speakers")).ok()?;
-    Some((stream, (cfg.sample_rate, ch)))
+impl OutputHealth {
+    fn report(&self, kind: cpal::ErrorKind) {
+        if stream_lost(kind) {
+            self.failed.store(true, Ordering::Release);
+        }
+    }
+
+    fn needs_restart(&self) -> bool {
+        if self.failed.load(Ordering::Acquire) {
+            return true;
+        }
+        if self.active.swap(false, Ordering::Relaxed) {
+            self.missed.store(0, Ordering::Relaxed);
+            return false;
+        }
+        self.missed.fetch_add(1, Ordering::Relaxed) >= 3
+    }
+
+    fn running(&self) -> bool {
+        self.missed.load(Ordering::Relaxed) == 0
+    }
+}
+
+fn stream_lost(kind: cpal::ErrorKind) -> bool {
+    !matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied)
+}
+
+fn reopen_delay(failures: u32) -> Duration {
+    REOPEN_DELAY.saturating_mul(1 << failures.saturating_sub(1).min(5)).min(MAX_REOPEN_DELAY)
+}
+
+type OutputQueue = Arc<Mutex<VecDeque<f32>>>;
+type Playback = (Stream, (u32, usize));
+
+fn open_output(name: Option<&str>, q: OutputQueue) -> Option<Playback> {
+    let health = Arc::new(OutputHealth::default());
+    try_output(name, &q, &health).or_else(|| {
+        std::thread::sleep(REOPEN_DELAY);
+        try_output(name, &q, &health)
+    })
+}
+
+fn try_output(name: Option<&str>, q: &OutputQueue, health: &Arc<OutputHealth>) -> Option<Playback> {
+    let selected = find_device(false, name);
+    let default = name.and_then(|_| host().default_output_device());
+    for dev in selected.iter().chain(default.iter()) {
+        let preferred = pick_config(dev, false);
+        let native = dev.default_output_config().ok();
+        for sc in [preferred, native].into_iter().flatten() {
+            if sc.channels() == 0 || sc.sample_rate() == 0 {
+                continue;
+            }
+            let fmt = sc.sample_format();
+            let cfg: StreamConfig = sc.into();
+            let stream = match fmt {
+                SampleFormat::F32 => start_output::<f32>(dev, cfg, q, health),
+                SampleFormat::I16 => start_output::<i16>(dev, cfg, q, health),
+                SampleFormat::I24 => start_output::<cpal::I24>(dev, cfg, q, health),
+                SampleFormat::I32 => start_output::<i32>(dev, cfg, q, health),
+                SampleFormat::F64 => start_output::<f64>(dev, cfg, q, health),
+                SampleFormat::U8 => start_output::<u8>(dev, cfg, q, health),
+                _ => continue,
+            };
+            if let Some(stream) = stream {
+                return Some((stream, (cfg.sample_rate, cfg.channels as usize)));
+            }
+        }
+    }
+    None
+}
+
+fn fill_output<T: cpal::FromSample<f32>>(d: &mut [T], queue: &mut VecDeque<f32>) {
+    for sample in d {
+        *sample = T::from_sample_(queue.pop_front().unwrap_or_default().clamp(-1.0, 1.0));
+    }
+}
+
+fn start_output<T: cpal::SizedSample + cpal::FromSample<f32>>(dev: &Device, cfg: StreamConfig, queue: &OutputQueue, health: &Arc<OutputHealth>) -> Option<Stream> {
+    let q = queue.clone();
+    let callback = health.clone();
+    let errors = health.clone();
+    let stream = dev.build_output_stream(
+        cfg,
+        move |d: &mut [T], _: &_| {
+            callback.active.store(true, Ordering::Relaxed);
+            fill_output(d, &mut lock(&q));
+        },
+        move |e| {
+            tracing::debug!(error = %e, "audio output stream error");
+            errors.report(e.kind());
+        },
+        None,
+    );
+    let stream = stream.map_err(|e| tracing::debug!(error = %e, "open speakers")).ok()?;
+    stream.play().map_err(|e| tracing::debug!(error = %e, "start speakers")).ok()?;
+    Some(stream)
 }
 
 pub struct Processor {
@@ -672,19 +782,33 @@ fn mix_loop(
     stop: Arc<AtomicBool>,
     mixer: Arc<Mutex<Mixer>>,
     q: Arc<Mutex<VecDeque<f32>>>,
-    rate: u32,
-    ch: usize,
+    formats: std_mpsc::Receiver<Option<(u32, usize)>>,
     tap: RenderTap,
 ) {
-    let mut rs = Resampler::new(RATE, rate, ch);
-    let cap = rate as usize * ch * MAX_OUT_MS / 1000;
-    let target = rate as usize * ch * OUT_TARGET_MS / 1000;
+    let mut format = None;
+    let mut rs = Resampler::new(RATE, RATE, 2);
     let log = std::env::var_os("PHOENIX_SOUND_LOG").is_some();
     let mut last_log = Instant::now();
     let mut underruns = 0u64;
     let mut buf = Vec::with_capacity(FRAME_SAMPLES * 4);
-    let effects = super::effects::EngineOutput::attach();
+    let mut effects = None;
     while !stop.load(Ordering::Relaxed) {
+        while let Ok(next) = formats.try_recv() {
+            format = next;
+            lock(&q).clear();
+            if let Some((rate, ch)) = format {
+                rs = Resampler::new(RATE, rate, ch);
+                effects.get_or_insert_with(super::effects::EngineOutput::attach);
+            } else {
+                effects = None;
+            }
+        }
+        let Some((rate, ch)) = format else {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        let cap = rate as usize * ch * MAX_OUT_MS / 1000;
+        let target = rate as usize * ch * OUT_TARGET_MS / 1000;
         let queued = lock(&q).len();
         if queued == 0 {
             underruns += 1;
@@ -692,7 +816,9 @@ fn mix_loop(
         let mut pending = queued;
         while pending < target && !stop.load(Ordering::Relaxed) {
             let mut mixed = lock(&mixer).mix_frame(&control);
-            effects.mix_into(&mut mixed);
+            if let Some(output) = &effects {
+                output.mix_into(&mut mixed);
+            }
             let ahead_ms = (pending * 1000 / (rate as usize * ch).max(1)) as u32;
             let frame = convert_channels(&mixed, 2, ch);
             buf.clear();
@@ -748,6 +874,53 @@ mod tests {
             assert!(v.is_empty());
         }
         assert_eq!(listed_inputs(InputRoute::Devices, || vec!["mic".into()]), vec!["mic".to_string()]);
+    }
+
+    #[test]
+    fn output_health_handles_idle_recovery_and_failure() {
+        let health = OutputHealth::default();
+        for _ in 0..3 {
+            assert!(!health.needs_restart());
+        }
+        health.active.store(true, Ordering::Relaxed);
+        assert!(!health.needs_restart() && health.running());
+        for _ in 0..3 {
+            assert!(!health.needs_restart() && !health.running());
+        }
+        assert!(health.needs_restart());
+        let fresh = OutputHealth::default();
+        fresh.report(cpal::ErrorKind::DeviceNotAvailable);
+        assert!(fresh.needs_restart());
+    }
+
+    #[test]
+    fn an_underrun_does_not_reopen_the_speakers() {
+        use cpal::ErrorKind;
+        for kind in [ErrorKind::Xrun, ErrorKind::DeviceChanged, ErrorKind::RealtimeDenied] {
+            let health = OutputHealth::default();
+            health.report(kind);
+            assert!(!stream_lost(kind) && !health.needs_restart(), "{kind:?}");
+        }
+        for kind in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated, ErrorKind::BackendError] {
+            assert!(stream_lost(kind), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn reopening_backs_off_up_to_ten_seconds() {
+        let delays: Vec<_> = (1..8).map(|n| reopen_delay(n).as_millis()).collect();
+        assert_eq!(delays, [500, 1000, 2000, 4000, 8000, 10000, 10000]);
+        assert_eq!(reopen_delay(u32::MAX), MAX_REOPEN_DELAY);
+    }
+
+    #[test]
+    fn output_converts_and_fills_missing_samples_with_silence() {
+        let mut pcm = [0i32; 4];
+        fill_output(&mut pcm, &mut VecDeque::from([-0.5, 0.5, 1.5]));
+        assert!(pcm[0] < 0 && pcm[1] > 0 && pcm[2] > pcm[1] && pcm[3] == 0);
+        let mut bytes = [0u8; 2];
+        fill_output(&mut bytes, &mut VecDeque::new());
+        assert_eq!(bytes, [128, 128]);
     }
 
     #[tokio::test]

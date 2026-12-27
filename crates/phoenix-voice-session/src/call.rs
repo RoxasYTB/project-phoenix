@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
-use phoenix_api::{Cache, GatewayEvent, GatewayHandle, models::Snowflake};
+use phoenix_api::{Cache, GatewayEvent, GatewayHandle, models::{Snowflake, VoiceState}};
 use phoenix_backend::backend::AppEvent;
 use phoenix_model::Id;
 use phoenix_voice::audio::AudioControl;
@@ -659,8 +659,18 @@ impl VoiceManager {
             return Ok(());
         };
         let guild = cache.channel(Snowflake(ch)).and_then(|c| c.guild_id).map(|g| g.0);
+        let stale = guild.is_some()
+            && cache.current_user().is_some_and(|me| needs_leave(&cache.voice_states(guild.map(Snowflake)), me.id.0, ch, &phoenix_backend::session::session_id()));
+        if stale
+            && phoenix_api::gateway::voice_allowed(phoenix_api::rest::guard::automation_session(), Some(Snowflake(ch)))
+            && let Err(e) = gw.update_voice_state(guild.map(Snowflake), None, st.muted, st.deafened)
+        {
+            return Err(abandon_join(&mut st, emit, e.to_string()));
+        }
         begin_join(&mut st, Some(Target { guild, channel: ch }));
-        gw.update_voice_state(guild.map(Snowflake), Some(Snowflake(ch)), st.muted, st.deafened).map_err(|e| e.to_string())?;
+        if let Err(e) = gw.update_voice_state(guild.map(Snowflake), Some(Snowflake(ch)), st.muted, st.deafened) {
+            return Err(abandon_join(&mut st, emit, e.to_string()));
+        }
         ui(emit, VoiceUiEvent::Status(VoiceStatus::AwaitingEndpoint));
         Ok(())
     }
@@ -1557,6 +1567,16 @@ fn begin_join(st: &mut State, next: Option<Target>) -> Option<Target> {
     }
 }
 
+fn abandon_join(st: &mut State, emit: &Emit, error: String) -> String {
+    begin_join(st, None);
+    ui(emit, VoiceUiEvent::Status(VoiceStatus::Idle));
+    error
+}
+
+fn needs_leave(states: &[Arc<VoiceState>], me: u64, channel: u64, session: &str) -> bool {
+    !session.is_empty() && states.iter().any(|v| v.user_id.0 == me && v.channel_id == Some(Snowflake(channel)) && v.session_id == session)
+}
+
 fn own_session(session: &str, gateway: &str) -> bool {
     session.is_empty() || gateway.is_empty() || session == gateway
 }
@@ -1832,6 +1852,36 @@ mod voice_state_tests {
 
     const A: Target = Target { guild: Some(10), channel: 100 };
     const B: Target = Target { guild: Some(20), channel: 200 };
+
+    #[test]
+    fn only_our_own_stale_session_is_left_before_joining() {
+        let state = |user: u64, channel: u64, session: &str| -> Arc<VoiceState> {
+            Arc::new(serde_json::from_value(serde_json::json!({ "user_id": user.to_string(), "channel_id": channel.to_string(), "session_id": session })).unwrap())
+        };
+        assert!(needs_leave(&[state(1, 100, "ours")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(2, 100, "ours")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(1, 101, "ours")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(1, 100, "theirs")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(1, 100, "")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(1, 100, "")], 1, 100, ""));
+        assert!(!needs_leave(&[state(1, 100, "ours")], 1, 100, ""));
+        assert!(!needs_leave(&[], 1, 100, "ours"));
+    }
+
+    #[test]
+    fn a_join_refused_by_the_guard_sends_nothing_and_keeps_no_target() {
+        use phoenix_api::rest::guard::{mark_automation_action, set_automation_opt_in};
+        let voice = VoiceManager { state: Mutex::new(State::default()), control: Arc::new(AudioControl::default()) };
+        let emit: Emit = Arc::new(|_| {});
+        let (gw, mut sent) = GatewayHandle::detached();
+        set_automation_opt_in(true);
+        mark_automation_action();
+        let result = voice.join(&emit, &gw, &Cache::default(), Some(100));
+        set_automation_opt_in(false);
+        assert!(result.is_err());
+        assert!(sent.try_recv().is_err());
+        assert!(voice.state.lock().target.is_none());
+    }
 
     #[test]
     fn leaving_the_old_guild_keeps_the_new_target() {
