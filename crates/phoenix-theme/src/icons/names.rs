@@ -270,6 +270,7 @@ pub const MAP: &[(&str, &[&str])] = &[
     ("server/envelope", &["EnvelopeIcon"]),
     ("server/clipboard", &["ClipboardListIcon"]),
     ("server/server", &["ServerIcon"]),
+    ("server/hub", &["HubIcon"]),
     ("server/list-numbered", &["ListNumberedIcon"]),
     ("server/grid-horizontal", &["GridHorizontalIcon"]),
     ("server/server-grid", &["ServerGridIcon"]),

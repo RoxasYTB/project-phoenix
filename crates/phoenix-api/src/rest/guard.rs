@@ -323,6 +323,10 @@ impl GuardedWrite {
         write(Method::PUT, format!("/guilds/{guild}/members/@me"), None)
     }
 
+    pub fn join_nickname(guild: u64, nick: &str) -> Self {
+        write(Method::PATCH, format!("/guilds/{guild}/members/@me"), Some(super::members::nick_body(nick)))
+    }
+
     pub fn create_sticker(guild: u64, sticker: &super::form::StickerUpload) -> Self {
         GuardedWrite { form: Some(sticker.form()), ..write(Method::POST, format!("/guilds/{guild}/stickers"), None) }
     }
@@ -504,6 +508,7 @@ mod tests {
             GuardedWrite::sku_purchase(7, true, 599, "eur"),
             GuardedWrite::quest_dismiss(8, 11),
             GuardedWrite::quest_video_progress(8, 0.),
+            GuardedWrite::join_nickname(5, "Al"),
         ]
     }
 
@@ -576,6 +581,8 @@ mod tests {
         assert_eq!((game.method, game.path.as_str(), game.body), (Method::PUT, "/users/@me/game-relationships/3/4", Some(json!({ "type": 1 }))));
         let drop = GuardedWrite::remove_game_relationship(3, 4);
         assert_eq!((drop.method, drop.path.as_str(), drop.body), (Method::DELETE, "/users/@me/game-relationships/3/4", None));
+        let nick = GuardedWrite::join_nickname(5, " Al ");
+        assert_eq!((nick.method, nick.path.as_str(), nick.body), (Method::PATCH, "/guilds/5/members/@me", Some(json!({ "nick": "Al" }))));
         assert_eq!(GuardedWrite::quest_dismiss(8, 11).path, "/quests/8/dismissible-content/11/dismiss");
         assert_eq!(GuardedWrite::quest_video_progress(8, 2.5).body, Some(json!({ "timestamp": 2.5 })));
         let buy = GuardedWrite::sku_purchase(7, false, 120, "discord_orb");

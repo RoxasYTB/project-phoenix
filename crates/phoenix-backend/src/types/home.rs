@@ -76,6 +76,7 @@ pub struct InvitePreview {
     pub profile: Option<super::guide::GuildProfile>,
     pub splash: Option<SharedString>,
     pub guest: bool,
+    pub nickname_changeable: bool,
     pub inviter_id: Option<Id>,
     pub inviter_username: Option<SharedString>,
     pub inviter_avatar: Option<ImageRef>,

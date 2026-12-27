@@ -113,7 +113,21 @@ pub fn toggle<H: LauncherHost>(app: &mut H, window: &mut Window, cx: &mut Contex
                 REQUESTED.set(false);
             }
             DATA.with(|d| *d.borrow_mut() = Some(cols));
-            let _ = this.update(cx, |_, cx| cx.notify());
+            let Ok(assets) = this.update(cx, |app, cx| {
+                cx.notify();
+                wanted_covers(&v).into_iter().map(|id| (id, app.backend().directory_get(format!("/oauth2/applications/{id}/assets")))).collect::<Vec<_>>()
+            }) else {
+                return;
+            };
+            for (id, fut) in assets {
+                let Some(url) = fut.await.ok().and_then(|v| embedded_cover(id, &v)) else { continue };
+                DATA.with(|d| {
+                    if let Some(cols) = d.borrow_mut().as_mut() {
+                        set_cover(cols, id, url);
+                    }
+                });
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
         })
         .detach();
     }
@@ -154,7 +168,12 @@ fn app_label(a: &LauncherApp) -> SharedString {
 }
 
 fn card<H: LauncherHost>(i: usize, a: &LauncherApp, cx: &mut Context<H>) -> AnyElement {
-    let banner = div().w_full().h(px(126.)).flex_none().bg(tk(idx::BACKGROUND_SURFACE_HIGHEST)).when_some(a.cover.clone(), |d, u| d.child(img(u).size_full().object_fit(gpui::ObjectFit::Cover)));
+    let tint = a.cover.is_none().then_some(a.icon.as_ref()).flatten().and_then(|u| {
+        crate::avatar_color::ensure(u, cx);
+        crate::avatar_color::get(u)
+    });
+    let fallback = tint.map_or_else(|| tk(idx::BACKGROUND_SURFACE_HIGHEST), phoenix_theme::c);
+    let banner = div().w_full().h(px(126.)).flex_none().bg(fallback).when_some(a.cover.clone(), |d, u| d.child(img(u).size_full().object_fit(gpui::ObjectFit::Cover)));
     div()
         .id(SharedString::from(format!("launcher-card-{}-{i}", a.id)))
         .w(px(224.))

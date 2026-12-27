@@ -4,13 +4,16 @@ use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, ParentElement, Sh
 use serde_json::Value;
 
 use phoenix_backend::backend::Backend as _;
+use phoenix_home_ui::discovery::Fetches;
 use phoenix_host::AppHost;
+use phoenix_model::ImageRef;
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::tag::Tag as _;
 
 pub trait AppProfileHost: AppHost {
     fn app_profile_stub(&mut self, what: &str, cx: &mut Context<Self>);
     fn app_profile_install(&mut self, app_id: u64, window: &mut Window, cx: &mut Context<Self>);
+    fn app_profile_guilds(&self, ids: &[u64]) -> Vec<(SharedString, ImageRef)>;
 }
 
 pub const BANNER_RATIO: f32 = 4.51389;
@@ -176,6 +179,87 @@ pub fn compact(n: u64) -> String {
     }
 }
 
+pub fn server_count_label(total: u64, mutual: u64) -> Option<SharedString> {
+    let others = total.saturating_sub(mutual);
+    Some(match (mutual, others) {
+        (0, _) if total == 0 => return None,
+        (0, _) => phoenix_i18n::t!("app_profile.in_servers", n = compact(total)),
+        (1, 0) => phoenix_i18n::t!("app_profile.mutual_one"),
+        (n, 0) => phoenix_i18n::t!("app_profile.mutual_other", n = n),
+        (1, o) => phoenix_i18n::t!("app_profile.mutual_more_one", others = compact(o)),
+        (n, o) => phoenix_i18n::t!("app_profile.mutual_more_other", n = n, others = compact(o)),
+    })
+}
+
+pub fn mutual_guilds(v: &Value, app: u64) -> Vec<u64> {
+    let app = app.to_string();
+    let mut ids: Vec<u64> = v
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, apps)| apps.as_array().is_some_and(|l| l.iter().any(|a| a.as_str() == Some(app.as_str()))))
+        .filter_map(|(g, _)| g.parse().ok())
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listing {
+    pub id: u64,
+    pub name: SharedString,
+    pub summary: SharedString,
+    pub image: Option<SharedString>,
+    pub price: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Storefront {
+    pub subscriptions: Vec<Listing>,
+    pub items: Vec<Listing>,
+    pub server_subscriptions: bool,
+}
+
+const GUILD_SUBSCRIPTION_SKU: u64 = 1 << 7;
+
+pub fn parse_storefront(app: u64, v: &Value) -> Storefront {
+    let listing = |l: &Value| {
+        let sku = &l["sku"];
+        let price = sku["price"]["amount"].as_i64().zip(sku["price"]["currency"].as_str()).map(|(amount, currency)| {
+            let exponent = if matches!(currency, "jpy" | "krw") { 0 } else { 2 };
+            phoenix_shop_ui::model::format_price(amount, exponent, currency).into()
+        });
+        Some(Listing {
+            id: l["id"].as_str()?.parse().ok()?,
+            name: s(&sku["name"])?.into(),
+            summary: s(&l["summary"]["default"]).unwrap_or_default().into(),
+            image: s(&l["thumbnail"]["id"]).map(|a| cdn(format!("app-assets/{app}/store/{a}.png?size=512"))),
+            price,
+        })
+    };
+    let list = |key: &str| v[key].as_array().map(|l| l.iter().filter_map(listing).collect()).unwrap_or_default();
+    Storefront {
+        subscriptions: list("subscriptions"),
+        items: list("otps"),
+        server_subscriptions: v["subscriptions"].as_array().is_some_and(|l| l.iter().any(|x| x["sku"]["flags"].as_u64().is_some_and(|f| f & GUILD_SUBSCRIPTION_SKU != 0))),
+    }
+}
+
+fn store_section(title: SharedString, list: &[Listing]) -> gpui::Div {
+    let mut grid = div().grid().grid_cols(3).gap(z(16.));
+    for l in list {
+        grid = grid.child(
+            boxed()
+                .gap(z(8.))
+                .children(l.image.clone().map(|u| img(u).w_full().h(z(120.)).rounded(z(8.)).object_fit(gpui::ObjectFit::Cover)))
+                .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), l.name.clone()))
+                .child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), l.summary.clone()))
+                .children(l.price.clone().map(|p| text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_STRONG), p))),
+        );
+    }
+    div().flex().flex_col().child(section_title(title)).child(grid)
+}
+
 pub fn permission_label(bit: u32) -> SharedString {
     match bit {
         11 => phoenix_i18n::t!("perm.send_messages"),
@@ -192,8 +276,26 @@ struct State {
     open: Option<u64>,
     profiles: std::collections::HashMap<u64, Option<(Profile, Vec<Similar>)>>,
     tab: usize,
+    stores: Fetches<u64, Storefront>,
+    mutual: Fetches<(), Value>,
     image: usize,
     expanded: bool,
+}
+
+impl State {
+    fn mutual_loaded<E>(&mut self, reply: Result<Value, E>) {
+        self.mutual.finish((), reply.ok().filter(Value::is_object));
+    }
+
+    fn store_loaded<E>(&mut self, id: u64, reply: Result<Value, E>) {
+        let store = reply.ok().filter(Value::is_object).map(|v| parse_storefront(id, &v));
+        self.stores.finish(id, store);
+    }
+
+    fn retry(&mut self, id: u64) {
+        self.mutual.retry(&());
+        self.stores.retry(&id);
+    }
 }
 
 thread_local! {
@@ -205,6 +307,7 @@ pub fn open(id: u64) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.open = Some(id);
+        s.retry(id);
         s.tab = 0;
         s.image = 0;
         s.expanded = false;
@@ -244,6 +347,50 @@ fn ensure<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
         let _ = this.update(cx, |_, cx| cx.notify());
     })
     .detach();
+}
+
+fn ensure_store<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
+    if !STATE.with(|s| s.borrow_mut().stores.begin(id)) {
+        return;
+    }
+    let fut = app.backend().directory_get(format!("/applications/{id}/store-layout"));
+    cx.spawn(async move |this, cx| {
+        let reply = fut.await;
+        STATE.with(|s| s.borrow_mut().store_loaded(id, reply));
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+fn ensure_mutual<H: AppProfileHost>(app: &H, cx: &mut Context<H>) {
+    if !STATE.with(|s| s.borrow_mut().mutual.begin(())) {
+        return;
+    }
+    let fut = app.backend().directory_get("/users/@me/guilds/integration-application-ids".to_owned());
+    cx.spawn(async move |this, cx| {
+        let reply = fut.await;
+        STATE.with(|s| s.borrow_mut().mutual_loaded(reply));
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+fn shared_servers<H: AppProfileHost>(app: &H, id: u64) -> Vec<(SharedString, ImageRef)> {
+    let ids = STATE.with(|s| s.borrow().mutual.get(&()).map(|v| mutual_guilds(v, id)).unwrap_or_default());
+    app.app_profile_guilds(&ids)
+}
+
+fn server_count(total: u64, shared: &[(SharedString, ImageRef)]) -> Option<gpui::Div> {
+    let label = server_count_label(total, shared.len() as u64)?;
+    let mut row = div().flex().items_center().gap(z(8.));
+    if shared.is_empty() {
+        row = row.child(icon("server/server", 16., tk(idx::INTERACTIVE_TEXT_DEFAULT)));
+    } else {
+        for (name, image) in shared.iter().take(3) {
+            row = row.child(phoenix_ui_kit::guild_icon::guild_icon(Some(image), name, f32::from(z(16.))));
+        }
+    }
+    Some(row.child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), label)))
 }
 
 fn tk(i: usize) -> Hsla {
@@ -553,16 +700,10 @@ fn similar_card<H: AppProfileHost>(a: &Similar, cx: &mut Context<H>) -> AnyEleme
         .into_any_element()
 }
 
-fn sidebar(p: &Profile) -> AnyElement {
+fn sidebar(p: &Profile, shared: &[(SharedString, ImageRef)]) -> AnyElement {
     let mut col = div().w(z(SIDE_W)).flex_none().flex().flex_col().gap(z(32.));
-    if let Some(n) = p.guild_count {
-        col = col.child(
-            div()
-                .flex()
-                .flex_col()
-                .child(side_title(phoenix_i18n::t!("app_profile.server_count")))
-                .child(div().flex().items_center().gap(z(8.)).child(icon("server/server", 16., tk(idx::INTERACTIVE_TEXT_DEFAULT))).child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), phoenix_i18n::t!("app_profile.in_servers", n = compact(n))))),
-        );
+    if let Some(row) = p.guild_count.and_then(|n| server_count(n, shared)) {
+        col = col.child(div().flex().flex_col().child(side_title(phoenix_i18n::t!("app_profile.server_count"))).child(row));
     }
     if !p.categories.is_empty() {
         let mut chips = div().flex().flex_wrap().gap(z(8.));
@@ -643,6 +784,7 @@ fn header<H: AppProfileHost>(p: Option<&Profile>, cx: &mut Context<H>) -> AnyEle
 
 pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     ensure(app, id, cx);
+    ensure_mutual(app, cx);
     let data = STATE.with(|s| s.borrow().profiles.get(&id).cloned().flatten());
     let Some((p, similar)) = data else {
         return div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWEST)).child(header(None, cx)).into_any_element();
@@ -704,7 +846,13 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut 
                     .when(on, |d| d.bg(gpui::hsla(240. / 360., 0.04, 0.61, 0.24)))
                     .when(!on, |d| d.hover(|s| s.bg(tk(idx::INTERACTIVE_BACKGROUND_HOVER))))
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        STATE.with(|s| s.borrow_mut().tab = n);
+                        STATE.with(|s| {
+                            let mut s = s.borrow_mut();
+                            s.tab = n;
+                            if let Some(id) = s.open {
+                                s.retry(id);
+                            }
+                        });
                         cx.notify();
                     }))
                     .child(text(16., 20., FontWeight::NORMAL, if on { tk(idx::TEXT_STRONG) } else { tk(idx::INTERACTIVE_TEXT_DEFAULT) }, phoenix_i18n::t!(key))),
@@ -725,7 +873,16 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut 
                 .child(div().flex().flex_col().child(text(14., 18., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("app_profile.similar")).mb(z(16.))).child(grid));
         }
     } else {
-        main = main.child(text(16., 20., FontWeight::NORMAL, tk(idx::TEXT_MUTED), phoenix_i18n::t!("app_profile.store_empty")));
+        ensure_store(app, p.id, cx);
+        if let Some(store) = STATE.with(|s| s.borrow().stores.get(&p.id).cloned()) {
+            if !store.subscriptions.is_empty() {
+                let title = if store.server_subscriptions { "app_profile.store_server_subs" } else { "app_profile.store_user_subs" };
+                main = main.child(store_section(phoenix_i18n::t!(title), &store.subscriptions));
+            }
+            if !store.items.is_empty() {
+                main = main.child(store_section(phoenix_i18n::t!("app_profile.store_items"), &store.items));
+            }
+        }
     }
     let content = div()
         .px(z(PAD_X))
@@ -735,7 +892,7 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut 
         .flex_col()
         .child(title)
         .children(tabs.map(|t| t.mt(z(16.))))
-        .child(div().mt(z(16.)).flex().items_start().gap(z(COL_GAP)).child(main).child(sidebar(&p)));
+        .child(div().mt(z(16.)).flex().items_start().gap(z(COL_GAP)).child(main).child(sidebar(&p, &shared_servers(app, p.id))));
     let mut scroll = div().id("app-profile-scroll").size_full().overflow_y_scroll().pt(z(49.)).pr(z(8.));
     scroll = SCROLL.with(|h| scroll.track_scroll(h));
     div()
@@ -751,6 +908,48 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_failed_request_is_sent_once_until_the_user_comes_back() {
+        let mut s = State::default();
+        let mut sent = 0;
+        for _ in 0..5 {
+            if s.mutual.begin(()) {
+                sent += 1;
+                s.mutual_loaded(Err::<Value, ()>(()));
+            }
+        }
+        assert_eq!(sent, 1);
+        s.retry(4);
+        assert!(s.mutual.begin(()));
+        s.mutual_loaded(Ok::<_, ()>(json!({})));
+        s.retry(4);
+        assert!(!s.mutual.begin(()));
+        assert!(s.stores.begin(4));
+        s.store_loaded(4, Err::<Value, ()>(()));
+        assert!(!s.stores.begin(4));
+        s.retry(4);
+        assert!(s.stores.begin(4));
+    }
+
+    #[test]
+    fn mutual_servers_and_storefront_follow_the_client_shapes() {
+        let ids = mutual_guilds(&json!({"20": ["5", "9"], "10": ["5"], "30": ["9"]}), 5);
+        assert_eq!(ids, [10, 20]);
+        assert_eq!(server_count_label(0, 0), None);
+        assert_eq!(server_count_label(2, 2), Some(phoenix_i18n::t!("app_profile.mutual_other", n = 2)));
+        assert_eq!(server_count_label(10, 1), Some(phoenix_i18n::t!("app_profile.mutual_more_one", others = "9")));
+        assert_eq!(server_count_label(7, 0), Some(phoenix_i18n::t!("app_profile.in_servers", n = "7")));
+        let store = parse_storefront(4, &json!({
+            "subscriptions": [{"id": "1", "summary": {"default": "Perks"}, "sku": {"name": "Gold", "flags": 128}}],
+            "otps": [{"id": "2", "summary": {"default": "Coins"}, "thumbnail": {"id": "77"}, "sku": {"name": "Pack", "price": {"amount": 199, "currency": "eur"}}}]
+        }));
+        assert!(store.server_subscriptions);
+        assert_eq!(store.subscriptions[0].summary.as_ref(), "Perks");
+        assert_eq!(store.items[0].image.as_deref(), Some("https://cdn.discordapp.com/app-assets/4/store/77.png?size=512"));
+        assert!(store.items[0].price.as_ref().is_some_and(|p| p.contains("99")));
+        assert_eq!(parse_storefront(4, &Value::Null), Storefront::default());
+    }
 
     #[test]
     fn parses_a_directory_profile_like_the_client() {

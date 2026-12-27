@@ -214,6 +214,8 @@ pub fn prepare(window: &mut Window, cx: &mut Context<PhoenixApp>) {
             channel_settings::prepare_area(s, window, cx);
         } else if let Some(Modal::CreatePoll(s)) = m {
             poll_create::prepare(s, window, cx);
+        } else if let Some(Modal::AcceptInvite(s)) = m {
+            phoenix_modals_ui::accept_invite::prepare(s, window, cx, accept_invite::set_nickname);
         } else if let Some(Modal::Nickname(s)) = m {
             nickname::prepare(s, window, cx);
         } else if let Some(Modal::CreateEvent(s)) = m {

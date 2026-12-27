@@ -1493,6 +1493,15 @@ impl Backend for MockBackend {
             serde_json::json!({"quests": [{"id": "31", "config": {"messages": {"quest_name": "Frame hunt"}, "rewards": [
                 {"type": 3, "messages": {"name": "Pixel Halo"}, "asset": phoenix_backend::rest::quests::HERO_ART, "collectible_product": {"items": [{"type": 0, "asset": "a_fed43ab12698df65902ba06727e20c0e"}]}}
             ]}, "user_status": {"claimed_at": "2026-11-20T10:00:00+00:00", "claimed_tier": 0}}]})
+        } else if path == "/users/@me/guilds/integration-application-ids" {
+            serde_json::json!({"100": ["9001"]})
+        } else if path.starts_with("/application-directory-static/categories") {
+            serde_json::json!([{"id": 4, "name": "Entertainment"}, {"id": 6, "name": "Games"}, {"id": 8, "name": "Moderation and Tools"}, {"id": 9, "name": "Social"}, {"id": 10, "name": "Utilities"}])
+        } else if path.starts_with("/application-directory-static/search?query=&") {
+            serde_json::json!({"results": [{"type": 1, "data": {"id": "9001", "name": "Pixel Garden", "description": "Grow a shared garden with friends."}}], "num_pages": 1})
+        } else if path == "/applications/9001/store-layout" {
+            serde_json::json!({"subscriptions": [{"id": "1", "summary": {"default": "Extra plots every month."}, "sku": {"name": "Gardener", "flags": 256}}],
+                "otps": [{"id": "2", "summary": {"default": "A packet of rare seeds."}, "sku": {"name": "Seed pack", "price": {"amount": 199, "currency": "eur"}}}]})
         } else {
             demo_directory_app(&path).or_else(|| self.inner.lock().ok().and_then(|i| writes_mock::install_directory(&i, &path))).unwrap_or(serde_json::Value::Null)
         };
@@ -2662,6 +2671,9 @@ impl Backend for MockBackend {
         if self.inner.lock().is_ok_and(|i| i.channels.iter().any(|c| c.guild == Some(guild) && c.kind == ChannelKind::Announcement)) {
             f.push("NEWS".into());
         }
+        if std::env::var("PHX_MOCK_HUB").is_ok_and(|g| g == guild.0.to_string()) {
+            f.push("HUB".into());
+        }
         if guild == DEMO_TAG_GUILD {
             f.push("GUILD_TAGS".into());
             f.push("SUMMARIES_ENABLED_GA".into());
@@ -3033,6 +3045,7 @@ fn demo_directory_app(path: &str) -> Option<serde_json::Value> {
         "name": name,
         "description": desc,
         "categories": [{"id": 2, "name": "Games"}],
+        "storefront_available": id == "9001",
         "directory_entry": {"short_description": desc, "guild_count": 12400, "supported_locales": ["en-US", "fr"]},
     }))
 }

@@ -12,11 +12,19 @@ use crate::{
 };
 
 pub fn open_loading(code: &str) {
-    open_modal(Modal::AcceptInvite(Box::new(State { code: code.to_owned(), invite: None, busy: false, error: None, join: Default::default() })), None);
+    open_modal(Modal::AcceptInvite(Box::new(State { code: code.to_owned(), invite: None, busy: false, error: None, join: Default::default(), nickname_input: None, nickname_limit: None })), None);
 }
 
 fn is_for(m: &Option<Modal>, code: &str) -> bool {
     matches!(m, Some(Modal::AcceptInvite(s)) if s.code == code)
+}
+
+pub fn set_nickname(nickname: String) {
+    with_modal(|m| {
+        if let Some(Modal::AcceptInvite(s)) = m {
+            s.join.nickname = nickname;
+        }
+    });
 }
 
 pub fn show(code: &str, invite: Result<InvitePreview, ()>) {
@@ -73,7 +81,7 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
         let Some(Ok(p)) = s.invite.clone().filter(|_| !s.busy) else { return None };
         s.busy = true;
         s.error = None;
-        Some((s.code.clone(), p, s.join))
+        Some((s.code.clone(), p, s.join.clone()))
     });
     let Some((code, preview, join)) = taken else { return };
     let dms = app.synced().allow_server_dms;
@@ -88,6 +96,15 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
             close_if(&code);
             if offers_join_settings(&preview) && join.changed(dms, preview.members) {
                 this.parity_toast(crate::t!("invite.join.not_saved"), cx);
+            }
+            if let Some((guild, nick)) = preview.guild.zip(join.chosen_nickname(&preview)) {
+                let write = this.backend.guarded_write(crate::actions::guard::GuardedWrite::join_nickname(guild.0, nick));
+                cx.spawn(async move |this, cx| {
+                    if write.await.is_err() {
+                        let _ = this.update(cx, |app, cx| app.parity_toast(crate::t!("invite.join.not_saved"), cx));
+                    }
+                })
+                .detach();
             }
             if let Some(t) = joined_route(&preview) {
                 crate::deeplink::route_when_ready(this, t, cx);

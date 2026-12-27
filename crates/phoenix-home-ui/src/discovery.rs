@@ -36,6 +36,7 @@ pub struct DiscoverableGuild {
 pub enum Category {
     Home,
     Id(u32),
+    Apps(u32),
     Hubs,
 }
 
@@ -56,9 +57,81 @@ pub fn category_text(c: Category) -> CategoryText {
         Category::Id(3) => ("discovery.cat.entertainment", "discovery.cat.entertainment", "discovery.cat_desc.entertainment", Some("discovery.cat_popular.entertainment")),
         Category::Id(5) => ("discovery.cat.science", "discovery.cat.science", "discovery.cat_desc.science", Some("discovery.cat_popular.science")),
         Category::Id(6) => ("discovery.cat.education", "discovery.cat.education", "discovery.cat_desc.education", Some("discovery.cat_popular.education")),
-        _ => ("discovery.cat.hubs", "discovery.cat.hubs", "discovery.cat_desc.hubs", None),
+        _ => ("discovery.cat.hubs", "discovery.hub.title", "discovery.cat_desc.hubs", None),
     };
     CategoryText { tab, title, desc, section }
+}
+
+pub fn is_hub(features: &[String]) -> bool {
+    features.iter().any(|f| f == "HUB")
+}
+
+pub fn popout_origin(button: gpui::Point<gpui::Pixels>, popout_w: gpui::Pixels, spacing: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
+    gpui::point(button.x - popout_w - spacing, button.y)
+}
+
+pub fn app_category_path(category: u32, locale: &str) -> String {
+    format!("/application-directory-static/search?query=&page=1&page_size=48&category_id={category}&locale={}&source=0", encode(locale))
+}
+
+pub fn parse_app_categories(v: &Value) -> Vec<(u32, SharedString)> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| Some((u32::try_from(c.get("id")?.as_u64()?).ok()?, c.get("name")?.as_str()?.to_owned().into())))
+        .collect()
+}
+
+pub fn app_category_desc(id: u32) -> Option<&'static str> {
+    match id {
+        4 => Some("discovery.apps_cat_desc.4"),
+        6 => Some("discovery.apps_cat_desc.6"),
+        8 => Some("discovery.apps_cat_desc.8"),
+        9 => Some("discovery.apps_cat_desc.9"),
+        10 => Some("discovery.apps_cat_desc.10"),
+        _ => None,
+    }
+}
+
+pub enum Fetch<T> {
+    Pending,
+    Done(T),
+    Failed,
+}
+
+pub struct Fetches<K, T>(std::collections::HashMap<K, Fetch<T>>);
+
+impl<K, T> Default for Fetches<K, T> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<K: std::hash::Hash + Eq, T> Fetches<K, T> {
+    pub fn begin(&mut self, key: K) -> bool {
+        let fresh = !self.0.contains_key(&key);
+        if fresh {
+            self.0.insert(key, Fetch::Pending);
+        }
+        fresh
+    }
+
+    pub fn finish(&mut self, key: K, value: Option<T>) {
+        self.0.insert(key, value.map_or(Fetch::Failed, Fetch::Done));
+    }
+
+    pub fn retry(&mut self, key: &K) {
+        if matches!(self.0.get(key), Some(Fetch::Failed)) {
+            self.0.remove(key);
+        }
+    }
+
+    pub fn get(&self, key: &K) -> Option<&T> {
+        match self.0.get(key) {
+            Some(Fetch::Done(v)) => Some(v),
+            _ => None,
+        }
+    }
 }
 
 pub const SEARCH_LIMIT: u32 = 12;
@@ -392,6 +465,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn app_categories_follow_the_client() {
+        let v = serde_json::json!([{"id": 6, "name": "Games"}, {"name": "broken"}]);
+        assert_eq!(parse_app_categories(&v), [(6, SharedString::from("Games"))]);
+        assert_eq!(app_category_path(6, "fr"), "/application-directory-static/search?query=&page=1&page_size=48&category_id=6&locale=fr&source=0");
+        assert!(app_category_desc(10).is_some() && app_category_desc(5).is_none());
+    }
+
+    #[test]
+    fn hubs_and_popout_follow_the_client() {
+        assert!(is_hub(&["COMMUNITY".into(), "HUB".into()]));
+        assert!(!is_hub(&["LINKED_TO_HUB".into()]));
+        assert_eq!(popout_origin(gpui::point(gpui::px(600.), gpui::px(120.)), gpui::px(300.), gpui::px(8.)), gpui::point(gpui::px(292.), gpui::px(120.)));
+        assert_eq!(category_text(Category::Hubs).title, "discovery.hub.title");
+    }
+
+    #[test]
     fn parses_discoverable_guilds() {
         let v = json!({"total": 2, "guilds": [
             {"id": "11", "name": "A", "description": "d", "icon": "ab", "discovery_splash": "sp", "splash": "x", "features": ["VERIFIED"], "approximate_presence_count": 941116, "approximate_member_count": 4625125},
@@ -451,6 +540,15 @@ mod tests {
         assert!(directory_path_allowed("/application-directory-static/search?query=x&page=1&page_size=24&locale=fr"));
         assert!(directory_path_allowed("/application-directory-static/applications/123/similar?locale=fr"));
         assert!(directory_path_allowed("/quests/@me/claimed"));
+        assert!(directory_path_allowed("/applications/123/store-layout"));
+        assert!(directory_path_allowed("/users/@me/guilds/integration-application-ids"));
+        assert!(directory_path_allowed("/application-directory-static/categories?locale=fr"));
+        assert!(directory_path_allowed(&app_category_path(6, "fr")));
+        assert!(directory_path_allowed("/oauth2/applications/123/assets"));
+        assert!(!directory_path_allowed("/applications/abc/store-layout"));
+        assert!(!directory_path_allowed("/applications/123/store-layout/x"));
+        assert!(!directory_path_allowed("/users/7/guilds/integration-application-ids"));
+        assert!(!directory_path_allowed("/users/@me/guilds"));
         assert!(!directory_path_allowed("/application-directory-static/applications/abc"));
         assert!(!directory_path_allowed("/users/@me/settings-proto/1"));
         assert!(!directory_path_allowed("/guilds/1/members/@me"));

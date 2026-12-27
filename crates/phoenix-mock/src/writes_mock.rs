@@ -195,6 +195,12 @@ pub(crate) fn guarded(i: &mut Inner, w: &GuardedWrite) -> Option<Vec<AppEvent>> 
         ("POST", ["quests", "1", "video-progress"]) => quest_watched(i, &body),
         ("POST", ["quests", "1", "claim-reward"]) => quest_claim(i),
         ("POST", ["oauth2", "authorize"]) => authorize(i, query_id(&w.path, "client_id")?, body),
+        ("PATCH", ["guilds", g, "members", "@me"]) => {
+            let g = num(g)?;
+            let nick = body["nick"].as_str()?.to_owned();
+            i.members.get_mut(&g)?.iter_mut().find(|m| m.user == ME)?.nick = Some(nick.into());
+            Some(vec![members_event(i, g)])
+        }
         ("PATCH", ["guilds", g, "channels"]) => {
             let g = num(g)?;
             owned(i, g)?;
@@ -586,6 +592,7 @@ pub(crate) fn invite(i: &Inner, code: &str) -> Option<InvitePreview> {
         splash: (code == JOIN_INVITE).then(|| phoenix_backend::rest::quests::HERO_ART.into()),
         online: 42,
         members: 128,
+        nickname_changeable: code == JOIN_INVITE,
         ..Default::default()
     })
 }
@@ -855,6 +862,9 @@ mod tests {
         assert!(nav(NavRequest::FetchInvite("phoenix1".into())).is_err());
         assert!(nav(NavRequest::AcceptInvite(JOIN_INVITE.into(), "Join Guild")).is_ok());
         assert!(b.inner.lock().unwrap().guilds.iter().any(|g| g.id == JOIN_GUILD));
+        assert!(write(&b, GuardedWrite::join_nickname(JOIN_GUILD.0, "Al")));
+        let i = b.inner.lock().unwrap();
+        assert!(i.members[&JOIN_GUILD].iter().any(|m| m.user == ME && m.nick.as_deref() == Some("Al")));
     }
 
     #[test]

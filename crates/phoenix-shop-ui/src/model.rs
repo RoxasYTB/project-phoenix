@@ -324,6 +324,9 @@ pub fn format_price(amount: i64, exponent: u32, currency: &str) -> String {
         "gbp" => "£",
         other => other,
     };
+    if exponent == 0 {
+        return if phoenix_i18n::locale() == "fr" { format!("{whole}\u{a0}{sym}") } else { format!("{sym}{whole}") };
+    }
     if phoenix_i18n::locale() == "fr" {
         format!("{whole},{frac:0w$}\u{a0}{sym}", w = exponent as usize)
     } else {
@@ -568,4 +571,15 @@ pub fn kind(k: u64) -> Option<Kind> {
 
 pub fn card_of_look(l: &LookSku) -> Option<ShopCard> {
     card_of(&json!({ "sku_id": l.sku.to_string(), "name": l.name, "prices": l.prices }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_exponent_prices_have_no_decimals() {
+        let yen = format_price(500, 0, "jpy");
+        assert!(yen.contains("500") && !yen.contains([',', '.']), "{yen}");
+    }
 }

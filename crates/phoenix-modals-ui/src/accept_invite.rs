@@ -1,5 +1,6 @@
 use phoenix_ui_kit::a11y::A11yExt as _;
-use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, img, prelude::*};
+use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, img, prelude::*};
+use gpui_component::input::{InputEvent, InputState};
 
 use phoenix_backend::types::home::{InviteKind, InvitePreview};
 use phoenix_host::AppHost;
@@ -14,7 +15,11 @@ use phoenix_ui_kit::{
     spinner::spinner,
 };
 
-use crate::card::{card, close_action};
+use crate::{
+    card::{card, close_action, input_box_named},
+    fields::clamp_insert,
+    nickname::MAX_LEN,
+};
 
 pub trait AcceptInviteHost: AppHost {
     fn accept_invite(&mut self, cx: &mut Context<Self>);
@@ -31,8 +36,9 @@ pub enum JoinEdit {
     ShowActivity(bool),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JoinSettings {
+    pub nickname: String,
     pub open: bool,
     pub allow_dms: Option<bool>,
     pub show_activity: Option<bool>,
@@ -49,6 +55,10 @@ impl JoinSettings {
 
     pub fn values(&self, allow_server_dms: bool, members: u32) -> (bool, bool) {
         (self.allow_dms.unwrap_or(allow_server_dms), self.show_activity.unwrap_or(members <= LARGE_GUILD))
+    }
+
+    pub fn chosen_nickname(&self, p: &InvitePreview) -> Option<&str> {
+        Some(self.nickname.trim()).filter(|n| !n.is_empty() && offers_join_settings(p) && p.nickname_changeable)
     }
 
     pub fn changed(&self, allow_server_dms: bool, members: u32) -> bool {
@@ -76,6 +86,36 @@ pub struct State {
     pub busy: bool,
     pub error: Option<SharedString>,
     pub join: JoinSettings,
+    pub nickname_input: Option<Entity<InputState>>,
+    pub nickname_limit: Option<gpui::Subscription>,
+}
+
+pub fn prepare<H: AcceptInviteHost>(s: &mut State, window: &mut Window, cx: &mut Context<H>, edit: fn(String)) {
+    let wanted = s.join.open && matches!(&s.invite, Some(Ok(p)) if p.nickname_changeable && offers_join_settings(p));
+    if !wanted || s.nickname_input.is_some() {
+        return;
+    }
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("invite.join.nickname_placeholder")));
+    let mut last = String::new();
+    s.nickname_limit = Some(cx.subscribe_in(&input, window, move |_, st, ev: &InputEvent, window, cx| {
+        if !matches!(ev, InputEvent::Change) {
+            return;
+        }
+        let now = st.read(cx).value().to_string();
+        match clamp_insert(&last, &now, MAX_LEN) {
+            Some((text, cursor)) => {
+                st.update(cx, |s, cx| {
+                    s.set_value(text.clone(), window, cx);
+                    s.set_selected_range(cursor..cursor, cx);
+                });
+                last = text;
+            }
+            None => last = now,
+        }
+        edit(last.clone());
+        cx.notify();
+    }));
+    s.nickname_input = Some(input);
 }
 
 fn text(size: f32, lh: f32, weight: FontWeight, col: usize, s: impl Into<SharedString>) -> gpui::Div {
@@ -199,6 +239,18 @@ fn join_settings<H: AcceptInviteHost>(app: &H, s: &State, p: &InvitePreview, cx:
                 .p(z(12.))
                 .rounded_b(z(8.))
                 .bg(c(tok(idx::BACKGROUND_MOD_MUTED)))
+                .when_some(s.nickname_input.as_ref().filter(|_| p.nickname_changeable), |d, i| {
+                    let label = t!("invite.join.nickname");
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(z(4.))
+                            .child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, label.clone()))
+                            .child(input_box_named(i, Some(label))),
+                    )
+                    .child(separator())
+                })
                 .child(join_row("accept-invite-dms", t!("invite.join.allow_dms"), dms, JoinEdit::AllowDms, cx))
                 .child(separator())
                 .child(join_row("accept-invite-activity", t!("invite.join.show_activity"), activity, JoinEdit::ShowActivity, cx)),
@@ -238,6 +290,7 @@ pub fn render<H: AcceptInviteHost>(app: &H, s: &State, cx: &mut Context<H>) -> A
     };
     let me = app.me().display_name.clone();
     let me = if me.is_empty() { app.me().name.clone() } else { me };
+    let me = s.join.chosen_nickname(p).map_or(me, |n| SharedString::from(n.to_owned()));
     let header = div()
         .flex()
         .flex_col()
@@ -316,6 +369,16 @@ mod tests {
         assert!(!j.changed(true, 10));
         j.apply(JoinEdit::ShowActivity(false));
         assert!(j.changed(true, 10));
+    }
+
+    #[test]
+    fn nickname_counts_only_when_the_invite_allows_it() {
+        let j = JoinSettings { nickname: " Al ".into(), ..Default::default() };
+        let allowed = InvitePreview { kind: InviteKind::Guild, nickname_changeable: true, ..Default::default() };
+        assert_eq!(j.chosen_nickname(&allowed), Some("Al"));
+        assert_eq!(j.chosen_nickname(&InvitePreview { nickname_changeable: false, ..allowed.clone() }), None);
+        assert_eq!(j.chosen_nickname(&InvitePreview { guest: true, ..allowed.clone() }), None);
+        assert_eq!(JoinSettings::default().chosen_nickname(&allowed), None);
     }
 
     #[test]

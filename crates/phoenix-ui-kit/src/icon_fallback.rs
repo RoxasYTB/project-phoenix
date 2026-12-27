@@ -73,6 +73,7 @@ pub fn svg(path: &str) -> Option<&'static str> {
         "icons/server/envelope.svg" => s!(r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>"#),
         "icons/server/clipboard.svg" => s!(r#"<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zM8 11h8M8 15h8"/>"#),
         "icons/server/server.svg" => s!(r#"<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 12h8"/>"#),
+        "icons/server/hub.svg" => s!(r#"<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M6.5 6.5 10 10M17.5 6.5 14 10M6.5 17.5 10 14M17.5 17.5 14 14"/>"#),
         "icons/server/list-numbered.svg" => s!(r#"<path d="M10 6h11M10 12h11M10 18h11M4 5l1-1v4M3.5 11h2l-2 3h2M3.5 17h2v3h-2"/>"#),
         "icons/server/grid-horizontal.svg" => s!(r#"<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/>"#),
         "icons/server/server-grid.svg" => s!(r#"<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>"#),
