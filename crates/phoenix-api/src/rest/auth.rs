@@ -490,6 +490,81 @@ mod tests {
         server.await.unwrap();
     }
 
+    async fn qr_gateway(
+        public: rsa::PublicKey,
+        close_after_ticket: bool,
+        heartbeats: std::sync::Arc<tokio::sync::Semaphore>,
+        closed: std::sync::Arc<tokio::sync::Notify>,
+    ) -> (String, &'static str) {
+        use base64::Engine;
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::{Message, protocol::CloseFrame};
+
+        let mut rng = rand::rngs::SysRng;
+        let token = public.encrypt(&mut rng, rsa::Oaep::<sha2::Sha256>::new(), b"tok").unwrap();
+        let token = base64::engine::general_purpose::STANDARD.encode(token);
+        let response = Box::leak(format!(r#"{{"encrypted_token":"{token}"}}"#).into_boxed_str());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            ws.send(Message::text(json!({"op":"hello","heartbeat_interval":50,"timeout_ms":150000}).to_string())).await.unwrap();
+            let init = ws.next().await.unwrap().unwrap();
+            assert!(init.to_text().unwrap().contains(r#""op":"init""#));
+            ws.send(Message::text(json!({"op":"pending_login","ticket":"tkt"}).to_string())).await.unwrap();
+            if close_after_ticket {
+                ws.close(Some(CloseFrame { code: 4003.into(), reason: "".into() })).await.unwrap();
+                closed.notify_one();
+            }
+            while let Some(Ok(msg)) = ws.next().await {
+                if msg.to_text().is_ok_and(|t| t.contains("heartbeat")) {
+                    heartbeats.add_permits(1);
+                }
+            }
+        });
+        (url, response)
+    }
+
+    async fn qr_login(close_after_ticket: bool) -> Vec<crate::remote_auth::RemoteAuthEvent> {
+        let keys = crate::remote_auth::Keys::generate_bits(1024).unwrap();
+        let heartbeats = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+        let closed = std::sync::Arc::new(tokio::sync::Notify::new());
+        let (url, token) = qr_gateway(keys.public_key(), close_after_ticket, heartbeats.clone(), closed.clone()).await;
+        let (rest, server) = serve(vec![
+            ("400 Bad Request", r#"{"captcha_key":["captcha-required"],"captcha_sitekey":"site","captcha_rqtoken":"rqt"}"#),
+            ("200 OK", token),
+        ])
+        .await;
+        rest.set_captcha_solver(Some(crate::captcha::solver(move |body| {
+            let (heartbeats, closed) = (heartbeats.clone(), closed.clone());
+            async move {
+                let wait = std::time::Duration::from_secs(2);
+                if close_after_ticket {
+                    tokio::time::timeout(wait, closed.notified()).await.ok()?;
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                } else {
+                    tokio::time::timeout(wait, heartbeats.acquire_many(2)).await.ok()?.ok()?.forget();
+                }
+                Some(CaptchaSolution::from_challenge("solved".into(), &body))
+            }
+        })));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        timeout(crate::remote_auth::run_with(&url, keys, rest, tx, None)).await.unwrap();
+        server.await.unwrap();
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    #[tokio::test]
+    async fn qr_login_keeps_the_socket_alive_while_the_captcha_is_solved() {
+        assert_eq!(qr_login(false).await, [crate::remote_auth::RemoteAuthEvent::Token("tok".into())]);
+    }
+
+    #[tokio::test]
+    async fn qr_login_survives_a_socket_closed_during_the_captcha() {
+        assert_eq!(qr_login(true).await, [crate::remote_auth::RemoteAuthEvent::Token("tok".into())]);
+    }
+
     #[test]
     fn mfa_paths_match_the_client_routes() {
         assert_eq!(login_mfa_path(LoginMfaType::Totp), "/auth/mfa/totp");

@@ -89,6 +89,14 @@ everything is checked against a local HTTP server (phoenix-api tests) and the Mo
   (accounts `totp@phoenix.demo`, `mfa@phoenix.demo`, `sms@phoenix.demo`, `key@phoenix.demo`; code `123456`, backup
   `abcd1234`).
 
+## QR login with a captcha (27/12)
+
+A live try ended on 20042 « Invalid remote authentication ticket » after a captcha that stayed open for about a minute:
+the remote auth socket was neither read nor kept alive during the ticket exchange. Heartbeats now go on while the captcha
+is solved, and a socket closed meanwhile no longer stops the exchange (only the POST decides). Tests:
+`rest::auth::tests::qr_login_*`, against local fake servers. The cause of the live failure is not proven and the fix has
+not been tried against Discord.
+
 ## Password login errors, captcha and QR (28/11)
 
 Measured in the cached `web.55063002a61599e3.js` (`AuthenticationActionCreators.login`, `interceptResponse`, captcha

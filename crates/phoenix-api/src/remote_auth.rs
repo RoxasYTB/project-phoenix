@@ -140,7 +140,17 @@ pub async fn run(rest: RestClient, tx: mpsc::UnboundedSender<RemoteAuthEvent>, s
     let keys = tokio::task::spawn_blocking(Keys::generate)
         .await
         .map_err(|e| Error::Protocol(e.to_string()))??;
-    let mut req = GATEWAY_URL.into_client_request().map_err(|e| Error::WebSocket(Box::new(e)))?;
+    run_with(GATEWAY_URL, keys, rest, tx, solver).await
+}
+
+pub(crate) async fn run_with(
+    url: &str,
+    keys: Keys,
+    rest: RestClient,
+    tx: mpsc::UnboundedSender<RemoteAuthEvent>,
+    solver: Option<crate::captcha::Solver>,
+) -> Result<()> {
+    let mut req = url.into_client_request().map_err(|e| Error::WebSocket(Box::new(e)))?;
     req.headers_mut().insert("Origin", "https://discord.com".parse().expect("static header"));
     if let Ok(ua) = rest.properties().user_agent().parse() {
         req.headers_mut().insert("User-Agent", ua);
@@ -149,6 +159,7 @@ pub async fn run(rest: RestClient, tx: mpsc::UnboundedSender<RemoteAuthEvent>, s
     let (mut sink, mut stream) = ws.split();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(3600));
     heartbeat.tick().await;
+    let mut hello = std::time::Instant::now();
     loop {
         tokio::select! {
             _ = heartbeat.tick() => {
@@ -175,6 +186,12 @@ pub async fn run(rest: RestClient, tx: mpsc::UnboundedSender<RemoteAuthEvent>, s
                 let v: Value = serde_json::from_str(&text)?;
                 match handle(&keys, &v)? {
                     Step::Heartbeat(iv) => {
+                        hello = std::time::Instant::now();
+                        tracing::info!(
+                            heartbeat_interval = iv.as_millis() as u64,
+                            timeout_ms = v.get("timeout_ms").and_then(serde_json::Value::as_u64),
+                            "remote auth hello"
+                        );
                         heartbeat = tokio::time::interval(iv);
                         heartbeat.tick().await;
                         let init = json!({"op": "init", "encoded_public_key": keys.public_key_b64()});
@@ -191,7 +208,41 @@ pub async fn run(rest: RestClient, tx: mpsc::UnboundedSender<RemoteAuthEvent>, s
                         }
                     }
                     Step::Ticket(t) => {
-                        let enc = login_ticket(&rest, &t, solver.as_ref()).await?;
+                        tracing::info!(elapsed_ms = hello.elapsed().as_millis() as u64, "remote auth ticket received");
+                        let login = login_ticket(&rest, &t, solver.as_ref());
+                        tokio::pin!(login);
+                        let mut live = true;
+                        let result = loop {
+                            tokio::select! {
+                                result = &mut login => break result,
+                                _ = tx.closed() => {
+                                    let _ = sink.close().await;
+                                    return Ok(());
+                                }
+                                _ = heartbeat.tick(), if live => {
+                                    live = sink.send(WsMessage::text(json!({"op": "heartbeat"}).to_string())).await.is_ok();
+                                }
+                                msg = stream.next(), if live => {
+                                    let code = match msg {
+                                        Some(Ok(WsMessage::Close(frame))) => frame.map(|f| u16::from(f.code)),
+                                        Some(Ok(_)) => continue,
+                                        Some(Err(_)) | None => None,
+                                    };
+                                    live = false;
+                                    tracing::info!(
+                                        code,
+                                        elapsed_ms = hello.elapsed().as_millis() as u64,
+                                        "remote auth socket closed during the ticket exchange"
+                                    );
+                                }
+                            }
+                        };
+                        tracing::info!(
+                            elapsed_ms = hello.elapsed().as_millis() as u64,
+                            ok = result.is_ok(),
+                            "remote auth ticket exchange finished"
+                        );
+                        let enc = result?;
                         let token = String::from_utf8(keys.decrypt(&enc)?)
                             .map_err(|_| Error::Protocol("token is not utf-8".into()))?;
                         let _ = tx.send(RemoteAuthEvent::Token(token));
