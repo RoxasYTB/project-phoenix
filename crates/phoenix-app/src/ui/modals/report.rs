@@ -95,6 +95,10 @@ impl ReportHost for PhoenixApp {
         self.messages.get(&channel)?.msgs.iter().find(|m| m.id == message)
     }
 
+    fn report_group_dm(&self, channel: Id) -> bool {
+        crate::ui::dm_profile_panel::is_group_dm(self, channel)
+    }
+
     fn report_name(&self, name: SharedString, user: Option<&User>, size: f32, in_guild: bool, gradient: Option<[u32; 3]>) -> AnyElement {
         crate::fonts::role_name_text(name, user, size, in_guild, gradient, false)
     }

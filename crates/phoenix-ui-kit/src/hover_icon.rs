@@ -336,22 +336,20 @@ const SHEET_SWEEP: Duration = Duration::from_secs(2);
 #[derive(Default)]
 struct SheetCache {
     sheets: HashMap<SheetKey, Option<Arc<RenderImage>>>,
-    order: VecDeque<SheetKey>,
     used: HashMap<SheetKey, Instant>,
     next_sweep: Option<Instant>,
 }
 
 impl SheetCache {
     fn take(&mut self, key: &SheetKey) -> Option<Arc<RenderImage>> {
-        self.order.retain(|k| k != key);
         self.used.remove(key);
         self.sheets.remove(key).flatten()
     }
 
     fn evict(&mut self, now: Instant) -> Vec<Arc<RenderImage>> {
         let mut out = Vec::new();
-        while self.order.len() > MAX_SHEETS {
-            let Some(old) = self.order.pop_front() else { break };
+        while self.sheets.len() > MAX_SHEETS {
+            let Some(old) = self.used.iter().min_by_key(|(_, at)| **at).map(|(k, _)| *k) else { break };
             self.used.remove(&old);
             out.extend(self.sheets.remove(&old).flatten());
         }
@@ -399,7 +397,6 @@ fn sheet(kind: Lottie, anim: &Arc<Anim>, frames: (i32, i32), px_size: u32, color
     SHEETS.with(|s| {
         let mut s = s.borrow_mut();
         s.sheets.insert(key, None);
-        s.order.push_back(key);
         s.used.insert(key, now);
     });
     let (r, anim) = (cx.svg_renderer(), anim.clone());
@@ -563,7 +560,7 @@ impl EmojiFace {
 
 thread_local! {
     static FACES: RefCell<HashMap<u64, EmojiFace>> = RefCell::new(HashMap::new());
-    static CELLS: RefCell<HashMap<(u32, bool, u32), Arc<RenderImage>>> = RefCell::new(HashMap::new());
+    static CELLS: RefCell<HashMap<CellKey, Arc<RenderImage>>> = RefCell::new(HashMap::new());
 }
 
 fn random_face() -> u32 {
@@ -573,7 +570,7 @@ fn random_face() -> u32 {
     (h.finish() % u64::from(phoenix_theme::icons::emoji_sprite::FACES)) as u32
 }
 
-fn cell_image(face: u32, colored: bool, tint: Hsla) -> Option<Arc<RenderImage>> {
+fn cell_image(face: u32, colored: bool, tint: Hsla, cx: &mut App) -> Option<Arc<RenderImage>> {
     let key = (face, colored, if colored { 0 } else { rgba(tint) });
     if let Some(i) = CELLS.with(|c| c.borrow().get(&key).cloned()) {
         return Some(i);
@@ -590,14 +587,19 @@ fn cell_image(face: u32, colored: bool, tint: Hsla) -> Option<Arc<RenderImage>> 
         }
     }
     let img = Arc::new(RenderImage::new(vec![image::Frame::new(cell)]));
-    CELLS.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.len() > 256 {
-            c.clear();
-        }
-        c.insert(key, img.clone());
-    });
+    let dropped = CELLS.with(|c| keep_cell(&mut c.borrow_mut(), key, img.clone()));
+    phoenix_media::drop_images_after_draw(dropped, cx);
     Some(img)
+}
+
+const MAX_CELLS: usize = 256;
+
+type CellKey = (u32, bool, u32);
+
+fn keep_cell(cells: &mut HashMap<CellKey, Arc<RenderImage>>, key: CellKey, img: Arc<RenderImage>) -> Vec<Arc<RenderImage>> {
+    let dropped = if cells.len() > MAX_CELLS { cells.drain().map(|(_, i)| i).collect() } else { Vec::new() };
+    cells.insert(key, img);
+    dropped
 }
 
 pub fn emoji_button(key: u64, active: bool, logical: f32, tint: Hsla, fallback: impl FnOnce() -> AnyElement) -> AnyElement {
@@ -628,7 +630,7 @@ pub fn emoji_button(key: u64, active: bool, logical: f32, tint: Hsla, fallback: 
         .size(px(logical))
         .flex_none()
         .child(
-            img(move |_: &mut Window, _: &mut App| -> Option<Result<Arc<RenderImage>, ImageCacheError>> { cell_image(face, lit, tint).map(Ok) })
+            img(move |_: &mut Window, cx: &mut App| -> Option<Result<Arc<RenderImage>, ImageCacheError>> { cell_image(face, lit, tint, cx).map(Ok) })
                 .absolute()
                 .left(px(off))
                 .top(px(off))
@@ -657,19 +659,44 @@ mod tests {
         let mut c = SheetCache::default();
         for (k, at) in [(key(0), t0), (key(1), t0 + SHEET_IDLE)] {
             c.sheets.insert(k, sheet());
-            c.order.push_back(k);
             c.used.insert(k, at);
         }
         c.sheets.insert(key(2), None);
-        c.order.push_back(key(2));
         c.used.insert(key(2), t0);
         let out = c.evict(t0 + SHEET_IDLE);
         assert_eq!(out.len(), 1);
         assert!(!c.sheets.contains_key(&key(0)));
         assert!(c.sheets.contains_key(&key(1)));
         assert!(c.sheets.contains_key(&key(2)));
-        assert_eq!(c.order.len(), 2);
+        assert_eq!(c.used.len(), 2);
         assert!(c.evict(t0 + SHEET_IDLE).is_empty());
+    }
+
+    #[test]
+    fn the_least_recently_used_sheet_is_evicted_first() {
+        let sheet = || Some(Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(4, 4))])));
+        let key = |first| SheetKey { kind: Lottie::Mute, first, last: first + 10, px: 30, rgba: 0 };
+        let t0 = Instant::now();
+        let mut c = SheetCache::default();
+        for i in 0..=MAX_SHEETS as i32 {
+            c.sheets.insert(key(i), sheet());
+            c.used.insert(key(i), t0 + Duration::from_millis(i as u64));
+        }
+        c.used.insert(key(0), t0 + Duration::from_secs(1));
+        assert_eq!(c.evict(t0 + Duration::from_secs(1)).len(), 1);
+        assert!(c.sheets.contains_key(&key(0)));
+        assert!(!c.sheets.contains_key(&key(1)));
+    }
+
+    #[test]
+    fn a_full_emoji_cell_cache_hands_back_what_it_drops() {
+        let image = || Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(4, 4))]));
+        let mut cells = HashMap::new();
+        for i in 0..=MAX_CELLS as u32 {
+            assert!(keep_cell(&mut cells, (i, true, 0), image()).is_empty());
+        }
+        assert_eq!(keep_cell(&mut cells, (0, false, 1), image()).len(), MAX_CELLS + 1);
+        assert_eq!(cells.len(), 1);
     }
 
     fn anim(kind: Lottie) -> Anim {

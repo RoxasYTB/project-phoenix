@@ -148,6 +148,15 @@ impl Store {
         gone
     }
 
+    fn same_url(&mut self, url: &SharedString) -> Option<Arc<RenderImage>> {
+        self.images.iter_mut().filter(|(k, _)| k.url == *url).find_map(|(_, (st, used, seen))| {
+            let State::Ready(img) = st else { return None };
+            *used = Instant::now();
+            seen.mark();
+            Some(img.clone())
+        })
+    }
+
     fn source(&self, url: &SharedString) -> Option<Arc<[u8]>> {
         if url.starts_with('/') {
             return std::fs::read(url.as_ref()).ok().map(Arc::from);
@@ -201,13 +210,6 @@ fn load_masked(
         phoenix_media::drop_images_after_draw(dropped, cx);
     }
     let store = cx.default_global::<Store>();
-    let same_url = |store: &Store| {
-        store
-            .images
-            .iter()
-            .filter(|(k, _)| k.url == *url)
-            .find_map(|(_, (st, _, _))| if let State::Ready(img) = st { Some(Ok(img.clone())) } else { None })
-    };
     let rebake = match store.images.get(&key) {
         Some((State::Left, _, _)) => Some(store.source(url)),
         _ => None,
@@ -236,7 +238,7 @@ fn load_masked(
         }
     });
     if let Some(res) = cached {
-        return res.or_else(|| same_url(store));
+        return res.or_else(|| store.same_url(url).map(Ok));
     }
 
     let evicted = if store.images.len() >= MAX_CACHED
@@ -275,7 +277,7 @@ fn load_masked(
         return res;
     }
 
-    let fallback = same_url(store);
+    let fallback = store.same_url(url).map(Ok);
     let mut seen = Seen::default();
     seen.mark();
     store.images.insert(key.clone(), (State::Loading, Instant::now(), seen));
@@ -397,6 +399,19 @@ pub fn layer_with_fade(user: &User, h: f32, place: Place, hovered: bool, selecte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fallback_image_counts_as_used() {
+        let url = SharedString::from("u");
+        let key = MaskKey { url: url.clone(), start_q: 0, end_q: 0 };
+        let then = Instant::now() - KEEP_FOR;
+        let img = Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, 1))]));
+        let mut store = Store::default();
+        store.images.insert(key.clone(), (State::Ready(img), then, Seen::default()));
+        assert!(store.same_url(&url).is_some());
+        assert!(store.images[&key].1.elapsed() < KEEP_FOR);
+        assert!(store.images[&key].2 != Seen::default());
+    }
 
     #[test]
     fn mask_alpha_ramps_continuously() {

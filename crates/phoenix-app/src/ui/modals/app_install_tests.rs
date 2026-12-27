@@ -183,3 +183,23 @@ fn a_refused_install_keeps_the_screen_and_says_why(cx: &mut gpui::TestAppContext
     window.update(cx, |app, _, _| assert_eq!(app.parity.toast, Some(phoenix_i18n::t!("acct.blocked")))).unwrap();
     close_modal();
 }
+
+#[gpui::test]
+fn long_texts_stay_inside_the_install_window(cx: &mut gpui::TestAppContext) {
+    let (_, window) = setup(cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    start(window, cx, 9001);
+    phoenix_modals_ui::slot::with(|s: &mut State| {
+        if let Some(auth) = &mut s.auth {
+            auth.name = "very long application name ".repeat(8).into();
+        }
+    });
+    window.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    let card = cx.debug_bounds("modal-card").unwrap();
+    for part in ["oauth-app-name", "oauth-scope", "oauth-detail"] {
+        let b = cx.debug_bounds(part).unwrap_or_else(|| panic!("{part} is not on screen"));
+        assert!(b.left() >= card.left() && b.right() <= card.right(), "{part} {b:?} leaves {card:?}");
+    }
+    close_modal();
+}

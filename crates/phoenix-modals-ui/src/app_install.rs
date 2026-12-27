@@ -462,7 +462,8 @@ fn header<H: AppInstallHost>(app: &H, auth: &Auth, account: bool) -> AnyElement 
         .line_height(z(24.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c(tok(idx::TEXT_STRONG)))
-        .child(auth.name.clone())
+        .max_w_full()
+        .child(div().min_w_0().debug_selector(|| "oauth-app-name".into()).child(auth.name.clone()))
         .children(auth.bot.map(|v| phoenix_members_ui::parts::bot_tag_px_with(v, false).mt(z(4.)).ml(z(8.))));
     div()
         .flex()
@@ -489,7 +490,7 @@ fn scope_row(label: SharedString, fake: bool) -> AnyElement {
                 .text_color(c(tok(idx::TEXT_MUTED)))
                 .when(fake, |d| d.opacity(0.6)),
         )
-        .child(div().flex_1().flex().flex_col().justify_center().child(text(label, 16., 20., FontWeight::NORMAL, if fake { idx::TEXT_MUTED } else { idx::TEXT_DEFAULT })))
+        .child(div().flex_1().min_w_0().debug_selector(|| "oauth-scope".into()).flex().flex_col().justify_center().child(text(label, 16., 20., FontWeight::NORMAL, if fake { idx::TEXT_MUTED } else { idx::TEXT_DEFAULT })))
         .into_any_element()
 }
 
@@ -499,7 +500,7 @@ fn detail(icon: &str, t: SharedString) -> AnyElement {
         .items_center()
         .gap(z(8.))
         .child(gpui::svg().path(phoenix_theme::icons::path(icon)).size(z(16.)).flex_none().text_color(c(tok(idx::TEXT_MUTED))))
-        .child(text(t, 12., 16., FontWeight::NORMAL, idx::TEXT_MUTED))
+        .child(div().flex_1().min_w_0().debug_selector(|| "oauth-detail".into()).child(text(t, 12., 16., FontWeight::NORMAL, idx::TEXT_MUTED)))
         .into_any_element()
 }
 
@@ -560,7 +561,7 @@ fn guild_select<H: AppInstallHost>(s: &State, auth: &Auth, cx: &mut Context<H>) 
                     .when(on, |d| d.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))))
                     .hover(|st| st.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
                     .cursor_pointer()
-                    .child(div().truncate().child(g.name.clone()))
+                    .child(div().flex_1().min_w_0().truncate().child(g.name.clone()))
                     .a11y_selected(gpui::Role::ListBoxOption, on, || g.name.clone())
                     .on_click(cx.listener(move |_, _, _, cx| {
                         update(|s| {
@@ -664,7 +665,7 @@ fn permissions_body<H: AppInstallHost>(s: &State, auth: &Auth, t: &InstallType, 
                             .justify_center()
                             .child(gpui::svg().path(phoenix_theme::icons::path("close-small")).size(z(18.)).text_color(c(tok(idx::WHITE)))),
                     )
-                    .child(text(H::permission_label(*b), 16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT))
+                    .child(div().flex_1().min_w_0().child(text(H::permission_label(*b), 16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT)))
             })),
         )
     });

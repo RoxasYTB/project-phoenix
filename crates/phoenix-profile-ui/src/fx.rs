@@ -57,7 +57,7 @@ impl Used {
 struct Store {
     products: HashMap<u64, Option<Collectible>>,
     anims: HashMap<SharedString, (Option<Arc<RenderImage>>, Used)>,
-    bytes: HashMap<SharedString, (Bytes, Instant)>,
+    bytes: HashMap<SharedString, (Bytes, Used)>,
     streams: HashMap<SharedString, (Stream, Used)>,
     sizes: HashMap<SharedString, Option<(f32, f32)>>,
 }
@@ -157,18 +157,18 @@ fn start_stream(bytes: Arc<Vec<u8>>) -> Stream {
 fn effect_bytes<H: AppHost>(src: &SharedString, cx: &mut Context<H>) -> Option<Arc<Vec<u8>>> {
     let s = cx.default_global::<Store>();
     if let Some((b, used)) = s.bytes.get_mut(src) {
-        *used = Instant::now();
+        *used = Used::now();
         return match b {
             Bytes::Ready(b) => Some(b.clone()),
             _ => None,
         };
     }
     if s.bytes.len() >= MAX_BYTES_CACHE
-        && let Some(old) = s.bytes.iter().filter(|(_, (b, _))| !matches!(b, Bytes::Loading)).min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone())
+        && let Some(old) = s.bytes.iter().filter(|(_, (b, _))| !matches!(b, Bytes::Loading)).min_by_key(|(_, (_, used))| used.at).map(|(k, _)| k.clone())
     {
         s.bytes.remove(&old);
     }
-    s.bytes.insert(src.clone(), (Bytes::Loading, Instant::now()));
+    s.bytes.insert(src.clone(), (Bytes::Loading, Used::now()));
     let http = cx.http_client();
     let (key, fetch) = (src.clone(), src.clone());
     cx.spawn(async move |this, cx| {
@@ -231,12 +231,11 @@ fn stream_frame<H: AppHost>(src: &SharedString, at: Option<u64>, cx: &mut Contex
 pub fn sweep(cx: &mut App) {
     let Some(s) = cx.try_global::<Store>() else { return };
     let frame = phoenix_media::lru::frame();
-    let idle = |t: &Instant| t.elapsed() > IDLE_DROP;
-    if !s.anims.values().any(|(_, used)| used.idle(frame)) && !s.streams.values().any(|(_, used)| used.idle(frame)) && !s.bytes.values().any(|(_, t)| idle(t)) {
+    if !s.anims.values().any(|(_, used)| used.idle(frame)) && !s.streams.values().any(|(_, used)| used.idle(frame)) && !s.bytes.values().any(|(_, used)| used.idle(frame)) {
         return;
     }
     let s = cx.global_mut::<Store>();
-    s.bytes.retain(|_, (b, t)| matches!(b, Bytes::Loading) || !idle(t));
+    s.bytes.retain(|_, (b, used)| matches!(b, Bytes::Loading) || !used.idle(frame));
     let stale: Vec<SharedString> = s.anims.iter().filter(|(_, (_, used))| used.idle(frame)).map(|(k, _)| k.clone()).collect();
     let mut dropped: Vec<Arc<RenderImage>> = stale.iter().filter_map(|k| s.anims.remove(k)?.0).collect();
     let stale: Vec<SharedString> = s.streams.iter().filter(|(_, (_, used))| used.idle(frame)).map(|(k, _)| k.clone()).collect();
@@ -483,6 +482,18 @@ mod tests {
             w.finish().unwrap();
         }
         out
+    }
+
+    #[gpui::test]
+    fn effect_bytes_survive_until_frames_are_missed(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        let src = SharedString::from("fx");
+        cx.update(|cx| {
+            let used = Used { at: Instant::now() - IDLE_DROP * 2, frame: phoenix_media::lru::frame() };
+            cx.default_global::<Store>().bytes.insert(src.clone(), (Bytes::Ready(Arc::default()), used));
+            sweep(cx);
+            assert!(cx.global::<Store>().bytes.contains_key(&src));
+        });
     }
 
     #[test]
