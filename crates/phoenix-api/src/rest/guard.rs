@@ -117,6 +117,10 @@ impl GuardedWrite {
         me_patch(&[("email", Some(email)), ("email_token", email_token), ("password", Some(password))])
     }
 
+    pub fn date_of_birth(date: &str) -> Self {
+        me_patch(&[("date_of_birth", Some(date))])
+    }
+
     pub fn send_email_code() -> Self {
         write(Method::PUT, "/users/@me/email", None)
     }
@@ -451,6 +455,7 @@ mod tests {
             GuardedWrite::remove_user_burst_reaction(1, 2, &crate::models::ReactionEmoji { id: None, name: Some("👍".into()), animated: false }, 3),
             GuardedWrite::change_username("name", None, "pw"),
             GuardedWrite::change_email("a@b.c", Some("tok"), "pw"),
+            GuardedWrite::date_of_birth("2000-01-31"),
             GuardedWrite::send_email_code(),
             GuardedWrite::verify_email_code("123456"),
             GuardedWrite::username_attempt("name"),

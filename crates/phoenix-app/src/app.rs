@@ -450,6 +450,7 @@ impl PhoenixApp {
                 self.backend.prefetch_messages(id);
             }
         }
+        crate::ui::modals::birthday::offer(self, id);
         cx.notify();
     }
 

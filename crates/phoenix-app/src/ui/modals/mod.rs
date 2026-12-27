@@ -4,6 +4,9 @@ pub mod account_edit;
 pub mod activity_consent;
 pub mod accounts;
 pub mod app_install;
+pub mod birthday;
+#[cfg(test)]
+mod birthday_tests;
 #[cfg(test)]
 mod app_install_tests;
 pub mod burst_upsell;

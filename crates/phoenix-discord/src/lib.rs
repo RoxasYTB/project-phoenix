@@ -146,6 +146,10 @@ fn login_err(e: ApiError) -> BackendError {
     {
         let login = body.field_error("login").or_else(|| body.field_error("email"));
         let password = body.field_error("password");
+        let login = match (login, &password) {
+            (None, None) => body.field_error("date_of_birth"),
+            (login, _) => login,
+        };
         if login.is_some() || password.is_some() {
             return BackendError::fields(login, password);
         }
@@ -2082,6 +2086,9 @@ impl Backend for DiscordBackend {
     }
     fn user_affinities(&self) -> BoxFuture<Vec<phoenix_backend::types::friends::Affinity>> {
         self.user_affinities_impl()
+    }
+    fn submit_birthday(&self, date: String) -> BoxFuture<Result<(), phoenix_backend::types::auth::BirthdayFailure>> {
+        self.submit_birthday_impl(date)
     }
     fn guarded_write(&self, w: phoenix_backend::guard::GuardedWrite) -> BoxFuture<()> {
         self.with_session(move |_, s| async move {

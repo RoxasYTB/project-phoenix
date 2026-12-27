@@ -37,7 +37,7 @@ impl EscapeHost for PhoenixApp {
             Step::ServerDelete => ui::server_pages::with(|s| matches!(s.modal, Some((_, "delete")))) && ui::server_pages::escape(),
             Step::ServerModal => ui::server_pages::with(|s| s.modal.is_some()) && ui::server_pages::escape(),
             Step::UnsavedGuard => crate::actions::with_modal(|m| m.is_some()) && ui::unsaved::block(),
-            Step::ActionModal => crate::actions::with_modal(|m| m.take().is_some()) && {
+            Step::ActionModal => ui::modals::birthday::escape(app, cx) || crate::actions::with_modal(|m| m.take().is_some()) && {
                 ui::unsaved::clear();
                 true
             },

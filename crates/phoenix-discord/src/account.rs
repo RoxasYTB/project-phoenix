@@ -5,6 +5,7 @@ use phoenix_api::{
 
 use super::*;
 use phoenix_theme::Density;
+use phoenix_backend::types::auth::BirthdayFailure;
 use phoenix_backend::types::auth::MfaMethod;
 use phoenix_backend::types::auth::MfaOptions;
 use phoenix_backend::types::auth::{LocationMetadata, PromoEmailOptIn, RegisterFailure, RegisterRequest};
@@ -279,6 +280,17 @@ impl DiscordBackend {
             let token = inner.suspended_token.lock().clone().ok_or_else(|| err(phoenix_backend::backend::SUSPENDED_EXPIRED))?;
             let rest = RestClient::unauthenticated(inner.props.clone());
             rest.request_suspended_review(token.expose(), &violation.to_string(), signal, &note).await.map_err(review_err)
+        })
+    }
+
+    pub(super) fn submit_birthday_impl(&self, date: String) -> BoxFuture<Result<(), BirthdayFailure>> {
+        self.with_session(move |inner, s| async move {
+            Ok(submit_birthday(&s.rest, &date).await.map(|user| {
+                if let Some(u) = user {
+                    phoenix_backend::types::account::update_from_user(&u);
+                    inner.emit(AppEvent::MeUpdate(crate::convert::user(&u)));
+                }
+            }))
         })
     }
 
@@ -668,6 +680,61 @@ impl DiscordBackend {
     }
 }
 
+async fn submit_birthday(rest: &RestClient, date: &str) -> Result<Option<phoenix_api::models::User>, BirthdayFailure> {
+    let w = phoenix_backend::guard::GuardedWrite::date_of_birth(date);
+    let reply = rest.guarded_write(&w).await.map_err(birthday_failure)?;
+    Ok(serde_json::from_value(reply).ok())
+}
+
+fn birthday_failure(e: ApiError) -> BirthdayFailure {
+    if matches!(e, ApiError::WriteBlocked { .. }) {
+        return BirthdayFailure::Message(phoenix_i18n::t!("acct.blocked").to_string());
+    }
+    if let ApiError::Api { body, raw, .. } = &e {
+        let flat = serde_json::from_str::<serde_json::Value>(raw).unwrap_or_default();
+        let field = |name: &str| body.field_error(name).or_else(|| flat.get(name)?.get(0)?.as_str().map(str::to_owned));
+        if let Some(message) = field("date_of_birth") {
+            return BirthdayFailure::Underage(message);
+        }
+        if field("username").is_some() {
+            return BirthdayFailure::Message(phoenix_i18n::t!("birthday.invalid_username").to_string());
+        }
+    }
+    BirthdayFailure::Message(crate::api_err(e).0)
+}
+
+#[cfg(test)]
+mod birthday_tests {
+    use super::*;
+
+    fn api(body: &str) -> ApiError {
+        ApiError::Api { status: 400, body: Box::new(serde_json::from_str(body).unwrap_or_default()), raw: body.to_owned() }
+    }
+
+    #[test]
+    fn a_date_of_birth_error_means_too_young() {
+        let nested = r#"{"message":"Invalid Form Body","code":50035,"errors":{"date_of_birth":{"_errors":[{"code":"X","message":"Too young"}]}}}"#;
+        assert_eq!(birthday_failure(api(nested)), BirthdayFailure::Underage("Too young".into()));
+        assert_eq!(birthday_failure(api(r#"{"date_of_birth":["Too young"]}"#)), BirthdayFailure::Underage("Too young".into()));
+        assert_eq!(birthday_failure(api(r#"{"message":"Nope","code":0}"#)), BirthdayFailure::Message(crate::api_err(api(r#"{"message":"Nope","code":0}"#)).0));
+        assert_eq!(
+            birthday_failure(api(r#"{"username":["bad"]}"#)),
+            BirthdayFailure::Message(phoenix_i18n::t!("birthday.invalid_username").to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn the_birthday_is_not_sent_while_writes_are_disabled() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let rest = RestClient::with_base(Some("test-token".into()), phoenix_api::ClientProperties::linux_desktop(), base);
+        let refused = submit_birthday(&rest, "2000-01-31").await.unwrap_err();
+        assert_eq!(refused, BirthdayFailure::Message(phoenix_i18n::t!("acct.blocked").to_string()));
+        let accepted = tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept()).await;
+        assert!(accepted.is_err(), "a refused write opened a connection");
+    }
+}
+
 pub fn parse_guild_affinities(v: &serde_json::Value) -> Vec<phoenix_model::Id> {
     v.get("guild_affinities")
         .and_then(serde_json::Value::as_array)
@@ -735,6 +802,12 @@ mod mfa_tests {
         .unwrap();
         let e = super::super::login_err(ApiError::Api { status: 400, body: Box::new(only_pw), raw: String::new() });
         assert_eq!(BackendError::field_errors(&e.0), Some((None, Some("This field is required"))));
+        let birthday: ApiErrorBody = serde_json::from_str(
+            r#"{"message":"Invalid Form Body","code":50035,"errors":{"date_of_birth":{"_errors":[{"code":"DATE_TYPE","message":"You need to be 13 or older"}]}}}"#,
+        )
+        .unwrap();
+        let e = super::super::login_err(ApiError::Api { status: 400, body: Box::new(birthday), raw: String::new() });
+        assert_eq!(BackendError::field_errors(&e.0), Some((Some("You need to be 13 or older"), None)));
         let bare = super::super::login_err(api(400, 50035, "Invalid Form Body"));
         assert!(BackendError::field_errors(&bare.0).is_none());
         assert_eq!(bare.0, "Invalid Form Body");

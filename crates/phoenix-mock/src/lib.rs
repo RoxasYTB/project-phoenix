@@ -1910,6 +1910,21 @@ impl Backend for MockBackend {
         self.delayed(register_mock::location_metadata)
     }
 
+    fn submit_birthday(&self, date: String) -> BoxFuture<Result<(), phoenix_backend::types::auth::BirthdayFailure>> {
+        use phoenix_backend::types::auth::BirthdayFailure;
+        let age = chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+            .ok()
+            .map(|d| chrono::Local::now().date_naive().years_since(d).unwrap_or(0));
+        self.delayed(move || match age {
+            Some(age) if age >= 13 => {
+                phoenix_backend::types::account::set_adult(Some(age >= 18));
+                Ok(())
+            }
+            Some(_) => Err(BirthdayFailure::Underage(phoenix_i18n::t!("birthday.underage_min").to_string())),
+            None => Err(BirthdayFailure::Message(phoenix_i18n::t!("register.invalid_dob").to_string())),
+        })
+    }
+
     fn register(&self, req: phoenix_backend::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, phoenix_backend::types::auth::RegisterFailure>> {
         if let Some(fail) = register_mock::check(&req, chrono::Local::now().date_naive()) {
             return self.delayed(move || Err(fail));

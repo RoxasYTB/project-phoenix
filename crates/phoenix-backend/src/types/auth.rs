@@ -140,6 +140,12 @@ pub enum RegisterFailure {
     RetryAfter(u64),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BirthdayFailure {
+    Underage(String),
+    Message(String),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PromoEmailOptIn {
     pub required: bool,

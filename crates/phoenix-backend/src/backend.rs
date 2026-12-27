@@ -432,6 +432,9 @@ pub trait Backend: Send + Sync + 'static {
     fn location_metadata(&self) -> BoxFuture<crate::types::auth::LocationMetadata> {
         Box::pin(async { Ok(crate::types::auth::LocationMetadata::default()) })
     }
+    fn submit_birthday(&self, _date: String) -> BoxFuture<Result<(), crate::types::auth::BirthdayFailure>> {
+        Box::pin(async { Err(BackendError("read-only backend".into())) })
+    }
     fn register(&self, _req: crate::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, crate::types::auth::RegisterFailure>> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.register_unavailable").to_string())) })
     }

@@ -487,13 +487,25 @@ fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>
         DobPart::Month => f.month,
         DobPart::Year => f.year,
     };
-    let open = f.open == Some(part);
+    let act = |a: &mut H, action: RegisterAction, w: &mut Window, cx: &mut Context<H>| a.login_action(LoginAction::Register(action), w, cx);
+    dob_picker("register-dob", part, value, f.open == Some(part), false, act, cx)
+}
+
+pub fn dob_picker<H: 'static>(
+    prefix: &'static str,
+    part: DobPart,
+    value: Option<i32>,
+    open: bool,
+    floating: bool,
+    act: impl Fn(&mut H, RegisterAction, &mut Window, &mut Context<H>) + Copy + 'static,
+    cx: &mut Context<H>,
+) -> AnyElement {
     let shown: SharedString = value.map_or_else(|| phoenix_i18n::t(part.key(), &[]), |v| option_label(part, v));
     let spoken: SharedString = format!("{}: {}", phoenix_i18n::t(part.key(), &[]), value.map_or_else(SharedString::default, |v| option_label(part, v))).into();
-    let field = phoenix_ui_kit::a11y::named(div().id(SharedString::from(format!("register-dob-{}", part.slug()))), gpui::Role::ComboBox, || spoken);
+    let field = phoenix_ui_kit::a11y::named(div().id(SharedString::from(format!("{prefix}-{}", part.slug()))), gpui::Role::ComboBox, || spoken);
     let field = if phoenix_ui_kit::a11y::on() { field.aria_expanded(open) } else { field };
     let field = field
-        .tag(|| format!("register-dob-{}", part.slug()))
+        .tag(|| format!("{prefix}-{}", part.slug()))
         .h(z(40.))
         .pl(z(12.))
         .flex()
@@ -504,7 +516,7 @@ fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>
         .hover(|s| s.border_color(c(tok(idx::INPUT_BORDER_HOVER))))
         .bg(c(tok(idx::INPUT_BACKGROUND_DEFAULT)))
         .cursor_pointer()
-        .on_click(cx.listener(move |a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::OpenDob(part)), w, cx)))
+        .on_click(cx.listener(move |a, _, w, cx| act(a, RegisterAction::OpenDob(part), w, cx)))
         .child(
             div()
                 .flex_1()
@@ -529,10 +541,10 @@ fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>
     let list = open.then(|| {
         let rows = options(part).into_iter().map(|v| {
             let selected = value == Some(v);
-            let option = phoenix_ui_kit::a11y::named(div().id(SharedString::from(format!("register-dob-{}-{v}", part.slug()))), gpui::Role::ListBoxOption, || option_label(part, v));
+            let option = phoenix_ui_kit::a11y::named(div().id(SharedString::from(format!("{prefix}-{}-{v}", part.slug()))), gpui::Role::ListBoxOption, || option_label(part, v));
             let option = if phoenix_ui_kit::a11y::on() { option.aria_selected(selected) } else { option };
             option
-                .tag(|| format!("register-dob-{}-{v}", part.slug()))
+                .tag(|| format!("{prefix}-{}-{v}", part.slug()))
                 .h(z(OPTION_H))
                 .flex_none()
                 .pl(z(8.))
@@ -546,7 +558,7 @@ fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>
                 .when(selected, |d| d.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
                 .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
                 .cursor_pointer()
-                .on_click(cx.listener(move |a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::PickDob(part, v)), w, cx)))
+                .on_click(cx.listener(move |a, _, w, cx| act(a, RegisterAction::PickDob(part, v), w, cx)))
                 .child(option_label(part, v))
         });
         div()
@@ -568,9 +580,9 @@ fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>
                 inset: false,
             }])
             .p(z(4.))
-            .tag(|| format!("register-dob-{}-popout", part.slug()))
+            .tag(|| format!("{prefix}-{}-popout", part.slug()))
             .child(
-                phoenix_ui_kit::a11y::named(div().id(SharedString::from(format!("register-dob-{}-list", part.slug()))), gpui::Role::ListBox, || phoenix_i18n::t(part.key(), &[]))
+                phoenix_ui_kit::a11y::named(div().id(SharedString::from(format!("{prefix}-{}-list", part.slug()))), gpui::Role::ListBox, || phoenix_i18n::t(part.key(), &[]))
                     .pr(z(LIST_GUTTER))
                     .max_h(z(OPTION_H * VISIBLE_OPTIONS as f32))
                     .overflow_y_scroll()
@@ -579,6 +591,7 @@ fn dob_select<H: LoginHost>(f: &RegisterForm, part: DobPart, cx: &mut Context<H>
                     .children(rows),
             )
     });
+    let list = list.map(|l| if floating { gpui::deferred(l).with_priority(30).into_any_element() } else { l.into_any_element() });
     div().relative().child(field).children(list).into_any_element()
 }
 

@@ -128,6 +128,7 @@ impl PhoenixApp {
         })
         .detach();
         self.clear_session();
+        crate::ui::stage::sync_music(self);
         self.nav.relationships.clear();
         self.nav.pending_friend_actions.clear();
         self.nav.relationship_revision = self.nav.relationship_revision.wrapping_add(1);

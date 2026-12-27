@@ -26,6 +26,18 @@ pub fn set_from_user(u: &phoenix_api::models::User) {
     });
 }
 
+pub fn update_from_user(u: &phoenix_api::models::User) {
+    let known = info().adult;
+    set_from_user(u);
+    if u.nsfw_allowed.is_none() {
+        set_adult(known);
+    }
+}
+
+pub fn set_adult(adult: Option<bool>) {
+    INFO.write().get_or_insert_with(AccountInfo::default).adult = adult;
+}
+
 pub fn info() -> AccountInfo {
     INFO.read().clone().unwrap_or_default()
 }
@@ -58,4 +70,22 @@ pub fn set_connections(n: usize) {
 
 pub fn connections() -> Option<usize> {
     *CONNECTIONS.read()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_without_the_age_keeps_the_known_one() {
+        let mut user = phoenix_api::models::User { nsfw_allowed: Some(true), ..Default::default() };
+        set_from_user(&user);
+        user.nsfw_allowed = None;
+        user.verified = Some(true);
+        update_from_user(&user);
+        assert_eq!((info().adult, info().verified), (Some(true), true));
+        user.nsfw_allowed = Some(false);
+        update_from_user(&user);
+        assert_eq!(info().adult, Some(false));
+    }
 }
