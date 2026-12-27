@@ -1338,6 +1338,8 @@ emoji.popout.desc_joined: "This emoji is from one of your servers. Get Nitro to 
 emoji.popout.desc_current_premium: "This emoji is from this server. You can use it everywhere."
 emoji.popout.desc_joined_premium: "This emoji is from one of your servers. Type its name in the chat bar to use it."
 emoji.popout.desc_app: "This emoji is from the {app} app."
+emoji.popout.desc_pack: "This emoji is from a Nitro Emoji Pack. It’s in Beta and only available to select Nitro members. "
+emoji.popout.desc_pack_link: "Learn more."
 sticker.tooltip.learn_more: "Click to learn more"
 sticker.popout.desc_current_premium: "This sticker is from this server. You can use it everywhere."
 sticker.popout.desc_joined_premium: "This sticker is from one of your servers. Type its name in the chat bar to use it."

@@ -398,6 +398,36 @@ fn learn_more<H: PopoutHost>(entity: &Entity<H>, desc: SharedString) -> AnyEleme
     inline_link(entity, "emoji-pop-learn-more", format!("{desc} "), "")
 }
 
+const NITRO_PACKS_ARTICLE: &str = "43925773089175";
+
+pub fn pack_article_url(locale: &str) -> String {
+    format!("https://support.discord.com/hc/{}/articles/{NITRO_PACKS_ARTICLE}", locale.to_lowercase())
+}
+
+fn pack_note() -> AnyElement {
+    let pre = phoenix_i18n::t!("emoji.popout.desc_pack").to_string();
+    let link = phoenix_i18n::t!("emoji.popout.desc_pack_link");
+    let range = pre.len()..pre.len() + link.len();
+    let style = gpui::HighlightStyle { color: Some(c(tok(idx::TEXT_LINK))), ..Default::default() };
+    let styled = gpui::StyledText::new(format!("{pre}{link}")).with_highlights(vec![(range.clone(), style)]);
+    let open = |cx: &mut App| cx.open_url(&pack_article_url(phoenix_i18n::locale()));
+    let spoken = phoenix_ui_kit::a11y::on().then(|| link.clone());
+    div()
+        .when_some(spoken, |d, label| {
+            d.child(
+                phoenix_ui_kit::a11y::named(div().id("emoji-pop-pack-link"), gpui::Role::Link, || label)
+                    .absolute()
+                    .size(z(0.))
+                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| open(cx)),
+            )
+        })
+        .text_size(z(14.))
+        .line_height(z(18.))
+        .text_color(c(tok(idx::TEXT_DEFAULT)))
+        .child(gpui::InteractiveText::new("emoji-pop-pack-note", styled).on_click(vec![range], move |_, _, cx| open(cx)))
+        .into_any_element()
+}
+
 pub fn inline_link<H: PopoutHost>(entity: &Entity<H>, id: &'static str, pre: String, post: &str) -> AnyElement {
     let e = entity.clone();
     let link = phoenix_i18n::t!("emoji.popout.learn_more");
@@ -454,6 +484,7 @@ fn body<H: PopoutHost>(entity: &Entity<H>, o: &Open) -> AnyElement {
         Some(d) if inline => (None, Some(learn_more(entity, d))),
         d => (d, None),
     };
+    let link = link.or_else(|| matches!(o.source, Some(Source::Pack)).then(pack_note));
     let top = emoji_section(&o.token, o.name.clone(), desc, link, cta_button(entity, kind, guild.map(|g| g.id)));
     let show_guild = discoverable || (o.joined && !o.from_current) || guild.is_some();
     let mut card = container("picker.emoji").child(top);
@@ -574,5 +605,6 @@ mod tests {
         assert_eq!(g.icon.as_deref(), Some("https://cdn.discordapp.com/icons/42/ab.webp?size=64"));
         assert_eq!(g.emojis, vec![CustomEmoji { name: "wave".into(), id: 7, animated: true }]);
         assert_eq!(parse_source(&serde_json::json!({"type": "PACK", "pack": null})), Some(Source::Pack));
+        assert_eq!(pack_article_url("en-US"), "https://support.discord.com/hc/en-us/articles/43925773089175");
     }
 }
