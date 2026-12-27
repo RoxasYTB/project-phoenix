@@ -7,6 +7,7 @@ impl FrameHost for PhoenixApp {
         crate::media::lru::next_frame(self.sel.channel.map_or(0, |c| c.0), full);
         if full {
             ui::profile_fx::sweep(cx);
+            crate::media::lottie::sweep(cx);
         }
         crate::perf::frame_painted();
         crate::automation::frame();

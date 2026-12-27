@@ -19,7 +19,7 @@ const HOT_IDLE_BYTES: u64 = 32 * 1024 * 1024;
 const COLD_MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 const COLD_LEVEL: i32 = 1;
 const RECENT_CONTEXTS: usize = 14;
-const KEEP_FRAMES: u64 = 2;
+pub const KEEP_FRAMES: u64 = 2;
 const KEEP_FOR: Duration = Duration::from_secs(5);
 const MAX_FAILED_ITEMS: usize = 512;
 const SWEEP_EVERY: u64 = 64;
@@ -214,7 +214,7 @@ fn env_mb(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).map_or(default, |mb| mb * 1024 * 1024)
 }
 
-fn frame() -> u64 {
+pub fn frame() -> u64 {
     FRAME.load(Ordering::Relaxed)
 }
 

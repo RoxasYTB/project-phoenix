@@ -27,6 +27,17 @@ pub fn device_scale() -> f32 {
     }
 }
 
+pub fn drop_images_after_draw(images: Vec<std::sync::Arc<gpui::RenderImage>>, cx: &mut App) {
+    if images.is_empty() {
+        return;
+    }
+    cx.defer(move |cx| {
+        for image in images {
+            cx.drop_image(image, None);
+        }
+    });
+}
+
 pub fn device_px(css: f32) -> u32 {
     (css * device_scale()) as u32
 }

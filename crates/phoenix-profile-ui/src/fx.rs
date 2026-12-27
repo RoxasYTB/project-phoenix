@@ -37,12 +37,28 @@ struct Stream {
     stale: Option<Arc<RenderImage>>,
 }
 
+#[derive(Clone, Copy)]
+struct Used {
+    at: Instant,
+    frame: u64,
+}
+
+impl Used {
+    fn now() -> Self {
+        Self { at: Instant::now(), frame: phoenix_media::lru::frame() }
+    }
+
+    fn idle(&self, frame: u64) -> bool {
+        self.at.elapsed() > IDLE_DROP && self.frame < frame.saturating_sub(phoenix_media::lru::KEEP_FRAMES)
+    }
+}
+
 #[derive(Default)]
 struct Store {
     products: HashMap<u64, Option<Collectible>>,
-    anims: HashMap<SharedString, (Option<Arc<RenderImage>>, Instant)>,
+    anims: HashMap<SharedString, (Option<Arc<RenderImage>>, Used)>,
     bytes: HashMap<SharedString, (Bytes, Instant)>,
-    streams: HashMap<SharedString, (Stream, Instant)>,
+    streams: HashMap<SharedString, (Stream, Used)>,
     sizes: HashMap<SharedString, Option<(f32, f32)>>,
 }
 
@@ -180,22 +196,20 @@ fn stream_frame<H: AppHost>(src: &SharedString, at: Option<u64>, cx: &mut Contex
     }
     let mut evicted_stream = Vec::new();
     if !s.streams.contains_key(src) && s.streams.len() >= MAX_STREAMS
-        && let Some(old) = s.streams.iter().min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone())
+        && let Some(old) = s.streams.iter().min_by_key(|(_, (_, used))| used.at).map(|(k, _)| k.clone())
         && let Some((st, _)) = s.streams.remove(&old)
     {
         evicted_stream.extend(st.shown.map(|(_, _, i)| i));
         evicted_stream.extend(st.stale);
     }
-    let (st, used) = s.streams.entry(src.clone()).or_insert_with(|| (start_stream(bytes), Instant::now()));
-    *used = Instant::now();
+    let (st, used) = s.streams.entry(src.clone()).or_insert_with(|| (start_stream(bytes), Used::now()));
+    *used = Used::now();
     if stale.is_some() {
         st.stale = stale;
     }
     let mut dropped = evicted_stream;
     let Some(at) = at else {
-        for img in dropped {
-            cx.drop_image(img, None);
-        }
+        phoenix_media::drop_images_after_draw(dropped, cx);
         return None;
     };
     while st.shown.as_ref().is_none_or(|(_, end, _)| *end <= at) {
@@ -210,32 +224,29 @@ fn stream_frame<H: AppHost>(src: &SharedString, at: Option<u64>, cx: &mut Contex
         }
     }
     let out = st.shown.as_ref().map(|(_, _, i)| i.clone()).or_else(|| st.stale.clone());
-    for img in dropped {
-        cx.drop_image(img, None);
-    }
+    phoenix_media::drop_images_after_draw(dropped, cx);
     out
 }
 
 pub fn sweep(cx: &mut App) {
     let Some(s) = cx.try_global::<Store>() else { return };
+    let frame = phoenix_media::lru::frame();
     let idle = |t: &Instant| t.elapsed() > IDLE_DROP;
-    if !s.anims.values().any(|(_, t)| idle(t)) && !s.streams.values().any(|(_, t)| idle(t)) && !s.bytes.values().any(|(_, t)| idle(t)) {
+    if !s.anims.values().any(|(_, used)| used.idle(frame)) && !s.streams.values().any(|(_, used)| used.idle(frame)) && !s.bytes.values().any(|(_, t)| idle(t)) {
         return;
     }
     let s = cx.global_mut::<Store>();
     s.bytes.retain(|_, (b, t)| matches!(b, Bytes::Loading) || !idle(t));
-    let stale: Vec<SharedString> = s.anims.iter().filter(|(_, (_, t))| idle(t)).map(|(k, _)| k.clone()).collect();
+    let stale: Vec<SharedString> = s.anims.iter().filter(|(_, (_, used))| used.idle(frame)).map(|(k, _)| k.clone()).collect();
     let mut dropped: Vec<Arc<RenderImage>> = stale.iter().filter_map(|k| s.anims.remove(k)?.0).collect();
-    let stale: Vec<SharedString> = s.streams.iter().filter(|(_, (_, t))| idle(t)).map(|(k, _)| k.clone()).collect();
+    let stale: Vec<SharedString> = s.streams.iter().filter(|(_, (_, used))| used.idle(frame)).map(|(k, _)| k.clone()).collect();
     for k in &stale {
         if let Some((st, _)) = s.streams.remove(k) {
             dropped.extend(st.shown.map(|(_, _, i)| i));
             dropped.extend(st.stale);
         }
     }
-    for img in dropped {
-        cx.drop_image(img, None);
-    }
+    phoenix_media::drop_images_after_draw(dropped, cx);
     phoenix_base::memory::release_soon();
 }
 
@@ -243,20 +254,18 @@ fn anim<H: AppHost>(src: &SharedString, still: bool, cx: &mut Context<H>) -> Opt
     let url = &SharedString::from(if still { format!("still:{src}") } else { src.to_string() });
     let s = cx.default_global::<Store>();
     if let Some((a, used)) = s.anims.get_mut(url) {
-        *used = Instant::now();
+        *used = Used::now();
         return a.clone();
     }
     let evicted = if s.anims.len() >= MAX_ANIMS
-        && let Some(old) = s.anims.iter().min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone())
+        && let Some(old) = s.anims.iter().min_by_key(|(_, (_, used))| used.at).map(|(k, _)| k.clone())
     {
         s.anims.remove(&old).and_then(|(img, _)| img)
     } else {
         None
     };
-    s.anims.insert(url.clone(), (None, Instant::now()));
-    if let Some(img) = evicted {
-        cx.drop_image(img, None);
-    }
+    s.anims.insert(url.clone(), (None, Used::now()));
+    phoenix_media::drop_images_after_draw(evicted.into_iter().collect(), cx);
     let http = cx.http_client();
     let u = url.clone();
     let fetch_url = src.clone();

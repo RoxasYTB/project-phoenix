@@ -1031,3 +1031,11 @@ Rev: `5ca1e8fb8` (`gpui-svg-blur` branch of origin), on top of `e3a3b9087`.
 
 - **Cause.** Every X11 window takes the depth 32 visual. Mesa 22.3 software Vulkan (llvmpipe) presents with `PutImage` at a hard-coded depth of 24 and discards the reply, so the server rejects each frame with `BadMatch` and the window stays black (Xvfb, virtual machines without 3D).
 - **What.** When the renderer of a depth 32 window is software, the window is destroyed and created again with the root visual. Transparent windows are opaque in that case. Hardware rendering is unchanged.
+
+## 36. Frame memory is given back after a peak (`src/arena.rs` `Slack`, `Arena::force_clear`, `src/taffy.rs` `TaffyLayoutEngine::clear`)
+
+- **Cause.** The element and event arenas kept every 1 MiB chunk they had ever needed, and `TaffyTree::clear` empties the layout tree without shrinking it. One large frame set the footprint for the rest of the session.
+- **What.** When a clear finds less than half of the capacity in use 30 times in a row, the excess goes: the arena keeps as many chunks as the largest of those frames used (at least one), and the layout engine is rebuilt at the node count of the largest of them (only above 512 nodes). Any frame at half the capacity or more starts the count again. The arena frees chunks only after its elements are dropped and its `ArenaBox`es invalidated, never while a draw scope is active.
+- **Note.** `LayoutId`s were already dead after `clear`. A rebuilt tree can hand out the same values again, so one must never be kept across frames.
+- **Left.** Frames are counted, not time: an app that stops drawing right after a peak keeps the capacity until it draws again.
+- **Tests.** `test_arena_gives_chunks_back_after_a_peak`, `test_arena_keeps_its_chunks_under_steady_use`, `test_arena_keeps_chunks_while_a_scope_is_active` in `arena.rs`, `shrink_tests` in `taffy.rs`.

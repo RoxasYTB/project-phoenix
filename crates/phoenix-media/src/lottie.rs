@@ -1,11 +1,19 @@
-use std::{collections::HashMap, fmt::Write as _, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    fmt::Write as _,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{App, AppContext as _, Global, ImageCacheError, RenderImage, SharedString, SvgRenderer};
 use serde_json::Value;
 
+use crate::lru::{self, Seen};
+
 const MAX_FPS: f64 = 30.;
 const MAX_FRAMES: usize = 180;
 const MAX_ANIMS: usize = 8;
+const IDLE_DROP: Duration = Duration::from_secs(5);
 
 pub fn url(id: u64) -> SharedString {
     format!("https://cdn.discordapp.com/stickers/{id}.json").into()
@@ -656,9 +664,33 @@ enum State {
     Failed,
 }
 
+struct Use {
+    at: Instant,
+    frame: u64,
+    seen: Seen,
+}
+
+impl Use {
+    fn now() -> Self {
+        let mut used = Self { at: Instant::now(), frame: 0, seen: Seen::default() };
+        used.touch();
+        used
+    }
+
+    fn touch(&mut self) {
+        self.at = Instant::now();
+        self.frame = lru::frame();
+        self.seen.mark();
+    }
+
+    fn idle(&self, frame: u64) -> bool {
+        self.at.elapsed() >= IDLE_DROP && (self.seen.left_screen() || self.frame < frame.saturating_sub(lru::KEEP_FRAMES))
+    }
+}
+
 #[derive(Default)]
 struct Store {
-    anims: HashMap<SharedString, (State, Instant)>,
+    anims: HashMap<SharedString, (State, Use)>,
 }
 
 impl Global for Store {}
@@ -667,7 +699,7 @@ fn load(url: &SharedString, px: u32, still: bool, cx: &mut App) -> Option<Result
     let key: SharedString = format!("{px}:{still}:{url}").into();
     let s = cx.default_global::<Store>();
     if let Some((st, used)) = s.anims.get_mut(&key) {
-        *used = Instant::now();
+        used.touch();
         return match st {
             State::Loading => None,
             State::Ready(img) => Some(Ok(img.clone())),
@@ -675,7 +707,7 @@ fn load(url: &SharedString, px: u32, still: bool, cx: &mut App) -> Option<Result
         };
     }
     let evicted = if s.anims.len() >= MAX_ANIMS
-        && let Some(old) = s.anims.iter().filter(|(_, (st, _))| !matches!(st, State::Loading)).min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone())
+        && let Some(old) = s.anims.iter().filter(|(_, (st, _))| !matches!(st, State::Loading)).min_by_key(|(_, (_, used))| used.at).map(|(k, _)| k.clone())
     {
         match s.anims.remove(&old) {
             Some((State::Ready(img), _)) => Some(img),
@@ -684,10 +716,8 @@ fn load(url: &SharedString, px: u32, still: bool, cx: &mut App) -> Option<Result
     } else {
         None
     };
-    s.anims.insert(key.clone(), (State::Loading, Instant::now()));
-    if let Some(img) = evicted {
-        cx.drop_image(img, None);
-    }
+    s.anims.insert(key.clone(), (State::Loading, Use::now()));
+    crate::drop_images_after_draw(evicted.into_iter().collect(), cx);
     let http = cx.http_client();
     let renderer = cx.svg_renderer();
     let fetch = url.clone();
@@ -717,7 +747,7 @@ fn load_bytes(name: &SharedString, bytes: &Arc<Vec<u8>>, px: u32, still: bool, c
     let key: SharedString = format!("{px}:{still}:bytes:{name}").into();
     let s = cx.default_global::<Store>();
     if let Some((st, used)) = s.anims.get_mut(&key) {
-        *used = Instant::now();
+        used.touch();
         return match st {
             State::Loading => None,
             State::Ready(img) => Some(Ok(img.clone())),
@@ -725,7 +755,7 @@ fn load_bytes(name: &SharedString, bytes: &Arc<Vec<u8>>, px: u32, still: bool, c
         };
     }
     let evicted = if s.anims.len() >= MAX_ANIMS
-        && let Some(old) = s.anims.iter().filter(|(_, (st, _))| !matches!(st, State::Loading)).min_by_key(|(_, (_, t))| *t).map(|(k, _)| k.clone())
+        && let Some(old) = s.anims.iter().filter(|(_, (st, _))| !matches!(st, State::Loading)).min_by_key(|(_, (_, used))| used.at).map(|(k, _)| k.clone())
     {
         match s.anims.remove(&old) {
             Some((State::Ready(img), _)) => Some(img),
@@ -734,10 +764,8 @@ fn load_bytes(name: &SharedString, bytes: &Arc<Vec<u8>>, px: u32, still: bool, c
     } else {
         None
     };
-    s.anims.insert(key.clone(), (State::Loading, Instant::now()));
-    if let Some(img) = evicted {
-        cx.drop_image(img, None);
-    }
+    s.anims.insert(key.clone(), (State::Loading, Use::now()));
+    crate::drop_images_after_draw(evicted.into_iter().collect(), cx);
     let renderer = cx.svg_renderer();
     let bytes = bytes.clone();
     cx.spawn(async move |cx| {
@@ -754,6 +782,26 @@ fn load_bytes(name: &SharedString, bytes: &Arc<Vec<u8>>, px: u32, still: bool, c
     })
     .detach();
     None
+}
+
+pub fn sweep(cx: &mut App) {
+    let Some(s) = cx.try_global::<Store>() else { return };
+    let frame = lru::frame();
+    let idle = |(state, used): &(State, Use)| !matches!(state, State::Loading) && used.idle(frame);
+    let stale: Vec<SharedString> = s.anims.iter().filter(|(_, entry)| idle(entry)).map(|(k, _)| k.clone()).collect();
+    if stale.is_empty() {
+        return;
+    }
+    let s = cx.global_mut::<Store>();
+    let dropped: Vec<Arc<RenderImage>> = stale
+        .iter()
+        .filter_map(|k| match s.anims.remove(k) {
+            Some((State::Ready(img), _)) => Some(img),
+            _ => None,
+        })
+        .collect();
+    crate::drop_images_after_draw(dropped, cx);
+    phoenix_base::memory::release_soon();
 }
 
 pub fn image_bytes(name: SharedString, bytes: Arc<Vec<u8>>, px: u32, still: bool) -> gpui::Img {
@@ -858,6 +906,87 @@ mod tests {
         assert!(svg.contains(r##"<g fill="#000000" fill-opacity="1.000" fill-rule="nonzero""##), "{svg}");
         assert!(svg.contains(r##"<g fill="#123456""##), "{svg}");
         assert_eq!(svg.matches(r##"<rect x="-100000""##).count(), 2, "{svg}");
+    }
+
+    struct Sticker {
+        open: bool,
+        name: SharedString,
+    }
+
+    impl gpui::Render for Sticker {
+        fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            use gpui::{ParentElement as _, Styled as _};
+            sweep(cx);
+            let bytes = Arc::new(br##"{"fr":30,"ip":0,"op":2,"w":10,"h":10,"layers":[{"ty":1,"sw":10,"sh":10,"sc":"#ff0000","ip":0,"op":2,"ks":{}}]}"##.to_vec());
+            let name = self.name.clone();
+            let sticker = || lru::tracked(5, lru::scope(image_bytes(name, bytes, 16, true).size(gpui::px(10.))));
+            gpui::div().size_full().children(self.open.then(sticker))
+        }
+    }
+
+    fn painted(name: &str, window: &mut gpui::VisualTestContext) -> Arc<RenderImage> {
+        window.run_until_parked();
+        let image = window.update(|_, cx| match cx.default_global::<Store>().anims.get(&SharedString::from(format!("16:true:bytes:{name}"))) {
+            Some((State::Ready(image), _)) => image.clone(),
+            _ => panic!("{name} not loaded"),
+        });
+        assert!(window.update(|window, _| window.has_image_atlas_entry(&image)));
+        image
+    }
+
+    #[gpui::test]
+    fn a_sticker_off_screen_for_five_seconds_leaves_the_store_and_the_atlas(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, window) = cx.add_window_view(|_, _| Sticker { open: true, name: "wave".into() });
+        let image = painted("wave", window);
+        let redraw = |window: &mut gpui::VisualTestContext| {
+            window.update(|_, cx| {
+                for (_, used) in cx.default_global::<Store>().anims.values_mut() {
+                    used.at = Instant::now().checked_sub(IDLE_DROP).expect("uptime");
+                }
+            });
+            view.update(window, |_, cx| cx.notify());
+            window.run_until_parked();
+            window.update(|window, cx| (cx.default_global::<Store>().anims.len(), window.has_image_atlas_entry(&image)))
+        };
+        let place = |window: &mut gpui::VisualTestContext, mask: u32| {
+            window.update(|_, cx| lru::arm_sweep(move |_| Some(mask), cx));
+            window.executor().advance_clock(Duration::from_secs(6));
+            window.run_until_parked();
+        };
+        assert_eq!(redraw(window), (1, true));
+        view.update(window, |v, cx| {
+            v.open = false;
+            cx.notify();
+        });
+        window.run_until_parked();
+        place(window, 1 << 5);
+        assert_eq!(redraw(window), (1, true));
+        place(window, 0);
+        assert_eq!(redraw(window), (0, false));
+    }
+
+    #[gpui::test]
+    fn a_sticker_evicted_while_drawing_leaves_the_atlas(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let (view, window) = cx.add_window_view(|_, _| Sticker { open: true, name: "0".into() });
+        let first = painted("0", window);
+        for n in 1..=MAX_ANIMS {
+            view.update(window, |v, cx| {
+                v.name = n.to_string().into();
+                cx.notify();
+            });
+            painted(&n.to_string(), window);
+        }
+        assert!(!window.update(|window, _| window.has_image_atlas_entry(&first)));
+    }
+
+    #[test]
+    fn a_sticker_outside_any_region_is_idle_once_frames_go_by_without_it() {
+        let used = Use { at: Instant::now().checked_sub(IDLE_DROP).expect("uptime"), frame: 10, seen: Seen::default() };
+        assert!(!used.idle(12));
+        assert!(used.idle(13));
+        assert!(!Use { at: Instant::now(), ..used }.idle(13));
     }
 
     #[test]
