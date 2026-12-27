@@ -342,8 +342,7 @@ fn still_of(img: &RenderImage) -> Option<Arc<RenderImage>> {
     if img.frame_count() < 2 {
         return None;
     }
-    let s = img.size(0);
-    let buf = image::RgbaImage::from_raw(u32::try_from(s.width.0).ok()?, u32::try_from(s.height.0).ok()?, img.as_bytes(0)?.to_vec())?;
+    let buf = img.first_frame()?.into_buffer();
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
@@ -714,6 +713,27 @@ mod tests {
         assert_eq!(still.as_bytes(0), anim.as_bytes(0));
         assert_eq!(bytes_of(&still) * 3, bytes_of(&anim));
         assert!(still_of(&still).is_none());
+    }
+
+    #[test]
+    fn a_still_of_freed_pixels_decodes_one_frame() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let frame = |v: u8| image::Frame::new(image::RgbaImage::from_pixel(3, 2, image::Rgba([v, 1, 2, 255])));
+        let (all, one) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (all_count, one_count) = (all.clone(), one.clone());
+        let anim = RenderImage::new(vec![frame(10), frame(20)])
+            .with_redecode(move || {
+                all_count.fetch_add(1, SeqCst);
+                Some([frame(10), frame(20)].into_iter().collect())
+            })
+            .with_first_frame_redecode(move || {
+                one_count.fetch_add(1, SeqCst);
+                Some(frame(10))
+            });
+        anim.release_pixels_as_if_uploaded();
+        let still = still_of(&anim).expect("still");
+        assert_eq!((one.load(SeqCst), all.load(SeqCst)), (1, 0));
+        assert_eq!(still.as_bytes(0), Some(frame(10).buffer().as_raw().as_slice()));
     }
 
     #[test]

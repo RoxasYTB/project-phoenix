@@ -1039,3 +1039,9 @@ Rev: `5ca1e8fb8` (`gpui-svg-blur` branch of origin), on top of `e3a3b9087`.
 - **Note.** `LayoutId`s were already dead after `clear`. A rebuilt tree can hand out the same values again, so one must never be kept across frames.
 - **Left.** Frames are counted, not time: an app that stops drawing right after a peak keeps the capacity until it draws again.
 - **Tests.** `test_arena_gives_chunks_back_after_a_peak`, `test_arena_keeps_its_chunks_under_steady_use`, `test_arena_keeps_chunks_while_a_scope_is_active` in `arena.rs`, `shrink_tests` in `taffy.rs`.
+
+## 37. A still decodes the first frame only (`src/assets.rs` `RenderImage::first_frame`, `src/platform.rs` `decode_first_raster_frame`)
+
+- **Cause.** An idle animation is turned into a still of its first frame (`crates/phoenix-media/src/lru.rs` `still_of`). Once its pixels were freed, reading that frame with `as_bytes(0)` decoded the whole animation again, on the UI thread.
+- **What.** `first_frame` copies frame 0 from the resident pixels, or decodes it alone from the encoded bytes (`with_first_frame_redecode`), without keeping anything. Without such a source, or if it fails or gives another size, the full decode is used.
+- **Tests.** `first_frame_of_freed_pixels_decodes_only_that_frame`, `the_first_frame_of_a_gif_matches_the_full_decode` and `first_frame_falls_back_to_a_full_decode` in `assets.rs`, `a_still_of_freed_pixels_decodes_one_frame` in `lru.rs`.

@@ -2,7 +2,8 @@ use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
-    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_raster_image, px,
+    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_first_raster_frame,
+    decode_raster_image, px,
 };
 use anyhow::Result;
 
@@ -736,10 +737,15 @@ impl Asset for ImageAssetLoader {
 
             if let Ok(format) = image::guess_format(&bytes) {
                 let data = decode_raster_image(&bytes, format)?;
-                let bytes = bytes.into_boxed_slice();
-                Ok(Arc::new(RenderImage::new(data).with_redecode(move || {
-                    decode_raster_image(&bytes, format).ok()
-                })))
+                let bytes: Arc<[u8]> = bytes.into();
+                let first = bytes.clone();
+                Ok(Arc::new(
+                    RenderImage::new(data)
+                        .with_redecode(move || decode_raster_image(&bytes, format).ok())
+                        .with_first_frame_redecode(move || {
+                            decode_first_raster_frame(&first, format).ok()
+                        }),
+                ))
             } else {
                 svg_renderer
                     .render_single_frame(&bytes, 1.0)

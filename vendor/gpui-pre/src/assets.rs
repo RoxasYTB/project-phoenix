@@ -62,9 +62,11 @@ pub struct RenderImage {
     resident: Mutex<Resident>,
     pinned: OnceLock<Arc<SmallVec<[Frame; 1]>>>,
     redecode: Option<Redecode>,
+    redecode_first: Option<RedecodeFirst>,
 }
 
 type Redecode = Box<dyn Fn() -> Option<SmallVec<[Frame; 1]>> + Send + Sync>;
+type RedecodeFirst = Box<dyn Fn() -> Option<Frame> + Send + Sync>;
 
 #[derive(Clone, Copy)]
 struct FrameInfo {
@@ -124,6 +126,7 @@ impl RenderImage {
             }),
             pinned: OnceLock::new(),
             redecode: None,
+            redecode_first: None,
         }
     }
 
@@ -136,6 +139,46 @@ impl RenderImage {
     ) -> Self {
         self.redecode = Some(Box::new(redecode));
         self
+    }
+
+    /// Lets [`Self::first_frame`] decode frame 0 alone once the pixels are
+    /// freed. `redecode_first` must give back the exact same first frame.
+    pub fn with_first_frame_redecode(
+        mut self,
+        redecode_first: impl Fn() -> Option<Frame> + Send + Sync + 'static,
+    ) -> Self {
+        self.redecode_first = Some(Box::new(redecode_first));
+        self
+    }
+
+    /// A copy of the first frame, in BGRA. Freed pixels are not brought back:
+    /// only this frame is decoded when the image knows how to.
+    pub fn first_frame(&self) -> Option<Frame> {
+        let info = self.frames.first()?;
+        let resident = self
+            .pinned
+            .get()
+            .cloned()
+            .or_else(|| self.resident.lock().pixels.clone());
+        if let Some(pixels) = resident {
+            return pixels.first().cloned();
+        }
+        self.redecode_first
+            .as_ref()
+            .and_then(|redecode_first| redecode_first())
+            .filter(|frame| {
+                let (width, height) = frame.buffer().dimensions();
+                size(DevicePixels::from(width), height.into()) == info.size
+            })
+            .or_else(|| self.decode().into_iter().next())
+    }
+
+    /// Frees the decoded pixels as painting every frame would.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn release_pixels_as_if_uploaded(&self) {
+        for frame_index in 0..self.frames.len() {
+            self.note_uploaded(frame_index);
+        }
     }
 
     // PHOENIX PATCH: decoded size, used by the bounded image asset cache.
@@ -362,6 +405,48 @@ mod tests {
             image.note_uploaded(i);
         }
         assert_eq!(image.resident_byte_len(), 0);
+    }
+
+    #[test]
+    fn first_frame_of_freed_pixels_decodes_only_that_frame() {
+        let (image, decodes) = redecodable(3);
+        let firsts = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = firsts.clone();
+        let image = image.with_first_frame_redecode(move || {
+            counter.fetch_add(1, SeqCst);
+            frames(1).into_iter().next()
+        });
+        assert_eq!(raw(&[image.first_frame().unwrap()]), raw(&frames(1)));
+        assert_eq!(firsts.load(SeqCst), 0);
+        image.release_pixels_as_if_uploaded();
+        assert_eq!(raw(&[image.first_frame().unwrap()]), raw(&frames(1)));
+        assert_eq!(firsts.load(SeqCst), 1);
+        assert_eq!(decodes.load(SeqCst), 0);
+        assert_eq!(image.resident_byte_len(), 0);
+    }
+
+    #[test]
+    fn the_first_frame_of_a_gif_matches_the_full_decode() {
+        let mut bytes = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut bytes)
+            .encode_frames(frames(3))
+            .unwrap();
+        let format = image::ImageFormat::Gif;
+        let all = crate::decode_raster_image(&bytes, format).unwrap();
+        let first = crate::decode_first_raster_frame(&bytes, format).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(raw(&[first]), raw(&all[..1]));
+    }
+
+    #[test]
+    fn first_frame_falls_back_to_a_full_decode() {
+        let (image, decodes) = redecodable(2);
+        let image = image.with_first_frame_redecode(|| None);
+        image.release_pixels_as_if_uploaded();
+        assert_eq!(raw(&[image.first_frame().unwrap()]), raw(&frames(1)));
+        assert_eq!(decodes.load(SeqCst), 1);
+        assert_eq!(image.resident_byte_len(), 0);
+        assert!(RenderImage::new(SmallVec::new()).first_frame().is_none());
     }
 
     #[test]

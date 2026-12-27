@@ -3558,6 +3558,44 @@ pub(crate) fn decode_raster_image(
     }
 }
 
+pub(crate) fn decode_first_raster_frame(bytes: &[u8], format: image::ImageFormat) -> Result<Frame> {
+    match format {
+        image::ImageFormat::Gif => {
+            decode_first_animated_frame(GifDecoder::new(Cursor::new(bytes))?, "GIF")
+        }
+        image::ImageFormat::WebP => {
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
+            if decoder.has_animation() {
+                let _ = decoder.set_background_color(Rgba([0, 0, 0, 0]));
+                decode_first_animated_frame(decoder, "WebP")
+            } else {
+                decode_static_image_from_decoder(decoder)?
+                    .into_iter()
+                    .next()
+                    .context("no frame")
+            }
+        }
+        _ => decode_static_image(bytes, format)?
+            .into_iter()
+            .next()
+            .context("no frame"),
+    }
+}
+
+fn decode_first_animated_frame<'a>(
+    decoder: impl image::AnimationDecoder<'a>,
+    format_name: &str,
+) -> Result<Frame> {
+    let mut frame = decoder
+        .into_frames()
+        .find_map(|frame| frame.ok())
+        .with_context(|| format!("{format_name} could not be decoded: all frames failed"))?;
+    for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Ok(frame)
+}
+
 pub(crate) fn decode_gif_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
     let decoder = GifDecoder::new(Cursor::new(bytes))?;
     decode_animated_frames(decoder, "GIF")
@@ -3653,9 +3691,14 @@ impl Image {
         };
         let frames = decode_raster_image(&self.bytes, format)?;
         let source = self.clone();
-        Ok(Arc::new(RenderImage::new(frames).with_redecode(move || {
-            decode_raster_image(&source.bytes, format).ok()
-        })))
+        let first = self.clone();
+        Ok(Arc::new(
+            RenderImage::new(frames)
+                .with_redecode(move || decode_raster_image(&source.bytes, format).ok())
+                .with_first_frame_redecode(move || {
+                    decode_first_raster_frame(&first.bytes, format).ok()
+                }),
+        ))
     }
 
     /// Convert the clipboard image to an `ImageData` object.
