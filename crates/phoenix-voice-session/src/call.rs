@@ -377,9 +377,21 @@ pub fn in_call() -> bool {
 }
 
 pub fn camera_preview() -> Option<phoenix_voice::media::VideoFrame> {
-    let st = manager().state.lock();
-    let cam = st.camera.as_ref()?;
-    cam.preview.lock().ok()?.clone()
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<phoenix_voice::media::VideoFrame>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| preview_of(&manager().state, last))
+}
+
+fn preview_of(state: &Mutex<State>, last: &mut Option<phoenix_voice::media::VideoFrame>) -> Option<phoenix_voice::media::VideoFrame> {
+    let Some(st) = state.try_lock() else { return last.clone() };
+    let Some(cam) = st.camera.as_ref() else {
+        *last = None;
+        return None;
+    };
+    let Ok(frame) = cam.preview.try_lock() else { return last.clone() };
+    last.clone_from(&frame);
+    last.clone()
 }
 
 pub fn camera_active() -> bool {
@@ -1186,15 +1198,10 @@ fn update_own_stream(st: &mut State, resolution: u32, fps: u32, sound: bool) {
             source_resolution: resolution == 0,
         });
     }
-    if sound && o.sound.is_none() {
+    if sound {
         o.sound = Some(o.sound_source.clone());
-        if o.capture.is_some()
-            && let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone())
-        {
-            match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
-                Ok(s) => o.soundshare = Some(s),
-                Err(e) => tracing::warn!("stream audio unavailable: {e}"),
-            }
+        if o.capture.is_some() {
+            ensure_stream_audio(o);
         }
     } else if !sound && o.sound.is_some() {
         o.sound = None;
@@ -1359,8 +1366,21 @@ async fn own_stream_events(generation: u64, key: String, mut events: mpsc::Unbou
     }
 }
 
+fn ensure_stream_audio(o: &mut OwnStream) {
+    if o.soundshare.as_ref().is_some_and(|s| !s.finished()) {
+        return;
+    }
+    if let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone()) {
+        match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
+            Ok(s) => o.soundshare = Some(s),
+            Err(e) => tracing::warn!("stream audio unavailable: {e}"),
+        }
+    }
+}
+
 fn start_capture(st: &mut State) {
     let Some(o) = st.own.as_mut() else { return };
+    ensure_stream_audio(o);
     if o.capture.is_some() {
         return;
     }
@@ -1370,12 +1390,6 @@ fn start_capture(st: &mut State) {
     let bitrate = super::stream::bitrate(o.resolution, fps);
     conn.video(phoenix_voice::connection::VideoOut::Start { width: w, height: h, fps, bitrate });
     let sink = conn.clone();
-    if let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone()) {
-        match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
-            Ok(s) => o.soundshare = Some(s),
-            Err(e) => tracing::warn!("stream audio unavailable: {e}"),
-        }
-    }
     match phoenix_voice::media::camera::Camera::start_with(input, w, h, fps, bitrate, false, move |e| sink.video(phoenix_voice::connection::VideoOut::Frame(e))) {
         Ok(c) => {
             conn.forward_keyframe_requests(c.keyframe_flag());
@@ -2153,5 +2167,91 @@ mod voice_state_tests {
         assert!(own_session("abc", "abc"));
         assert!(!own_session("abc", "def"));
         assert!(own_session("", "def") && own_session("abc", ""));
+    }
+}
+
+#[cfg(test)]
+mod stream_audio_tests {
+    use super::{AudioOut, OwnStream, State, mpsc, start_capture};
+    use phoenix_voice::media::camera::{Camera, Input};
+    use phoenix_voice::media::soundshare::Source;
+    use std::time::{Duration, Instant};
+
+    fn streaming(audio_tx: mpsc::UnboundedSender<AudioOut>) -> State {
+        let capture = Camera::start_with(Input::TestPattern, 320, 180, 5, 500_000, false, |_| {}).expect("test pattern capture");
+        State {
+            own: Some(OwnStream {
+                generation: 1,
+                key: None,
+                resolution: 720,
+                fps: 30,
+                rtc_server_id: None,
+                conn: None,
+                capture: Some(capture),
+                input: None,
+                size: None,
+                #[cfg(target_os = "linux")]
+                portal: None,
+                preview_failed: None,
+                stats: Default::default(),
+                sound_source: Source::Tone,
+                sound: Some(Source::Tone),
+                audio_tx: Some(audio_tx),
+                soundshare: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn heard(rx: &mut mpsc::UnboundedReceiver<AudioOut>) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if matches!(rx.try_recv(), Ok(AudioOut::Frame(_))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[test]
+    fn stream_sound_follows_a_replaced_stream_connection() {
+        let (first_tx, mut first) = mpsc::unbounded_channel();
+        let mut st = streaming(first_tx);
+        start_capture(&mut st);
+        assert!(heard(&mut first), "no stream sound beside a running video capture");
+
+        drop(first);
+        let (second_tx, mut second) = mpsc::unbounded_channel();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let own = st.own.as_mut().unwrap();
+        while !own.soundshare.as_ref().is_some_and(|s| s.finished()) {
+            assert!(Instant::now() < deadline, "the sound thread outlived its connection");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        own.audio_tx = Some(second_tx);
+        start_capture(&mut st);
+        assert!(heard(&mut second), "no stream sound on the new connection");
+
+        if let Some(c) = st.own.take().and_then(|o| o.capture) {
+            c.stop();
+        }
+    }
+}
+
+#[cfg(test)]
+mod camera_preview_tests {
+    use super::{Mutex, State, preview_of};
+    use phoenix_voice::media::VideoFrame;
+
+    #[test]
+    fn a_busy_lock_keeps_the_last_preview_and_a_stopped_camera_drops_it() {
+        let state = Mutex::new(State::default());
+        let mut last = Some(VideoFrame { width: 2, height: 1, pts_us: 7, data: vec![0; 8].into() });
+        let busy = state.lock();
+        assert_eq!(preview_of(&state, &mut last).map(|f| f.pts_us), Some(7));
+        drop(busy);
+        assert!(preview_of(&state, &mut last).is_none());
+        assert!(last.is_none());
     }
 }

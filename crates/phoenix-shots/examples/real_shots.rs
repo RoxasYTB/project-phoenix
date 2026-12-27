@@ -3421,6 +3421,7 @@ fn main() -> anyhow::Result<()> {
         }
     }
     let shot = shoot(&mut cx, &out);
+    #[cfg(unix)]
     if let Ok(path) = std::env::var("PHX_UI_TREE") {
         let ctx = phoenix_app::automation::tools::Ctx { win: win.into(), app: v.clone(), offline: true };
         let tree = cx.update(|cx| phoenix_app::automation::tools::plan(&ctx, "ui_tree", &serde_json::json!({}), cx));

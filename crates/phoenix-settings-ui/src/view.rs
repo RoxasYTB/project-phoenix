@@ -989,6 +989,13 @@ fn changelog_body(entries: &[phoenix_desktop::updater::ChangelogEntry]) -> Vec<A
     out
 }
 
+fn changelog_note(state: &phoenix_desktop::updater::Changelog) -> &'static str {
+    match state {
+        phoenix_desktop::updater::Changelog::Loaded(_) => "settings.changelog.empty",
+        _ => "settings.changelog.unavailable",
+    }
+}
+
 fn changelog_modal<H: SettingsViewHost>(cx: &mut Context<H>) -> AnyElement {
     let e = cx.entity();
     let close: phoenix_ui_kit::modal::Action = std::rc::Rc::new(move |_, cx| {
@@ -1009,7 +1016,7 @@ fn changelog_modal<H: SettingsViewHost>(cx: &mut Context<H>) -> AnyElement {
                 .text_size(z(16.))
                 .line_height(z(20.))
                 .text_color(c(tok(idx::TEXT_DEFAULT)))
-                .child(phoenix_i18n::t!("settings.changelog.unavailable"))
+                .child(phoenix_i18n::t(changelog_note(&state), &[]))
                 .into_any_element(),
         ],
     };
@@ -1207,7 +1214,14 @@ pub fn render<H: SettingsViewHost>(app: &H, window: &mut Window, cx: &mut Contex
 
 #[cfg(test)]
 mod tests {
-    use super::{inner_radius, modal_inset};
+    use super::{changelog_note, inner_radius, modal_inset};
+
+    #[test]
+    fn an_empty_changelog_is_not_a_load_failure() {
+        use phoenix_desktop::updater::Changelog;
+        assert_eq!(changelog_note(&Changelog::Failed), "settings.changelog.unavailable");
+        assert_eq!(changelog_note(&Changelog::Loaded(Vec::new())), "settings.changelog.empty");
+    }
 
     #[test]
     fn settings_modal_follows_the_client_container_queries() {

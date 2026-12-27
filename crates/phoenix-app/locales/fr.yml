@@ -5068,6 +5068,7 @@ settings.family.digest_d: "Vous recevrez un e-mail hebdomadaire résumant l'acti
 settings.family.learn_more: "En savoir plus"
 settings.family.get_started: "Commencer"
 settings.family.tab_settings: "Paramètres"
+settings.changelog.empty: "Aucune note de version pour le moment."
 settings.changelog.unavailable: "Impossible de charger les notes de version pour le moment."
 settings.changelog.all_releases: "Toutes les versions sur GitHub"
 follow.title: "Ajoute les mises à jour de ce salon à ton serveur !"

@@ -87,6 +87,10 @@ impl Soundshare {
             .map_err(Error::Io)?;
         Ok(Self { stop, thread: (!detached).then_some(thread) })
     }
+
+    pub fn finished(&self) -> bool {
+        self.thread.as_ref().is_some_and(JoinHandle::is_finished)
+    }
 }
 
 enum Feed {

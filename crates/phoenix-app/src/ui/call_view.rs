@@ -16,6 +16,10 @@ pub fn members<'a>(app: &'a PhoenixApp, ch: &'a crate::model::Channel) -> &'a [I
     if ch.guild.is_none() { app.parity.call_users.get(&ch.id).map_or(&[][..], Vec::as_slice) } else { &ch.voice_users }
 }
 
+pub fn immersive(app: &PhoenixApp, window: &Window) -> bool {
+    window.is_fullscreen() && active(app) && !crate::ui::call_popout::is_open() && crate::ui::discovery::current().is_none()
+}
+
 fn lobby_join(a: &mut PhoenixApp, ch_id: Id, cx: &mut Context<PhoenixApp>) {
     if a.channels.get(&ch_id).is_some_and(|ch| ch.voice_users.contains(&a.me.id)) || !channel_full(a, ch_id) {
         a.enter_voice_channel(ch_id, cx);

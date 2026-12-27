@@ -13,8 +13,8 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const RELEASES_API_URL: &str = "https://api.github.com/repos/RoxasYTB/project-phoenix/releases";
-pub const RELEASES_PAGE_URL: &str = "https://github.com/RoxasYTB/project-phoenix/releases";
+pub const RELEASES_API_URL: &str = "https://api.github.com/repos/aragonite-fr/project-phoenix/releases";
+pub const RELEASES_PAGE_URL: &str = "https://github.com/aragonite-fr/project-phoenix/releases";
 pub const TEST_FEED_ENV: &str = "PHOENIX_UPDATE_URL";
 
 fn releases_url() -> String {
@@ -731,6 +731,19 @@ mod tests {
         assert_eq!(try_atomic_replace_appimage(&downloaded, target), Some(other.clone()));
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "phoenix");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn updates_come_from_our_repository() {
+        assert_eq!(feed_url(None), "https://api.github.com/repos/aragonite-fr/project-phoenix/releases");
+        assert_eq!(RELEASES_PAGE_URL, "https://github.com/aragonite-fr/project-phoenix/releases");
+    }
+
+    #[test]
+    fn an_empty_release_list_is_not_an_error() {
+        let current = SemVer::parse("0.1.0").unwrap();
+        assert!(parse_releases_json("[]", &current, true, Platform::LinuxAppImage).is_none());
+        assert!(parse_changelog("[]").is_empty());
     }
 
     #[test]

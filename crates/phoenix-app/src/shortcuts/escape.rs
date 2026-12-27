@@ -31,6 +31,10 @@ impl EscapeHost for PhoenixApp {
             }
             Step::JoinScreen => ui::join_flow::escape_screen(cx),
             Step::Fullscreen => ui::chat::video_player::exit_fullscreen(window, cx),
+            Step::CallFullscreen => ui::call_view::immersive(app, window) && {
+                window.toggle_fullscreen();
+                true
+            },
             Step::Viewer => crate::media::close_viewer(cx),
             Step::VoiceMessage => ui::chat::voice_message::close_modal(cx),
             Step::ConfirmPrompt => app.chat.confirm_delete.take().is_some() || app.chat.confirm_pin.take().is_some() || app.chat.confirm_suppress.take().is_some(),

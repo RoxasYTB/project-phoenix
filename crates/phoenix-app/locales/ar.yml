@@ -584,6 +584,7 @@ settings.standing.limited_d: "قد تفقد الوصول إلى بعض أجزا�
 settings.standing.very_limited_d: "لا يمكنك استخدام بعض أجزاء Discord. قد يتم إيقافك إذا خالفت القواعد مرة أخرى."
 settings.standing.at_risk_d: "لقد خالفت قواعد Discord. سيتم إيقافك نهائيًا إذا خالفتها مرة أخرى."
 settings.standing.suspended_d: "بسبب مخالفات جسيمة للسياسات، تم إيقاف حسابك نهائيًا. لم يعد بإمكانك استخدام Discord."
+settings.changelog.empty: "لا توجد ملاحظات إصدار بعد."
 settings.changelog.unavailable: "تعذّر تحميل ملاحظات الإصدار حاليًا."
 settings.changelog.all_releases: "كل الإصدارات على GitHub"
 sp.la.select: "اختر لغة"

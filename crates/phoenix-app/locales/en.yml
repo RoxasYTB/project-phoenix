@@ -5068,6 +5068,7 @@ settings.family.digest_d: "You will receive a weekly email summarizing your teen
 settings.family.learn_more: "Learn more"
 settings.family.get_started: "Get Started"
 settings.family.tab_settings: "Settings"
+settings.changelog.empty: "No release notes yet."
 settings.changelog.unavailable: "Release notes could not be loaded right now."
 settings.changelog.all_releases: "All releases on GitHub"
 follow.title: "Add this channel's updates to your server!"

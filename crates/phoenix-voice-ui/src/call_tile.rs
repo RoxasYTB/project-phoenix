@@ -34,6 +34,7 @@ pub struct TileBox {
     pub h: f32,
     pub rule_w: f32,
     pub fade: f32,
+    pub toolbar: Option<f32>,
 }
 
 pub struct TileHead {
@@ -76,7 +77,7 @@ pub fn tile<H: AppHost>(
     bx: TileBox,
     cx: &mut Context<H>,
 ) -> AnyElement {
-    let TileBox { w, h, rule_w, fade } = bx;
+    let TileBox { w, h, rule_w, fade, toolbar } = bx;
     let TileHead {
         user: owner,
         stream,
@@ -129,6 +130,7 @@ pub fn tile<H: AppHost>(
         .node("card", move || format!("call-tile-{}-{}", owner.0, stream));
 
     let look = crate::layout::tile_look(rule_w);
+    let footer = look.inset + toolbar.unwrap_or_default().min((h - 56.).max(0.));
     let pill = |icon: Option<AnyElement>, label: Option<SharedString>| {
         div()
             .flex()
@@ -341,7 +343,7 @@ pub fn tile<H: AppHost>(
                     div()
                         .absolute()
                         .left(z(look.inset))
-                        .bottom(z(look.inset))
+                        .bottom(z(footer))
                         .right(z(look.inset))
                         .flex()
                         .items_end()
@@ -410,7 +412,7 @@ pub fn tile<H: AppHost>(
                         div()
                             .absolute()
                             .left(z(look.inset))
-                            .bottom(z(look.inset))
+                            .bottom(z(footer))
                             .right(z(look.inset))
                             .flex()
                             .items_center()
