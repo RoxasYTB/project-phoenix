@@ -40,15 +40,41 @@ pub struct Forward {
     pub picked: Vec<Id>,
     pub sending: bool,
     pub favorites: bool,
+    pub profile: Option<Id>,
+}
+
+pub fn profile_link(user: Id) -> String {
+    format!("https://discord.com/users/{}", user.0)
+}
+
+pub fn profile_message(user: Id, comment: &str) -> String {
+    let link = profile_link(user);
+    let comment = comment.trim();
+    if comment.is_empty() { link } else { format!("{link}\n\n{comment}") }
+}
+
+pub async fn send_in_order<F, E>(to: Vec<Id>, mut send: impl FnMut(Id) -> F, mut sent: impl FnMut(Id)) -> Result<(), E>
+where
+    F: std::future::Future<Output = Result<(), E>>,
+{
+    for channel in to {
+        send(channel).await?;
+        sent(channel);
+    }
+    Ok(())
 }
 
 impl Forward {
     pub fn new(channel: Id, msg: Id) -> Self {
-        Self { channel, msg, search: None, comment: None, picked: Vec::new(), sending: false, favorites: false }
+        Self { channel, msg, search: None, comment: None, picked: Vec::new(), sending: false, favorites: false, profile: None }
     }
 
     pub fn favorites() -> Self {
         Self { favorites: true, ..Self::new(Id(0), Id(0)) }
+    }
+
+    pub fn share_profile(user: Id) -> Self {
+        Self { profile: Some(user), ..Self::new(Id(0), Id(0)) }
     }
 
     pub fn max(&self) -> usize {
@@ -167,6 +193,24 @@ fn share_row<H: ForwardHost>(app: &H, id: Id, label: SharedString, sub: Option<S
         .into_any_element()
 }
 
+fn profile_row<H: ForwardHost>(app: &H, id: Id) -> gpui::Div {
+    let user = app.user(id);
+    let name = user.map(|u| if u.display_name.is_empty() { u.name.clone() } else { u.display_name.clone() }).unwrap_or_default();
+    div()
+        .flex()
+        .items_center()
+        .gap(z(12.))
+        .child(avatar(user, f32::from(z(40.))))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(div().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_DEFAULT))).truncate().child(name))
+                .children(user.map(|u| div().text_size(z(14.)).line_height(z(18.)).text_color(c(tok(idx::TEXT_MUTED))).truncate().child(u.name.clone()))),
+        )
+}
+
 pub fn checkbox(on: bool, disabled: bool) -> gpui::Div {
     let (bg, border) = if on {
         (idx::CHECKBOX_BACKGROUND_SELECTED_DEFAULT, idx::CHECKBOX_BORDER_SELECTED_DEFAULT)
@@ -204,6 +248,9 @@ pub fn render<H: ForwardHost>(app: &H, f: &Forward, cx: &mut Context<H>) -> AnyE
         .child(list)
         .children(scrollbar::bar_for("fwd-list", scrollbar::Bar::Auto));
     let mut body = div().flex().flex_col().gap(z(12.));
+    if let Some(user) = f.profile {
+        body = body.child(profile_row(app, user));
+    }
     if let Some(s) = &f.search {
         body = body.child(input_box(s));
     }
@@ -223,6 +270,13 @@ pub fn render<H: ForwardHost>(app: &H, f: &Forward, cx: &mut Context<H>) -> AnyE
     let send = button("fwd-send", t!("fwd.send"), BtnKind::Primary)
         .when(!can, |d| d.opacity(0.5).cursor_default())
         .on_click(cx.listener(|a, _, _, cx| a.send_forward(cx)));
+    if let Some(user) = f.profile {
+        let copy = button("fwd-copy-profile", t!("menu.copy_link"), BtnKind::Secondary).on_click(cx.listener(move |_, _, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(profile_link(user)));
+        }));
+        let footer = div().flex().w_full().justify_between().child(copy).child(send);
+        return card(480., t!("fwd.profile_title"), None, body.into_any_element(), Some(footer.into_any_element()), cx);
+    }
     card(
         480.,
         t!("fwd.title"),
@@ -245,6 +299,29 @@ mod tests {
         let mut on = checkbox(false, false);
         assert_eq!(on.style().opacity, None);
         assert_eq!(on.style().mouse_cursor, None);
+    }
+
+    #[test]
+    fn shared_profile_message_is_the_link_then_the_note() {
+        assert_eq!(profile_message(Id(5), "  "), "https://discord.com/users/5");
+        assert_eq!(profile_message(Id(5), " salut "), "https://discord.com/users/5\n\nsalut");
+        let f = Forward::share_profile(Id(5));
+        assert_eq!((f.profile, f.favorites, f.max()), (Some(Id(5)), false, MAX_DESTINATIONS));
+    }
+
+    #[test]
+    fn a_failed_send_stops_the_following_ones() {
+        let (mut asked, mut served) = (Vec::new(), Vec::new());
+        let result = futures::executor::block_on(send_in_order(
+            vec![Id(1), Id(2), Id(3)],
+            |ch| {
+                asked.push(ch);
+                std::future::ready(if ch == Id(2) { Err("refused") } else { Ok(()) })
+            },
+            |ch| served.push(ch),
+        ));
+        assert_eq!(result, Err("refused"));
+        assert_eq!((asked, served), (vec![Id(1), Id(2)], vec![Id(1)]));
     }
 
     #[test]

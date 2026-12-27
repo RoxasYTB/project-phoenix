@@ -27,6 +27,7 @@ pub trait MenusHost: AppHost + phoenix_host::SharedHost + phoenix_modals_ui::for
     fn open_full_profile(&mut self, user: Id, cx: &mut Context<Self>);
     fn profile_view_switch(&self, user: Id) -> Option<bool>;
     fn toggle_main_profile(&mut self, cx: &mut Context<Self>);
+    fn share_profile(&mut self, user: Id, cx: &mut Context<Self>);
     fn shop_look_item(&self, e: &Entity<Self>, user: Id) -> Option<MenuItem>;
     fn user_ignored(&self, user: Id) -> bool;
     fn request_ignore(&mut self, user: Id, cx: &mut Context<Self>);

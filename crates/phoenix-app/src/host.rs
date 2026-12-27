@@ -631,6 +631,12 @@ impl AppHost for PhoenixApp {
 }
 
 impl phoenix_menus_ui::host::MenusHost for PhoenixApp {
+    fn share_profile(&mut self, user: Id, cx: &mut Context<Self>) {
+        self.chat.menu = None;
+        crate::actions::open_modal(crate::ui::modals::Modal::Forward(crate::ui::modals::forward::Forward::share_profile(user)), None);
+        cx.notify();
+    }
+
     fn open_role_settings(&mut self, guild: Id, role: u64, cx: &mut Context<Self>) {
         PhoenixApp::open_role_settings(self, guild, role, cx);
     }

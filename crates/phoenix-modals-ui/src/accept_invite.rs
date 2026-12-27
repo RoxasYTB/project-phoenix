@@ -7,7 +7,8 @@ use phoenix_i18n::t;
 use phoenix_model::ImageRef;
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::{
-    controls::{BtnKind, button},
+    avatar::avatar,
+    controls::{BtnKind, button, switch},
     guild_icon::guild_icon,
     modal::frame,
     spinner::spinner,
@@ -17,6 +18,56 @@ use crate::card::{card, close_action};
 
 pub trait AcceptInviteHost: AppHost {
     fn accept_invite(&mut self, cx: &mut Context<Self>);
+    fn edit_join_settings(&mut self, edit: JoinEdit, cx: &mut Context<Self>);
+}
+
+const CARD_W: f32 = 440.;
+const LARGE_GUILD: u32 = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinEdit {
+    Toggle,
+    AllowDms(bool),
+    ShowActivity(bool),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JoinSettings {
+    pub open: bool,
+    pub allow_dms: Option<bool>,
+    pub show_activity: Option<bool>,
+}
+
+impl JoinSettings {
+    pub fn apply(&mut self, edit: JoinEdit) {
+        match edit {
+            JoinEdit::Toggle => self.open = !self.open,
+            JoinEdit::AllowDms(v) => self.allow_dms = Some(v),
+            JoinEdit::ShowActivity(v) => self.show_activity = Some(v),
+        }
+    }
+
+    pub fn values(&self, allow_server_dms: bool, members: u32) -> (bool, bool) {
+        (self.allow_dms.unwrap_or(allow_server_dms), self.show_activity.unwrap_or(members <= LARGE_GUILD))
+    }
+
+    pub fn changed(&self, allow_server_dms: bool, members: u32) -> bool {
+        self.values(allow_server_dms, members) != JoinSettings::default().values(allow_server_dms, members)
+    }
+}
+
+pub fn splash_width(viewport: f32) -> Option<f32> {
+    if viewport <= 720. {
+        None
+    } else if viewport <= 940. {
+        Some(300.)
+    } else {
+        Some(520.)
+    }
+}
+
+pub fn offers_join_settings(p: &InvitePreview) -> bool {
+    p.kind == InviteKind::Guild && !p.guest
 }
 
 pub struct State {
@@ -24,6 +75,7 @@ pub struct State {
     pub invite: Option<Result<InvitePreview, ()>>,
     pub busy: bool,
     pub error: Option<SharedString>,
+    pub join: JoinSettings,
 }
 
 fn text(size: f32, lh: f32, weight: FontWeight, col: usize, s: impl Into<SharedString>) -> gpui::Div {
@@ -88,10 +140,81 @@ fn invalid<H: AcceptInviteHost>(cx: &mut Context<H>) -> AnyElement {
     )
 }
 
+fn separator() -> gpui::Div {
+    div().h(z(1.)).w_full().bg(c(tok(idx::BORDER_SUBTLE)))
+}
+
+fn join_row<H: AcceptInviteHost>(id: &'static str, label: SharedString, on: bool, edit: fn(bool) -> JoinEdit, cx: &mut Context<H>) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(z(12.))
+        .child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, label.clone()))
+        .child(phoenix_ui_kit::a11y::switch(switch(id, on), label, on).on_click(cx.listener(move |a, _, _, cx| a.edit_join_settings(edit(!on), cx))))
+}
+
+fn join_settings<H: AcceptInviteHost>(app: &H, s: &State, p: &InvitePreview, cx: &mut Context<H>) -> gpui::Div {
+    let open = s.join.open;
+    let (dms, activity) = s.join.values(app.synced().allow_server_dms, p.members);
+    let header = div()
+        .id("accept-invite-settings")
+        .flex()
+        .items_center()
+        .gap(z(12.))
+        .p(z(12.))
+        .rounded_t(z(8.))
+        .when(!open, |d| d.rounded_b(z(8.)))
+        .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
+        .cursor_pointer()
+        .child(
+            div()
+                .size(z(36.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(z(4.))
+                .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
+                .child(gpui::svg().path(phoenix_theme::icons::path("gear")).size(z(18.)).text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT)))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(z(2.))
+                .child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, t!("invite.join.settings")))
+                .child(text(12., 16., FontWeight::MEDIUM, idx::TEXT_SUBTLE, t!("invite.join.settings_sub"))),
+        )
+        .child(gpui::svg().path(phoenix_theme::icons::path(if open { "chevron" } else { "chevron-right" })).size(z(20.)).flex_none().text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT))))
+        .a11y_button(|| t!("invite.join.settings"))
+        .on_click(cx.listener(|a, _, _, cx| a.edit_join_settings(JoinEdit::Toggle, cx)));
+    div().w_full().flex().flex_col().text_left().child(header).when(open, |d| {
+        d.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(z(12.))
+                .p(z(12.))
+                .rounded_b(z(8.))
+                .bg(c(tok(idx::BACKGROUND_MOD_MUTED)))
+                .child(join_row("accept-invite-dms", t!("invite.join.allow_dms"), dms, JoinEdit::AllowDms, cx))
+                .child(separator())
+                .child(join_row("accept-invite-activity", t!("invite.join.show_activity"), activity, JoinEdit::ShowActivity, cx)),
+        )
+    })
+}
+
 fn root<H: AcceptInviteHost>(body: gpui::Div, cx: &mut Context<H>) -> AnyElement {
+    wide_root(CARD_W, body, cx)
+}
+
+fn wide_root<H: AcceptInviteHost>(width: f32, body: gpui::Div, cx: &mut Context<H>) -> AnyElement {
     let el = div()
         .relative()
-        .w(z(440.))
+        .w(z(width))
+        .overflow_hidden()
         .rounded(z(12.))
         .bg(c(tok(idx::BACKGROUND_SURFACE_HIGH)))
         .border_1()
@@ -126,6 +249,7 @@ pub fn render<H: AcceptInviteHost>(app: &H, s: &State, cx: &mut Context<H>) -> A
         .child(text(16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT, lead(p)))
         .child(text(24., 30., FontWeight::SEMIBOLD, idx::TEXT_STRONG, name(p)).flex().items_center().justify_center().text_center())
         .when(p.kind == InviteKind::Guild, |d| d.child(counts(p)))
+        .when(offers_join_settings(p), |d| d.child(join_settings(app, s, p, cx).mt(z(16.))))
         .when_some(s.error.clone(), |d, e| d.child(text(14., 18., FontWeight::NORMAL, idx::TEXT_FEEDBACK_CRITICAL, e)));
     let label = if p.kind == InviteKind::Guild { t!("invite.accept.accept_as", name = me) } else { t!("invite.accept.accept") };
     let actions = div()
@@ -135,8 +259,14 @@ pub fn render<H: AcceptInviteHost>(app: &H, s: &State, cx: &mut Context<H>) -> A
         .gap(z(8.))
         .w_full()
         .child(
-            button("accept-invite-accept", if s.busy { t!("invite.joining") } else { label }, BtnKind::Primary)
+            phoenix_ui_kit::a11y::named(button("accept-invite-accept", SharedString::default(), BtnKind::Primary), gpui::Role::Button, {
+                let label = label.clone();
+                move || label.clone()
+            })
                 .w_full()
+                .gap(z(8.))
+                .when(!s.busy, |d| d.child(avatar(Some(app.me()), f32::from(z(16.)))))
+                .child(if s.busy { t!("invite.joining") } else { label })
                 .on_click(cx.listener(|a, _, _, cx| a.accept_invite(cx))),
         )
         .child(
@@ -154,5 +284,45 @@ pub fn render<H: AcceptInviteHost>(app: &H, s: &State, cx: &mut Context<H>) -> A
                 .a11y_button(|| t!("invite.accept.no_thanks"))
                 .on_click(cx.listener(|a, _, _, cx| a.close_modal(cx))),
         );
-    root(div().p(z(24.)).flex().flex_col().gap(z(24.)).child(header).child(actions), cx)
+    let content = div().min_h(z(340.)).px(z(24.)).pt(z(48.)).pb(z(24.)).flex().flex_col().justify_between().gap(z(48.)).child(header).child(actions);
+    let splash = p.splash.clone().filter(|_| p.kind == InviteKind::Guild).zip(splash_width(phoenix_ui_kit::viewport::viewport_w_css()));
+    match splash {
+        None => root(content, cx),
+        Some((url, w)) => wide_root(
+            CARD_W + w,
+            div()
+                .flex()
+                .child(content.w(z(CARD_W)).flex_none())
+                .child(div().relative().w(z(w)).flex_none().child(img(url).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover))),
+            cx,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_settings_follow_the_client_defaults_until_edited() {
+        let mut j = JoinSettings::default();
+        assert_eq!(j.values(false, 10), (false, true));
+        assert_eq!(j.values(true, 201), (true, false));
+        j.apply(JoinEdit::Toggle);
+        assert!(j.open && !j.changed(true, 10));
+        j.apply(JoinEdit::AllowDms(false));
+        assert!(j.changed(true, 10));
+        j.apply(JoinEdit::AllowDms(true));
+        assert!(!j.changed(true, 10));
+        j.apply(JoinEdit::ShowActivity(false));
+        assert!(j.changed(true, 10));
+    }
+
+    #[test]
+    fn splash_narrows_then_hides_like_the_client() {
+        assert_eq!([1200., 941., 940., 721., 720.].map(splash_width), [Some(520.), Some(520.), Some(300.), Some(300.), None]);
+        assert!(offers_join_settings(&InvitePreview { kind: InviteKind::Guild, ..Default::default() }));
+        assert!(!offers_join_settings(&InvitePreview { kind: InviteKind::Guild, guest: true, ..Default::default() }));
+        assert!(!offers_join_settings(&InvitePreview { kind: InviteKind::GroupDm, ..Default::default() }));
+    }
 }

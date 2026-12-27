@@ -61,6 +61,7 @@ pub fn profile_items<H: MenusHost>(host: &H, e: &Entity<H>, user: Id, guild: Opt
     if let Some(label) = view_switch_key(view) {
         items.push(act(e, phoenix_i18n::t!(label), |a, _, cx| a.toggle_main_profile(cx)));
     }
+    items.push(act(e, phoenix_i18n::t!("fwd.profile_title"), move |a, _, cx| a.share_profile(user, cx)));
     let bot = host.cached_user(user).is_some_and(|u| u.bot);
     if !me && !bot {
         let invites: Vec<MenuItem> = host

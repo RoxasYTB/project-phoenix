@@ -1,4 +1,5 @@
 use gpui::Context;
+use phoenix_backend::state::Slices as _;
 
 pub use phoenix_modals_ui::accept_invite::*;
 
@@ -11,7 +12,7 @@ use crate::{
 };
 
 pub fn open_loading(code: &str) {
-    open_modal(Modal::AcceptInvite(Box::new(State { code: code.to_owned(), invite: None, busy: false, error: None })), None);
+    open_modal(Modal::AcceptInvite(Box::new(State { code: code.to_owned(), invite: None, busy: false, error: None, join: Default::default() })), None);
 }
 
 fn is_for(m: &Option<Modal>, code: &str) -> bool {
@@ -55,6 +56,15 @@ impl AcceptInviteHost for PhoenixApp {
     fn accept_invite(&mut self, cx: &mut Context<Self>) {
         accept(self, cx);
     }
+
+    fn edit_join_settings(&mut self, edit: JoinEdit, cx: &mut Context<Self>) {
+        with_modal(|m| {
+            if let Some(Modal::AcceptInvite(s)) = m {
+                s.join.apply(edit);
+            }
+        });
+        cx.notify();
+    }
 }
 
 fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
@@ -63,9 +73,10 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
         let Some(Ok(p)) = s.invite.clone().filter(|_| !s.busy) else { return None };
         s.busy = true;
         s.error = None;
-        Some((s.code.clone(), p))
+        Some((s.code.clone(), p, s.join))
     });
-    let Some((code, preview)) = taken else { return };
+    let Some((code, preview, join)) = taken else { return };
+    let dms = app.synced().allow_server_dms;
     if let Some(t) = member_route(app, &preview) {
         close_modal();
         crate::deeplink::route_when_ready(app, t, cx);
@@ -75,6 +86,9 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     app.nav_request(NavRequest::AcceptInvite(code.clone(), "Desktop Invite Modal"), cx, move |this, res, cx| match res {
         Ok(_) => {
             close_if(&code);
+            if offers_join_settings(&preview) && join.changed(dms, preview.members) {
+                this.parity_toast(crate::t!("invite.join.not_saved"), cx);
+            }
             if let Some(t) = joined_route(&preview) {
                 crate::deeplink::route_when_ready(this, t, cx);
             }

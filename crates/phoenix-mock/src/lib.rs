@@ -1489,6 +1489,10 @@ impl Backend for MockBackend {
     fn directory_get(&self, path: String) -> BoxFuture<serde_json::Value> {
         let v = if path.contains("/sessions/demo-session/") {
             serde_json::json!({"button_urls": ["https://github.com/RoxasYTB/project-phoenix", "https://github.com/RoxasYTB/project-phoenix/releases"]})
+        } else if path == "/quests/@me/claimed" {
+            serde_json::json!({"quests": [{"id": "31", "config": {"messages": {"quest_name": "Frame hunt"}, "rewards": [
+                {"type": 3, "messages": {"name": "Pixel Halo"}, "asset": phoenix_backend::rest::quests::HERO_ART, "collectible_product": {"items": [{"type": 0, "asset": "a_fed43ab12698df65902ba06727e20c0e"}]}}
+            ]}, "user_status": {"claimed_at": "2026-11-20T10:00:00+00:00", "claimed_tier": 0}}]})
         } else {
             demo_directory_app(&path).or_else(|| self.inner.lock().ok().and_then(|i| writes_mock::install_directory(&i, &path))).unwrap_or(serde_json::Value::Null)
         };

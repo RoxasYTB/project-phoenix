@@ -583,6 +583,7 @@ pub(crate) fn invite(i: &Inner, code: &str) -> Option<InvitePreview> {
         guild_icon: Some(icon),
         channel_id: channel.as_ref().map(|c| c.0),
         channel_name: channel.map(|c| c.1),
+        splash: (code == JOIN_INVITE).then(|| phoenix_backend::rest::quests::HERO_ART.into()),
         online: 42,
         members: 128,
         ..Default::default()

@@ -591,6 +591,7 @@ fn invite_preview(v: &Value) -> InvitePreview {
             .unwrap_or_default(),
         profile: v.get("profile").filter(|p| p.is_object()).map(phoenix_backend::types::guide::parse_profile),
         splash,
+        guest: v.get("flags").and_then(Value::as_u64).is_some_and(|f| f & 1 != 0),
         inviter_id: inviter_id.map(Id),
         inviter_username: s(u.and_then(|u| u.get("username"))).map(Into::into),
         inviter_avatar,
