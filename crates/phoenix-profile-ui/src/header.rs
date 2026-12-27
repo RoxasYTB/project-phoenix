@@ -21,14 +21,19 @@ pub trait HeaderHost: CardHost {
 }
 
 pub fn info<H: HeaderHost>(app: &H, uid: Id, guild: Option<Id>) -> Info<'_> {
-    let user_cow = app.member_user(guild, uid);
+    info_with(app, uid, guild, None)
+}
+
+pub fn info_with<'a, H: HeaderHost>(app: &'a H, uid: Id, guild: Option<Id>, main: Option<&'a Profile>) -> Info<'a> {
+    let server = guild.filter(|_| main.is_none());
+    let user_cow = app.member_user(server, uid);
     let user = user_cow.as_deref();
-    let prof: Option<&Profile> = app.profile(uid);
+    let prof: Option<&Profile> = main.or_else(|| app.profile(uid));
     let presence = app.presence_of(uid);
     let acts = app.activities(uid).unwrap_or_default();
     let custom = if uid == app.me().id { app.custom_status().cloned() } else { None }
         .or_else(|| acts.iter().find(|a| a.kind == ActivityKind::Custom).map(Activity::headline));
-    let nick = prof.and_then(|p| p.nick.clone()).or_else(|| guild.and_then(|g| app.list_nick(g, uid)));
+    let nick = prof.and_then(|p| p.nick.clone()).or_else(|| server.and_then(|g| app.list_nick(g, uid)));
     let display = nick.or_else(|| user.map(|u| u.display_name.clone())).unwrap_or_else(|| phoenix_i18n::t!("common.unknown_user"));
     let username = user.map(|u| u.name.clone()).unwrap_or_default();
     let fallback_accent = match user.map(|u| &u.avatar) {

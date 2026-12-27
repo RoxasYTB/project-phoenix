@@ -1647,7 +1647,7 @@ impl Backend for MockBackend {
         self.delayed(|| ())
     }
 
-    fn user_profile(&self, user: Id, _guild: Option<Id>) -> BoxFuture<phoenix_backend::types::presence::Profile> {
+    fn user_profile(&self, user: Id, guild: Option<Id>) -> BoxFuture<phoenix_backend::types::presence::Profile> {
         let private = user == Id(2) && dm_peer_state().as_deref() == Some("private");
         let users: Vec<User> = self.inner.lock().map(|i| i.users.clone()).unwrap_or_default();
         let (bio, pronouns, banner, banner_removed, applied) = self.inner.lock().ok().filter(|_| user == ME).map(|i| (i.writes.bio.clone(), i.writes.pronouns.clone(), i.writes.banner.clone(), i.writes.banner_removed, i.writes.applied.clone())).unwrap_or_default();
@@ -1671,6 +1671,10 @@ impl Backend for MockBackend {
                 p.effect_sku = applied.get(phoenix_backend::types::collectibles::Kind::Effect);
                 p.frame_sku = applied.get(phoenix_backend::types::collectibles::Kind::Frame);
                 p.applied = applied;
+                p.guild = guild;
+                if guild.is_some() {
+                    profile_mock::server_profile(&mut p);
+                }
                 Ok(p)
             } else {
                 Err(BackendError(phoenix_i18n::t!("backend.profiles_unavailable").to_string()))

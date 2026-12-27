@@ -39,6 +39,18 @@ pub fn modal_tab() -> u8 {
     MODAL_TAB.with(|c| c.get())
 }
 
+thread_local! {
+    static MAIN_VIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn set_main_view(on: bool) {
+    MAIN_VIEW.with(|c| c.set(on));
+}
+
+pub fn main_view() -> bool {
+    MAIN_VIEW.with(|c| c.get())
+}
+
 pub fn open_profile_click<H: CardHost>(e: Entity<H>, uid: Id) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     move |_, _, cx| e.update(cx, |a, cx| a.open_profile_modal(uid, cx))
 }

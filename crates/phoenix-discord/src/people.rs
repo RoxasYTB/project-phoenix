@@ -38,6 +38,7 @@ impl DiscordBackend {
             }
             inner.emit(AppEvent::Users(vec![convert::user(&p.user)]));
             let mut prof = profile_from_api(&p, note.unwrap_or_default());
+            prof.guild = guild;
             if let Ok(c) = catalog {
                 crate::presence_parse::apply_badge_catalog(&mut prof.badges, &c, p.extra.get("legacy_username").and_then(serde_json::Value::as_str));
             }

@@ -279,25 +279,16 @@ pub fn profile_from_api(p: &phoenix_api::rest::profile::UserProfile, note: Strin
         );
     }
     let ext = |h: &str| if h.starts_with("a_") { "gif" } else { "png" };
+    let main = server_profile_set(p).then(|| Box::new(main_profile(p)));
     let guild_banner = p.guild_member_profile.as_ref().and_then(|g| Some((g.guild_id?, g.banner.clone()?))).map(|(g, h)| {
         SharedString::from(format!("https://cdn.discordapp.com/guilds/{}/users/{}/banners/{h}.{}?size=600", g.0, u.id, ext(&h)))
     });
-    let banner = guild_banner.or_else(|| {
-        p.user_profile
-            .as_ref()
-            .and_then(|g| g.banner.clone())
-            .or_else(|| u.banner.clone())
-            .map(|h| SharedString::from(format!("https://cdn.discordapp.com/banners/{}/{h}.{}?size=600", u.id, ext(&h))))
-    });
+    let banner = guild_banner.or_else(|| global_banner(p));
     let decoration = u
         .avatar_decoration_data
         .as_ref()
         .and_then(phoenix_model::deco::url);
-    let accent = p
-        .user_profile
-        .as_ref()
-        .and_then(|x| x.theme_colors.as_ref().and_then(|t| t.first().copied()).or(x.accent_color))
-        .or(u.accent_color);
+    let accent = global_accent(p);
     let gm = p.guild_member.as_ref();
     let fx = [p.guild_member_profile.as_ref(), p.user_profile.as_ref()]
         .into_iter()
@@ -351,6 +342,44 @@ pub fn profile_from_api(p: &phoenix_api::rest::profile::UserProfile, note: Strin
         connections: parse_connections(p.extra.get("connected_accounts")),
         private: p.extra.get("private").and_then(Value::as_bool).unwrap_or(false),
         popular_commands: popular_commands(&p.extra),
+        guild: None,
+        main,
+    }
+}
+
+fn global_banner(p: &phoenix_api::rest::profile::UserProfile) -> Option<SharedString> {
+    let u = &p.user;
+    let h = p.user_profile.as_ref().and_then(|g| g.banner.clone()).or_else(|| u.banner.clone())?;
+    let ext = if h.starts_with("a_") { "gif" } else { "png" };
+    Some(format!("https://cdn.discordapp.com/banners/{}/{h}.{ext}?size=600", u.id).into())
+}
+
+fn global_accent(p: &phoenix_api::rest::profile::UserProfile) -> Option<u32> {
+    p.user_profile
+        .as_ref()
+        .and_then(|x| x.theme_colors.as_ref().and_then(|t| t.first().copied()).or(x.accent_color))
+        .or(p.user.accent_color)
+}
+
+fn server_profile_set(p: &phoenix_api::rest::profile::UserProfile) -> bool {
+    let filled = |s: &str| !s.trim().is_empty();
+    p.guild_member.as_ref().is_some_and(|m| m.nick.as_deref().is_some_and(filled) || m.avatar.is_some())
+        || p.guild_member_profile
+            .as_ref()
+            .is_some_and(|g| g.banner.is_some() || filled(&g.bio) || filled(&g.pronouns) || g.theme_colors.is_some() || g.accent_color.is_some())
+}
+
+fn main_profile(p: &phoenix_api::rest::profile::UserProfile) -> phoenix_backend::types::presence::MainProfile {
+    let global = p.user_profile.as_ref();
+    let fx = global.map(|m| phoenix_backend::types::collectibles::applied_skus(&m.collectibles)).unwrap_or_default();
+    phoenix_backend::types::presence::MainProfile {
+        banner: global_banner(p),
+        accent: global_accent(p),
+        pronouns: global.map(|g| g.pronouns.clone()).unwrap_or_default().into(),
+        bio: global.map(|g| g.bio.clone()).unwrap_or_default().into(),
+        theme: global.and_then(|x| x.theme_colors.as_ref()).and_then(|t| Some((*t.first()?, *t.get(1)?))),
+        effect_sku: fx.0,
+        frame_sku: fx.1,
     }
 }
 
@@ -425,6 +454,26 @@ mod tests {
     use super::*;
     use phoenix_api::gateway::MemberListItem;
     use serde_json::json;
+
+    #[test]
+    fn main_view_only_exists_with_a_server_profile_and_shows_global_values() {
+        let read = |v: Value| profile_from_api(&serde_json::from_value(v).unwrap(), String::new());
+        let user = json!({"id": "5", "username": "a"});
+        let global = json!({"bio": "global", "pronouns": "they", "banner": "g", "theme_colors": [1, 2]});
+        let plain = read(json!({"user": user, "user_profile": global, "guild_member": {"nick": null, "roles": []},
+            "guild_member_profile": {"guild_id": "9", "bio": "", "pronouns": ""}}));
+        assert!(plain.main.is_none() && plain.main_view().is_none());
+        let nick = read(json!({"user": user, "user_profile": global, "guild_member": {"nick": "N"}}));
+        assert!(nick.main.is_some());
+        let server = read(json!({"user": user, "user_profile": global, "guild_member": {"nick": "N", "roles": ["3"]},
+            "guild_member_profile": {"guild_id": "9", "bio": "server", "pronouns": "she", "banner": "s", "theme_colors": [3, 4]}}));
+        assert_eq!((server.bio.as_ref(), server.pronouns.as_ref(), server.theme, server.nick.as_deref()), ("server", "she", Some((3, 4)), Some("N")));
+        assert!(server.banner.as_deref().is_some_and(|b| b.contains("/guilds/9/users/5/banners/s.png")));
+        let main = server.main_view().unwrap();
+        assert_eq!((main.bio.as_ref(), main.pronouns.as_ref(), main.theme, main.nick.as_deref()), ("global", "they", Some((1, 2)), None));
+        assert!(main.banner.as_deref().is_some_and(|b| b.contains("/banners/5/g.png")));
+        assert_eq!(main.roles, server.roles);
+    }
 
     #[test]
     fn applied_collectibles_follow_the_edited_scope() {

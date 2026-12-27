@@ -107,9 +107,10 @@ impl PhoenixApp {
             return;
         }
         set_modal_tab(tab);
+        phoenix_profile_ui::card::set_main_view(false);
         crate::ui::profile_bot::set_tab(if tab == TAB_SERVERS { crate::ui::profile_bot::TAB_SERVERS } else { crate::ui::profile_bot::TAB_BIO });
         self.people.modal = Some(user);
-        crate::ui::dm_profile_panel::ensure_profile(self, user, cx);
+        crate::ui::dm_profile_panel::ensure_profile_in(self, user, self.sel.guild, cx);
         cx.notify();
     }
 
@@ -191,7 +192,7 @@ pub fn overlays(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixA
                 .child(crate::ui::profile_bot::card(app, u, app.sel.guild, vp, cx)),
         ));
     } else if let Some(u) = app.people.modal {
-        crate::ui::dm_profile_panel::ensure_profile(app, u, cx);
+        crate::ui::dm_profile_panel::ensure_profile_in(app, u, app.sel.guild, cx);
         let b = modal_box(f32::from(vp.width), f32::from(vp.height), false);
         let (w, h) = (px(b.w), px(b.h));
         out.push(crate::ui::popout_motion::modal_card(

@@ -10,7 +10,7 @@ use phoenix_theme::{c, generated::idx, profile_theme, tok, z};
 use phoenix_ui_kit::{controls, scrollbar, tag::Tag as _, tooltip::tip};
 
 use crate::card::{self, TAB_BOARD, TAB_FRIENDS, TAB_SERVERS, TAB_WISHLIST};
-use crate::header::{HeaderHost, avatar_block, banner, bio_block, ensure_avatar_colour, info, mod_view_allowed, mutual_guilds_in_rail_order, mutuals_row, name_block_clickable};
+use crate::header::{HeaderHost, avatar_block, banner, bio_block, ensure_avatar_colour, info, info_with, mod_view_allowed, mutual_guilds_in_rail_order, mutuals_row, name_block_clickable};
 use crate::parts::{Info, ModalActions, activity_block, banner_button, mana_button, modal_actions, modal_box, modal_profile_w, mutual_tab_label, section_heading};
 use crate::roles::{RolesHost, roles_block};
 use crate::sections::{SectionsHost, connections_section, member_since_row, mutual_row, wishlist_panel};
@@ -247,13 +247,14 @@ fn panel_is_empty_activity<H: ProfileViewHost>(i: &Info, offline: bool, app: &H,
 }
 
 pub fn modal_card<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, vp: gpui::Size<Pixels>, cx: &mut Context<H>) -> Div {
-    let theme = app.profile(uid).and_then(|p| p.theme);
-    profile_theme::scoped(theme, || modal_card_inner(app, uid, guild, vp, cx))
+    let main = card::main_view().then(|| app.profile(uid).and_then(Profile::main_view)).flatten();
+    let theme = main.as_ref().or_else(|| app.profile(uid)).and_then(|p| p.theme);
+    profile_theme::scoped(theme, || modal_card_inner(app, uid, guild, main.as_ref(), vp, cx))
 }
 
-fn modal_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, vp: gpui::Size<Pixels>, cx: &mut Context<H>) -> Div {
+fn modal_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, main: Option<&Profile>, vp: gpui::Size<Pixels>, cx: &mut Context<H>) -> Div {
     let vw = vp.width;
-    let i = info(app, uid, guild);
+    let i = info_with(app, uid, guild, main);
     let e = cx.entity();
     let theme = i.prof.and_then(|p| p.theme);
     let card_bg = theme.map(|t| profile_theme::composite(t, t.0)).unwrap_or(tok(idx::BACKGROUND_SURFACE_HIGH));

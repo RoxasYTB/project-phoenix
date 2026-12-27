@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Sha
 use phoenix_backend::backend::Backend as _;
 use phoenix_backend::state::Slices;
 use phoenix_backend::types::home::{RelAction, RelationshipKind};
-use phoenix_backend::types::presence::{Activity, ActivityKind};
+use phoenix_backend::types::presence::{Activity, ActivityKind, Profile};
 use phoenix_i18n::t;
 use phoenix_model::{Id, Presence, User};
 use phoenix_theme::{Palette, c, generated::idx, icons, profile_theme, tok, z};
@@ -13,7 +13,7 @@ use phoenix_ui_kit::{hover, tooltip::tip};
 use phoenix_voice_ui::voice_row::VoiceRowHost;
 
 use crate::dm_panel::*;
-use crate::header::{HeaderHost, avatar_block, banner_gated, ensure_avatar_colour, info, mutuals_row, name_block_clickable};
+use crate::header::{HeaderHost, avatar_block, banner_gated, ensure_avatar_colour, info_with, mutuals_row, name_block_clickable};
 use crate::parts::{Info, activity_header, mana_button, mana_button_icon, section_title, theme_backdrop};
 use crate::toolbar::{self, ToolbarHost};
 use crate::voice::{self, VoiceCardHost};
@@ -63,7 +63,8 @@ pub fn render<H: DmProfileHost>(app: &H, cx: &mut Context<H>) -> Option<AnyEleme
     }
     app.ensure_profile(uid, cx);
     ensure_avatar_colour(app, uid, cx);
-    let theme = app.profile(uid).and_then(|p| p.theme);
+    let main = app.profile(uid).and_then(Profile::main_view);
+    let theme = main.as_ref().or_else(|| app.profile(uid)).and_then(|p| p.theme);
     Some(profile_theme::scoped_app_scheme(theme, || panel(app, uid, cx)))
 }
 
@@ -667,7 +668,8 @@ fn hidden_panel<H: DmProfileHost>(app: &H, uid: Id, i: &Info, blocked: bool, cx:
 }
 
 fn panel<H: DmProfileHost>(app: &H, uid: Id, cx: &mut Context<H>) -> AnyElement {
-    let i = info(app, uid, None);
+    let main = app.profile(uid).and_then(Profile::main_view);
+    let i = info_with(app, uid, None, main.as_ref());
     let theme = i.prof.and_then(|p| p.theme);
     let bot = i.user.as_deref().is_some_and(|u| u.bot);
     let card_bg = tok(idx::CHAT_BACKGROUND_DEFAULT);

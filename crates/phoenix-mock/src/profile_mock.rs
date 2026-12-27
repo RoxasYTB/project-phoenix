@@ -1,5 +1,5 @@
 use phoenix_backend::types::friends::Affinity;
-use phoenix_backend::types::presence::Profile;
+use phoenix_backend::types::presence::{MainProfile, Profile};
 use phoenix_model::{Id, User};
 
 use crate::demo_media::PEOPLE;
@@ -43,6 +43,29 @@ pub fn profile(user: Id, users: &[User]) -> Profile {
     }
 }
 
+pub const SERVER_PROFILE_USER: Id = Id(5);
+
+pub fn server_profile(p: &mut Profile) {
+    if p.user != SERVER_PROFILE_USER {
+        return;
+    }
+    p.main = Some(Box::new(MainProfile {
+        banner: p.banner.clone(),
+        accent: p.accent,
+        pronouns: p.pronouns.clone(),
+        bio: p.bio.clone(),
+        theme: p.theme,
+        effect_sku: p.effect_sku,
+        frame_sku: p.frame_sku,
+    }));
+    p.nick = Some("Nelly of this server".into());
+    p.pronouns = "she/her".into();
+    p.bio = "Server profile: I look after this server's build channel.".into();
+    p.banner = None;
+    p.accent = Some(0x2fbf71);
+    p.theme = p.theme.map(|_| (0x123d2b, 0x2fbf71));
+}
+
 pub fn affinities() -> Vec<Affinity> {
     PROBABILITY
         .iter()
@@ -54,6 +77,20 @@ pub fn affinities() -> Vec<Affinity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_demo_member_has_a_server_profile() {
+        let users: Vec<User> = (0..9).map(crate::user).collect();
+        let mut other = profile(Id(2), &users);
+        server_profile(&mut other);
+        assert!(other.main.is_none());
+        let global = profile(SERVER_PROFILE_USER, &users);
+        let mut p = global.clone();
+        server_profile(&mut p);
+        let main = p.main_view().unwrap();
+        assert_eq!((&main.bio, &main.pronouns, main.theme, &main.banner, &main.nick), (&global.bio, &global.pronouns, global.theme, &global.banner, &None));
+        assert_ne!(p.bio, main.bio);
+    }
 
     #[test]
     fn demo_profile_is_complete() {
