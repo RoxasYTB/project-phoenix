@@ -14,7 +14,7 @@ Recount of 02/12: every "present, not verified" feature was checked against the 
 
 Update of 28/11 (overnight QA): the #phoenix test channel, deleted on 27/11, was recreated identically (`1576039645127385188`). The whole input QA in `docs/qa.md` passes again (39/39), and seven features move to "verified for real" through real writes in that channel, checked with GET: polls (creation and vote), GIFs, forwarding, threads, polls and scheduled messages, pins, voice message (generated tone) and keyboard shortcuts.
 
-<!-- real-progress {"score":98.1,"low":97.1,"high":99.0,"features":122,"verified":117,"unverified":5,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3303,"parity_done":3250,"at":"2026-12-27"} -->
+<!-- real-progress {"score":98.4,"low":97.6,"high":99.2,"features":122,"verified":118,"unverified":4,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3303,"parity_done":3250,"at":"2026-12-27"} -->
 
 ## Result
 
@@ -88,7 +88,7 @@ The work backlog drawn from this list is kept outside the repository.
 | 1 | Cached session, token in the keyring | critical | verified for real | 22 real startups from 25/11 to 27/11 in phoenix.log, no 4004 error |
 | 2 | Email, password and 2FA login (TOTP, SMS, WebAuthn) | critical | verified for real | 24/12/2026: the user signed in to a test account with e-mail, password and an authenticator code (TOTP) in the `discord-phoenix` binary (db9ae535): MFA screen shown, gateway ready. Limits: TOTP only; SMS, WebAuthn and backup codes not tried; token not kept (no keyring on the machine) |
 | 3 | QR code login (remote auth) | important | present, not verified | `auth::QrState`; never traced for real |
-| 4 | Captcha on login or send | important | present, not verified | code present, never triggered for real; 02/12: modal measured against `compare/captcha-ref/official-captcha-modal.png` and replay tested with the mock only (login.md), still never triggered for real; 26/12/2026, test account: a real captcha was requested on a friend request and the modal showed; it was not solved, the request was not sent |
+| 4 | Captcha on login or send | important | verified for real | 27/12/2026, real Discord from the Linux build: the challenge was shown, solved by the user in the browser page and accepted on `POST /auth/register` (Discord then answered with field errors) and on `POST /users/@me/remote-auth/login` (Discord then refused the ticket, a separate QR issue); captcha on sending a message not triggered |
 | 5 | Gateway resume after a network drop | critical | verified for real | phoenix.log 26/11: two drops resumed (`resume=true`) in under 0.1 s |
 | 6 | Multiple accounts (switch account) | detail | present, not verified | `modals/accounts.rs`, render only |
 | 7 | Registration (REGISTER route) | detail | present, not verified | full form, client-side validation, consent, under-age block and 2 h lock (`phoenix-login-ui/src/register.rs`), real backend wired (`POST /auth/register` once, captcha replay, then login; `location-metadata` read), tested on the mock and local fake servers only; never sent to Discord; username availability not wired |

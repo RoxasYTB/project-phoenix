@@ -369,7 +369,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `STICKER` | `/stickers/{}` | Messaging | P0 | missing |
 | `STICKER_ASSET` | `/stickers/{}.{}` | Messaging | P0 | missing |
 | `STICKER_GUILD_DATA` | `/stickers/{}/guild` | Messaging | P0 | missing |
-| `STICKER_PACK` | `/sticker-packs/{}` | Messaging | P0 | missing |
+| `STICKER_PACK` | `/sticker-packs/{}` | Messaging | P0 | done |
 | `THREADS_BULK` | `/threads/bulk` | Messaging | P0 | missing |
 | `USER_NON_CHANNEL_ACK` | `/users/@me/{}/{}/ack` | Gateway session sync | P0 | missing |
 | `USER_PROFILE_WIDGET_CLIP_UPLOAD` | `/users/@me/widgets/clips/upload` | Messaging | P0 | missing |
