@@ -197,9 +197,8 @@ fn load_masked(
     let store = cx.default_global::<Store>();
     store.loads += 1;
     if store.loads.is_multiple_of(SWEEP_EVERY) {
-        for img in store.sweep() {
-            cx.drop_image(img, None);
-        }
+        let dropped = store.sweep();
+        phoenix_media::drop_images_after_draw(dropped, cx);
     }
     let store = cx.default_global::<Store>();
     let same_url = |store: &Store| {
@@ -256,7 +255,7 @@ fn load_masked(
         None
     };
     if let Some(img) = evicted {
-        cx.drop_image(img, None);
+        phoenix_media::drop_images_after_draw(vec![img], cx);
     }
     let store = cx.default_global::<Store>();
 

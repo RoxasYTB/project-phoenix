@@ -194,9 +194,7 @@ pub trait ChatStateHost: AppHost<Chat = ChatState> + crate::composer_view::ChatS
     }
 
     fn start_upload_previews(&self, cx: &mut Context<Self>) {
-        for i in self.chat().stale_previews.take() {
-            cx.drop_image(i, None);
-        }
+        phoenix_media::drop_images_after_draw(self.chat().stale_previews.take().into_iter().collect(), cx);
         for f in self.tray(Tray::Chat).iter().chain(self.tray(Tray::Thread)).filter(|f| f.decode.get() == PreviewState::Idle) {
             f.decode.set(PreviewState::Running);
             let (kind, name, bytes, spoiler) = (f.kind, f.name.to_string(), f.bytes.clone(), f.spoiler);

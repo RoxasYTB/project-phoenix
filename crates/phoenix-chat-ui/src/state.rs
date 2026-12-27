@@ -66,9 +66,7 @@ pub enum PreviewState {
 
 impl PendingFile {
     pub fn release(&self, cx: &mut gpui::App) {
-        for i in [&self.thumb, &self.blurred].into_iter().flatten() {
-            cx.drop_image(i.clone(), None);
-        }
+        phoenix_media::drop_images_after_draw([&self.thumb, &self.blurred].into_iter().flatten().cloned().collect(), cx);
     }
 }
 

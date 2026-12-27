@@ -392,9 +392,7 @@ fn sheet(kind: Lottie, anim: &Arc<Anim>, frames: (i32, i32), px_size: u32, color
         }
         (found, s.evict(now))
     });
-    for img in evicted {
-        cx.drop_image(img, None);
-    }
+    phoenix_media::drop_images_after_draw(evicted.into_iter().collect(), cx);
     if let Some(found) = found {
         return found;
     }
@@ -421,9 +419,7 @@ fn sheet(kind: Lottie, anim: &Arc<Anim>, frames: (i32, i32), px_size: u32, color
                 }
                 s.evict(Instant::now())
             });
-            for img in evicted {
-                cx.drop_image(img, None);
-            }
+            phoenix_media::drop_images_after_draw(evicted.into_iter().collect(), cx);
         });
     })
     .detach();
