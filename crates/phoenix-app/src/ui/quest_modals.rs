@@ -56,7 +56,7 @@ fn follow_quest_video(id: u64, watch: Watch, alive: Weak<()>, cx: &mut Context<P
                         watch_now.hidden(elapsed);
                         false
                     }
-                    Some(p) => match watch_now.resume_at(p.position) {
+                    Some(p) => match watch_now.resume_at(p.position, p.seeks) {
                         Some(at) => {
                             video_player::rewind(cx, &key, at);
                             false

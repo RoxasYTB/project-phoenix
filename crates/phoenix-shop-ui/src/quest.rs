@@ -61,7 +61,10 @@ impl Watch {
 
     pub fn sample(&mut self, now: Sample, elapsed: f64) -> bool {
         self.retry = (self.retry - elapsed).max(0.);
-        let Some(prev) = self.last.replace(now) else { return false };
+        let Some(prev) = self.last.replace(now) else {
+            self.interrupted |= now.position > self.reached + 0.05;
+            return false;
+        };
         if prev.state == Play::Ended {
             return false;
         }
@@ -85,8 +88,10 @@ impl Watch {
         self.interrupted |= self.last.take().is_some();
     }
 
-    pub fn resume_at(&mut self, position: f64) -> Option<f64> {
-        (std::mem::take(&mut self.interrupted) && position > self.reached + 0.05).then_some(self.reached)
+    pub fn resume_at(&mut self, position: f64, seeks: u32) -> Option<f64> {
+        let at = (std::mem::take(&mut self.interrupted) && position > self.reached + 0.05).then_some(self.reached)?;
+        self.last = Some(Sample { state: Play::Playing, position: at, rate: 1., seeks: seeks + 1 });
+        Some(at)
     }
 
     pub fn value(&self) -> f64 {
@@ -219,13 +224,54 @@ mod tests {
     fn a_hidden_picture_counts_nothing_and_rewinds() {
         let mut w = Watch::new(33., 0.);
         w.hidden(SAMPLE_SECS);
-        assert_eq!(w.resume_at(0.2), None);
+        assert_eq!(w.resume_at(0.2, 0), None);
         play(&mut w, 0., 2.);
         w.hidden(SAMPLE_SECS);
-        assert_eq!(w.resume_at(2.3), Some(2.));
-        assert_eq!(w.resume_at(2.3), None);
+        assert_eq!(w.resume_at(2.3, 0), Some(2.));
+        assert_eq!(w.resume_at(2.3, 0), None);
         w.sample(playing(2.3), SAMPLE_SECS);
         assert_eq!(w.value(), 2.);
+    }
+
+    #[test]
+    fn a_first_sample_after_the_start_rewinds_and_credits_nothing_before_it() {
+        let mut w = Watch::new(33., 0.);
+        w.hidden(SAMPLE_SECS);
+        w.sample(playing(0.2), SAMPLE_SECS);
+        assert_eq!(w.value(), 0.);
+        assert_eq!(w.resume_at(0.45, 0), Some(0.));
+        for i in 1..=8 {
+            w.sample(Sample { seeks: 1, ..playing(f64::from(i) * SAMPLE_SECS) }, SAMPLE_SECS);
+        }
+        assert_eq!(w.value(), 2.);
+    }
+
+    #[test]
+    fn a_late_first_sample_rewinds_then_slow_frames_reach_the_target() {
+        let mut w = Watch::new(33., 0.);
+        w.sample(playing(3.), 3.);
+        assert_eq!(w.value(), 0.);
+        assert_eq!(w.resume_at(3., 0), Some(0.));
+        for i in 1..=11 {
+            w.sample(Sample { seeks: 1, ..playing(f64::from(i) * 3.) }, 3.);
+        }
+        assert_eq!(w.value(), 33.);
+    }
+
+    #[test]
+    fn jumps_speed_and_hidden_time_after_the_start_count_nothing() {
+        let mut w = Watch::new(33., 0.);
+        w.sample(playing(0.), SAMPLE_SECS);
+        w.sample(playing(3.), SAMPLE_SECS);
+        assert_eq!(w.value(), 0.);
+        w.sample(Sample { rate: 2., ..playing(3.5) }, 3.);
+        w.sample(Sample { seeks: 1, ..playing(20.) }, 3.);
+        w.hidden(3.);
+        w.sample(playing(23.), 3.);
+        assert_eq!(w.value(), 0.);
+        let mut w = Watch::new(33., 0.);
+        w.sample(Sample { seeks: 1, ..playing(0.3) }, SAMPLE_SECS);
+        assert_eq!(w.value(), 0.);
     }
 
     #[test]

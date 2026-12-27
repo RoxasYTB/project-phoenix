@@ -127,6 +127,9 @@ pub const RATES: [f64; 7] = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
 const IDLE_HIDE: Duration = Duration::from_secs(3);
 const LEGACY_IDLE_FULLSCREEN: Duration = Duration::from_secs(1);
 const OFFSCREEN: Duration = Duration::from_millis(300);
+const STALL_TICKS: u32 = 20;
+const PICTURE_SLACK: f64 = 0.5;
+const MAX_PATIENCE: Duration = Duration::from_secs(10);
 const VOLUME_HIDE: Duration = Duration::from_millis(150);
 const POP_MS: f32 = 1000.;
 
@@ -286,6 +289,22 @@ enum Load {
     Failed,
 }
 
+impl Load {
+    fn fps(&self) -> f64 {
+        match self {
+            Load::Ready(_, p) => video_file::output_fps(p.fps),
+            _ => 1.,
+        }
+    }
+
+    fn duration(&self) -> Option<f64> {
+        match self {
+            Load::Ready(_, p) => p.duration,
+            _ => None,
+        }
+    }
+}
+
 struct Seek {
     bounds: Bounds<Pixels>,
     resume: bool,
@@ -302,7 +321,13 @@ struct Player {
     started: bool,
     position: f64,
     image: Option<Arc<RenderImage>>,
+    image_time: f64,
+    polled: Instant,
+    poll_gap: Duration,
+    frozen: bool,
     painted: Option<Instant>,
+    seen: u64,
+    seen_at: Instant,
     shown_at: Option<Bounds<Pixels>>,
     hovered: bool,
     moved: Instant,
@@ -341,7 +366,13 @@ impl Player {
             started: false,
             position: 0.,
             image: None,
+            image_time: 0.,
+            polled: Instant::now(),
+            poll_gap: Duration::ZERO,
+            frozen: false,
             painted: None,
+            seen: 0,
+            seen_at: Instant::now(),
             shown_at: None,
             hovered: false,
             moved: Instant::now(),
@@ -393,6 +424,13 @@ impl Player {
         self.seek.is_some() || self.speed_open || self.volume_drag.is_some() || ((self.hovered || self.state == State::Ended) && !idle)
     }
 
+    fn check_picture(&mut self, now: Instant, clock: f64, step: f64) {
+        let gap = now.saturating_duration_since(self.polled);
+        let allowed = gap.max(self.poll_gap).as_secs_f64() * self.rate + step + PICTURE_SLACK;
+        self.frozen = clock - self.image_time > allowed;
+        (self.polled, self.poll_gap) = (now, gap);
+    }
+
     fn loading(&self) -> bool {
         self.state == State::Playing && !(self.started && self.session.is_some())
     }
@@ -410,6 +448,11 @@ struct Store {
     focus: Option<gpui::FocusHandle>,
     silent: bool,
     retired: (Images, Images),
+    frames: u64,
+    asked: Option<Instant>,
+    waits: u32,
+    lag: Option<Duration>,
+    hidden: bool,
 }
 
 type Images = Vec<Arc<RenderImage>>;
@@ -556,9 +599,14 @@ fn evict(cx: &mut App, now: Instant) {
 
 fn set_state(cx: &mut App, key: &SharedString, state: State, user: bool) {
     let now = Instant::now();
+    let frames = store(cx).frames;
     let Some(p) = store(cx).players.get_mut(key) else { return };
     if p.state == state {
         return;
+    }
+    if state == State::Playing {
+        (p.seen, p.seen_at) = (frames, now);
+        p.polled = now;
     }
     if state == State::Paused || state == State::Ended {
         p.position = p.current();
@@ -748,6 +796,8 @@ fn ensure_ticker(cx: &mut App) {
         return;
     }
     st.ticking = true;
+    st.waits = 0;
+    st.asked = None;
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_millis(16)).await;
@@ -818,9 +868,18 @@ fn tick(cx: &mut App) -> bool {
     let keys: Vec<SharedString> = store(cx).players.keys().cloned().collect();
     let mut busy = fullscreen.is_some();
     let mut dirty = false;
+    let st = store(cx);
+    if st.asked.is_some() {
+        st.waits = st.waits.saturating_add(1);
+    }
+    let patience = st.lag.map_or(MAX_PATIENCE, |l| l.saturating_mul(3).clamp(OFFSCREEN, MAX_PATIENCE));
+    let stalled = st.waits > STALL_TICKS && st.asked.is_some_and(|t| now.saturating_duration_since(t) > patience);
+    let (frames, hidden) = (st.frames, st.hidden);
     for key in keys {
-        let offscreen = store(cx).players.get(&key).is_some_and(|p| p.state == State::Playing && p.painted.is_none_or(|t| now.duration_since(t) > OFFSCREEN));
-        if offscreen && fullscreen.as_ref() != Some(&key) {
+        let offscreen = store(cx).players.get(&key).is_some_and(|p| {
+            p.state == State::Playing && (hidden || stalled || (frames > p.seen && now.saturating_duration_since(p.seen_at) > OFFSCREEN))
+        });
+        if offscreen && (hidden || fullscreen.as_ref() != Some(&key)) {
             if let Some(p) = store(cx).players.get_mut(&key) {
                 p.offscreen = true;
             }
@@ -883,6 +942,8 @@ fn tick(cx: &mut App) -> bool {
             continue;
         };
         s.set_volume(vol);
+        let step = p.rate / p.load.fps().max(1.);
+        let duration = p.load.duration().filter(|_| !looped);
         let mut fresh = None;
         let mut started = p.started;
         if !started {
@@ -900,14 +961,24 @@ fn tick(cx: &mut App) -> bool {
             fresh = s.poll();
         }
         let ended = !looped && s.finished();
+        let clock = duration.map_or(s.position(), |d| s.position().min(d));
+        let fresh_start = started && !p.started;
         p.started = started;
+        let time = fresh.as_ref().map(|f| f.time);
         let old = match fresh.and_then(frame_image) {
             Some(img) => {
                 dirty = true;
+                p.image_time = time.unwrap_or(p.image_time);
                 p.image.replace(img)
             }
             None => None,
         };
+        if fresh_start {
+            (p.polled, p.poll_gap) = (now, Duration::ZERO);
+        }
+        if started {
+            p.check_picture(now, clock, step);
+        }
         retire(cx, old);
         if ended {
             set_state(cx, &key, State::Ended, false);
@@ -919,9 +990,27 @@ fn tick(cx: &mut App) -> bool {
         st.ticking = false;
     }
     if dirty {
+        store(cx).asked.get_or_insert_with(Instant::now);
         cx.refresh_windows();
     }
     busy
+}
+
+fn count_frame(cx: &mut App) {
+    let Some(st) = cx.has_global::<Store>().then(|| store(cx)) else { return };
+    if let Some(asked) = st.asked.take() {
+        st.frames += 1;
+        st.lag = Some(asked.elapsed());
+        st.waits = 0;
+    }
+}
+
+pub fn frame_probe() -> gpui::Canvas<()> {
+    gpui::canvas(|_, _, cx| count_frame(cx), |_, _, _, _| {})
+}
+
+pub fn set_hidden(hidden: bool, cx: &mut App) {
+    store(cx).hidden = hidden;
 }
 
 fn time_font(cx: &App) -> SharedString {
@@ -1716,8 +1805,11 @@ fn tracker(key: SharedString, src: SharedString, looped: bool, plays: Option<boo
             if fullscreen {
                 st.fs_width = f32::from(window.viewport_size().width);
             }
+            let frames = st.frames;
             let Some(p) = st.players.get_mut(&key) else { return };
-            p.painted = Some(Instant::now());
+            let now = Instant::now();
+            p.painted = Some(now);
+            (p.seen, p.seen_at) = (frames, now);
             p.offscreen = false;
             p.want_max = want;
             if !fullscreen {
@@ -2336,9 +2428,10 @@ pub struct Playback {
 }
 
 pub fn playback(cx: &App, key: &SharedString) -> Option<Playback> {
-    let p = cx.try_global::<Store>()?.players.get(key)?;
-    let stale = p.state == State::Playing && p.painted.is_none_or(|t| t.elapsed() > OFFSCREEN);
-    (p.image.is_some() && !p.offscreen && !stale).then(|| Playback { state: p.state, position: p.current(), rate: p.rate, seeks: p.seeks })
+    let st = cx.try_global::<Store>()?;
+    let p = st.players.get(key)?;
+    let stale = p.state == State::Playing && (p.painted.is_none() || st.hidden || st.frames > p.seen || st.waits > STALL_TICKS);
+    (p.image.is_some() && !p.offscreen && !stale && !p.frozen).then(|| Playback { state: p.state, position: p.current(), rate: p.rate, seeks: p.seeks })
 }
 
 pub fn rewind(cx: &mut App, key: &SharedString, secs: f64) {
@@ -2445,6 +2538,141 @@ mod tests {
             assert_eq!(playback(cx, &key).map(|p| p.seeks), Some(1));
             drag_to(cx, &key, 1.2);
             assert_eq!(playback(cx, &key).map(|p| (p.position, p.seeks)), Some((1.2, 2)));
+        });
+    }
+
+    fn playing_with_picture(cx: &mut App) -> SharedString {
+        let key: SharedString = "quest:1".into();
+        let mut p = Player::new("local//nonexistent.mp4".into(), false);
+        p.image = frame_image(video_file::Frame { time: 0., width: 1, height: 1, data: vec![0; 4] });
+        p.painted = Some(Instant::now());
+        store(cx).players.insert(key.clone(), p);
+        set_state(cx, &key, State::Playing, false);
+        key
+    }
+
+    fn ago(secs: f64) -> Instant {
+        Instant::now().checked_sub(Duration::from_secs_f64(secs)).unwrap()
+    }
+
+    fn state_of(cx: &mut App, key: &SharedString) -> State {
+        store(cx).players[key].state
+    }
+
+    #[gpui::test]
+    fn a_slow_frame_neither_pauses_nor_hides_the_player(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| {
+            let key: SharedString = "quest:1".into();
+            play_at(cx, &key, &"local//nonexistent.mp4".into(), 0.);
+            let p = store(cx).players.get_mut(&key).unwrap();
+            p.image = frame_image(video_file::Frame { time: 0., width: 1, height: 1, data: vec![0; 4] });
+            p.painted = Some(ago(3.));
+            p.seen_at = ago(3.);
+            tick(cx);
+            assert_eq!(state_of(cx, &key), State::Playing);
+            assert!(playback(cx, &key).is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn a_full_frame_without_the_player_hides_it_at_once_then_pauses_it(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        let key = cx.update(|_, cx| {
+            let key = playing_with_picture(cx);
+            tick(cx);
+            key
+        });
+        cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(10.), px(10.)), |_, _| frame_probe());
+        cx.update(|_, cx| {
+            assert_eq!(store(cx).frames, 1);
+            assert_eq!(playback(cx, &key), None);
+            tick(cx);
+            assert_eq!(state_of(cx, &key), State::Playing);
+            store(cx).players.get_mut(&key).unwrap().seen_at = ago(0.4);
+            tick(cx);
+            assert_eq!(state_of(cx, &key), State::Paused);
+            assert_eq!(playback(cx, &key), None);
+        });
+    }
+
+    #[gpui::test]
+    fn a_frame_that_was_not_asked_for_changes_nothing(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| {
+            let key = playing_with_picture(cx);
+            count_frame(cx);
+            assert_eq!(store(cx).frames, 0);
+            assert!(playback(cx, &key).is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn a_hidden_window_pauses_the_player(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        let key = cx.update(|window, cx| {
+            window.observe_window_visibility(|v, _, cx| set_hidden(!v.is_visible(), cx)).detach();
+            playing_with_picture(cx)
+        });
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        cx.update(|_, cx| {
+            assert_eq!(playback(cx, &key), None);
+            tick(cx);
+            assert_eq!(state_of(cx, &key), State::Paused);
+            assert_eq!(playback(cx, &key), None);
+        });
+    }
+
+    #[gpui::test]
+    fn frames_that_never_come_stop_the_quest_then_the_player(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| {
+            let key = playing_with_picture(cx);
+            for _ in 0..=STALL_TICKS {
+                tick(cx);
+            }
+            assert!(playback(cx, &key).is_some());
+            tick(cx);
+            assert_eq!(playback(cx, &key), None);
+            assert_eq!(state_of(cx, &key), State::Playing);
+            store(cx).asked = Some(ago(11.));
+            tick(cx);
+            assert_eq!(state_of(cx, &key), State::Paused);
+        });
+    }
+
+    #[gpui::test]
+    fn a_frozen_picture_is_not_reported_while_the_position_moves(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| {
+            let key = playing_with_picture(cx);
+            let start = Instant::now();
+            let p = store(cx).players.get_mut(&key).unwrap();
+            p.polled = start;
+            p.check_picture(start + Duration::from_secs(3), 2.9, 0.1);
+            assert!(playback(cx, &key).is_some(), "one slow draw behind");
+            let p = store(cx).players.get_mut(&key).unwrap();
+            p.check_picture(start + Duration::from_millis(3016), 2.916, 0.1);
+            assert!(playback(cx, &key).is_some(), "second tick right after the draw");
+            let p = store(cx).players.get_mut(&key).unwrap();
+            p.check_picture(start + Duration::from_secs(6), 5.9, 0.1);
+            assert_eq!(playback(cx, &key), None);
+            let p = store(cx).players.get_mut(&key).unwrap();
+            p.image_time = 5.9;
+            p.check_picture(start + Duration::from_millis(6016), 5.916, 0.1);
+            assert!(playback(cx, &key).is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn a_hidden_window_pauses_a_fullscreen_player_too(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| {
+            let key = playing_with_picture(cx);
+            store(cx).fullscreen = Some(key.clone());
+            set_hidden(true, cx);
+            tick(cx);
+            assert_eq!(state_of(cx, &key), State::Paused);
         });
     }
 

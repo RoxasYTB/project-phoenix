@@ -162,6 +162,7 @@ pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Opt
             }
             !hide
         });
+        window.observe_window_visibility(|visibility, _, cx| ui::chat::video_player::set_hidden(!visibility.is_visible(), cx)).detach();
         view.read(cx).focus.clone().focus(window, cx);
         cx.new(|cx| Root::new(view, window, cx))
     })

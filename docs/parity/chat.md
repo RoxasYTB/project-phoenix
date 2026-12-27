@@ -268,7 +268,7 @@ velocity and restarts from the current scrollTop).
 ## YouTube embed playback (30/11)
 - ✅ The play and open buttons of a video embed stop the click: the thumbnail viewer no longer opens behind them. Client: `.embedVideoActions_XyW1ZT{pointer-events:none}`, only `.embedVideoAction_XyW1ZT` take clicks (cache `685143.94ab7b876f4cf9ce.css`).
 - ✅ Play swaps the thumbnail for an inline player in the same box (`.embedIframe_XyW1ZT{width:100%;height:100%}`, `.embedVideo_XyW1ZT img,video{border-radius:4px}`), portrait Shorts keep the 400x450 box from `embed_rules::media_max`. The client loads a youtube-nocookie iframe with autoplay; Phoenix resolves the streams with `yt-dlp -g` (separate video and audio URLs, avc1/mp4a at most 1280px, see `media/ytdlp.rs`) and plays them through the attachment pipeline (`video_file`, ffmpeg, sound on the chosen output). Controls: play/pause, timeline, volume, fullscreen from the attachment player, plus an "Open Link" button in the top right on hover.
-- ✅ Playback pauses when the embed leaves the screen (player OFFSCREEN rule) and when another video starts.
+- ✅ Playback pauses when the embed leaves the screen (a complete frame drawn without the player, a hidden window, or frames that stop coming; a slow frame alone does not pause) and when another video starts.
 - Fallback: without yt-dlp, or when it fails to resolve the video, play opens the page in the browser as before.
 - ➖ The YouTube iframe chrome (title bar, YouTube logo, quality menu) belongs to the third-party iframe; Phoenix plays the video with its own player and draws its own controls.
 
