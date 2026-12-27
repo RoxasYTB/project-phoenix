@@ -263,6 +263,10 @@ pub fn char_counter(remaining: i64) -> gpui::Div {
 }
 
 pub fn send_button<H: 'static>(can_send: bool, on_send: fn(&mut H, &mut gpui::Window, &mut Context<H>), cx: &mut Context<H>) -> gpui::Stateful<gpui::Div> {
+    send_face(can_send).when(can_send, |b| b.on_click(cx.listener(move |a, _, w, cx| on_send(a, w, cx))))
+}
+
+fn send_face(can_send: bool) -> gpui::Stateful<gpui::Div> {
     phoenix_ui_kit::a11y::named(div().id("send"), gpui::Role::Button, || phoenix_i18n::t!("pe.send_message"))
         .size(z(32.))
         .rounded(z(8.))
@@ -274,7 +278,21 @@ pub fn send_button<H: 'static>(can_send: bool, on_send: fn(&mut H, &mut gpui::Wi
             b.cursor_pointer()
                 .hover(|s| s.bg(c(phoenix_theme::tok(idx::INTERACTIVE_BACKGROUND_SELECTED))))
                 .tooltip(phoenix_ui_kit::tooltip::tip(phoenix_i18n::t!("menu.send_message")))
-                .on_click(cx.listener(move |a, _, w, cx| on_send(a, w, cx)))
         })
-        .when(!can_send, |b| b.cursor(gpui::CursorStyle::OperationNotAllowed))
+        .when(!can_send, |b| b.opacity(0.5).cursor(gpui::CursorStyle::OperationNotAllowed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_disabled_send_button_is_faded_and_not_allowed() {
+        let mut off = send_face(false);
+        assert_eq!(off.style().opacity, Some(0.5));
+        assert_eq!(off.style().mouse_cursor, Some(gpui::CursorStyle::OperationNotAllowed));
+        let mut on = send_face(true);
+        assert_eq!(on.style().opacity, None);
+        assert_eq!(on.style().mouse_cursor, Some(gpui::CursorStyle::PointingHand));
+    }
 }

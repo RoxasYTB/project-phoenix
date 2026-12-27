@@ -46,7 +46,7 @@ GIF après (démo, rendu hors écran à ~18 i/s) au changelog du dashboard le 29
 | Salon verrouillé `modeLocked_TNyK-N` | `not-allowed` | pas de salon « verrouillé » distinct dans Phoenix | ➖ |
 | Membre `clickable_J1Adu_` | `pointer` au survol | `pointer` | ✅ |
 | Barre d'actions, bouton désactivé `disabled_Z0MHyc` | `default`, opacité .5 | opacité .5, curseur `default` (Publier déjà publié, `toolbar::published_button`) | ✅ 26/12, test `the_disabled_bar_button_is_faded_with_the_default_cursor` |
-| Bouton du compositeur désactivé `disabled_hfM7yP` | `not-allowed`, opacité .5 | — | ❌ non vérifié |
+| Bouton du compositeur désactivé `disabled_hfM7yP` | `not-allowed`, opacité .5. Bouton d'envoi (module `el`, styles 757261) désactivé sans texte, fichier ni aperçu de sticker ; `disabled_hfM7yP` vient du module 243185 (styles 257100), couleur `--icon-muted`, sans fond au survol | `composer_bars::send_button` : opacité .5, `not-allowed`, `ICON_MUTED`, sans survol ni clic (salon en lecture seule : boutons masqués) | ✅ 27/12, test `the_disabled_send_button_is_faded_and_not_allowed` |
 | Réaction en lecture seule `reactionReadOnly_MmKct8` | `not-allowed` | `message_ext::reaction_gate` (rules of module 707985: lurking, timeout, system DM, locked thread, media post, no `ADD_REACTIONS`), pill click and tooltip off, add buttons hidden | ✅ |
 | Élément de menu non interactif / désactivé `nonInteractive_M3qk4j`, `disabled_M3qk4j` | `default` (désactivé : opacité .5, sans pointer-events) | `MenuItem::Disabled` sans `cursor_pointer` | ✅ |
 | Onglet de la boîte de réception sélectionné `selected_6zZYhF` | `default` (désactivé en haut : `not-allowed`) | `default` quand l'onglet est actif (`inbox::tab_bar`) | ✅ corrigé |

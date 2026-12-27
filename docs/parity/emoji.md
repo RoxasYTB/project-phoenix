@@ -103,7 +103,7 @@ Module `767143` of `web.b63d846b329d6470.js` (`MV` Unicode, `iP`/`ee` custom, `Z
 | CTA: Get Nitro (opens Nitro settings) or Join Server (`joinGuild` then route, guarded write) | `cta_button` | ✅ (join never run in tests) |
 | Guild section: "This emoji is from" / "Get this emoji from", icon 32, name heading-sm, "N Online" • "Join Server" link or "Discoverable Server", else "Invite-only server" | `guild_row` | ✅ |
 | Show More Emoji (discoverable, not joined, >1 emoji): chevron rotated −90° when collapsed, up to 12 other emoji 32 px | `body` | ✅ |
-| Pack emoji (Nitro packs) | no CTA, no pack card | ❌ pack card not built |
+| Pack emoji (Nitro packs) | no CTA, no pack card. Client (module 450707): no CTA and the description `/jdd/7` with a help link; the pack card only replaces it under experiment `2026-09-default-emojis` (490035, off by default). Phoenix shows neither; the `/jdd/7` text is not in the cached files | ❌ description and experimental pack card not built |
 | "Learn more" link inside `U6vLcA` | inline `InteractiveText` run, opens Nitro settings | ✅ |
 | Close on scroll (`scrollBehavior: close`) and Escape | `chat_on_scroll`, `close_popouts` | ✅ |
 | Get Nitro button | module 465794: Mana button `variant: expressive`, `NitroWheelIcon`, size sm, icon size map `{sm: "xs"}` = 16 px | ✅ |
