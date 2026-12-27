@@ -231,6 +231,7 @@ thread_local! {
     static POPOUT: Cell<Option<(Popout, gpui::Point<gpui::Pixels>)>> = const { Cell::new(None) };
     static BUTTONS: Cell<[Option<gpui::Bounds<gpui::Pixels>>; 2]> = const { Cell::new([None, None]) };
     static QUESTS: RefCell<Option<Vec<Quest>>> = const { RefCell::new(None) };
+    static CLAIMING: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     static BALANCE: Cell<Option<u64>> = const { Cell::new(None) };
     static REQUESTED: Cell<bool> = const { Cell::new(false) };
     static FAILED: Cell<bool> = const { Cell::new(false) };
@@ -462,11 +463,44 @@ pub fn set_status(us: &Value) -> bool {
         (true, claimed)
     });
     if claimed {
-        CLAIMED.with(|c| *c.borrow_mut() = None);
-        CLAIMED_REQUESTED.with(|r| r.set(false));
+        forget_claimed_tab();
     }
     let barred = crate::quest_bar::set_status(us);
     listed || barred
+}
+
+fn forget_claimed_tab() {
+    CLAIMED.with(|c| *c.borrow_mut() = None);
+    CLAIMED_REQUESTED.with(|r| r.set(false));
+}
+
+pub fn begin_claim(id: u64) -> bool {
+    CLAIMING.with(|c| {
+        let mut c = c.borrow_mut();
+        let free = !c.contains(&id);
+        if free {
+            c.push(id);
+        }
+        free
+    })
+}
+
+pub fn end_claim(id: u64) {
+    CLAIMING.with(|c| c.borrow_mut().retain(|x| *x != id));
+}
+
+pub fn claim_reply(id: u64, reply: &Value) -> bool {
+    if reply["claimed_at"].as_str().is_none() {
+        return false;
+    }
+    QUESTS.with(|list| {
+        if let Some(list) = list.borrow_mut().as_mut() {
+            list.retain(|q| q.id != id);
+        }
+    });
+    forget_claimed_tab();
+    crate::quest_bar::mark_claimed(id);
+    true
 }
 
 fn video_url(tasks: &serde_json::Map<String, Value>) -> Option<SharedString> {
@@ -619,12 +653,16 @@ pub const PAID_TERMS_ORBS: &str = "https://discord.com/terms/paid-services-terms
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cta {
     Enroll(u64),
+    Claim(u64),
     Open(SharedString),
     Preview(SharedString),
     Video { quest: u64, enroll: bool },
 }
 
 pub fn primary_label(q: &Quest) -> SharedString {
+    if q.completed && !q.claimed {
+        return phoenix_i18n::t!("quests.bar_claim");
+    }
     match q.task {
         Task::Video { seconds } if !q.completed => {
             let left = (seconds as f64 * f64::from(1. - q.progress.clamp(0., 1.))).round() as u64;
@@ -640,6 +678,9 @@ pub fn primary_label(q: &Quest) -> SharedString {
 }
 
 pub fn primary_cta(q: &Quest, label: &SharedString) -> Cta {
+    if q.completed && !q.claimed {
+        return Cta::Claim(q.id);
+    }
     match (q.task, q.enrolled) {
         (Task::Video { .. }, enrolled) => Cta::Video { quest: q.id, enroll: !enrolled },
         (_, true) => Cta::Preview(label.clone()),
@@ -1376,6 +1417,30 @@ mod tests {
 
         assert!(set_status(&serde_json::json!({"quest_id": "3", "enrolled_at": "2026-01-01T00:00:00+00:00", "completed_at": "x", "claimed_at": "x"})));
         assert!(quest(3).is_none());
+        QUESTS.with(|q| *q.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_completed_quest_offers_its_reward_until_claimed() {
+        let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap().with_timezone(&Utc);
+        QUESTS.with(|q| *q.borrow_mut() = Some(parse(&sample(), now)));
+        for id in [2, 3] {
+            assert!(set_status(&serde_json::json!({"quest_id": id.to_string(), "enrolled_at": "x", "completed_at": "x", "claimed_at": null})));
+            let done = quest(id).unwrap();
+            let label = primary_label(&done);
+            assert_eq!(label, phoenix_i18n::t!("quests.bar_claim"));
+            assert_eq!(primary_cta(&done, &label), Cta::Claim(id));
+        }
+        assert!(begin_claim(3));
+        assert!(!begin_claim(3));
+        end_claim(3);
+        assert!(begin_claim(3));
+        end_claim(3);
+        assert!(!claim_reply(3, &serde_json::json!({"claimed_at": null, "errors": []})));
+        assert!(quest(3).is_some());
+        assert!(claim_reply(3, &serde_json::json!({"claimed_at": "2026-01-01T00:00:00+00:00"})));
+        assert!(quest(3).is_none());
+        assert!(quest(2).is_some());
         QUESTS.with(|q| *q.borrow_mut() = None);
     }
 

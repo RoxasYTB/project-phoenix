@@ -115,6 +115,8 @@ fn backend(api_base: String, gateway_url: String, store: Arc<dyn TokenStore>) ->
         suspended_token: Mutex::new(None),
         remote_auth: Mutex::new(None),
         pre_rest: Mutex::new(None),
+        register_rest: Mutex::new(None),
+        register_cancel: Default::default(),
         pre_session_pages: Mutex::new(Vec::new()),
         store,
         commits: Default::default(),
@@ -271,4 +273,157 @@ async fn a_restore_that_fails_after_a_switch_is_superseded() {
     let res = tokio::time::timeout(Duration::from_secs(20), b.restore_session().unwrap()).await.unwrap();
     assert!(res.err().unwrap().is_superseded());
     assert_eq!(value(&store.main), None, "the dead token is still forgotten");
+}
+
+type Requests = Arc<Mutex<Vec<(String, String)>>>;
+
+async fn register_rest(me_status: &'static str) -> (String, Requests) {
+    register_server(me_status, ("201 Created", r#"{"token":"new-token"}"#), Duration::ZERO).await
+}
+
+async fn register_server(me_status: &'static str, reply: (&'static str, &'static str), delay: Duration) -> (String, Requests) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let requests = Requests::default();
+    let seen = requests.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16384];
+                let mut len = 0;
+                let (head, sent) = loop {
+                    match s.read(&mut buf[len..]).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => len += n,
+                    }
+                    let text = String::from_utf8_lossy(&buf[..len]).into_owned();
+                    let Some((head, sent)) = text.split_once("\r\n\r\n") else { continue };
+                    let head = head.to_ascii_lowercase();
+                    let want = head.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap_or(0);
+                    if sent.len() >= want {
+                        break (head, sent.to_owned());
+                    }
+                };
+                let post = head.starts_with("post /auth/register ");
+                let (status, body) = if head.starts_with("get /experiments") {
+                    ("200 OK", r#"{"fingerprint":"fp.test","assignments":[]}"#)
+                } else if head.starts_with("get /auth/location-metadata ") {
+                    ("200 OK", r#"{"consent_required":false,"promotional_email_opt_in":{"required":true,"pre_checked":true}}"#)
+                } else if post {
+                    reply
+                } else if head.starts_with("get /users/@me ") {
+                    (me_status, r#"{"id":"2","username":"b","discriminator":"0"}"#)
+                } else {
+                    ("200 OK", "{}")
+                };
+                seen.lock().push((head, sent));
+                if post {
+                    tokio::time::sleep(delay).await;
+                }
+                let resp = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+                let _ = s.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    (base, requests)
+}
+
+fn registration() -> phoenix_backend::types::auth::RegisterRequest {
+    phoenix_backend::types::auth::RegisterRequest {
+        email: "new@phoenix.test".into(),
+        username: "newuser".into(),
+        password: "correct horse".into(),
+        date_of_birth: "2000-01-02".into(),
+        consent: true,
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn register_creates_the_account_then_connects() {
+    let store = Arc::new(Accounts::default());
+    let (rest, requests) = register_rest("200 OK").await;
+    let b = backend(rest, ready_gateway().await, store.clone());
+    let meta = b.location_metadata().await.unwrap();
+    assert!(!meta.consent_required);
+    assert!(meta.promo_email.is_some_and(|p| p.required && p.pre_checked));
+    let res = tokio::time::timeout(Duration::from_secs(20), b.register(registration())).await.unwrap().unwrap();
+    assert!(res.is_ok());
+    let posts: Vec<_> = requests.lock().iter().filter(|r| r.0.starts_with("post /auth/register ")).cloned().collect();
+    assert_eq!(posts.len(), 1);
+    let body: serde_json::Value = serde_json::from_str(&posts[0].1).unwrap();
+    assert_eq!(body["fingerprint"], "fp.test");
+    assert!(posts[0].0.contains("x-fingerprint: fp.test"));
+    assert!(!posts[0].0.contains("authorization:"));
+    assert_eq!(value(&store.main).as_deref(), Some("new-token"));
+    assert!(b.inner.register_rest.lock().is_none());
+    b.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_created_account_that_cannot_log_in_says_so() {
+    let (rest, _) = register_rest("401 Unauthorized").await;
+    let b = backend(rest, ready_gateway().await, Arc::new(Accounts::default()));
+    let res = tokio::time::timeout(Duration::from_secs(20), b.register(registration())).await.unwrap().unwrap();
+    let message = phoenix_i18n::t!("register.created_login").to_string();
+    assert_eq!(res.err(), Some(phoenix_backend::types::auth::RegisterFailure::Message(message)));
+}
+
+fn posts(requests: &Requests) -> usize {
+    requests.lock().iter().filter(|r| r.0.starts_with("post /auth/register ")).count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rate_limited_registration_is_not_sent_again_before_its_deadline() {
+    let (rest, requests) = register_server("200 OK", ("429 Too Many Requests", r#"{"retry_after":30}"#), Duration::ZERO).await;
+    let b = backend(rest, ready_gateway().await, Arc::new(Accounts::default()));
+    for _ in 0..2 {
+        let res = tokio::time::timeout(Duration::from_secs(3), b.register(registration())).await.expect("no sleeping").unwrap();
+        assert!(matches!(res.err(), Some(phoenix_backend::types::auth::RegisterFailure::RetryAfter(1..=30))));
+        b.cancel_register();
+    }
+    assert_eq!(posts(&requests), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_closed_registration_never_replaces_another_session() {
+    let store = Arc::new(Accounts::default());
+    let (rest, requests) = register_server("200 OK", ("201 Created", r#"{"token":"new-token"}"#), Duration::from_millis(500)).await;
+    let b = backend(rest, ready_gateway().await, store.clone());
+    let late = b.register(registration());
+    while posts(&requests) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    b.cancel_register();
+    b.login(Credentials::Token("other-token".into())).await.unwrap();
+    let session = b.inner.session.lock().clone().unwrap();
+    assert!(late.await.err().unwrap().is_superseded());
+    let unsent = b.register(registration());
+    b.cancel_register();
+    assert!(unsent.await.err().unwrap().is_superseded());
+    let late = b.register(registration());
+    b.inner.commits.fetch_add(1, Ordering::SeqCst);
+    assert!(late.await.err().unwrap().is_superseded());
+    assert!(b.inner.session.lock().clone().is_some_and(|s| Arc::ptr_eq(&s, &session)));
+    assert_eq!(value(&store.main).as_deref(), Some("other-token"));
+    b.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_silent_server_does_not_hang_the_form() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((s, _)) = l.accept().await {
+            open.push(s);
+        }
+    });
+    let b = backend(base, ready_gateway().await, Arc::new(Accounts::default()));
+    let both = async { tokio::join!(b.location_metadata(), b.register(registration())) };
+    let (meta, res) = tokio::time::timeout(Duration::from_secs(12), both).await.expect("bounded");
+    assert!(meta.unwrap().consent_required);
+    let message = phoenix_i18n::t!("login.network_error").to_string();
+    assert_eq!(res.unwrap().err(), Some(phoenix_backend::types::auth::RegisterFailure::Message(message)));
 }

@@ -7,6 +7,8 @@ use super::*;
 use phoenix_theme::Density;
 use phoenix_backend::types::auth::MfaMethod;
 use phoenix_backend::types::auth::MfaOptions;
+use phoenix_backend::types::auth::{LocationMetadata, PromoEmailOptIn, RegisterFailure, RegisterRequest};
+use phoenix_api::rest::auth::{LocationMetadataReply, RegisterBody};
 use phoenix_backend::types::auth::RemoteAuthUpdate;
 use phoenix_theme::AppTheme;
 use phoenix_backend::types::synced::SettingsPatch;
@@ -100,7 +102,113 @@ fn mfa_err(e: ApiError) -> BackendError {
     }
 }
 
+const LOCATION_TIMEOUT: Duration = Duration::from_secs(5);
+const REGISTER_FIELDS: [&str; 6] = ["email", "phone", "username", "password", "global_name", "date_of_birth"];
+
+fn location_of(reply: LocationMetadataReply) -> LocationMetadata {
+    LocationMetadata {
+        consent_required: reply.consent_required.unwrap_or(true),
+        minimum_age: None,
+        promo_email: reply.promotional_email_opt_in.map(|p| PromoEmailOptIn { required: p.required, pre_checked: p.pre_checked }),
+    }
+}
+
+fn register_failure(e: ApiError) -> RegisterFailure {
+    let network = || RegisterFailure::Message(phoenix_i18n::t!("login.network_error").to_string());
+    let generic = || phoenix_i18n::t!("login_mfa.error_generic").to_string();
+    match e {
+        ApiError::RateLimited { retry_after, .. } => {
+            RegisterFailure::RetryAfter((retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0)).max(1))
+        }
+        ApiError::CaptchaRequired { .. } => RegisterFailure::Message(phoenix_i18n::t!("login.captcha_failed").to_string()),
+        ApiError::Http(_) => network(),
+        ApiError::Api { body, .. } => {
+            let fields: Vec<(String, String)> = REGISTER_FIELDS
+                .iter()
+                .flat_map(|key| {
+                    body.errors
+                        .as_ref()
+                        .and_then(|e| e.get(key)?.get("_errors")?.as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(move |e| Some(((*key).to_owned(), e.get("message")?.as_str()?.to_owned())))
+                })
+                .collect();
+            if !fields.is_empty() {
+                return RegisterFailure::Fields(fields);
+            }
+            let message = body.errors.as_ref().and_then(first_field_error).filter(|m| !m.is_empty());
+            RegisterFailure::Message(message.or_else(|| Some(body.message.clone()).filter(|m| !m.is_empty())).unwrap_or_else(generic))
+        }
+        _ => RegisterFailure::Message(generic()),
+    }
+}
+
+async fn create_account(inner: &Inner, req: &RegisterRequest) -> Result<Secret, RegisterFailure> {
+    let rest = inner.register_client();
+    let fingerprint = tokio::time::timeout(LOCATION_TIMEOUT, rest.ensure_fingerprint()).await.ok().flatten();
+    let Some(fingerprint) = fingerprint else {
+        return Err(RegisterFailure::Message(phoenix_i18n::t!("login.network_error").to_string()));
+    };
+    rest.set_referer_route("/register");
+    let body = RegisterBody {
+        fingerprint: &fingerprint,
+        email: &req.email,
+        username: &req.username,
+        global_name: Some(req.global_name.as_str()).filter(|n| !n.is_empty()),
+        password: &req.password,
+        invite: None,
+        consent: req.consent,
+        phone_token: None,
+        date_of_birth: &req.date_of_birth,
+        gift_code_sku_id: None,
+        guild_template_code: None,
+        promotional_email_opt_in: req.promotional_email_opt_in,
+    };
+    rest.register(&body).await.map(Secret::new).map_err(register_failure)
+}
+
 impl DiscordBackend {
+    pub(super) fn location_metadata_impl(&self) -> BoxFuture<LocationMetadata> {
+        self.spawn(move |inner| async move {
+            let rest = inner.register_client();
+            let read = async {
+                rest.ensure_fingerprint().await;
+                rest.set_referer_route("/register");
+                rest.location_metadata().await
+            };
+            let reply = tokio::time::timeout(LOCATION_TIMEOUT, read).await;
+            Ok(reply.ok().and_then(Result::ok).map(location_of).unwrap_or_default())
+        })
+    }
+
+    pub(super) fn register_impl(&self, req: RegisterRequest) -> BoxFuture<Result<ReadyData, RegisterFailure>> {
+        let mut cancelled = self.inner.register_cancel.subscribe();
+        let commits = self.inner.commits.load(std::sync::atomic::Ordering::SeqCst);
+        self.spawn(move |inner| async move {
+            let closed = cancelled.clone();
+            let state = inner.clone();
+            let wanted = move || !closed.has_changed().unwrap_or(true) && state.commits.load(std::sync::atomic::Ordering::SeqCst) == commits;
+            let token = tokio::select! {
+                biased;
+                _ = cancelled.changed() => return Err(BackendError::superseded()),
+                token = create_account(&inner, &req) => token,
+            };
+            if !wanted() {
+                return Err(BackendError::superseded());
+            }
+            let token = match token {
+                Ok(token) => token,
+                Err(failure) => return Ok(Err(failure)),
+            };
+            inner.register_rest.lock().take();
+            match connect_while(inner, token, true, wanted).await {
+                Err(e) if e.is_superseded() => Err(e),
+                res => Ok(res.map_err(|_| RegisterFailure::Message(phoenix_i18n::t!("register.created_login").to_string()))),
+            }
+        })
+    }
+
     pub(super) fn mfa_options_impl(&self) -> MfaOptions {
         *self.inner.mfa_opts.lock()
     }
@@ -650,5 +758,46 @@ mod mfa_tests {
         assert_eq!(BackendError::field_errors(&e.0), Some((Some("New login location detected, please check your e-mail."), None)));
         let limited = super::super::login_err(ApiError::RateLimited { retry_after: std::time::Duration::from_secs(12), global: false });
         assert!(limited.0.contains("12") && limited.account_status().is_none());
+    }
+}
+
+#[cfg(test)]
+mod register_tests {
+    use super::*;
+    use phoenix_api::error::ApiErrorBody;
+
+    fn api(status: u16, body: serde_json::Value) -> ApiError {
+        let body: ApiErrorBody = serde_json::from_value(body).unwrap();
+        ApiError::Api { status, body: Box::new(body), raw: String::new() }
+    }
+
+    fn message(key: &str) -> RegisterFailure {
+        RegisterFailure::Message(phoenix_i18n::t(key, &[]).to_string())
+    }
+
+    #[test]
+    fn every_refusal_reaches_the_form() {
+        let limited = |ms| register_failure(ApiError::RateLimited { retry_after: Duration::from_millis(ms), global: false });
+        assert_eq!(limited(1200), RegisterFailure::RetryAfter(2));
+        assert_eq!(limited(0), RegisterFailure::RetryAfter(1));
+        let captcha = ApiError::CaptchaRequired { sitekey: None, body: Default::default() };
+        assert_eq!(register_failure(captcha), message("login.captcha_failed"));
+        let fields = serde_json::json!({"code": 50035, "message": "Invalid Form Body", "errors": {
+            "email": {"_errors": [{"message": "Taken."}, {"message": "Invalid."}]},
+            "date_of_birth": {"_errors": [{"message": "Too young."}]},
+        }});
+        assert_eq!(
+            register_failure(api(400, fields)),
+            RegisterFailure::Fields(vec![
+                ("email".into(), "Taken.".into()),
+                ("email".into(), "Invalid.".into()),
+                ("date_of_birth".into(), "Too young.".into()),
+            ])
+        );
+        let other = serde_json::json!({"message": "Invalid Form Body", "errors": {"invite": {"_errors": [{"message": "Bad invite."}]}}});
+        assert_eq!(register_failure(api(400, other)), RegisterFailure::Message("Bad invite.".into()));
+        assert_eq!(register_failure(api(403, serde_json::json!({"message": "Nope"}))), RegisterFailure::Message("Nope".into()));
+        assert_eq!(register_failure(api(502, serde_json::json!({}))), message("login_mfa.error_generic"));
+        assert_eq!(register_failure(ApiError::Protocol("x".into())), message("login_mfa.error_generic"));
     }
 }

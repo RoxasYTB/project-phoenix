@@ -336,6 +336,11 @@ mod tests {
         allows(&m, p, None)
     }
 
+    #[test]
+    fn an_agent_cannot_register_an_account() {
+        assert!(!ok(Method::POST, "/auth/register"));
+    }
+
     fn obj(pairs: &[(&str, Value)]) -> Value {
         Value::Object(pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
     }

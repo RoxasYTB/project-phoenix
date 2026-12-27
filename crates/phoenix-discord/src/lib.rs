@@ -184,6 +184,8 @@ struct Inner {
     suspended_token: Mutex<Option<Secret>>,
     remote_auth: Mutex<Option<tokio::task::AbortHandle>>,
     pre_rest: Mutex<Option<RestClient>>,
+    register_rest: Mutex<Option<RestClient>>,
+    register_cancel: tokio::sync::watch::Sender<()>,
     pre_session_pages: Mutex<Vec<Vec<api::Message>>>,
     store: Arc<dyn TokenStore>,
     saved_token: Mutex<Option<SavedToken>>,
@@ -196,6 +198,12 @@ struct Inner {
 impl Inner {
     fn rest(&self, token: &Secret) -> RestClient {
         RestClient::with_base(Some(token.expose().to_owned()), self.props.clone(), self.api_base.clone())
+    }
+    fn register_client(&self) -> RestClient {
+        self.register_rest
+            .lock()
+            .get_or_insert_with(|| RestClient::with_base(None, self.props.clone(), self.api_base.clone()).without_retries())
+            .clone()
     }
     fn emit(&self, ev: AppEvent) {
         if let Some(s) = self.sink.lock().as_ref() {
@@ -254,6 +262,8 @@ impl DiscordBackend {
                 suspended_token: Mutex::new(None),
                 remote_auth: Mutex::new(None),
                 pre_rest: Mutex::new(None),
+                register_rest: Mutex::new(None),
+                register_cancel: Default::default(),
                 pre_session_pages: Mutex::new(Vec::new()),
                 store,
                 commits: Default::default(),
@@ -315,6 +325,10 @@ fn current_route() -> String {
 }
 
 async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<ReadyData, BackendError> {
+    connect_while(inner, token, remember, || true).await
+}
+
+async fn connect_while(inner: Arc<Inner>, token: Secret, remember: bool, wanted: impl Fn() -> bool + Send) -> Result<ReadyData, BackendError> {
     let adding = inner.session.lock().is_some();
     let commits = inner.commits.load(std::sync::atomic::Ordering::SeqCst);
     let t0 = Instant::now();
@@ -410,7 +424,7 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
     };
     let _ = tokio::task::spawn_blocking(snapshot::settle).await;
 
-    if !remember && inner.commits.load(std::sync::atomic::Ordering::SeqCst) != commits {
+    if !wanted() || (!remember && inner.commits.load(std::sync::atomic::Ordering::SeqCst) != commits) {
         gateway.shutdown();
         return Err(BackendError::superseded());
     }
@@ -891,6 +905,18 @@ impl Backend for DiscordBackend {
             }
             res
         }))
+    }
+
+    fn location_metadata(&self) -> BoxFuture<phoenix_backend::types::auth::LocationMetadata> {
+        self.location_metadata_impl()
+    }
+
+    fn register(&self, req: phoenix_backend::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, phoenix_backend::types::auth::RegisterFailure>> {
+        self.register_impl(req)
+    }
+
+    fn cancel_register(&self) {
+        self.inner.register_cancel.send_replace(());
     }
 
     fn mfa_options(&self) -> phoenix_backend::types::auth::MfaOptions {

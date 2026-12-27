@@ -447,6 +447,13 @@ impl RestClient {
         Self::build(token, props, base.into())
     }
 
+    pub fn without_retries(mut self) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.max_retries = 0;
+        }
+        self
+    }
+
     fn build(token: Option<String>, props: ClientProperties, base: String) -> Self {
         let http = net::client();
         let chrome = props.user_agent().split("Chrome/").nth(1).and_then(|r| r.split(' ').next()).unwrap_or(crate::props::DEFAULT_CHROME_VERSION).to_owned();
@@ -657,6 +664,9 @@ impl RestClient {
         }
         loop {
             while let Some(wait) = self.inner.limiter.acquire(&route, &major, Instant::now()) {
+                if self.inner.max_retries == 0 && wait > ratelimit::PROBE_WAIT {
+                    return Err(Error::RateLimited { retry_after: wait, global: false });
+                }
                 tracing::debug!(%route, ?wait, "rate limit: waiting");
                 tokio::time::sleep(wait).await;
             }

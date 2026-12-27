@@ -8,6 +8,7 @@ impl QuestHost for PhoenixApp {
     fn run_quest_cta(&mut self, cta: &Cta, cx: &mut Context<Self>) {
         match cta {
             Cta::Enroll(id) => self.quest_enroll(*id, QUEST_HOME_DESKTOP, cx),
+            Cta::Claim(id) => self.quest_claim(*id, QUEST_HOME_DESKTOP, cx),
             Cta::Open(url) => cx.open_url(url),
             Cta::Preview(l) => self.stub(l, cx),
             Cta::Video { quest: id, enroll } => {
@@ -45,7 +46,24 @@ impl QuestHost for PhoenixApp {
     }
 
     fn quest_claim(&mut self, id: u64, location: u8, cx: &mut Context<Self>) {
-        self.blocked_write(crate::actions::guard::GuardedWrite::quest_claim(id, location), cx);
+        if !begin_claim(id) {
+            return;
+        }
+        let fut = self.backend.quest_write(crate::actions::guard::GuardedWrite::quest_claim(id, location));
+        cx.spawn(async move |this, cx| {
+            let res = fut.await;
+            end_claim(id);
+            let _ = this.update(cx, |a, cx| match res {
+                Ok(reply) => {
+                    if !claim_reply(id, &reply) {
+                        a.parity_toast(crate::t!("login_mfa.error_generic"), cx);
+                    }
+                    cx.notify();
+                }
+                Err(_) => a.parity_toast(crate::t!("acct.blocked"), cx),
+            });
+        })
+        .detach();
     }
 
     fn quest_video_player(key: SharedString, src: SharedString, poster: SharedString, portrait: bool, width: f32, cx: &App) -> Option<AnyElement> {

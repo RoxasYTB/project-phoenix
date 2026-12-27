@@ -1,13 +1,46 @@
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{Body, CaptchaSolution, RestClient};
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 #[derive(Deserialize)]
 struct TokenBody {
     token: String,
+}
+
+#[derive(Serialize)]
+pub struct RegisterBody<'a> {
+    pub fingerprint: &'a str,
+    pub email: &'a str,
+    pub username: &'a str,
+    pub global_name: Option<&'a str>,
+    pub password: &'a str,
+    pub invite: Option<&'a str>,
+    pub consent: bool,
+    pub phone_token: Option<&'a str>,
+    pub date_of_birth: &'a str,
+    pub gift_code_sku_id: Option<&'a str>,
+    pub guild_template_code: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotional_email_opt_in: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct PromoOptInReply {
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub pre_checked: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct LocationMetadataReply {
+    #[serde(default)]
+    pub consent_required: Option<bool>,
+    #[serde(default)]
+    pub promotional_email_opt_in: Option<PromoOptInReply>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +146,16 @@ pub struct SafetyHub {
 }
 
 impl RestClient {
+    pub async fn register(&self, body: &RegisterBody<'_>) -> Result<String> {
+        let ordered = Body::Ordered(serde_json::to_value(body)?, serde_json::to_vec(body)?);
+        let (_, bytes) = self.raw_with(Method::POST, "/auth/register", ordered, 0, &[]).await?;
+        serde_json::from_slice::<TokenBody>(&bytes).map(|t| t.token).map_err(|_| Error::Protocol("registration reply has no token".into()))
+    }
+
+    pub async fn location_metadata(&self) -> Result<LocationMetadataReply> {
+        self.call(Method::GET, "/auth/location-metadata", Body::None).await
+    }
+
     pub async fn verify_phone(&self, phone: &str, code: &str) -> Result<String> {
         let t: TokenBody = self.call(Method::POST, "/phone-verifications/verify", Body::Json(json!({ "phone": phone, "code": code }))).await?;
         Ok(t.token)
@@ -451,5 +494,62 @@ mod tests {
     fn mfa_paths_match_the_client_routes() {
         assert_eq!(login_mfa_path(LoginMfaType::Totp), "/auth/mfa/totp");
         assert_eq!(login_mfa_path(LoginMfaType::Webauthn), "/auth/mfa/webauthn");
+    }
+
+    fn register_body() -> RegisterBody<'static> {
+        RegisterBody {
+            fingerprint: "fp",
+            email: "a@b.c",
+            username: "name",
+            global_name: None,
+            password: "pw",
+            invite: None,
+            consent: true,
+            phone_token: None,
+            date_of_birth: "2000-01-02",
+            gift_code_sku_id: None,
+            guild_template_code: None,
+            promotional_email_opt_in: None,
+        }
+    }
+
+    #[test]
+    fn the_registration_body_keeps_the_client_order() {
+        let mut body = register_body();
+        let base = r#"{"fingerprint":"fp","email":"a@b.c","username":"name","global_name":null,"password":"pw","invite":null,"consent":true,"phone_token":null,"date_of_birth":"2000-01-02","gift_code_sku_id":null,"guild_template_code":null"#;
+        assert_eq!(serde_json::to_string(&body).unwrap(), format!("{base}}}"));
+        body.promotional_email_opt_in = Some(false);
+        assert_eq!(serde_json::to_string(&body).unwrap(), format!(r#"{base},"promotional_email_opt_in":false}}"#));
+    }
+
+    #[tokio::test]
+    async fn a_registration_captcha_is_replayed_with_its_headers() {
+        let (rest, server) = serve(vec![
+            ("400 Bad Request", r#"{"captcha_key":["captcha-required"],"captcha_sitekey":"site","captcha_service":"hcaptcha","captcha_rqtoken":"rq","captcha_session_id":"sess"}"#),
+            ("201 Created", r#"{"token":"fresh"}"#),
+        ])
+        .await;
+        rest.set_captcha_solver(Some(std::sync::Arc::new(|body| {
+            Box::pin(async move { Some(CaptchaSolution::from_challenge("solved".into(), &body)) })
+        })));
+        assert_eq!(timeout(rest.register(&register_body())).await.unwrap(), "fresh");
+        let seen = timeout(server).await.unwrap();
+        assert!(seen.iter().all(|r| r.0.starts_with("POST /auth/register ")));
+        assert_eq!(seen[0].1, seen[1].1);
+        for header in ["x-captcha-key: solved", "x-captcha-rqtoken: rq", "x-captcha-session-id: sess"] {
+            assert!(!seen[0].2.contains(header));
+            assert!(seen[1].2.contains(header));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_registration_is_never_retried() {
+        for (status, response) in [("429 Too Many Requests", r#"{"retry_after":0.01}"#), ("502 Bad Gateway", "{}")] {
+            let (rest, server) = serve(vec![(status, response)]).await;
+            let rest = rest.without_retries();
+            let err = timeout(rest.register(&register_body())).await.unwrap_err();
+            assert!(matches!(err, Error::RateLimited { .. } | Error::Api { status: 502, .. }));
+            assert_eq!(timeout(server).await.unwrap().len(), 1);
+        }
     }
 }

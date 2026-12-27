@@ -65,6 +65,12 @@ fn quest_watched(i: &mut Inner, body: &Value) -> Option<Vec<AppEvent>> {
     Some(vec![AppEvent::QuestStatus(status.clone())])
 }
 
+fn quest_claim(i: &mut Inner) -> Option<Vec<AppEvent>> {
+    let status = i.writes.quest.as_mut().filter(|s| !s["completed_at"].is_null())?;
+    status["claimed_at"] = json!(chrono::Utc::now().to_rfc3339());
+    Some(vec![AppEvent::QuestStatus(status.clone())])
+}
+
 fn id_of(v: &Value) -> u64 {
     v["id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0)
 }
@@ -187,6 +193,7 @@ pub(crate) fn guarded(i: &mut Inner, w: &GuardedWrite) -> Option<Vec<AppEvent>> 
     match (w.method.as_str(), parts.as_slice()) {
         ("POST", ["quests", "1", "enroll"]) => quest_enroll(i),
         ("POST", ["quests", "1", "video-progress"]) => quest_watched(i, &body),
+        ("POST", ["quests", "1", "claim-reward"]) => quest_claim(i),
         ("POST", ["oauth2", "authorize"]) => authorize(i, query_id(&w.path, "client_id")?, body),
         ("PATCH", ["guilds", g, "channels"]) => {
             let g = num(g)?;
@@ -730,6 +737,7 @@ mod tests {
         let done = write(GuardedWrite::quest_video_progress(1, 33.)).unwrap();
         assert_eq!(done["progress"]["WATCH_VIDEO"]["value"], 33.);
         assert!(!done["completed_at"].is_null());
+        assert!(write(GuardedWrite::quest_claim(1, 11)).unwrap()["claimed_at"].is_string());
     }
     use phoenix_backend::types::actions::ActionReply;
     use phoenix_backend::types::commands::{ParityReply, ParityRequest};

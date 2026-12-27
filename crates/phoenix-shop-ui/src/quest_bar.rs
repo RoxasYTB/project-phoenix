@@ -50,6 +50,14 @@ pub fn set_status(us: &serde_json::Value) -> bool {
     DECISION.with(|d| d.borrow_mut().as_mut().and_then(Option::as_mut).is_some_and(|q| quests_page::update_from_status(q, us)))
 }
 
+pub fn mark_claimed(id: u64) {
+    DECISION.with(|d| {
+        if let Some(q) = d.borrow_mut().as_mut().and_then(Option::as_mut).filter(|q| q.id == id) {
+            q.claimed = true;
+        }
+    });
+}
+
 pub fn parse_decision(v: &Value, now: DateTime<Utc>) -> Option<Quest> {
     let creative = &v["creative"];
     let config = if creative.is_object() {

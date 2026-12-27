@@ -215,7 +215,10 @@ impl RegisterForm {
         match fail {
             RegisterFailure::Fields(fields) => merge_fields(&mut self.api, fields),
             RegisterFailure::Message(m) => self.message = Some(m.into()),
-            RegisterFailure::RetryAfter(secs) => self.retry_until = Some(Instant::now() + Duration::from_secs(secs)),
+            RegisterFailure::RetryAfter(secs) => {
+                self.retry_until = Some(Instant::now() + Duration::from_secs(secs));
+                self.message = Some(phoenix_i18n::t!("login.rate_limited", secs = secs));
+            }
         }
     }
 }
@@ -302,6 +305,7 @@ pub fn open<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>)
 
 pub fn close<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
     let email = app.login_ui().register.as_ref().map(|f| f.email.read(cx).value().to_string()).unwrap_or_default();
+    app.backend().cancel_register();
     app.login_ui_mut().register = None;
     app.login_mut().error = None;
     if !email.is_empty() {
@@ -346,35 +350,63 @@ pub fn submit<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     f.busy = true;
     f.api.clear();
     f.message = None;
+    let form = f.email.entity_id();
     let fut = app.backend().register(req);
     cx.notify();
     cx.spawn(async move |this, cx| {
         let res = fut.await;
         let _ = this.update(cx, |this, cx| {
+            let same = this.login_ui().register.as_ref().is_some_and(|f| f.email.entity_id() == form);
             match res {
                 Ok(Ok(ready)) => {
                     this.login_ui_mut().register = None;
                     clear_underage();
                     this.finish_login(ready, cx);
                 }
-                Ok(Err(fail)) => {
+                Ok(Err(fail)) if same => {
                     let underage = matches!(&fail, RegisterFailure::Fields(list) if list.iter().any(|(k, _)| k == "date_of_birth"));
                     if underage {
                         mark_underage();
                     }
+                    let wait = match &fail {
+                        RegisterFailure::RetryAfter(secs) => Some(Duration::from_secs(*secs)),
+                        _ => None,
+                    };
+                    let mut until = None;
                     if let Some(f) = this.login_ui_mut().register.as_mut() {
                         f.busy = false;
                         f.apply_failure(fail);
+                        until = f.retry_until;
+                    }
+                    if let (Some(wait), Some(until)) = (wait, until) {
+                        end_rate_limit(wait, until, cx);
                     }
                 }
-                Err(e) => {
+                Err(e) if same && !e.is_superseded() => {
                     if let Some(f) = this.login_ui_mut().register.as_mut() {
                         f.busy = false;
                         f.message = Some(e.0.into());
                     }
                 }
+                _ => {}
             }
             cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn end_rate_limit<H: LoginHost>(wait: Duration, until: Instant, cx: &mut Context<H>) {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(wait).await;
+        let _ = this.update(cx, |this, cx| {
+            if let Some(f) = this.login_ui_mut().register.as_mut()
+                && f.retry_until == Some(until)
+            {
+                f.retry_until = None;
+                f.message = None;
+                cx.notify();
+            }
         });
     })
     .detach();

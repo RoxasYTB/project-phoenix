@@ -38,7 +38,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 
 | kind | done | missing | not needed |
 |---|---|---|---|
-| REST endpoints (906) | 207 | 217 | 482 |
+| REST endpoints (906) | 209 | 215 | 482 |
 | Dispatch events (201) | 83 | 59 | 59 |
 | Opcodes sent (24) | 14 | 10 | 0 |
 
@@ -87,7 +87,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 
 | kind | done | missing | not needed |
 |---|---|---|---|
-| rest | 207 | 217 | 482 |
+| rest | 209 | 215 | 482 |
 | dispatch | 83 | 59 | 59 |
 | opcode | 14 | 10 | 0 |
 
@@ -498,7 +498,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `ACTIVITY_LEAVE` | `/applications/{}/activities/{}/instances/{}/leave` | Other | P2 | missing |
 | `ACTIVITY_SHELF` | `/activities/shelf` | Other | P2 | missing |
 | `ACTIVITY_TEST_MODE` | `/activities/{}/test-mode` | Other | P2 | missing |
-| `AUTH_LOCATION_METADATA` | `/auth/location-metadata` | Account / auth | P2 | missing |
+| `AUTH_LOCATION_METADATA` | `/auth/location-metadata` | Account / auth | P2 | done |
 | `BACKGROUND_SYNC` | `/users/@me/background-sync` | Other | P2 | missing |
 | `CAPTCHA` | `/users/@me/captcha/verify` | Account / auth | P2 | missing |
 | `CAPTCHA_TEST` | `/captcha/decider` | Account / auth | P2 | missing |
@@ -528,7 +528,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `ONE_TIME_LOGIN` | `/auth/one-time-login` | Account / auth | P2 | missing |
 | `PHONE_REVERIFY` | `/users/@me/phone/reverify` | Account / auth | P2 | missing |
 | `PHONE_VERIFY_NO_PASSWORD` | `/users/@me/phone/verify` | Account / auth | P2 | missing |
-| `REGISTER` | `/auth/register` | Account / auth | P2 | missing |
+| `REGISTER` | `/auth/register` | Account / auth | P2 | done |
 | `REGISTER_INCODE_INTERVIEW` | `/age-verification/incode/interview` | Account / auth | P2 | missing |
 | `REGISTER_PHONE` | `/auth/register/phone` | Account / auth | P2 | missing |
 | `REMOTE_AUTH_CANCEL` | `/users/@me/remote-auth/cancel` | Account / auth | P2 | missing |

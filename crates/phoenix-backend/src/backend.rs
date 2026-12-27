@@ -431,6 +431,7 @@ pub trait Backend: Send + Sync + 'static {
     fn register(&self, _req: crate::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, crate::types::auth::RegisterFailure>> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.register_unavailable").to_string())) })
     }
+    fn cancel_register(&self) {}
     fn cancel_remote_auth(&self) {}
     fn authorize_ip(&self, _login: String, _code: String) -> BoxFuture<()> {
         Box::pin(async { Err(BackendError(String::new())) })
