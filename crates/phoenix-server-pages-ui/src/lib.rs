@@ -354,6 +354,18 @@ pub fn cached(guild: Id, call: &ServerCall) -> Option<Value> {
     })
 }
 
+pub fn forget_data(guild: Id) {
+    let base = format!("/guilds/{}/", guild.0);
+    let permissions = format!("/guilds/{}/commands/", guild.0);
+    with(|s| {
+        s.data.retain(|(g, path), l| {
+            let integrations = path.strip_prefix(&base).is_some_and(|p| p.starts_with("integrations") || p == "webhooks" || p.starts_with("application-commands/"))
+                || (path.starts_with("/applications/") && path.contains(&permissions));
+            *g != guild || !integrations || matches!(l, Load::Pending)
+        });
+    });
+}
+
 pub fn fetch<H: crate::Host>(app: &H, guild: Id, call: ServerCall, cx: &mut Context<H>) -> Option<Value> {
     debug_assert!(call.is_read());
     let key = phoenix_api::rest::guild_server::build(&call).path;

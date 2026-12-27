@@ -67,6 +67,9 @@ impl PhoenixApp {
         }
         self.nav.guild_menu = false;
         let Some(section) = server_settings::available_section(self, guild, section) else { return };
+        if !crate::actions::with_modal(|m| matches!(m, Some(Modal::ServerSettings(s)) if s.guild == guild)) {
+            crate::ui::server_pages::forget_data(guild);
+        }
         open_modal(Modal::ServerSettings(Box::new(server_settings::State::new(guild, section))), None);
         server_settings::load(self, cx);
         cx.notify();

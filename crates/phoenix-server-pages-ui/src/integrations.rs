@@ -398,7 +398,10 @@ fn app_page<H: crate::Host>(app: &H, guild: Id, id: &str, cx: &mut Context<H>) -
     let perms = fetch(app, guild, perm_call.clone(), cx);
     let perms_done = perms.is_some() || super::failed(guild, &perm_call).is_some();
     let (Some(ints), Some(hooks)) = (ints, hooks) else { return super::loading() };
-    let Some(a) = apps(&ints, &hooks).into_iter().find(|a| a.id == id) else { return super::loading() };
+    let Some(a) = apps(&ints, &hooks).into_iter().find(|a| a.id == id) else {
+        set_sub(guild, SECTION, Sub::Root);
+        return overview(app, guild, cx);
+    };
     let mut p = page()
         .child(breadcrumb(guild, a.name.clone().into(), cx))
         .child(

@@ -30,6 +30,69 @@ fn member_without_permissions_gets_no_server_settings(cx: &mut gpui::TestAppCont
     }).unwrap();
 }
 
+#[gpui::test]
+fn reopening_server_settings_reads_the_integrations_again(cx: &mut gpui::TestAppContext) {
+    use crate::{backend::{Backend, Credentials}, mock::MockBackend, model::Id, ui::server_pages};
+    use phoenix_api::{models::Snowflake, rest::guild_server::ServerCall};
+    let mock = MockBackend::synchronous();
+    let ready = futures::executor::block_on(mock.login(Credentials::Token("test".into()))).unwrap();
+    let guild = ready.guilds[0].id;
+    let other = Id(guild.0 + 1);
+    let call = |g: Id| ServerCall::Integrations { guild: Snowflake(g.0) };
+    let kept = ServerCall::Guild { guild: Snowflake(guild.0) };
+    let stale = serde_json::json!("stale");
+    cx.update(gpui_component::init);
+    let window = cx.add_window(|w, cx| PhoenixApp::new(std::sync::Arc::new(mock), w, cx));
+    window.update(cx, |app, _, cx| {
+        app.apply_ready(ready, cx);
+        app.guilds[0].owner = Some(app.me.id);
+        app.open_server_settings(guild, 0, cx);
+        for g in [guild, other] {
+            server_pages::fetch(app, g, call(g), cx);
+        }
+        server_pages::fetch(app, guild, kept.clone(), cx);
+    }).unwrap();
+    cx.run_until_parked();
+    window.update(cx, |app, _, cx| {
+        for g in [guild, other] {
+            server_pages::update_cached(g, &call(g), |v| *v = stale.clone());
+        }
+        server_pages::update_cached(guild, &kept, |v| *v = stale.clone());
+        app.open_server_settings(guild, 0, cx);
+        assert_eq!(server_pages::fetch(app, guild, call(guild), cx), Some(stale.clone()));
+        crate::actions::close_modal();
+        app.open_server_settings(guild, 0, cx);
+        assert_eq!(server_pages::cached(other, &call(other)), Some(stale.clone()));
+        assert_eq!(server_pages::cached(guild, &kept), Some(stale.clone()));
+        assert_eq!(server_pages::fetch(app, guild, call(guild), cx), None);
+    }).unwrap();
+    cx.run_until_parked();
+    let fresh = server_pages::cached(guild, &call(guild));
+    assert!(fresh.is_some_and(|v| v != stale));
+    crate::actions::close_modal();
+}
+
+#[gpui::test]
+fn an_integration_page_for_a_gone_app_returns_to_the_list(cx: &mut gpui::TestAppContext) {
+    use crate::{backend::{Backend, Credentials}, mock::MockBackend, ui::server_pages::{self, Sub, integrations}};
+    let mock = MockBackend::synchronous();
+    let ready = futures::executor::block_on(mock.login(Credentials::Token("test".into()))).unwrap();
+    let guild = ready.guilds[0].id;
+    cx.update(gpui_component::init);
+    let window = cx.add_window(|w, cx| PhoenixApp::new(std::sync::Arc::new(mock), w, cx));
+    window.update(cx, |app, _, cx| {
+        app.apply_ready(ready, cx);
+        server_pages::set_sub(guild, integrations::SECTION, Sub::App("7".into()));
+        integrations::render(app, guild, cx);
+        assert_eq!(server_pages::sub(guild, integrations::SECTION), Sub::App("7".into()));
+    }).unwrap();
+    cx.run_until_parked();
+    window.update(cx, |app, _, cx| {
+        integrations::render(app, guild, cx);
+        assert_eq!(server_pages::sub(guild, integrations::SECTION), Sub::Root);
+    }).unwrap();
+}
+
 fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
     let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not on screen"));

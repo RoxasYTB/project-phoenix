@@ -2527,6 +2527,7 @@ mod tests {
             assert_eq!(playback(cx, &key), None, "no picture yet");
             let frame = frame_image(video_file::Frame { time: 0., width: 1, height: 1, data: vec![0; 4] });
             store(cx).players.get_mut(&key).unwrap().image = frame;
+            store(cx).players.get_mut(&key).unwrap().painted = Some(Instant::now());
             assert_eq!(playback(cx, &key).map(|p| (p.position, p.seeks)), Some((3., 0)));
             store(cx).players.get_mut(&key).unwrap().painted = None;
             assert_eq!(playback(cx, &key), None, "not painted");
@@ -2535,8 +2536,10 @@ mod tests {
             assert_eq!(playback(cx, &key), None, "paused because it left the screen");
             store(cx).players.get_mut(&key).unwrap().offscreen = false;
             seek_to(cx, &key, 1.);
+            store(cx).players.get_mut(&key).unwrap().painted = Some(Instant::now());
             assert_eq!(playback(cx, &key).map(|p| p.seeks), Some(1));
             drag_to(cx, &key, 1.2);
+            store(cx).players.get_mut(&key).unwrap().painted = Some(Instant::now());
             assert_eq!(playback(cx, &key).map(|p| (p.position, p.seeks)), Some((1.2, 2)));
         });
     }
