@@ -117,6 +117,11 @@ impl HttpClient for AliasClient {
         if let Some((mime, bytes)) = req.uri().host().and_then(|host| crate::stickers::media(host, req.uri().path())) {
             return Box::pin(async move { Ok(Response::builder().header("Content-Type", mime).body(AsyncBody::from(bytes))?) });
         }
+        if crate::stickers::gifs_enabled()
+            && let Some(bytes) = req.uri().host().and_then(|host| crate::stickers::gif_media(host, req.uri().path()))
+        {
+            return Box::pin(async move { Ok(Response::builder().header("Content-Type", "image/gif").body(AsyncBody::from(bytes))?) });
+        }
         if *req.uri() == QUEST_VIDEO_URL {
             return Box::pin(async { Ok(Response::builder().header("Content-Type", "video/mp4").body(AsyncBody::from(quest_video()))?) });
         }

@@ -738,6 +738,10 @@ impl MockBackend {
         }
         let last = out.last().map_or(ts, |m| m.timestamp);
         out.extend(parity::messages(channel, last));
+        if channel == stickers::GIF_CHANNEL && stickers::gifs_enabled() {
+            let after = out.last().map_or(ts, |m| m.timestamp);
+            out.extend(stickers::gif_messages(channel, Id(2), &mut inner.next_id, after));
+        }
         out
     }
 
@@ -1152,6 +1156,9 @@ const DEMO_EMOJIS: [(u64, &str); 3] = [(1572196395941892188, "a_Kanna1"), (15721
 const DEMO_GIF_CATEGORIES: [&str; 6] = ["Happy", "Thumbs Up", "Excited", "Dance", "Thank You", "Hello"];
 
 fn demo_gifs() -> Vec<phoenix_backend::types::pickers::GifItem> {
+    if stickers::gifs_enabled() {
+        return stickers::picker_gifs();
+    }
     let item = |url: String| {
         let url: gpui::SharedString = url.into();
         phoenix_backend::types::pickers::GifItem { url: url.clone(), preview: url, width: 160, height: 160 }
