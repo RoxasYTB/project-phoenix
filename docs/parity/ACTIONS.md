@@ -38,7 +38,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 
 | kind | done | missing | not needed |
 |---|---|---|---|
-| REST endpoints (906) | 209 | 215 | 482 |
+| REST endpoints (906) | 215 | 213 | 478 |
 | Dispatch events (201) | 83 | 59 | 59 |
 | Opcodes sent (24) | 14 | 10 | 0 |
 
@@ -769,8 +769,8 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `AGE_VERIFICATION_METHODS_V2` | `/age-verification/methods/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `AGE_VERIFICATION_REACTIVE_CHECK` | `/users/@me/age-verification/check` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `AGE_VERIFICATION_RESET` | `/users/@me/age-verification/reset` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
-| `AGE_VERIFICATION_SUSPENDED_MANUAL_REVIEW` | `/age-verification/suspended/manual-review` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
-| `AGE_VERIFICATION_SUSPENDED_METHODS_V2` | `/age-verification/suspended/methods/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
+| `AGE_VERIFICATION_SUSPENDED_MANUAL_REVIEW` | `/age-verification/suspended/manual-review` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | done |
+| `AGE_VERIFICATION_SUSPENDED_METHODS_V2` | `/age-verification/suspended/methods/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | done |
 | `AI_FIX_GRAMMAR` | `/ai/fix-grammar` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `AI_SUMMARIZE_THREAD` | `/ai/summarize-thread/{}` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `AI_TEXT_TRANSFORM` | `/ai/text-transform` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
@@ -1129,11 +1129,11 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `SAFETY_FLOWS_RESEND_VERIFICATION_CODE` | `/safety-flows/resend/email/reverification/pincode` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SAFETY_FLOWS_TASK` | `/safety-flows/task` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SAFETY_HUB_CHECK_SUSPENDED_AGE_VERIFICATION` | `/safety-hub/suspended/check-verification` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
-| `SAFETY_HUB_CHECK_SUSPENDED_AGE_VERIFICATION_V2` | `/safety-hub/suspended/check-verification/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
+| `SAFETY_HUB_CHECK_SUSPENDED_AGE_VERIFICATION_V2` | `/safety-hub/suspended/check-verification/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | done |
 | `SAFETY_HUB_GET_SUSPENDED_AGE_VERIFICATION_METHODS` | `/age-verification/suspended/methods` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SAFETY_HUB_REQUEST_REVIEW` | `/safety-hub/request-review/{}` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SAFETY_HUB_REQUEST_SUSPENDED_AGE_VERIFICATION` | `/safety-hub/suspended/request-verification` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
-| `SAFETY_HUB_REQUEST_SUSPENDED_AGE_VERIFICATION_V2` | `/safety-hub/suspended/request-verification/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
+| `SAFETY_HUB_REQUEST_SUSPENDED_AGE_VERIFICATION_V2` | `/safety-hub/suspended/request-verification/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | done |
 | `SAFETY_WARNING_FALSE_POSITIVE` | `/channels/{}/safety-warning/report-false-positive` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SELF_APPLICATION_IDENTITY_CONFIG` | `/users/@me/application-identities/{}/{}/config` | Apps / Activities / Connections / Hubs | P3 | not needed |
 | `SEND_CLIPS_REMOTE_TRIGGER` | `/channels/{}/clips-remote-trigger` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |

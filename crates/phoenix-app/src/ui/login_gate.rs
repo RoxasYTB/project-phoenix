@@ -7,8 +7,8 @@ mod tests {
 
     use std::time::Duration;
 
-    use phoenix_backend::backend::AgeCheck;
-    use phoenix_login_ui::{gate::{NoticeKind, age_notice_parts}, host::LoginAction, state::{AgeStatus, ManualMethods}};
+    use phoenix_backend::backend::{AgeCheck, ManualReviewReply};
+    use phoenix_login_ui::{gate::{NoticeKind, age_notice_parts}, host::LoginAction, state::{AgeModal, AgeStatus, AgeStep, ManualMethods}};
 
     use crate::{app::PhoenixApp, auth::gate, backend::AccountStatus, mock::MockBackend};
 
@@ -192,7 +192,7 @@ mod tests {
         let cases = [
             (AgeCheck::Verified, AgeStatus::Verified, NoticeKind::Success, "login.age.verified", Some(LoginAction::CloseSuspended), false),
             (AgeCheck::OtherViolations, AgeStatus::OtherViolations, NoticeKind::Success, "login.age.other_violations", None, true),
-            (AgeCheck::Underage, AgeStatus::Underage, NoticeKind::Critical, "login.age.underage", Some(LoginAction::AgeRetry), true),
+            (AgeCheck::Underage, AgeStatus::Underage, NoticeKind::Critical, "login.age.underage", Some(LoginAction::AgeOpen), true),
             (AgeCheck::ManualReview, AgeStatus::ManualReview(ManualMethods::Missing), NoticeKind::Critical, "login.age.underage_review", Some(LoginAction::ManualReview), true),
         ];
         for (check, status, kind, key, action, banner) in cases {
@@ -242,7 +242,7 @@ mod tests {
         wait(cx, 2);
         let status = window.update(cx, |app, _, _| age_status(app)).unwrap();
         assert_eq!(status, Some(AgeStatus::ManualReview(ManualMethods::Available)));
-        assert_eq!(age_notice_parts(&status.unwrap()).2.map(|b| b.1), Some(LoginAction::AgeRetry));
+        assert_eq!(age_notice_parts(&status.unwrap()).2.map(|b| b.1), Some(LoginAction::AgeOpen));
         window.update(cx, |app, _, cx| gate::start_age_check(app, cx)).unwrap();
         cx.run_until_parked();
         wait(cx, 2);
@@ -251,4 +251,162 @@ mod tests {
         assert_eq!(backend.age_asked().len(), 2);
     }
 
+    fn window_for(who: &str, cx: &mut gpui::TestAppContext) -> (Arc<MockBackend>, gpui::WindowHandle<PhoenixApp>) {
+        let backend = Arc::new(MockBackend::synchronous());
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window.update(cx, |app, window, cx| login(app, who, window, cx)).unwrap();
+        cx.run_until_parked();
+        (backend, window)
+    }
+
+    fn act(window: gpui::WindowHandle<PhoenixApp>, cx: &mut gpui::TestAppContext, action: LoginAction) {
+        window.update(cx, |app, window, cx| phoenix_login_ui::host::LoginHost::login_action(app, action, window, cx)).unwrap();
+        cx.run_until_parked();
+    }
+
+    fn modal(window: gpui::WindowHandle<PhoenixApp>, cx: &mut gpui::TestAppContext) -> Option<AgeModal> {
+        window.update(cx, |app, _, _| app.login_ui.suspended.age_modal.clone()).unwrap()
+    }
+
+    fn step(window: gpui::WindowHandle<PhoenixApp>, cx: &mut gpui::TestAppContext) -> Option<AgeStep> {
+        modal(window, cx).map(|m| m.step)
+    }
+
+    #[gpui::test]
+    fn only_a_global_age_check_replaces_the_appeal_with_the_age_row(cx: &mut gpui::TestAppContext) {
+        for (who, shown) in [("age-ok@phoenix.demo", true), ("coppa@phoenix.demo", false)] {
+            let (_, window) = window_for(who, cx);
+            let id = window
+                .update(cx, |app, _, _| match &app.login_ui.suspended.hub {
+                    gate::HubState::Ready(hub) => hub.violations[0].id,
+                    _ => panic!("hub not loaded"),
+                })
+                .unwrap();
+            act(window, cx, LoginAction::OpenDetail(id));
+            let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+            visual.run_until_parked();
+            assert_eq!(visual.debug_bounds("appeal-age-confirm").is_some(), shown, "{who}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_chosen_method_opens_the_provider_page_and_done_starts_the_check(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = window_for("age-ok@phoenix.demo", cx);
+        act(window, cx, LoginAction::AgeOpen);
+        let loaded = modal(window, cx).expect("modal");
+        assert_eq!((loaded.step, loaded.list.methods.len()), (AgeStep::Methods, 3));
+        assert!(!loaded.list.footer.is_empty());
+        act(window, cx, LoginAction::AgeChoose(1));
+        assert_eq!(step(window, cx), Some(AgeStep::Waiting { manual: false }));
+        assert_eq!(backend.edit_age(|a| a.requested.clone()).unwrap(), vec![loaded.list.methods[1].clone()]);
+        assert!(backend.age_asked().is_empty());
+        act(window, cx, LoginAction::AgeDone);
+        assert_eq!(step(window, cx), None);
+        wait(cx, 2);
+        assert_eq!(window.update(cx, |app, _, _| age_status(app)).unwrap(), Some(AgeStatus::Verified));
+    }
+
+    #[gpui::test]
+    fn a_method_without_a_web_page_shows_an_error_and_the_modal_can_be_reopened(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = window_for("age-ok@phoenix.demo", cx);
+        backend.edit_age(|a| a.requests = [Ok("http://example.test".to_owned()), Err(String::new()), Err("blocked".to_owned())].into());
+        act(window, cx, LoginAction::AgeOpen);
+        for expected in [phoenix_i18n::t!("login.age.failed").to_string(), phoenix_i18n::t!("login.age.failed").to_string(), "blocked".to_owned()] {
+            act(window, cx, LoginAction::AgeChoose(0));
+            let shown = modal(window, cx).expect("modal");
+            assert_eq!((shown.step, shown.busy, shown.error.map(|e| e.to_string())), (AgeStep::Methods, None, Some(expected)));
+        }
+        act(window, cx, LoginAction::AgeClose);
+        assert_eq!(step(window, cx), None);
+        act(window, cx, LoginAction::AgeOpen);
+        assert_eq!(step(window, cx), Some(AgeStep::Methods));
+        assert!(modal(window, cx).is_some_and(|m| m.error.is_none()));
+    }
+
+    #[gpui::test]
+    fn empty_and_failed_method_lists_can_be_reloaded(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = window_for("age-ok@phoenix.demo", cx);
+        backend.edit_age(|a| a.unreachable = true);
+        act(window, cx, LoginAction::AgeOpen);
+        assert_eq!(step(window, cx), Some(AgeStep::LoadFailed));
+        backend.edit_age(|a| {
+            a.unreachable = false;
+            a.methods.clear();
+        });
+        act(window, cx, LoginAction::AgeOpen);
+        let empty = modal(window, cx).expect("modal");
+        assert_eq!((empty.step, empty.list.methods.len()), (AgeStep::Methods, 0));
+    }
+
+    #[gpui::test]
+    fn the_manual_review_fallback_keeps_a_way_to_ask_again_and_shows_each_answer(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = window_for("age-manual@phoenix.demo", cx);
+        act(window, cx, LoginAction::AgeOpen);
+        assert_eq!(step(window, cx), Some(AgeStep::Fallback));
+        backend.edit_age(|a| a.reviews = [Err(String::new())].into());
+        act(window, cx, LoginAction::ManualReview);
+        assert_eq!(step(window, cx), Some(AgeStep::Fallback));
+        let status = window.update(cx, |app, _, _| age_status(app)).unwrap().expect("notice");
+        assert_eq!(status, AgeStatus::ReviewFailed(String::new()));
+        assert_eq!(age_notice_parts(&status).2.map(|b| b.1), Some(LoginAction::ManualReview));
+        let teen = ManualReviewReply::DecidedTeen { range: "13-15".into(), passed: true };
+        let page = ManualReviewReply::Page("https://phoenix.demo/review".into());
+        for (reply, expected) in [
+            (ManualReviewReply::Submitted, AgeStep::ReviewPending),
+            (teen, AgeStep::ReviewTeen { range: "13-15".into(), passed: true }),
+            (page, AgeStep::Waiting { manual: true }),
+        ] {
+            backend.edit_age(|a| a.reviews = [Ok(reply)].into());
+            act(window, cx, LoginAction::ManualReview);
+            assert_eq!(step(window, cx), Some(expected));
+        }
+        assert!(backend.age_asked().is_empty());
+    }
+
+    #[gpui::test]
+    fn a_closed_modal_ignores_a_late_method_list(cx: &mut gpui::TestAppContext) {
+        let (_, window) = window_for("age-ok@phoenix.demo", cx);
+        window
+            .update(cx, |app, _, cx| {
+                gate::open_age(app, cx);
+                gate::close_age(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(step(window, cx), None);
+    }
+
+    #[gpui::test]
+    fn the_check_is_dated_when_the_modal_opens_and_a_reload_keeps_that_date(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = window_for("age-ok@phoenix.demo", cx);
+        let before = chrono::Utc::now().timestamp();
+        act(window, cx, LoginAction::AgeOpen);
+        let dated = window.update(cx, |app, _, _| app.login_ui.suspended.age.requested_at).unwrap();
+        assert!(dated >= before && dated <= chrono::Utc::now().timestamp());
+        window.update(cx, |app, _, _| app.login_ui.suspended.age.requested_at = 1_700_000_000).unwrap();
+        act(window, cx, LoginAction::AgeOpen);
+        act(window, cx, LoginAction::AgeChoose(0));
+        act(window, cx, LoginAction::AgeDone);
+        wait(cx, 2);
+        assert_eq!(backend.age_asked(), vec![1_700_000_000]);
+    }
+
+    #[gpui::test]
+    fn a_manual_review_answer_after_closing_opens_neither_modal_nor_browser(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = window_for("age-manual@phoenix.demo", cx);
+        act(window, cx, LoginAction::AgeOpen);
+        backend.edit_age(|a| a.reviews = [Ok(ManualReviewReply::Page("https://phoenix.demo/review".into()))].into());
+        window
+            .update(cx, |app, _, cx| {
+                gate::request_manual_review(app, cx);
+                gate::close_age(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(step(window, cx), None);
+        assert_eq!(cx.opened_url(), None);
+        assert!(!window.update(cx, |app, _, _| app.login_ui.suspended.age.asking).unwrap());
+        assert_eq!(backend.edit_age(|a| a.reviews.len()), Some(0));
+    }
 }

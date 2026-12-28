@@ -157,6 +157,7 @@ fn nagbar(message: SharedString, action: gpui::Stateful<gpui::Div>) -> gpui::Div
 pub enum NoticeKind {
     Info,
     Success,
+    Warning,
     Critical,
 }
 
@@ -165,6 +166,7 @@ impl NoticeKind {
         match self {
             Self::Info => (idx::BACKGROUND_FEEDBACK_MOD_INFO, idx::INLINENOTICE_BORDER_INFO, idx::ICON_FEEDBACK_INFO, "info"),
             Self::Success => (idx::BACKGROUND_FEEDBACK_MOD_POSITIVE, idx::INLINENOTICE_BORDER_POSITIVE, idx::ICON_FEEDBACK_POSITIVE, "circle-check"),
+            Self::Warning => (idx::BACKGROUND_FEEDBACK_MOD_WARNING, idx::INLINENOTICE_BORDER_WARNING, idx::ICON_FEEDBACK_WARNING, "standing/warning"),
             Self::Critical => (idx::BACKGROUND_FEEDBACK_MOD_CRITICAL, idx::INLINENOTICE_BORDER_CRITICAL, idx::ICON_FEEDBACK_CRITICAL, "settings/circle-error"),
         }
     }
@@ -345,7 +347,8 @@ fn violations<H: LoginHost>(app: &H, list: usize, items: &[Violation], now: chro
 
 pub fn age_notice_parts(status: &AgeStatus) -> (NoticeKind, SharedString, Option<(SharedString, LoginAction)>) {
     let checking = || (NoticeKind::Info, phoenix_i18n::t!("login.age.checking"), None);
-    let underage = || (NoticeKind::Critical, phoenix_i18n::t!("login.age.underage"), Some((phoenix_i18n::t!("login.age.retry"), LoginAction::AgeRetry)));
+    let underage = || (NoticeKind::Critical, phoenix_i18n::t!("login.age.underage"), Some((phoenix_i18n::t!("login.age.retry"), LoginAction::AgeOpen)));
+    let review = || Some((phoenix_i18n::t!("login.age.request_review"), LoginAction::ManualReview));
     match status {
         AgeStatus::Loading | AgeStatus::ManualReview(ManualMethods::Loading) => checking(),
         AgeStatus::Error(e) if e.is_empty() => (NoticeKind::Critical, phoenix_i18n::t!("login.age.error"), None),
@@ -355,11 +358,9 @@ pub fn age_notice_parts(status: &AgeStatus) -> (NoticeKind, SharedString, Option
         }
         AgeStatus::OtherViolations => (NoticeKind::Success, phoenix_i18n::t!("login.age.other_violations"), None),
         AgeStatus::Underage | AgeStatus::ManualReview(ManualMethods::Available) => underage(),
-        AgeStatus::ManualReview(ManualMethods::Missing) => (
-            NoticeKind::Critical,
-            phoenix_i18n::t!("login.age.underage_review"),
-            Some((phoenix_i18n::t!("login.age.request_review"), LoginAction::ManualReview)),
-        ),
+        AgeStatus::ManualReview(ManualMethods::Missing) => (NoticeKind::Critical, phoenix_i18n::t!("login.age.underage_review"), review()),
+        AgeStatus::ReviewFailed(e) if e.is_empty() => (NoticeKind::Critical, phoenix_i18n::t!("login.age.failed"), review()),
+        AgeStatus::ReviewFailed(e) => (NoticeKind::Critical, e.clone().into(), review()),
     }
 }
 
@@ -405,7 +406,8 @@ pub fn suspended_page<H: LoginHost>(app: &H, cx: &mut Cx<H>) -> AnyElement {
             page = page.child(col);
         }
     }
-    let layers = crate::appeal::layers(app, cx);
+    let mut layers = crate::appeal::layers(app, cx);
+    layers.extend(crate::age::layer(app, cx));
     let page = div()
         .id("suspended-page")
         .size_full()

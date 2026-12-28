@@ -24,7 +24,7 @@ fn link_style() -> HighlightStyle {
     HighlightStyle { color: Some(c(tok(idx::TEXT_LINK))), ..Default::default() }
 }
 
-fn linked(id: &'static str, raw: &str, urls: &'static [&'static str], size: f32, line: f32, color: usize) -> gpui::Div {
+pub(crate) fn linked(id: &'static str, raw: &str, urls: &'static [&'static str], size: f32, line: f32, color: usize) -> gpui::Div {
     let (plain, ranges) = bracket_links(raw);
     let styled = StyledText::new(plain).with_highlights(ranges.iter().map(|r| (r.clone(), link_style())));
     div().text_size(z(size)).line_height(z(line)).text_color(c(tok(color))).child(InteractiveText::new(id, styled).on_click(
@@ -37,7 +37,7 @@ fn linked(id: &'static str, raw: &str, urls: &'static [&'static str], size: f32,
     ))
 }
 
-fn close_button<H: LoginHost>(id: &'static str, on: LoginAction, cx: &mut Cx<H>) -> AnyElement {
+pub(crate) fn close_button<H: LoginHost>(id: &'static str, on: LoginAction, cx: &mut Cx<H>) -> AnyElement {
     div()
         .id(id)
         .absolute()
@@ -55,7 +55,7 @@ fn close_button<H: LoginHost>(id: &'static str, on: LoginAction, cx: &mut Cx<H>)
         .into_any_element()
 }
 
-fn card(width: f32) -> gpui::Div {
+pub(crate) fn card(width: f32) -> gpui::Div {
     div()
         .relative()
         .w(z(width))
@@ -68,7 +68,7 @@ fn card(width: f32) -> gpui::Div {
         .flex_col()
 }
 
-fn section_label(t: impl Into<SharedString>, plain: bool) -> gpui::Div {
+pub(crate) fn section_label(t: impl Into<SharedString>, plain: bool) -> gpui::Div {
     text(t, 14., 18., FontWeight::MEDIUM, if plain { idx::TEXT_SUBTLE } else { idx::TEXT_MUTED })
 }
 
@@ -80,7 +80,7 @@ fn bullet(t: impl Into<SharedString>) -> gpui::Div {
         .child(div().flex_1().min_w_0().child(text(t, 16., 20., FontWeight::MEDIUM, idx::TEXT_DEFAULT)))
 }
 
-fn row_link(id: &'static str, label: SharedString, url: SharedString) -> AnyElement {
+pub(crate) fn row_link(id: &'static str, label: SharedString, url: SharedString) -> AnyElement {
     div()
         .id(id)
         .w_full()
@@ -117,11 +117,12 @@ struct Flags {
     dsa: bool,
     age: bool,
     underage: bool,
+    global: bool,
 }
 
 fn flags<H: LoginHost>(app: &H, v: &Violation) -> Flags {
     let ui = app.login_ui();
-    Flags { dsa: state::dsa_eligible(ui), age: state::age_verify(ui, v), underage: state::underage_decided(ui, v) }
+    Flags { dsa: state::dsa_eligible(ui), age: state::age_verify(ui, v), underage: state::underage_decided(ui, v), global: state::age_verify_global(ui, v) }
 }
 
 fn username<H: LoginHost>(app: &H) -> String {
@@ -219,6 +220,31 @@ fn appeal_line<H: LoginHost>(v: &Violation, age: bool, cx: &mut Cx<H>) -> AnyEle
         .into_any_element()
 }
 
+fn age_appeal<H: LoginHost>(cx: &mut Cx<H>) -> gpui::Div {
+    let row = phoenix_ui_kit::a11y::named(div().id("appeal-age-confirm"), gpui::Role::Button, || phoenix_i18n::t!("login.age.confirm_row"))
+        .w_full()
+        .p(z(16.))
+        .rounded(z(8.))
+        .border_1()
+        .border_color(c(tok(idx::BORDER_SUBTLE)))
+        .cursor_pointer()
+        .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
+        .flex()
+        .items_center()
+        .gap(z(12.))
+        .on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::AgeOpen, w, cx)))
+        .child(div().flex_1().min_w_0().child(text(phoenix_i18n::t!("login.age.confirm_row"), 16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT)))
+        .child(svg().path(phoenix_theme::icons::path("chevron-right")).size(z(24.)).flex_none().text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT))))
+        .debug_selector(|| "appeal-age-confirm".into());
+    div()
+        .flex()
+        .flex_col()
+        .gap(z(8.))
+        .child(section_label(phoenix_i18n::t!("login.age.mistake"), true))
+        .child(row)
+        .child(linked("appeal-age-standing", &phoenix_i18n::t!("login.appeal.good_standing"), &[TOS_LINK, GUIDELINES_LINK], 14., 18., idx::TEXT_MUTED))
+}
+
 fn detail_card<H: LoginHost>(v: &Violation, f: Flags, name: &str, cx: &mut Cx<H>) -> AnyElement {
     let (body, range) = crate::text::violation_text(v);
     let bold = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() };
@@ -274,7 +300,13 @@ fn detail_card<H: LoginHost>(v: &Violation, f: Flags, name: &str, cx: &mut Cx<H>
     if let Some(flagged) = &v.flagged {
         body = body.child(flagged_preview(flagged, name));
     }
-    body = if f.underage { body.children(underage_sections()) } else { body.child(means).child(can_do) };
+    body = if f.underage {
+        body.children(underage_sections())
+    } else if f.global {
+        body.child(means).child(age_appeal(cx))
+    } else {
+        body.child(means).child(can_do)
+    };
     card(600.)
         .child(div().pt(z(24.)).px(z(24.)).child(heading))
         .child(body)
@@ -296,7 +328,7 @@ fn header(title: SharedString, subtitle: SharedString) -> gpui::Div {
         .child(text(subtitle, 16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT))
 }
 
-fn footer(children: Vec<AnyElement>) -> gpui::Div {
+pub(crate) fn footer(children: Vec<AnyElement>) -> gpui::Div {
     div().px(z(24.)).pb(z(24.)).pt(z(8.)).flex().flex_row_reverse().gap(z(8.)).children(children)
 }
 
@@ -463,7 +495,7 @@ fn appeal_card<H: LoginHost>(appeal: &Appeal, v: &Violation, f: Flags, name: &st
     el.into_any_element()
 }
 
-fn overlay<H: LoginHost>(id: &'static str, card: AnyElement, on_close: LoginAction, cx: &mut Cx<H>) -> AnyElement {
+pub(crate) fn overlay<H: LoginHost>(id: &'static str, card: AnyElement, on_close: LoginAction, cx: &mut Cx<H>) -> AnyElement {
     div()
         .id(id)
         .absolute()

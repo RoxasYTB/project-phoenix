@@ -591,6 +591,10 @@ impl MockBackend {
         }
     }
 
+    pub fn edit_age<T>(&self, edit: impl FnOnce(&mut AgeScript) -> T) -> Option<T> {
+        self.inner.lock().ok().map(|mut i| edit(&mut i.age))
+    }
+
     pub fn age_asked(&self) -> Vec<i64> {
         self.inner.lock().map(|i| i.age.asked.clone()).unwrap_or_default()
     }
@@ -993,7 +997,46 @@ fn safety_samples(channel: Id, next_id: &mut u64, ts: i64) -> Vec<Message> {
 pub struct AgeScript {
     pub checks: std::collections::VecDeque<Result<phoenix_backend::backend::AgeCheck, String>>,
     pub methods: Vec<phoenix_backend::backend::AgeMethod>,
+    pub footer: String,
+    pub outage: String,
+    pub unreachable: bool,
+    pub requests: std::collections::VecDeque<Result<String, String>>,
+    pub requested: Vec<phoenix_backend::backend::AgeMethod>,
+    pub reviews: std::collections::VecDeque<Result<phoenix_backend::backend::ManualReviewReply, String>>,
     pub asked: Vec<i64>,
+}
+
+fn demo_age_script(who: &str) -> Option<AgeScript> {
+    use phoenix_backend::backend::{AgeCheck, AgeMethod};
+    let check = match who {
+        "age-ok@phoenix.demo" => AgeCheck::Verified,
+        "age-under@phoenix.demo" => AgeCheck::Underage,
+        "age-manual@phoenix.demo" => AgeCheck::ManualReview,
+        "age-other@phoenix.demo" => AgeCheck::OtherViolations,
+        _ => return None,
+    };
+    let method = |id: u8, title: &str, description: &str, provided_by: &str| AgeMethod {
+        method: serde_json::json!(id),
+        vendor: serde_json::json!(1),
+        title: title.into(),
+        description: description.into(),
+        provided_by: provided_by.into(),
+    };
+    let methods = if check == AgeCheck::ManualReview {
+        Vec::new()
+    } else {
+        vec![
+            method(1, "Face scan", "Take a video selfie to estimate your age group.", "Provided by k-ID"),
+            method(2, "ID scan", "Scan your ID, then take a selfie to match it.", "Provided by k-ID"),
+            method(3, "Credit card", "Confirm you are an adult with a credit card.", ""),
+        ]
+    };
+    Some(AgeScript {
+        checks: std::iter::repeat_n(Ok(check), 5).collect(),
+        methods,
+        footer: "Your information is only used to confirm your age group.".into(),
+        ..Default::default()
+    })
 }
 
 pub fn mock_safety_hub(now: chrono::DateTime<chrono::Utc>) -> phoenix_backend::backend::SuspendedHub {
@@ -1043,6 +1086,16 @@ pub fn mock_suspended_hub(who: &str, now: chrono::DateTime<chrono::Utc>) -> Opti
                     v(now - day * 200, "Self-bots", now + day * 10, None),
                     v(now - day * 300, "Spam", now - day * 120, None),
                 ])
+            })
+        }
+        "age-ok@phoenix.demo" | "age-under@phoenix.demo" | "age-manual@phoenix.demo" | "age-other@phoenix.demo" => {
+            let mut age = v(now - day * 2, "Underage user", now + day * 365, None);
+            age.coppa = true;
+            Some(phoenix_backend::backend::SuspendedHub {
+                age_verify: true,
+                age_verify_global: true,
+                manual_fallback: who == "age-manual@phoenix.demo",
+                ..hub(vec![age])
             })
         }
         "coppa@phoenix.demo" | "underage@phoenix.demo" => {
@@ -1911,9 +1964,31 @@ impl Backend for MockBackend {
         }
     }
 
-    fn suspended_age_methods(&self) -> BoxFuture<Vec<phoenix_backend::backend::AgeMethod>> {
-        let methods = self.inner.lock().ok().map(|i| i.age.methods.clone()).unwrap_or_default();
-        self.delayed(move || methods)
+    fn suspended_age_methods(&self) -> BoxFuture<phoenix_backend::backend::AgeMethods> {
+        let reply = self.inner.lock().ok().map(|i| {
+            let list = phoenix_backend::backend::AgeMethods { methods: i.age.methods.clone(), footer: i.age.footer.clone(), outage: i.age.outage.clone() };
+            (i.age.unreachable, list)
+        });
+        let wait = self.delayed(|| ());
+        Box::pin(async move {
+            wait.await?;
+            match reply {
+                Some((false, list)) => Ok(list),
+                _ => Err(BackendError(String::new())),
+            }
+        })
+    }
+
+    fn suspended_age_request(&self, method: phoenix_backend::backend::AgeMethod) -> BoxFuture<String> {
+        let next = self.inner.lock().ok().and_then(|mut i| {
+            i.age.requested.push(method);
+            i.age.requests.pop_front()
+        });
+        let wait = self.delayed(|| ());
+        Box::pin(async move {
+            wait.await?;
+            next.unwrap_or_else(|| Ok("https://phoenix.demo/age-check".into())).map_err(BackendError)
+        })
     }
 
     fn suspended_age_check(&self, requested_at: i64) -> BoxFuture<phoenix_backend::backend::AgeCheck> {
@@ -1928,8 +2003,13 @@ impl Backend for MockBackend {
         })
     }
 
-    fn suspended_manual_review(&self) -> BoxFuture<Option<String>> {
-        self.delayed(|| None)
+    fn suspended_manual_review(&self) -> BoxFuture<phoenix_backend::backend::ManualReviewReply> {
+        let next = self.inner.lock().ok().and_then(|mut i| i.age.reviews.pop_front());
+        let wait = self.delayed(|| ());
+        Box::pin(async move {
+            wait.await?;
+            next.unwrap_or(Ok(phoenix_backend::backend::ManualReviewReply::Submitted)).map_err(BackendError)
+        })
     }
 
     fn safety_hub(&self) -> BoxFuture<phoenix_backend::backend::SuspendedHub> {
@@ -2047,7 +2127,9 @@ impl Backend for MockBackend {
                 "disabled@phoenix.demo" if !undelete => Some(phoenix_backend::backend::AccountStatus::Disabled),
                 "deleted@phoenix.demo" if !undelete => Some(phoenix_backend::backend::AccountStatus::ScheduledForDeletion),
                 "location@phoenix.demo" if !ip_ok => Some(phoenix_backend::backend::AccountStatus::PhoneAuthorization),
-                "suspended@phoenix.demo" | "suspended-expired@phoenix.demo" | "coppa@phoenix.demo" | "underage@phoenix.demo" => Some(phoenix_backend::backend::AccountStatus::Suspended),
+                "suspended@phoenix.demo" | "suspended-expired@phoenix.demo" | "coppa@phoenix.demo" | "underage@phoenix.demo" | "age-ok@phoenix.demo" | "age-under@phoenix.demo" | "age-manual@phoenix.demo" | "age-other@phoenix.demo" => {
+                    Some(phoenix_backend::backend::AccountStatus::Suspended)
+                }
                 _ => None,
             }
         {
@@ -2055,6 +2137,9 @@ impl Backend for MockBackend {
                 && let Ok(mut i) = inner.lock()
             {
                 i.suspended = Some(login.clone());
+                if let Some(script) = demo_age_script(login) {
+                    i.age = script;
+                }
             }
             let wait = self.delayed(|| ());
             return Box::pin(async move {

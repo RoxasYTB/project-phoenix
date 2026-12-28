@@ -142,6 +142,8 @@ pub struct SafetyHub {
     #[serde(default)]
     pub manual_review_decided_underage: Option<bool>,
     #[serde(default)]
+    pub manual_review_fallback_enabled: Option<bool>,
+    #[serde(default)]
     pub username: Option<String>,
 }
 
@@ -155,12 +157,18 @@ pub struct AgeMethodReply {
     pub title: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub provided_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct AgeMethodsReply {
     #[serde(default)]
     pub methods: Vec<AgeMethodReply>,
+    #[serde(default)]
+    pub footer_message: Option<String>,
+    #[serde(default)]
+    pub outage_banner_message: Option<String>,
 }
 
 impl RestClient {

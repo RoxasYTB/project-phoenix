@@ -98,6 +98,7 @@ pub struct SuspendedHub {
     pub age_verify: bool,
     pub age_verify_global: bool,
     pub underage_decided: bool,
+    pub manual_fallback: bool,
     pub username: String,
 }
 
@@ -116,6 +117,21 @@ pub struct AgeMethod {
     pub vendor: serde_json::Value,
     pub title: String,
     pub description: String,
+    pub provided_by: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AgeMethods {
+    pub methods: Vec<AgeMethod>,
+    pub footer: String,
+    pub outage: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManualReviewReply {
+    Submitted,
+    DecidedTeen { range: String, passed: bool },
+    Page(String),
 }
 
 impl SuspendedHub {
@@ -468,7 +484,7 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Err(BackendError(SUSPENDED_EXPIRED.into())) })
     }
     fn close_suspended(&self) {}
-    fn suspended_age_methods(&self) -> BoxFuture<Vec<AgeMethod>> {
+    fn suspended_age_methods(&self) -> BoxFuture<AgeMethods> {
         Box::pin(async { Err(BackendError(String::new())) })
     }
     fn suspended_age_request(&self, _method: AgeMethod) -> BoxFuture<String> {
@@ -477,7 +493,7 @@ pub trait Backend: Send + Sync + 'static {
     fn suspended_age_check(&self, _requested_at: i64) -> BoxFuture<AgeCheck> {
         Box::pin(async { Err(BackendError(String::new())) })
     }
-    fn suspended_manual_review(&self) -> BoxFuture<Option<String>> {
+    fn suspended_manual_review(&self) -> BoxFuture<ManualReviewReply> {
         Box::pin(async { Err(BackendError(String::new())) })
     }
     fn safety_hub(&self) -> BoxFuture<SuspendedHub> {

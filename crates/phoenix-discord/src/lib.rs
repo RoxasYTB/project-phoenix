@@ -968,7 +968,7 @@ impl Backend for DiscordBackend {
         self.inner.suspended_token.lock().take();
     }
 
-    fn suspended_age_methods(&self) -> BoxFuture<Vec<phoenix_backend::backend::AgeMethod>> {
+    fn suspended_age_methods(&self) -> BoxFuture<phoenix_backend::backend::AgeMethods> {
         self.suspended_age_methods_impl()
     }
 
@@ -980,7 +980,7 @@ impl Backend for DiscordBackend {
         self.suspended_age_check_impl(requested_at)
     }
 
-    fn suspended_manual_review(&self) -> BoxFuture<Option<String>> {
+    fn suspended_manual_review(&self) -> BoxFuture<phoenix_backend::backend::ManualReviewReply> {
         self.suspended_manual_review_impl()
     }
 

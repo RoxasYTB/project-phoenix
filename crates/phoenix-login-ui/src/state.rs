@@ -1,7 +1,7 @@
 use gpui::{AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
 use phoenix_backend::{
-    backend::{AccountStatus, SuspendedHub, Violation},
+    backend::{AccountStatus, AgeMethods, SuspendedHub, Violation},
     types::auth::{MfaMethod, MfaOptions, MfaSlide},
 };
 
@@ -129,6 +129,8 @@ pub const APPEALS_LINK: &str = "https://support.discord.com/hc/requests/new?tick
 pub const TOS_LINK: &str = "https://discord.com/terms";
 pub const GUIDELINES_LINK: &str = "https://discord.com/guidelines";
 pub const AGE_VERIFICATION_LINK: &str = "https://support.discord.com/hc/requests/new?ticket_form_id=360000029731";
+pub const AGE_LEARN_LINK: &str = "https://support.discord.com/hc/articles/30326565624343";
+pub const TEEN_CONTENT_LINK: &str = "https://support.discord.com/hc/articles/42178056096663";
 pub const DSA_LINK: &str = "https://support.discord.com/hc/articles/17861767909527";
 pub const SOMETHING_ELSE: u8 = 3;
 pub const NOTE_MAX: usize = 1024;
@@ -160,6 +162,8 @@ pub struct SuspendedView {
     pub generation: u64,
     pub signed_in: bool,
     pub age: AgeFlow,
+    pub age_modal: Option<AgeModal>,
+    pub age_modal_run: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +174,32 @@ pub enum AgeStatus {
     OtherViolations,
     Underage,
     ManualReview(ManualMethods),
+    ReviewFailed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgeStep {
+    Loading,
+    Methods,
+    LoadFailed,
+    Fallback,
+    Waiting { manual: bool },
+    ReviewPending,
+    ReviewTeen { range: String, passed: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgeModal {
+    pub step: AgeStep,
+    pub list: AgeMethods,
+    pub busy: Option<usize>,
+    pub error: Option<SharedString>,
+}
+
+impl AgeModal {
+    pub fn new(step: AgeStep) -> Self {
+        Self { step, list: AgeMethods::default(), busy: None, error: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,6 +279,10 @@ pub fn dsa_eligible(ui: &LoginUi) -> bool {
 
 pub fn age_verify(ui: &LoginUi, v: &Violation) -> bool {
     v.coppa && matches!(&ui.suspended.hub, HubState::Ready(h) if h.age_verify)
+}
+
+pub fn age_verify_global(ui: &LoginUi, v: &Violation) -> bool {
+    v.coppa && !ui.suspended.signed_in && matches!(&ui.suspended.hub, HubState::Ready(h) if h.age_verify_global)
 }
 
 pub fn underage_decided(ui: &LoginUi, v: &Violation) -> bool {

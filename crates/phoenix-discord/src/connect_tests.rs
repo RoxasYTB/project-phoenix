@@ -442,7 +442,7 @@ async fn a_suspended_account_writes_nothing_while_the_guard_is_closed() {
     ];
     for error in refused {
         let message = error.expect("the guard refuses the write").0;
-        assert!(message.starts_with("write blocked: "), "{message}");
+        assert_eq!(message, phoenix_i18n::t!("acct.blocked"));
     }
     assert!(tokio::time::timeout(Duration::from_millis(200), listener.accept()).await.is_err(), "a refused write opened a connection");
 }

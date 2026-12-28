@@ -78,6 +78,7 @@ fn suspended_hub(hub: phoenix_api::rest::auth::SafetyHub) -> phoenix_backend::ba
         age_verify: eligibility.iter().any(|e| matches!(e, 3 | 4)),
         age_verify_global: eligibility.contains(&4),
         underage_decided: hub.manual_review_decided_underage.unwrap_or(false),
+        manual_fallback: hub.manual_review_fallback_enabled.unwrap_or(false),
         username: hub.username.unwrap_or_default(),
     }
 }
@@ -96,9 +97,48 @@ pub(super) fn hub_err(e: ApiError) -> BackendError {
     }
 }
 
+fn blocked_err() -> BackendError {
+    err(phoenix_i18n::t!("acct.blocked").to_string())
+}
+
+fn age_methods(reply: phoenix_api::rest::auth::AgeMethodsReply) -> phoenix_backend::backend::AgeMethods {
+    let methods = reply
+        .methods
+        .into_iter()
+        .map(|m| phoenix_backend::backend::AgeMethod {
+            method: m.method,
+            vendor: m.vendor,
+            title: m.title.unwrap_or_default(),
+            description: m.description.unwrap_or_default(),
+            provided_by: m.provided_by.unwrap_or_default(),
+        })
+        .collect();
+    phoenix_backend::backend::AgeMethods { methods, footer: reply.footer_message.unwrap_or_default(), outage: reply.outage_banner_message.unwrap_or_default() }
+}
+
+fn age_page(reply: &serde_json::Value) -> Result<String, BackendError> {
+    reply["verification_webview_url"]
+        .as_str()
+        .filter(|u| u.starts_with("https://"))
+        .map(str::to_owned)
+        .ok_or_else(|| err(phoenix_i18n::t!("login.age.failed").to_string()))
+}
+
+fn manual_review_reply(reply: &serde_json::Value) -> Result<phoenix_backend::backend::ManualReviewReply, BackendError> {
+    use phoenix_backend::backend::ManualReviewReply;
+    Ok(match reply["status"].as_str() {
+        Some("submitted") => ManualReviewReply::Submitted,
+        Some("decided_teen") => ManualReviewReply::DecidedTeen {
+            range: reply["teen_age_range"].as_str().unwrap_or_default().to_owned(),
+            passed: reply["decided_passed"].as_bool().unwrap_or(false),
+        },
+        _ => ManualReviewReply::Page(age_page(reply)?),
+    })
+}
+
 fn age_err(e: ApiError) -> BackendError {
     match e {
-        ApiError::WriteBlocked { .. } => api_err(e),
+        ApiError::WriteBlocked { .. } => blocked_err(),
         e => hub_err(e),
     }
 }
@@ -289,20 +329,11 @@ impl DiscordBackend {
         })
     }
 
-    pub(super) fn suspended_age_methods_impl(&self) -> BoxFuture<Vec<phoenix_backend::backend::AgeMethod>> {
+    pub(super) fn suspended_age_methods_impl(&self) -> BoxFuture<phoenix_backend::backend::AgeMethods> {
         self.spawn(move |inner| async move {
             let (token, rest) = suspended_client(&inner)?;
             let reply = rest.suspended_age_methods(token.expose()).await.map_err(hub_err)?;
-            Ok(reply
-                .methods
-                .into_iter()
-                .map(|m| phoenix_backend::backend::AgeMethod {
-                    method: m.method,
-                    vendor: m.vendor,
-                    title: m.title.unwrap_or_default(),
-                    description: m.description.unwrap_or_default(),
-                })
-                .collect())
+            Ok(age_methods(reply))
         })
     }
 
@@ -311,7 +342,7 @@ impl DiscordBackend {
             let (token, rest) = suspended_client(&inner)?;
             let w = phoenix_backend::guard::GuardedWrite::suspended_age_request(token.expose(), &method.method, &method.vendor);
             let reply = rest.guarded_write(&w).await.map_err(age_err)?;
-            reply["verification_webview_url"].as_str().map(str::to_owned).ok_or_else(|| err(String::new()))
+            age_page(&reply)
         })
     }
 
@@ -323,12 +354,12 @@ impl DiscordBackend {
         })
     }
 
-    pub(super) fn suspended_manual_review_impl(&self) -> BoxFuture<Option<String>> {
+    pub(super) fn suspended_manual_review_impl(&self) -> BoxFuture<phoenix_backend::backend::ManualReviewReply> {
         self.spawn(move |inner| async move {
             let (token, rest) = suspended_client(&inner)?;
             let w = phoenix_backend::guard::GuardedWrite::suspended_manual_review(token.expose());
             let reply = rest.guarded_write(&w).await.map_err(age_err)?;
-            Ok(reply["verification_webview_url"].as_str().map(str::to_owned))
+            manual_review_reply(&reply)
         })
     }
 
@@ -351,7 +382,7 @@ impl DiscordBackend {
             let (token, rest) = suspended_client(&inner)?;
             let w = phoenix_backend::guard::GuardedWrite::suspended_request_review(token.expose(), violation, signal, &note);
             rest.guarded_write(&w).await.map(drop).map_err(|e| match e {
-                ApiError::WriteBlocked { .. } => api_err(e),
+                ApiError::WriteBlocked { .. } => blocked_err(),
                 e => review_err(e),
             })
         })
@@ -970,6 +1001,28 @@ mod age_tests {
         let expired = age_reply(Err(refusal(400, r#"{"message":"expired","code":20087}"#))).unwrap_err();
         assert_eq!(expired.0, SUSPENDED_EXPIRED);
         assert_eq!(age_reply(Err(refusal(500, "{}"))).unwrap_err().0, "");
+    }
+
+    #[test]
+    fn the_method_list_keeps_the_footer_the_banner_and_the_provider() {
+        let reply = serde_json::from_str(r#"{"methods":[{"method":1,"vendor":2,"title":"t","provided_by":"p"}],"footer_message":"f","outage_banner_message":"o"}"#).unwrap();
+        let list = age_methods(reply);
+        assert_eq!((list.footer.as_str(), list.outage.as_str(), list.methods[0].provided_by.as_str()), ("f", "o", "p"));
+    }
+
+    #[test]
+    fn manual_review_answers_and_pages_are_told_apart() {
+        use phoenix_backend::backend::ManualReviewReply;
+        let read = |body: &str| manual_review_reply(&serde_json::from_str(body).unwrap());
+        assert_eq!(read(r#"{"status":"submitted"}"#).unwrap(), ManualReviewReply::Submitted);
+        assert_eq!(
+            read(r#"{"status":"decided_teen","teen_age_range":"13-15","decided_passed":true}"#).unwrap(),
+            ManualReviewReply::DecidedTeen { range: "13-15".into(), passed: true }
+        );
+        assert_eq!(read(r#"{"verification_webview_url":"https://x.test/"}"#).unwrap(), ManualReviewReply::Page("https://x.test/".into()));
+        for bad in [r#"{}"#, r#"{"verification_webview_url":"file:///etc/passwd"}"#] {
+            assert_eq!(read(bad).unwrap_err().0, phoenix_i18n::t!("login.age.failed"));
+        }
     }
 
     #[test]
