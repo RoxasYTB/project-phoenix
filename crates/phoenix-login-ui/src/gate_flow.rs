@@ -138,7 +138,8 @@ pub fn start_age_check<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     view.age.attempts = 0;
     view.age.asking = false;
     view.age.status = Some(AgeStatus::Loading);
-    poll_age(app, AGE_FIRST_CHECK, cx);
+    let requested_at = view.age.requested_at;
+    poll_age(app, requested_at, AGE_FIRST_CHECK, cx);
     cx.notify();
 }
 
@@ -160,7 +161,7 @@ fn age_failed<H: LoginHost>(app: &mut H, error: String) {
     }
 }
 
-fn poll_age<H: LoginHost>(app: &mut H, delay: Duration, cx: &mut Context<H>) {
+fn poll_age<H: LoginHost>(app: &mut H, requested_at: i64, delay: Duration, cx: &mut Context<H>) {
     let run = age_run(app);
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(delay).await;
@@ -168,7 +169,6 @@ fn poll_age<H: LoginHost>(app: &mut H, delay: Duration, cx: &mut Context<H>) {
             (age_run(a) == run).then(|| {
                 let age = &mut a.login_ui_mut().suspended.age;
                 age.attempts += 1;
-                let requested_at = age.requested_at;
                 a.backend().suspended_age_check(requested_at)
             })
         });
@@ -179,7 +179,7 @@ fn poll_age<H: LoginHost>(app: &mut H, delay: Duration, cx: &mut Context<H>) {
                 return;
             }
             let status = match res {
-                Ok(AgeCheck::Pending) if a.login_ui().suspended.age.attempts < AGE_MAX_CHECKS => return poll_age(a, AGE_CHECK_EVERY, cx),
+                Ok(AgeCheck::Pending) if a.login_ui().suspended.age.attempts < AGE_MAX_CHECKS => return poll_age(a, requested_at, AGE_CHECK_EVERY, cx),
                 Ok(AgeCheck::Pending) => None,
                 Ok(AgeCheck::Verified) => Some(AgeStatus::Verified),
                 Ok(AgeCheck::OtherViolations) => Some(AgeStatus::OtherViolations),
