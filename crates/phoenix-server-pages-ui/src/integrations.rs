@@ -137,7 +137,7 @@ fn overview<H: crate::Host>(app: &H, guild: Id, cx: &mut Context<H>) -> AnyEleme
     let mut p = page()
         .child(title(phoenix_i18n::t!("menu.gs.integrations")))
         .child(div().mt(z(20.)).child(lead(phoenix_i18n::t!("gs2.int_lead"))))
-        .child(link(phoenix_i18n::t!("gs2.int_learn")))
+        .child(link("gs2-int-learn", phoenix_i18n::t!("gs2.int_learn")))
         .child(divider(32.))
         .child(
             card_row(
@@ -249,7 +249,7 @@ fn breadcrumb<H: crate::Host>(guild: Id, leaf: SharedString, cx: &mut Context<H>
                     set_sub(guild, SECTION, Sub::Root);
                     cx.notify();
                 }))
-                .child(text(20., 24., FontWeight::SEMIBOLD, idx::TEXT_DEFAULT, phoenix_i18n::t!("menu.gs.integrations")).hover(|s| s.text_color(t(idx::TEXT_STRONG)))),
+                .child(text(20., 24., FontWeight::SEMIBOLD, idx::TEXT_DEFAULT, phoenix_i18n::t!("menu.gs.integrations")).id("gs2-int-crumb-label").hover(|s| s.text_color(t(idx::TEXT_STRONG)))),
         )
         .child(icon("chevron-right", 18., idx::TEXT_MUTED))
         .child(title(leaf))

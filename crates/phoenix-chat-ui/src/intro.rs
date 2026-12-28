@@ -154,6 +154,7 @@ fn dm_intro_actions<H: IntroHost>(app: &H, entity: &Entity<H>, uid: Id) -> Div {
                         .text_size(z(14.))
                         .line_height(z(18.))
                         .text_color(tk(idx::INTERACTIVE_TEXT_DEFAULT))
+                        .id("dm-intro-mutual-label")
                         .group_hover("dm-intro-mutual", |s| s.text_color(tk(idx::INTERACTIVE_TEXT_HOVER)))
                         .child(label),
                 )

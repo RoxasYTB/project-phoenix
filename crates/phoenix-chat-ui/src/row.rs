@@ -434,8 +434,9 @@ pub fn gif_image_fallback(sources: &[SharedString], animated: bool) -> AnyElemen
         .into_any_element()
 }
 
-pub fn spoiler_pill(group: SharedString) -> gpui::Div {
+pub fn spoiler_pill(group: SharedString) -> gpui::Stateful<gpui::Div> {
     div()
+        .id(SharedString::from(format!("spoiler-pill-{group}")))
         .px(z(12.))
         .py(z(8.))
         .rounded(z(20.))

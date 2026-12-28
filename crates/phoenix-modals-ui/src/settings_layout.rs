@@ -150,6 +150,7 @@ pub fn close_tools<H: ModalsHost>(cx: &mut Context<H>) -> gpui::Div {
                 .line_height(z(16.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT)))
+                .id("settings-close-hint")
                 .group_hover("settings-close", |s| s.text_color(c(tok(idx::INTERACTIVE_TEXT_HOVER))))
                 .child("ESC"),
         )

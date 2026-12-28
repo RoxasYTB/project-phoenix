@@ -618,8 +618,9 @@ fn progress<H: Host>(c: &Ctx, cur: usize, cx: &mut Context<H>) -> AnyElement {
     bar.into_any_element()
 }
 
-fn link(s: SharedString) -> gpui::Div {
+fn link(id: &'static str, s: SharedString) -> gpui::Stateful<gpui::Div> {
     text(14., 18., FontWeight::MEDIUM, idx::TEXT_LINK, s)
+        .id(id)
         .cursor_pointer()
         .hover(|s| s.underline())
 }
@@ -971,7 +972,7 @@ fn defaults_step<H: Host>(c: &Ctx, cx: &mut Context<H>) -> AnyElement {
             div()
                 .mt(z(8.))
                 .mb(z(16.))
-                .child(link(phoenix_i18n::t!(if c.advanced {
+                .child(link("obw-mode-channels", phoenix_i18n::t!(if c.advanced {
                     "gs2.obw.to_regular"
                 } else {
                     "gs2.obw.to_advanced"
@@ -1460,11 +1461,11 @@ fn questions_step<H: Host>(c: &Ctx, cx: &mut Context<H>) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(z(8.))
-                .child(link(phoenix_i18n::t!("gs2.obw.examples")))
+                .child(link("obw-examples", phoenix_i18n::t!("gs2.obw.examples")))
                 .child(dot())
-                .child(link(phoenix_i18n::t!("gs2.obw.preview")))
+                .child(link("obw-preview", phoenix_i18n::t!("gs2.obw.preview")))
                 .child(dot())
-                .child(link(phoenix_i18n::t!(if c.advanced {
+                .child(link("obw-mode-footer", phoenix_i18n::t!(if c.advanced {
                     "gs2.obw.to_regular"
                 } else {
                     "gs2.obw.to_advanced"
@@ -2587,14 +2588,14 @@ fn enabled_review<H: Host>(c: &Ctx, rows: gpui::Div, cx: &mut Context<H>) -> Any
             div()
                 .flex()
                 .items_center()
-                .child(link(phoenix_i18n::t!("gs2.obw.examples")).id("obw-on-ex").a11y_named(gpui::Role::Link, || phoenix_i18n::t!("gs2.obw.examples")).on_click(|_, _, cx| cx.open_url(EXAMPLES_URL)))
+                .child(link("obw-on-ex", phoenix_i18n::t!("gs2.obw.examples")).a11y_named(gpui::Role::Link, || phoenix_i18n::t!("gs2.obw.examples")).on_click(|_, _, cx| cx.open_url(EXAMPLES_URL)))
                 .child(div().mx(z(8.)).child(dot()))
-                .child(link(phoenix_i18n::t!("gs2.obw.preview")).id("obw-on-pv").a11y_named(gpui::Role::Link, || phoenix_i18n::t!("gs2.obw.preview")).on_click(cx.listener(move |a, _, _, cx| {
+                .child(link("obw-on-pv", phoenix_i18n::t!("gs2.obw.preview")).a11y_named(gpui::Role::Link, || phoenix_i18n::t!("gs2.obw.preview")).on_click(cx.listener(move |a, _, _, cx| {
                     a.close_modal(cx);
                     a.open_onboarding_preview(guild, data.clone(), cx);
                 })))
                 .child(div().mx(z(8.)).child(dot()))
-                .child(link(phoenix_i18n::t!(if advanced { "gs2.obw.to_regular" } else { "gs2.obw.to_advanced" }))),
+                .child(link("obw-mode-bottom", phoenix_i18n::t!(if advanced { "gs2.obw.to_regular" } else { "gs2.obw.to_advanced" }))),
         )
         .child(
             div()

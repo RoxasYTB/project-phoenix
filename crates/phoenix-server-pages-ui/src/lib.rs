@@ -444,8 +444,8 @@ pub fn description(s: impl Into<SharedString>) -> gpui::Div {
     text(14., 18., FontWeight::NORMAL, idx::TEXT_SUBTLE, s)
 }
 
-pub fn link(s: impl Into<SharedString>) -> gpui::Div {
-    text(14., 18., FontWeight::MEDIUM, idx::TEXT_LINK, s).cursor_pointer().hover(|s| s.underline())
+pub fn link(id: impl Into<gpui::ElementId>, s: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+    text(14., 18., FontWeight::MEDIUM, idx::TEXT_LINK, s).id(id).cursor_pointer().hover(|s| s.underline())
 }
 
 pub fn page() -> gpui::Div {

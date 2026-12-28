@@ -609,6 +609,7 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
                     .line_height(z(22.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk(idx::TEXT_STRONG))
+                    .id("embed-author-name")
                     .when(url.is_some(), |d| d.hover(|s| s.underline()))
                     .child(plain_sel(a.name.clone(), 14., author_sel)),
             )

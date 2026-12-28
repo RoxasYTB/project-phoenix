@@ -402,6 +402,7 @@ fn faq() -> AnyElement {
                         .child(
                             text(16., 20., FontWeight::SEMIBOLD, if on { tk(idx::TEXT_DEFAULT) } else { tk(idx::TEXT_MUTED) }, phoenix_i18n::t!(q))
                                 .flex_1()
+                                .id("boost-faq-question")
                                 .group_hover(group, |s| s.text_color(tk(idx::TEXT_DEFAULT))),
                         )
                         .child(

@@ -553,7 +553,7 @@ pub fn render<H: crate::Host>(app: &H, guild: Id, cx: &mut Context<H>) -> AnyEle
         .child(back(guild, super::safety::SECTION, cx))
         .child(title(phoenix_i18n::t!("gs2.automod_title")))
         .child(div().mt(z(8.)).child(lead(phoenix_i18n::t!("gs2.automod_lead"))))
-        .child(div().mt(z(4.)).child(link(phoenix_i18n::t!("gs2.learn_more"))));
+        .child(div().mt(z(4.)).child(link("gs2-automod-learn", phoenix_i18n::t!("gs2.learn_more"))));
     let Some(rules) = rules else {
         return p.child(super::loading()).into_any_element();
     };

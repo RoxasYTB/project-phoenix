@@ -431,8 +431,9 @@ fn locked_tile(d: &DayOffer, hint: bool, starts_at: Option<i64>, block: usize) -
         .into_any_element()
 }
 
-fn door(d: &DayOffer, group: Option<SharedString>) -> gpui::Div {
+fn door(d: &DayOffer, group: Option<SharedString>) -> gpui::Stateful<gpui::Div> {
     door_fill(div())
+        .id("shop-day-door")
         .relative()
         .flex_1()
         .min_h_0()
@@ -638,6 +639,34 @@ pub fn carousel<H: ShopHost>(app: &H, home: &Home, block: usize, daily: &Daily, 
                 .when(first + n < len, |d| d.child(crate::page::carousel_arrow(format!("shop-next-{block}").into(), "nav/forward", false, block, (len, n, initial), cx))),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod door_tests {
+    use super::{DOOR_BUMP, DayOffer, door};
+    use gpui::{Modifiers, div, point, prelude::*, px};
+    use phoenix_theme::z;
+
+    struct Tile;
+
+    impl gpui::Render for Tile {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let day = DayOffer { day: 1, large: false, locked: None, hint: None, idle: None, reveal: None };
+            div().flex().flex_col().pt(px(40.)).child(
+                div().id("tile").group("tile").flex().flex_col().w(px(100.)).h(px(100.)).child(door(&day, Some("tile".into())).debug_selector(|| "door".into())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn shop_door_lifts_when_its_tile_is_hovered(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Tile);
+        cx.run_until_parked();
+        let rest = cx.debug_bounds("door").unwrap().origin.y;
+        cx.simulate_mouse_move(point(px(50.), px(90.)), None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(rest - cx.debug_bounds("door").unwrap().origin.y, z(DOOR_BUMP));
+    }
 }
 
 #[cfg(test)]

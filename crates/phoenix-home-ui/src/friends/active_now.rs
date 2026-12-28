@@ -618,8 +618,8 @@ fn voice_section<H: FriendsHost>(app: &H, voice: Id, cx: &mut Context<H>) -> Any
                     cx.stop_propagation();
                     a.select_channel(voice, cx);
                 }))
-                .child(section_text(guild.map(|g| g.name.clone()).unwrap_or_default(), true).group_hover(group.clone(), |s| s.underline()))
-                .child(section_text(ch.map(|c| c.name.clone()).unwrap_or_default(), false).group_hover(group, |s| s.underline())),
+                .child(section_text(guild.map(|g| g.name.clone()).unwrap_or_default(), true).id("active-voice-guild").group_hover(group.clone(), |s| s.underline()))
+                .child(section_text(ch.map(|c| c.name.clone()).unwrap_or_default(), false).id("active-voice-channel").group_hover(group, |s| s.underline())),
         )
         .child(party_pile(app, &members))
         .into_any_element()

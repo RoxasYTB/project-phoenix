@@ -54,7 +54,7 @@ pub fn thread_chip(t: &ThreadRef, system: bool, author_avatar: Option<ImageRef>,
                 .line_height(z(18.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(div().min_w_0().mr(z(8.)).text_ellipsis().whitespace_nowrap().text_color(tk(idx::TEXT_STRONG)).child(t.name.clone()))
-                .child(div().flex_none().text_color(tk(idx::TEXT_LINK)).group_hover(group, |s| s.underline()).child(cta)),
+                .child(div().flex_none().text_color(tk(idx::TEXT_LINK)).id("thread-chip-cta").group_hover(group, |s| s.underline()).child(cta)),
         )
         .children(bottom)
         .on_click(move |_, w, cx| on_open(w, cx))

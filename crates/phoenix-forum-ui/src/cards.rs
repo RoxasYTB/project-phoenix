@@ -69,7 +69,7 @@ pub fn card_reaction<H: ForumHost>(r: &Reaction, count: bool, thread: Id, msg: O
                             .text_size(z(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(tok(if r.me { idx::REACTION_TEXT_REACTED_DEFAULT } else { idx::TEXT_SUBTLE })))
-                            .group_hover("card-reaction", |s| s.text_color(c(tok(idx::REACTION_TEXT_HOVER))))
+                            .id("card-reaction-count").group_hover("card-reaction", |s| s.text_color(c(tok(idx::REACTION_TEXT_HOVER))))
                             .child(r.count.to_string()),
                     )
                 }),

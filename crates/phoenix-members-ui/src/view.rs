@@ -505,6 +505,7 @@ pub fn member_row_in<H: MembersHost>(app: &H, entity: &Entity<H>, g: Option<Id>,
                                 .gap(z(4.))
                                 .child(
                                     phoenix_text::fonts::styled_name(div(), user, false)
+                                        .id("member-name")
                                         .text_size(z(16.))
                                         .line_height(z(20.))
                                         .font_weight(FontWeight::MEDIUM)

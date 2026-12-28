@@ -45,7 +45,7 @@ fn content_row<H: crate::Host>(app: &H, head: SharedString, desc: SharedString, 
                 .flex()
                 .justify_between()
                 .gap(z(24.))
-                .child(div().w(z(453.)).flex().flex_col().gap(z(4.)).child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_STRONG, head)).child(text(14., 18., FontWeight::NORMAL, idx::TEXT_SUBTLE, desc)).child(link(phoenix_i18n::t!("gs2.learn_more"))))
+                .child(div().w(z(453.)).flex().flex_col().gap(z(4.)).child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_STRONG, head)).child(text(14., 18., FontWeight::NORMAL, idx::TEXT_SUBTLE, desc)).child(link(SharedString::from(format!("{key}-learn")), phoenix_i18n::t!("gs2.learn_more"))))
                 .child(switch(key, on)),
         )
         .child(

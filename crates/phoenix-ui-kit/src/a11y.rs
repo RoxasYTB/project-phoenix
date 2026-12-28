@@ -289,6 +289,10 @@ pub fn scoped(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
     Scoped { id: on().then(|| id.into()), node: None, child: child.into_any_element() }.into_any_element()
 }
 
+pub fn keyed(id: impl Into<ElementId>, child: impl IntoElement) -> AnyElement {
+    Scoped { id: Some(id.into()), node: None, child: child.into_any_element() }.into_any_element()
+}
+
 pub fn veiled(id: impl Into<ElementId>, hidden: bool, child: impl IntoElement) -> AnyElement {
     Scoped { id: on().then(|| id.into()), node: hidden.then_some(Cover::Hidden), child: child.into_any_element() }.into_any_element()
 }

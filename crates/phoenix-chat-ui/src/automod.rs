@@ -377,6 +377,7 @@ pub fn text_button(
                     FontWeight::NORMAL
                 })
                 .text_color(tk(idx::TEXT_BRAND))
+                .id("label")
                 .group_hover(group, |s| s.underline())
                 .child(label),
         )

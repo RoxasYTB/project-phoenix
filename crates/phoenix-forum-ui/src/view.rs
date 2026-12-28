@@ -1204,7 +1204,7 @@ fn tags_popout<H: ForumViewHost>(forum: Id, tags: &[ForumTag], selected: &[Id], 
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c(tok(idx::TEXT_BRAND)))
                 .on_click(cx.listener(move |a, _, _, cx| a.clear_forum_tags(forum, cx)))
-                .child(div().group_hover("forum-tags-clear", |s| s.underline()).child(phoenix_i18n::t!("forum.clear_all"))),
+                .child(div().id("forum-tags-clear-label").group_hover("forum-tags-clear", |s| s.underline()).child(phoenix_i18n::t!("forum.clear_all"))),
         );
     gpui::deferred(
         div()

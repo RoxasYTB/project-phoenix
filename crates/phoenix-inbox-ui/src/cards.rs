@@ -86,11 +86,11 @@ pub fn channel_head_with<H: AppHost>(app: &H, ch: Id, buttons: Vec<gpui::Statefu
                         .text_color(tk(idx::TEXT_DEFAULT))
                         .group("inbox-head-name")
                         .child(named(glyph, 12., tk(idx::INTERACTIVE_ICON_DEFAULT)))
-                        .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().group_hover("inbox-head-name", |s| s.underline()).child(name))
+                        .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().id(("inbox-head-name", ch.0)).group_hover("inbox-head-name", |s| s.underline()).child(name))
                         .when(mentions > 0, |d| d.child(div().flex_none().ml(z(4.)).child(app.unread_badge(mentions)))),
                 )
                 .when_some(guild_name, |d, g| {
-                    d.child(div().text_size(z(12.)).line_height(z(16.)).text_color(tk(idx::TEXT_DEFAULT)).hover(|s| s.underline()).whitespace_nowrap().overflow_hidden().text_ellipsis().child(g))
+                    d.child(div().text_size(z(12.)).line_height(z(16.)).text_color(tk(idx::TEXT_DEFAULT)).id(("inbox-head-guild", ch.0)).hover(|s| s.underline()).whitespace_nowrap().overflow_hidden().text_ellipsis().child(g))
                 }),
         )
         .child(div().flex().flex_none().items_center().gap(z(8.)).children(buttons))

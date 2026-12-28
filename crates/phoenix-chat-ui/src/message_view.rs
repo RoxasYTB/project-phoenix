@@ -261,7 +261,7 @@ pub fn message<H: ChatViewHost>(
         let spoiler = spoilered.then(|| SharedString::from(format!("embed-{}-{ei}", id.0)));
         let el = crate::embed::embed_for_msg(app, entity, e, Some((id.0, selection::EMBED_BASE + ei * selection::EMBED_STRIDE)), spoiler, cx);
         let el = if can_suppress { suppress_wrap(entity, msg.channel, id, ei, el) } else { el };
-        content = content.child(phoenix_ui_kit::a11y::scoped(("embed", ei), el));
+        content = content.child(phoenix_ui_kit::a11y::keyed(("embed", ei), el));
     }
     let has_accessories = !msg.attachments.is_empty() || msg.embeds.iter().any(|e| show_embed(&e));
     let mut content = if has_accessories { before_accessories.push(content) } else { before_accessories };

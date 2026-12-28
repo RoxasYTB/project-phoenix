@@ -1139,6 +1139,7 @@ pub fn voice_user_row<H: VoicePanelHost>(app: &H, entity: &Entity<H>, user: Id) 
                             .line_height(z(18.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(name_color)
+                            .id("voice-user-name")
                             .group_hover("voice-user-row", |s| {
                                 s.text_color(tk(idx::INTERACTIVE_TEXT_HOVER))
                             })

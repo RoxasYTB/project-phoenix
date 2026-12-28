@@ -1477,6 +1477,7 @@ pub fn player(url: &SharedString, meta: &VoiceMeta, cx: &App) -> AnyElement {
                 .text_color(rate_fg)
                 .flex()
                 .justify_center()
+                .id("rate-label")
                 .group_hover(rate_group, move |s| s.bg(rate_hover_bg).text_color(rate_hover_fg))
                 .child(SharedString::from(rate_label(vm::PLAYBACK_RATES[rate_ix]))),
         )

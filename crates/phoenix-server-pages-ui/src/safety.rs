@@ -373,7 +373,7 @@ pub fn content_filter<H: crate::Host>(guild: Id, g: &Value, cx: &mut Context<H>)
         .flex_col()
         .child(text(16., 20., FontWeight::SEMIBOLD, idx::TEXT_STRONG, phoenix_i18n::t!("gs2.ecf_title")))
         .child(div().mt(z(4.)).child(text(14., 18., FontWeight::NORMAL, idx::TEXT_DEFAULT, phoenix_i18n::t!("gs2.ecf_desc"))))
-        .child(link(phoenix_i18n::t!("gs2.learn_more")).mb(z(12.)))
+        .child(link("gs2-safety-learn", phoenix_i18n::t!("gs2.learn_more")).mb(z(12.)))
         .child(
             row(("gs2-ecf-head", 0), cur.0, phoenix_i18n::t!(cur.1), false, false)
                 .cursor_pointer()

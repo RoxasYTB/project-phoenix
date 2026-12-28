@@ -39,7 +39,7 @@ pub fn media(app: &PhoenixApp, entity: &Entity<PhoenixApp>, m: &Message, cx: &Ap
         .map(|(i, a)| scoped(("list-attachment", i), super::attachment(a, cx)))
         .chain(m.embeds.iter().filter(|e| shows_embed(app, e)).enumerate().map(|(i, e)| {
             let spoiler = covered.then(|| format!("embed-{}-{i}", m.id.0).into());
-            scoped(("list-embed", i), phoenix_chat_ui::embed::embed_for_msg(app, entity, e, None, spoiler, cx))
+            phoenix_ui_kit::a11y::keyed(("list-embed", i), phoenix_chat_ui::embed::embed_for_msg(app, entity, e, None, spoiler, cx))
         }))
         .chain(super::invite_embed::render(app, entity, m.author, &m.content, cx).into_iter().enumerate().map(|(i, e)| scoped(("list-invite", i), e)))
         .collect()
@@ -55,7 +55,7 @@ pub fn body(app: &PhoenixApp, entity: &Entity<PhoenixApp>, m: &Message, text: Op
         .chain(crate::ui::components::render_static(app, entity, m, cx))
         .chain(crate::ui::components::render_poll(app, entity, m))
         .enumerate()
-        .map(|(i, el)| scoped(part_id(m, i), el))
+        .map(|(i, el)| phoenix_ui_kit::a11y::keyed(part_id(m, i), el))
         .collect()
 }
 

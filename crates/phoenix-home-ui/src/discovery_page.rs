@@ -669,7 +669,7 @@ fn more_tab<H: DiscoveryHost>(kind: Tab, label: SharedString, selected: bool, me
                 .line_height(z(18.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color(false, false))
-                .group_hover("discovery-cat-more", |s| s.text_color(color(true, false)))
+                .id("discovery-cat-more-label").group_hover("discovery-cat-more", |s| s.text_color(color(true, false)))
                 .child(label),
         )
         .child(

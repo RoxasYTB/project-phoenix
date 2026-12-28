@@ -49,9 +49,9 @@ fn perk_section(head: SharedString, pill: gpui::Div, lines: [SharedString; 2], c
                 .flex_none()
                 .flex()
                 .flex_col()
-                .child(div().flex().justify_between().items_start().gap(z(8.)).child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_STRONG, head)).child(pill))
+                .child(div().flex().justify_between().items_start().gap(z(8.)).child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_STRONG, head.clone())).child(pill))
                 .child(div().mt(z(8.)).child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, lines[0].clone())))
-                .child(div().mt(z(8.)).child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, lines[1].clone())).child(link(phoenix_i18n::t!("gs2.learn_more"))))
+                .child(div().mt(z(8.)).child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, lines[1].clone())).child(link(SharedString::from(format!("perk-learn-{head}")), phoenix_i18n::t!("gs2.learn_more"))))
                 .child(div().mt(z(16.)).flex().child(button(cta, phoenix_i18n::t!("gs2.upload_bg"), BtnKind::Primary))),
         )
         .child(side)
@@ -185,7 +185,7 @@ fn vanity_section<H: crate::Host>(guild: Id, tier: u64, v: Option<&Value>, cx: &
         .flex()
         .flex_col()
         .child(div().flex().items_center().gap(z(8.)).child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_STRONG, phoenix_i18n::t!("gs2.vanity"))).child(tier_pill(phoenix_i18n::t!("gs2.tier_n", n = 3), !locked)))
-        .child(div().mt(z(8.)).child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, phoenix_i18n::t!("gs2.vanity_desc"))).child(link(phoenix_i18n::t!("gs2.learn_more_dot"))))
+        .child(div().mt(z(8.)).child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, phoenix_i18n::t!("gs2.vanity_desc"))).child(link("gs2-vanity-learn", phoenix_i18n::t!("gs2.learn_more_dot"))))
         .child(
             div()
                 .mt(z(16.))

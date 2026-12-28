@@ -79,7 +79,7 @@ pub fn render_video<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement 
                             .line_height(z(18.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(tk(idx::TEXT_SUBTLE))
-                            .group_hover("quest-adv", |s| s.text_color(tk(idx::TEXT_STRONG)))
+                            .id("quest-adv-publisher").group_hover("quest-adv", |s| s.text_color(tk(idx::TEXT_STRONG)))
                             .child(gpui::svg().flex_none().path(phoenix_theme::icons::path("circle-check")).size(z(12.)).text_color(tk(idx::ICON_MUTED)).group_hover("quest-adv", |s| s.text_color(tk(idx::ICON_STRONG))))
                             .child(div().flex_none().child(q.publisher.clone()))
                             .when_some(q.cta.clone(), |d, sub| {

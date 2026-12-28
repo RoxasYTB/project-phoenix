@@ -126,7 +126,7 @@ pub fn channel_row_parts<H: ChannelRowHost>(app: &H, entity: &Entity<H>, id: Id)
     let wave = (is_dm && !is_group).then(|| app.wave_button(entity, id)).flatten();
     let close = is_dm.then(|| {
         if let Some(button) = wave {
-            return div().flex().flex_none().items_center().pl(z(4.)).child(button);
+            return div().flex().flex_none().items_center().pl(z(4.)).id(("dm-close-slot", id.0)).child(button);
         }
         let e = entity.clone();
         let fg = if plated { gpui::hsla(0., 0., 1., 0.9) } else { c(fg) };
@@ -135,14 +135,7 @@ pub fn channel_row_parts<H: ChannelRowHost>(app: &H, entity: &Entity<H>, id: Id)
         } else {
             (gpui::hsla(0., 0., 0., 0.22), gpui::hsla(0., 0., 0., 0.33))
         };
-        div()
-            .flex()
-            .flex_none()
-            .justify_end()
-            .items_center()
-            .pl(z(4.))
-            .when(plated && selected, |d| d.min_w(z(32.)))
-            .when(plated && !selected, |d| d.group_hover(group.clone(), |s| s.min_w(z(32.))))
+        close_slot(id.0, group.clone(), plated, selected)
             .child(
                 phoenix_ui_kit::a11y::named(div().id(("dm-close", id.0)), gpui::Role::Button, || if is_group { phoenix_i18n::t!("menu.leave_group") } else { phoenix_i18n::t!("menu.close_dm") })
                     .hidden()
@@ -212,4 +205,46 @@ pub fn channel_row_parts<H: ChannelRowHost>(app: &H, entity: &Entity<H>, id: Id)
         user_limit: (ch.kind == ChannelKind::Voice).then(|| app.backend().channel_user_limit(id)).flatten(),
         a11y_label,
     })
+}
+
+fn close_slot(id: u64, group: SharedString, plated: bool, selected: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .flex()
+        .flex_none()
+        .justify_end()
+        .items_center()
+        .pl(z(4.))
+        .id(("dm-close-slot", id))
+        .when(plated && selected, |d| d.min_w(z(32.)))
+        .when(plated && !selected, |d| d.group_hover(group, |s| s.min_w(z(32.))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::close_slot;
+    use gpui::{Modifiers, div, point, prelude::*, px};
+
+    struct Row;
+
+    impl gpui::Render for Row {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().flex().flex_col().items_start().child(
+                div().id("row").group("row").flex().w(px(200.)).h(px(40.)).child(
+                    close_slot(1, "row".into(), true, false).child(gpui::canvas(|_, _, _| {}, |_, _, _, _| {}).size(px(2.))).debug_selector(|| "slot".into()),
+                ),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn plated_dm_row_widens_the_close_slot_on_hover(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Row);
+        cx.run_until_parked();
+        let rest = cx.debug_bounds("slot").unwrap().size.width;
+        cx.simulate_mouse_move(point(px(10.), px(20.)), None, Modifiers::none());
+        cx.run_until_parked();
+        let hovered = cx.debug_bounds("slot").unwrap().size.width;
+        assert!(rest < hovered, "{rest:?} {hovered:?}");
+        assert_eq!(hovered, px(32. * phoenix_theme::zoom()));
+    }
 }

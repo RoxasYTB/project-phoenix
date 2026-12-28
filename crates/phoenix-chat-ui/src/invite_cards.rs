@@ -62,6 +62,7 @@ pub fn voice_list_card<H: InviteHost>(app: &H, entity: &Entity<H>, ch: &Channel)
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .id("invite-voice-label")
                 .hover(|s| s.underline())
                 .child(ch.name.clone()),
         );

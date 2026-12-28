@@ -100,13 +100,14 @@ fn card<H: HomeHost>(ix: usize, p: &Perk, pill: Option<SharedString>, caption: O
                         .mt(z(4.))
                         .max_h(z(18.))
                         .overflow_hidden()
+                        .id(("nitro-perk-desc", ix))
                         .group_hover(group.clone(), |s| s.max_h(z(90.)))
                         .text_size(z(14.))
                         .line_height(z(18.))
                         .text_color(c(tok(idx::TEXT_DEFAULT)))
                         .child(p.description.clone()),
                 )
-                .when(cta.is_some(), |d| d.child(div().h(z(0.)).group_hover(group.clone(), |s| s.h(z(36.)).mt(z(16.))))),
+                .when(cta.is_some(), |d| d.child(div().id(("nitro-perk-spacer", ix)).h(z(0.)).group_hover(group.clone(), |s| s.h(z(36.)).mt(z(16.))))),
         )
         .children(cta.map(|cta| {
             div()
@@ -115,6 +116,7 @@ fn card<H: HomeHost>(ix: usize, p: &Perk, pill: Option<SharedString>, caption: O
                 .right(z(20.))
                 .bottom(z(-60.))
                 .opacity(0.)
+                .id(("nitro-perk-actions", ix))
                 .group_hover(group, |s| s.bottom(z(20.)).opacity(1.))
                 .child(
                     div()

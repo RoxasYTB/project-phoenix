@@ -819,6 +819,7 @@ fn group_card<H: InviteHost>(
         .gap(z(8.))
         .child(
             text(14., 18., FontWeight::MEDIUM, idx::TEXT_MUTED)
+                .id(("invite-members", p.channel_id.map_or(0, |c| c.0)))
                 .when(!people.is_empty(), |d| d.cursor_pointer().hover(|s| s.underline()))
                 .child(members_label(count as u64)),
         )
