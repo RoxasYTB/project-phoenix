@@ -50,6 +50,7 @@ pub fn open(tab: Tab) {
         let selected = s.selected;
         s.select(selected);
     });
+    APPS.with(|a| a.borrow_mut().retry(&()));
     OPEN.with(|o| o.set(Some(tab)));
 }
 
@@ -95,6 +96,11 @@ impl AppCategories {
             self.known_pages.insert(key.0, r.num_pages);
         }
         self.apps.finish(key, res);
+    }
+
+    fn failed(&self) -> bool {
+        let key = self.key();
+        !self.apps.pending(&key) && self.apps.get(&key).is_none()
     }
 
     fn num_pages(&self) -> u32 {
@@ -944,17 +950,17 @@ fn search_page<H: DiscoveryHost>(vw: f32, cx: &mut Context<H>) -> AnyElement {
 }
 
 thread_local! {
-    static APPS: RefCell<(bool, Option<Vec<Collection>>)> = const { RefCell::new((false, None)) };
+    static APPS: RefCell<Fetches<(), Vec<Collection>>> = RefCell::new(Fetches::default());
 }
 
 fn ensure_apps<H: DiscoveryHost>(app: &H, cx: &mut Context<H>) {
-    if APPS.with(|a| std::mem::replace(&mut a.borrow_mut().0, true)) {
+    if !APPS.with(|a| a.borrow_mut().begin(())) {
         return;
     }
     let fut = app.backend().app_directory_collections(phoenix_i18n::locale().to_string());
     cx.spawn(async move |this, cx| {
         let v = fut.await.unwrap_or(Value::Null);
-        APPS.with(|a| a.borrow_mut().1 = Some(parse_collections(&v)));
+        APPS.with(|a| a.borrow_mut().finish((), v.is_array().then(|| parse_collections(&v))));
         let _ = this.update(cx, |_, cx| cx.notify());
     })
     .detach();
@@ -1036,7 +1042,10 @@ fn apps_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>
     ensure_categories(app, cx);
     let cols = app_columns(f32::from(window.viewport_size().width) / phoenix_theme::zoom());
     let vw = f32::from(window.viewport_size().width) / phoenix_theme::zoom() - H::sidebar_width() - 72.;
-    let colls = APPS.with(|a| a.borrow().1.clone());
+    let (colls, failed) = APPS.with(|a| {
+        let a = a.borrow();
+        (a.get(&()).cloned(), !a.pending(&()) && a.get(&()).is_none())
+    });
     let selected = APP_CATS.with(|s| s.borrow().selected);
     let (title, desc, body) = if selected == 0 {
         let mut body = div().flex().flex_col().pb(z(16.));
@@ -1048,12 +1057,15 @@ fn apps_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>
             }
             body = body.child(grid.id(("discovery-collection", n)));
         }
+        if failed {
+            body = body.child(load_error());
+        }
         (vec![phoenix_i18n::t!("discovery.apps_title1"), phoenix_i18n::t!("discovery.apps_title2")], phoenix_i18n::t!("discovery.apps_desc"), body)
     } else {
         ensure_category_apps(app, cx);
-        let (name, page, res, num_pages) = APP_CATS.with(|s| {
+        let (name, page, res, num_pages, failed) = APP_CATS.with(|s| {
             let s = s.borrow();
-            (s.list().into_iter().find(|c| c.0 == selected).map(|c| c.1).unwrap_or_default(), s.key().1, s.apps.get(&s.key()).cloned(), s.num_pages())
+            (s.list().into_iter().find(|c| c.0 == selected).map(|c| c.1).unwrap_or_default(), s.key().1, s.apps.get(&s.key()).cloned(), s.num_pages(), s.failed())
         });
         let res = res.unwrap_or_default();
         let mut grid = div().px(z(32.)).py(z(24.)).grid().grid_cols(cols as u16).gap(z(16.));
@@ -1065,7 +1077,9 @@ fn apps_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>
             APP_SCROLL.with(|h| h.set_offset(gpui::point(gpui::px(0.), gpui::px(0.))));
             cx.notify();
         });
-        let body = div().flex().flex_col().pb(z(16.)).child(grid).children(app_pager(page, num_pages, go, cx));
+        let pager = app_pager(page, num_pages, go, cx);
+        let content = if failed { load_error() } else { grid.into_any_element() };
+        let body = div().flex().flex_col().pb(z(16.)).child(content).children(pager);
         (vec![name], app_category_desc(selected).map(|k| phoenix_i18n::t!(k)).unwrap_or_default(), body)
     };
     let scroll = APP_SCROLL.with(|s| {
@@ -1173,6 +1187,10 @@ impl AppSearch {
 
     fn pending(&self) -> bool {
         self.pages.pending(&self.key())
+    }
+
+    fn empty(&self) -> bool {
+        self.pages.get(&self.key()).is_some_and(|r| r.apps.is_empty())
     }
 }
 
@@ -1334,10 +1352,10 @@ fn clear_app_search<H: DiscoveryHost>(window: &mut Window, cx: &mut Context<H>) 
 fn app_search_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     ensure_categories(app, cx);
     ensure_app_search_page(app, cx);
-    let (query, category, page, open, res, counts, loading, num_pages) = APP_SEARCH.with(|s| {
+    let (query, category, page, open, res, counts, loading, num_pages, empty) = APP_SEARCH.with(|s| {
         let s = s.borrow();
         let st = s.as_ref().expect("app search");
-        (st.query.clone(), st.category, st.page, st.filter_open, st.pages.get(&st.key()).cloned(), st.counts.clone(), st.pending(), st.num_pages())
+        (st.query.clone(), st.category, st.page, st.filter_open, st.pages.get(&st.key()).cloned(), st.counts.clone(), st.pending(), st.num_pages(), st.empty())
     });
     let res = res.unwrap_or_default();
     let window_w = f32::from(window.viewport_size().width) / phoenix_theme::zoom();
@@ -1357,10 +1375,15 @@ fn app_search_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Cont
             grid = grid.child(app_card(a, cx));
         }
     }
-    let content = if res.apps.is_empty() && !loading {
-        div().pt(z(96.)).flex().justify_center().child(text(16., 20., FontWeight::MEDIUM, tk(idx::TEXT_MUTED), phoenix_i18n::t!("search.no_results")))
+    let content = if empty {
+        let name = APP_CATS.with(|s| s.borrow().list().into_iter().find(|c| c.0 == category).map(|c| c.1));
+        let widen: phoenix_ui_kit::modal::Action = {
+            let e = cx.entity();
+            std::rc::Rc::new(move |_, cx| e.update(cx, |_, cx| show_app_results(0, 1, cx)))
+        };
+        no_app_results(name, widen)
     } else {
-        grid
+        grid.into_any_element()
     };
     let go: phoenix_search_ui::parts::GoPage<H> = std::rc::Rc::new(move |_, p, cx| show_app_results(category, p, cx));
     let select = rows.clone().filter(|_| !wide).map(|r| app_filter_select(r, category, open, cx));
@@ -1434,6 +1457,24 @@ mod tests {
         c.go(2);
         assert_eq!(c.key(), (6, 2));
         assert!(c.apps.begin((6, 2)));
+    }
+
+    #[test]
+    fn a_failed_page_is_an_error_and_an_empty_one_is_no_result() {
+        let mut c = AppCategories::default();
+        c.select(6);
+        assert!(c.apps.begin((6, 1)));
+        assert!(!c.failed());
+        c.apps_loaded((6, 1), Ok::<_, ()>(Value::Null));
+        assert!(c.failed());
+        let mut s = AppSearch::new("x".into(), 1);
+        assert!(s.pages.begin(s.key()));
+        s.loaded((0, 1), Err::<Value, ()>(()));
+        assert!(!s.empty() && !s.pending());
+        s.go(6, 1);
+        assert!(s.pages.begin(s.key()));
+        s.loaded((6, 1), Ok::<_, ()>(serde_json::json!({"results": []})));
+        assert!(s.empty());
     }
 
     #[test]

@@ -52,6 +52,8 @@ pub fn directory_path_allowed(path: &str) -> bool {
         ["users", "@me", "guilds", "integration-application-ids"] => true,
         ["users", u, "sessions", session, "activities", a, "metadata"] => id(u) && id(a) && !session.is_empty() && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
         ["store", "published-listings", "skus"] => true,
+        ["store", "published-listings", "skus", sku, "subscription-plans"] => id(sku),
+        ["users", "@me", "applications", a, "entitlements"] => id(a),
         ["guilds", g, "powerups"] => id(g),
         _ => false,
     }

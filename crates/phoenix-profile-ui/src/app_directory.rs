@@ -10,10 +10,15 @@ use phoenix_model::ImageRef;
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::tag::Tag as _;
 
+use crate::store_front::{Detail, Plan, Storefront, columns, parse_owned, parse_plan, parse_storefront};
+
 pub trait AppProfileHost: AppHost {
     fn app_profile_stub(&mut self, what: &str, cx: &mut Context<Self>);
     fn app_profile_install(&mut self, app_id: u64, window: &mut Window, cx: &mut Context<Self>);
     fn app_profile_guilds(&self, ids: &[u64]) -> Vec<(SharedString, ImageRef)>;
+    fn app_profile_width(&self, window: &Window) -> f32;
+    fn app_profile_open_listing(&mut self, app: u64, sku: u64, window: &mut Window, cx: &mut Context<Self>);
+    fn app_profile_close_listing(&mut self, cx: &mut Context<Self>);
 }
 
 pub const BANNER_RATIO: f32 = 4.51389;
@@ -67,13 +72,14 @@ pub struct Profile {
     pub reads_messages: bool,
     pub reads_members: bool,
     pub privacy: Option<SharedString>,
+    pub terms: Option<SharedString>,
 }
 
-fn cdn(path: String) -> SharedString {
+pub(crate) fn cdn(path: String) -> SharedString {
     format!("https://cdn.discordapp.com/{path}").into()
 }
 
-fn s(v: &Value) -> Option<String> {
+pub(crate) fn s(v: &Value) -> Option<String> {
     v.as_str().filter(|x| !x.is_empty()).map(str::to_owned)
 }
 
@@ -138,6 +144,7 @@ pub fn parse_profile(a: &Value) -> Option<Profile> {
         reads_messages: f & MESSAGE_CONTENT_FLAGS != 0,
         reads_members: f & GUILD_MEMBERS_FLAGS != 0,
         privacy: s(&a["privacy_policy_url"]).map(Into::into),
+        terms: s(&a["terms_of_service_url"]).map(Into::into),
     })
 }
 
@@ -204,62 +211,6 @@ pub fn mutual_guilds(v: &Value, app: u64) -> Vec<u64> {
     ids
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Listing {
-    pub id: u64,
-    pub name: SharedString,
-    pub summary: SharedString,
-    pub image: Option<SharedString>,
-    pub price: Option<SharedString>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Storefront {
-    pub subscriptions: Vec<Listing>,
-    pub items: Vec<Listing>,
-    pub server_subscriptions: bool,
-}
-
-const GUILD_SUBSCRIPTION_SKU: u64 = 1 << 7;
-
-pub fn parse_storefront(app: u64, v: &Value) -> Storefront {
-    let listing = |l: &Value| {
-        let sku = &l["sku"];
-        let price = sku["price"]["amount"].as_i64().zip(sku["price"]["currency"].as_str()).map(|(amount, currency)| {
-            let exponent = if matches!(currency, "jpy" | "krw") { 0 } else { 2 };
-            phoenix_shop_ui::model::format_price(amount, exponent, currency).into()
-        });
-        Some(Listing {
-            id: l["id"].as_str()?.parse().ok()?,
-            name: s(&sku["name"])?.into(),
-            summary: s(&l["summary"]["default"]).unwrap_or_default().into(),
-            image: s(&l["thumbnail"]["id"]).map(|a| cdn(format!("app-assets/{app}/store/{a}.png?size=512"))),
-            price,
-        })
-    };
-    let list = |key: &str| v[key].as_array().map(|l| l.iter().filter_map(listing).collect()).unwrap_or_default();
-    Storefront {
-        subscriptions: list("subscriptions"),
-        items: list("otps"),
-        server_subscriptions: v["subscriptions"].as_array().is_some_and(|l| l.iter().any(|x| x["sku"]["flags"].as_u64().is_some_and(|f| f & GUILD_SUBSCRIPTION_SKU != 0))),
-    }
-}
-
-fn store_section(title: SharedString, list: &[Listing]) -> gpui::Div {
-    let mut grid = div().grid().grid_cols(3).gap(z(16.));
-    for l in list {
-        grid = grid.child(
-            boxed()
-                .gap(z(8.))
-                .children(l.image.clone().map(|u| img(u).w_full().h(z(120.)).rounded(z(8.)).object_fit(gpui::ObjectFit::Cover)))
-                .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), l.name.clone()))
-                .child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), l.summary.clone()))
-                .children(l.price.clone().map(|p| text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_STRONG), p))),
-        );
-    }
-    div().flex().flex_col().child(section_title(title)).child(grid)
-}
-
 pub fn permission_label(bit: u32) -> SharedString {
     match bit {
         11 => phoenix_i18n::t!("perm.send_messages"),
@@ -274,10 +225,12 @@ pub fn permission_label(bit: u32) -> SharedString {
 #[derive(Default)]
 struct State {
     open: Option<u64>,
-    profiles: std::collections::HashMap<u64, Option<(Profile, Vec<Similar>)>>,
+    profiles: Fetches<u64, (Profile, Vec<Similar>)>,
     tab: usize,
     stores: Fetches<u64, Storefront>,
     mutual: Fetches<(), Value>,
+    plans: Fetches<u64, Plan>,
+    owned: Fetches<u64, Vec<u64>>,
     image: usize,
     expanded: bool,
 }
@@ -295,6 +248,14 @@ impl State {
     fn retry(&mut self, id: u64) {
         self.mutual.retry(&());
         self.stores.retry(&id);
+        self.profiles.retry(&id);
+        self.owned.retry(&id);
+        if let Some(store) = self.stores.get(&id) {
+            let skus: Vec<u64> = store.subscriptions.iter().map(|l| l.sku).collect();
+            for sku in skus {
+                self.plans.retry(&sku);
+            }
+        }
     }
 }
 
@@ -324,15 +285,7 @@ pub fn current() -> Option<u64> {
 }
 
 fn ensure<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
-    let go = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        if s.profiles.contains_key(&id) {
-            return false;
-        }
-        s.profiles.insert(id, None);
-        true
-    });
-    if !go {
+    if !STATE.with(|s| s.borrow_mut().profiles.begin(id)) {
         return;
     }
     let loc = phoenix_i18n::locale();
@@ -341,9 +294,8 @@ fn ensure<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
     cx.spawn(async move |this, cx| {
         let v = main.await.unwrap_or(Value::Null);
         let sim = similar.await.unwrap_or(Value::Null);
-        if let Some(p) = parse_profile(&v) {
-            STATE.with(|s| s.borrow_mut().profiles.insert(id, Some((p, parse_similar(&sim)))));
-        }
+        let data = parse_profile(&v).map(|p| (p, parse_similar(&sim)));
+        STATE.with(|s| s.borrow_mut().profiles.finish(id, data));
         let _ = this.update(cx, |_, cx| cx.notify());
     })
     .detach();
@@ -360,6 +312,45 @@ fn ensure_store<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
         let _ = this.update(cx, |_, cx| cx.notify());
     })
     .detach();
+}
+
+fn ensure_plan<H: AppProfileHost>(app: &H, sku: u64, cx: &mut Context<H>) {
+    if !STATE.with(|s| s.borrow_mut().plans.begin(sku)) {
+        return;
+    }
+    let fut = app.backend().directory_get(format!("/store/published-listings/skus/{sku}/subscription-plans"));
+    cx.spawn(async move |this, cx| {
+        let reply = fut.await;
+        STATE.with(|s| s.borrow_mut().plans.finish(sku, reply.ok().as_ref().and_then(parse_plan)));
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+fn ensure_owned<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
+    if !STATE.with(|s| s.borrow_mut().owned.begin(id)) {
+        return;
+    }
+    let fut = app.backend().directory_get(format!("/users/@me/applications/{id}/entitlements?exclude_consumed=false"));
+    cx.spawn(async move |this, cx| {
+        let reply = fut.await;
+        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S").to_string();
+        STATE.with(|s| s.borrow_mut().owned.finish(id, reply.ok().filter(Value::is_array).map(|v| parse_owned(&v, &now))));
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+pub fn detail<H: AppProfileHost>(app_id: u64, sku: u64, cx: &mut Context<H>) -> AnyElement {
+    let (data, store, plan, owned) = STATE.with(|s| {
+        let s = s.borrow();
+        (s.profiles.get(&app_id).map(|d| d.0.clone()), s.stores.get(&app_id).cloned(), s.plans.get(&sku).cloned(), s.owned.get(&app_id).is_some_and(|o| o.contains(&sku)))
+    });
+    let (Some(profile), Some(store)) = (data, store) else { return div().into_any_element() };
+    let subscription = store.subscriptions.iter().find(|l| l.sku == sku);
+    let Some(listing) = subscription.or_else(|| store.items.iter().find(|l| l.sku == sku)) else { return div().into_any_element() };
+    let subscription = subscription.map(|_| !store.server_subscriptions);
+    crate::store_front::detail_card(Detail { profile: &profile, listing, subscription, plan, owned }, cx)
 }
 
 fn ensure_mutual<H: AppProfileHost>(app: &H, cx: &mut Context<H>) {
@@ -393,15 +384,15 @@ fn server_count(total: u64, shared: &[(SharedString, ImageRef)]) -> Option<gpui:
     Some(row.child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), label)))
 }
 
-fn tk(i: usize) -> Hsla {
+pub(crate) fn tk(i: usize) -> Hsla {
     c(tok(i))
 }
 
-fn text(size: f32, line: f32, weight: FontWeight, color: Hsla, t: impl Into<SharedString>) -> gpui::Div {
+pub(crate) fn text(size: f32, line: f32, weight: FontWeight, color: Hsla, t: impl Into<SharedString>) -> gpui::Div {
     div().text_size(z(size)).line_height(z(line)).font_weight(weight).text_color(color).child(t.into())
 }
 
-fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
+pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
     gpui::svg().path(phoenix_theme::icons::path(path)).flex_none().size(z(size)).text_color(color)
 }
 
@@ -782,12 +773,13 @@ fn header<H: AppProfileHost>(p: Option<&Profile>, cx: &mut Context<H>) -> AnyEle
         .into_any_element()
 }
 
-pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut Context<H>) -> AnyElement {
+pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     ensure(app, id, cx);
     ensure_mutual(app, cx);
-    let data = STATE.with(|s| s.borrow().profiles.get(&id).cloned().flatten());
+    let (data, pending) = STATE.with(|s| (s.borrow().profiles.get(&id).cloned(), s.borrow().profiles.pending(&id)));
     let Some((p, similar)) = data else {
-        return div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWEST)).child(header(None, cx)).into_any_element();
+        let failed = (!pending).then(|| div().size_full().pt(z(49.)).flex().child(phoenix_home_ui::discovery_view::load_error()));
+        return div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWEST)).children(failed).child(header(None, cx)).into_any_element();
     };
     let tab = STATE.with(|s| s.borrow().tab);
     let banner = div().w_full().aspect_ratio(BANNER_RATIO).overflow_hidden().bg(tk(idx::BACKGROUND_BASE_LOWER)).children(p.banner.clone().map(|b| {
@@ -863,26 +855,27 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut 
     let mut main = div().flex_1().min_w_0().flex().flex_col().gap(z(32.));
     if tab == 0 {
         main = main.children(carousel(&p, cx)).child(overview(&p, cx)).children(commands(&p)).children(permissions(&p)).child(data_access(&p));
-        if !similar.is_empty() {
-            let mut grid = div().grid().grid_cols(3).gap(z(16.));
-            for a in similar.iter().take(3) {
-                grid = grid.child(similar_card(a, cx));
-            }
-            main = main
-                .child(div().h(z(1.)).bg(tk(idx::BORDER_SUBTLE)))
-                .child(div().flex().flex_col().child(text(14., 18., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("app_profile.similar")).mb(z(16.))).child(grid));
-        }
     } else {
         ensure_store(app, p.id, cx);
+        ensure_owned(app, p.id, cx);
         if let Some(store) = STATE.with(|s| s.borrow().stores.get(&p.id).cloned()) {
-            if !store.subscriptions.is_empty() {
-                let title = if store.server_subscriptions { "app_profile.store_server_subs" } else { "app_profile.store_user_subs" };
-                main = main.child(store_section(phoenix_i18n::t!(title), &store.subscriptions));
+            for l in &store.subscriptions {
+                ensure_plan(app, l.sku, cx);
             }
-            if !store.items.is_empty() {
-                main = main.child(store_section(phoenix_i18n::t!("app_profile.store_items"), &store.items));
-            }
+            let plans: std::collections::HashMap<u64, Plan> = STATE.with(|s| store.subscriptions.iter().filter_map(|l| Some((l.sku, s.borrow().plans.get(&l.sku)?.clone()))).collect());
+            let owned = STATE.with(|s| s.borrow().owned.get(&p.id).cloned().unwrap_or_default());
+            let cols = columns(app.app_profile_width(window) - 2. * PAD_X - 8.);
+            main = main.child(crate::store_front::tab(&p, &store, |sku| plans.get(&sku).cloned(), &owned, cols, cx));
         }
+    }
+    if !similar.is_empty() {
+        let mut grid = div().grid().grid_cols(3).gap(z(16.));
+        for a in similar.iter().take(3) {
+            grid = grid.child(similar_card(a, cx));
+        }
+        main = main
+            .child(div().h(z(1.)).bg(tk(idx::BORDER_SUBTLE)))
+            .child(div().flex().flex_col().child(text(14., 18., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("app_profile.similar")).mb(z(16.))).child(grid));
     }
     let content = div()
         .px(z(PAD_X))
@@ -892,7 +885,7 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut 
         .flex_col()
         .child(title)
         .children(tabs.map(|t| t.mt(z(16.))))
-        .child(div().mt(z(16.)).flex().items_start().gap(z(COL_GAP)).child(main).child(sidebar(&p, &shared_servers(app, p.id))));
+        .child(div().mt(z(16.)).flex().items_start().gap(z(COL_GAP)).child(main).children((tab == 0).then(|| sidebar(&p, &shared_servers(app, p.id)))));
     let mut scroll = div().id("app-profile-scroll").size_full().overflow_y_scroll().pt(z(49.)).pr(z(8.));
     scroll = SCROLL.with(|h| scroll.track_scroll(h));
     div()
@@ -930,25 +923,21 @@ mod tests {
         assert!(!s.stores.begin(4));
         s.retry(4);
         assert!(s.stores.begin(4));
+        assert!(s.profiles.begin(4));
+        s.profiles.finish(4, None);
+        assert!(!s.profiles.begin(4) && !s.profiles.pending(&4));
+        s.retry(4);
+        assert!(s.profiles.begin(4));
     }
 
     #[test]
-    fn mutual_servers_and_storefront_follow_the_client_shapes() {
+    fn mutual_servers_follow_the_client_shape() {
         let ids = mutual_guilds(&json!({"20": ["5", "9"], "10": ["5"], "30": ["9"]}), 5);
         assert_eq!(ids, [10, 20]);
         assert_eq!(server_count_label(0, 0), None);
         assert_eq!(server_count_label(2, 2), Some(phoenix_i18n::t!("app_profile.mutual_other", n = 2)));
         assert_eq!(server_count_label(10, 1), Some(phoenix_i18n::t!("app_profile.mutual_more_one", others = "9")));
         assert_eq!(server_count_label(7, 0), Some(phoenix_i18n::t!("app_profile.in_servers", n = "7")));
-        let store = parse_storefront(4, &json!({
-            "subscriptions": [{"id": "1", "summary": {"default": "Perks"}, "sku": {"name": "Gold", "flags": 128}}],
-            "otps": [{"id": "2", "summary": {"default": "Coins"}, "thumbnail": {"id": "77"}, "sku": {"name": "Pack", "price": {"amount": 199, "currency": "eur"}}}]
-        }));
-        assert!(store.server_subscriptions);
-        assert_eq!(store.subscriptions[0].summary.as_ref(), "Perks");
-        assert_eq!(store.items[0].image.as_deref(), Some("https://cdn.discordapp.com/app-assets/4/store/77.png?size=512"));
-        assert!(store.items[0].price.as_ref().is_some_and(|p| p.contains("99")));
-        assert_eq!(parse_storefront(4, &Value::Null), Storefront::default());
     }
 
     #[test]

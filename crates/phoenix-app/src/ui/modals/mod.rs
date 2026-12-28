@@ -5,6 +5,7 @@ pub mod account_edit;
 pub mod activity_consent;
 pub mod accounts;
 pub mod app_install;
+pub mod app_store;
 pub mod birthday;
 #[cfg(test)]
 mod birthday_tests;

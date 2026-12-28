@@ -193,9 +193,11 @@ pub fn rich_with_emoji_scaled<H: RichEmojiHost>(entity: &Entity<H>, msg: Id, bi:
                     H::on_hover(msg, bi, sd, &hr, &ht, ix, w);
                     H::set_anchor(msg, bi, scope.clone(), ix.and_then(&hover_anchor).map(|a| a.0), w);
                 })
-                .tooltip(move |ix, w, cx| {
-                    let (r, url) = anchor(ix)?;
-                    Some(phoenix_ui_kit::tooltip::tip(H::link_tip(&te, full.get(r).unwrap_or_default(), &url, cx))(w, cx))
+                .when(!H::links_covered(), |text| {
+                    text.tooltip(move |ix, w, cx| {
+                        let (r, url) = anchor(ix)?;
+                        Some(phoenix_ui_kit::tooltip::tip(H::link_tip(&te, full.get(r).unwrap_or_default(), &url, cx))(w, cx))
+                    })
                 })
                 .on_click(
                 ranges,

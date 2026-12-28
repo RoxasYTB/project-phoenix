@@ -25,6 +25,7 @@ pub mod roles;
 pub mod sections;
 pub mod status_picker;
 pub mod status_view;
+pub mod store_front;
 pub mod toolbar;
 pub mod voice;
 

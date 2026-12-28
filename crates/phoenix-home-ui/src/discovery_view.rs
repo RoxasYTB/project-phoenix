@@ -231,3 +231,54 @@ pub fn hero(lines: &[SharedString], desc: SharedString) -> AnyElement {
         .node("region", || "discovery-hero".into())
         .into_any_element()
 }
+
+pub const ERROR_ART: &str = "https://discord.com/assets/3aa7e375b23dc56f.svg";
+
+pub fn load_error() -> AnyElement {
+    div()
+        .flex_1()
+        .w_full()
+        .py(z(48.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(img(ERROR_ART).w(z(300.)).h(z(200.)).mb(z(16.)).object_fit(gpui::ObjectFit::Contain))
+        .child(text(24., 30., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("discovery.error_title")).mb(z(8.)).text_center())
+        .child(text(16., 20., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), phoenix_i18n::t!("discovery.error_body")).text_center())
+        .node("region", || "discovery-error".into())
+        .into_any_element()
+}
+
+pub fn no_app_results(category: Option<SharedString>, widen: phoenix_ui_kit::modal::Action) -> AnyElement {
+    let title = category.clone().map_or_else(|| phoenix_i18n::t!("discovery.no_results"), |c| phoenix_i18n::t!("discovery.no_results_in", category = c));
+    let mut line = div().flex().flex_wrap().justify_center().gap(z(4.)).text_size(z(16.)).line_height(z(20.)).text_color(tk(idx::TEXT_DEFAULT));
+    line = match category {
+        Some(_) => {
+            let label = phoenix_i18n::t!("discovery.no_results_link");
+            let spoken = label.clone();
+            line.child(phoenix_i18n::t!("discovery.no_results_or")).child(
+                phoenix_ui_kit::a11y::named(div().id("discovery-app-widen"), gpui::Role::Button, move || spoken.clone())
+                    .text_color(tk(idx::TEXT_LINK))
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| widen(window, cx))
+                    .child(label),
+            )
+        }
+        None => line.child(phoenix_i18n::t!("discovery.no_results_try")),
+    };
+    div()
+        .w_full()
+        .h(z(400.))
+        .p(z(16.))
+        .rounded(z(8.))
+        .bg(tk(idx::BACKGROUND_BASE_LOWER))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(text(24., 30., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), title).mb(z(8.)).text_center())
+        .child(line)
+        .node("region", || "discovery-no-results".into())
+        .into_any_element()
+}

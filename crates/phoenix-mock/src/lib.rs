@@ -1638,8 +1638,13 @@ impl Backend for MockBackend {
         } else if path.starts_with("/application-directory-static/search?") {
             demo_directory_search(&path)
         } else if path == "/applications/9001/store-layout" {
-            serde_json::json!({"subscriptions": [{"id": "1", "summary": {"default": "Extra plots every month."}, "sku": {"name": "Gardener", "flags": 256}}],
-                "otps": [{"id": "2", "summary": {"default": "A packet of rare seeds."}, "sku": {"name": "Seed pack", "price": {"amount": 199, "currency": "eur"}}}]})
+            demo_store_layout()
+        } else if path == "/store/published-listings/skus/11/subscription-plans" {
+            serde_json::json!([{"id": "111", "name": "Gardener", "interval": 1, "interval_count": 1, "price": 299, "currency": "eur", "sku_id": "11"}])
+        } else if path == "/store/published-listings/skus/12/subscription-plans" {
+            serde_json::json!([{"id": "121", "name": "Head gardener", "interval": 1, "interval_count": 1, "price": 799, "currency": "eur", "sku_id": "12"}])
+        } else if path.starts_with("/users/@me/applications/9001/entitlements") {
+            serde_json::json!([{"sku_id": "22"}])
         } else {
             demo_directory_app(&path).or_else(|| self.inner.lock().ok().and_then(|i| writes_mock::install_directory(&i, &path))).unwrap_or(serde_json::Value::Null)
         };
@@ -3231,7 +3236,35 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
     arm_before_main
 };
 
+fn demo_store_layout() -> serde_json::Value {
+    let sub = |id: &str, sku: &str, name: &str, summary: &str, text: &str, perks: &[(&str, &str, &str)]| {
+        let benefits: Vec<serde_json::Value> = perks.iter().map(|(e, n, d)| serde_json::json!({"name": n, "description": d, "icon": {"emoji": e}})).collect();
+        serde_json::json!({"id": id, "summary": {"default": summary}, "description": {"default": text}, "benefits": benefits, "sku": {"id": sku, "name": name, "flags": 256, "type": 5}})
+    };
+    let item = |id: &str, sku: &str, name: &str, text: &str, kind: u32, amount: u32| {
+        serde_json::json!({"id": id, "summary": {"default": text}, "description": {"default": text}, "sku": {"id": sku, "name": name, "type": kind, "price": {"amount": amount, "currency": "eur"}}})
+    };
+    serde_json::json!({
+        "subscriptions": [
+            sub("2", "12", "Head gardener", "Head gardener", "A whole greenhouse of your own.", &[("\u{1f331}", "Greenhouse", "Grow out of season."), ("\u{2728}", "Golden tools", "Shown next to your plot.")]),
+            sub("1", "11", "Gardener", "Gardener", "Extra plots every month.", &[("\u{1f331}", "Extra plots", "Three more plots.")]),
+        ],
+        "otps": [item("3", "21", "Seed pack", "A packet of rare seeds.", 3, 199), item("4", "22", "Stone path", "A path that stays in your garden.", 2, 499)],
+    })
+}
+
 fn demo_directory_search(path: &str) -> serde_json::Value {
+    let query = path.split("query=").nth(1).and_then(|q| q.split('&').next()).unwrap_or("");
+    let category = path.split("&category_id=").nth(1).and_then(|c| c.split('&').next()).unwrap_or("");
+    if category == "10" && query.is_empty() {
+        return serde_json::Value::Null;
+    }
+    if query == "rien" {
+        return serde_json::json!({"results": [], "num_pages": 0, "result_count": 0, "counts_by_category": {}});
+    }
+    if query == "quartz" && !category.is_empty() && category != "0" {
+        return serde_json::json!({"results": [], "num_pages": 0, "result_count": 0, "counts_by_category": {}});
+    }
     let page: u64 = path.split("&page=").nth(1).and_then(|p| p.split('&').next()?.parse().ok()).unwrap_or(1);
     let names = ["Pixel Garden", "Word Ladder", "Tiny Racers", "Watch Party", "Hex Tiles", "Sudoku Club", "Block Drop"];
     let results: Vec<serde_json::Value> = (0..48)
@@ -3277,6 +3310,8 @@ fn demo_directory_app(path: &str) -> Option<serde_json::Value> {
         "description": desc,
         "categories": [{"id": 2, "name": "Games"}],
         "storefront_available": id == "9001",
+        "terms_of_service_url": "https://example.com/terms",
+        "privacy_policy_url": "https://example.com/privacy",
         "directory_entry": {"short_description": desc, "guild_count": 12400, "supported_locales": ["en-US", "fr"]},
     }))
 }
