@@ -122,7 +122,7 @@ impl HttpClient for AliasClient {
         {
             return Box::pin(async move { Ok(Response::builder().header("Content-Type", "image/gif").body(AsyncBody::from(bytes))?) });
         }
-        if *req.uri() == QUEST_VIDEO_URL {
+        if *req.uri() == QUEST_VIDEO_URL || *req.uri() == phoenix_backend::rest::discovery::BOOST_VIDEO_URL {
             return Box::pin(async { Ok(Response::builder().header("Content-Type", "video/mp4").body(AsyncBody::from(quest_video()))?) });
         }
         if let Some(uri) = alias(&req.uri().to_string()).and_then(|u| u.parse().ok()) {

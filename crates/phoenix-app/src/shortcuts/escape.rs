@@ -55,7 +55,7 @@ impl EscapeHost for PhoenixApp {
             Step::Overlay => app.nav.overlay.take().is_some(),
             Step::ShortcutHelp => crate::shortcuts::on_escape(),
             Step::Boost => ui::boost_layer::is_open() && {
-                ui::boost_layer::close();
+                ui::boost_layer::dismiss(cx);
                 true
             },
             Step::EmojiPopout => ui::chat::emoji_popout::close(),

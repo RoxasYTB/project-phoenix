@@ -584,6 +584,11 @@ mod tests {
         assert!(directory_path_allowed("/application-directory-static/search?query=x&page=1&page_size=24&locale=fr"));
         assert!(directory_path_allowed("/application-directory-static/applications/123/similar?locale=fr"));
         assert!(directory_path_allowed("/quests/@me/claimed"));
+        assert!(directory_path_allowed(&phoenix_backend::rest::discovery::boost_catalog_path(5)));
+        assert!(directory_path_allowed(&phoenix_backend::rest::discovery::boost_unlocked_path(5)));
+        assert!(!directory_path_allowed("/guilds/abc/powerups"));
+        assert!(!directory_path_allowed("/guilds/5/skus/6"));
+        assert!(!directory_path_allowed("/store/published-listings/skus/6"));
         assert!(directory_path_allowed("/applications/123/store-layout"));
         assert!(directory_path_allowed("/users/@me/guilds/integration-application-ids"));
         assert!(directory_path_allowed("/application-directory-static/categories?locale=fr"));

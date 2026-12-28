@@ -28,6 +28,16 @@ pub fn lurk_path(guild: u64, session_id: &str) -> String {
     p
 }
 
+pub const BOOST_VIDEO_URL: &str = "https://cdn.discordapp.com/assets/content/f0b9a61f96ee69dc341c22c04fe6458660d9317caae3d381c05cf8348fca5b95.mp4";
+
+pub fn boost_catalog_path(guild: u64) -> String {
+    format!("/store/published-listings/skus?application_id=1340102344645283891&guild_id={guild}")
+}
+
+pub fn boost_unlocked_path(guild: u64) -> String {
+    format!("/guilds/{guild}/powerups?include_ends_at=true")
+}
+
 pub fn directory_path_allowed(path: &str) -> bool {
     let p = path.split('?').next().unwrap_or("");
     let seg: Vec<&str> = p.trim_start_matches('/').split('/').collect();
@@ -41,6 +51,8 @@ pub fn directory_path_allowed(path: &str) -> bool {
         ["applications", a, "store-layout"] => id(a),
         ["users", "@me", "guilds", "integration-application-ids"] => true,
         ["users", u, "sessions", session, "activities", a, "metadata"] => id(u) && id(a) && !session.is_empty() && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+        ["store", "published-listings", "skus"] => true,
+        ["guilds", g, "powerups"] => id(g),
         _ => false,
     }
 }

@@ -1566,6 +1566,10 @@ impl Backend for MockBackend {
             serde_json::json!({"quests": [{"id": "31", "config": {"messages": {"quest_name": "Frame hunt"}, "rewards": [
                 {"type": 3, "messages": {"name": "Pixel Halo"}, "asset": phoenix_backend::rest::quests::HERO_ART, "collectible_product": {"items": [{"type": 0, "asset": "a_fed43ab12698df65902ba06727e20c0e"}]}}
             ]}, "user_status": {"claimed_at": "2026-11-20T10:00:00+00:00", "claimed_tier": 0}}]})
+        } else if path.starts_with("/store/published-listings/skus?application_id=1340102344645283891&") {
+            demo_powerups()
+        } else if path.ends_with("/powerups?include_ends_at=true") {
+            serde_json::json!([{"id": "1", "sku_id": "1351706802684952639", "sku": {"powerup_metadata": {}}}])
         } else if path == "/users/@me/guilds/integration-application-ids" {
             serde_json::json!({"100": ["9001"]})
         } else if path.starts_with("/application-directory-static/categories") {
@@ -3164,6 +3168,20 @@ fn demo_directory_search(path: &str) -> serde_json::Value {
         .map(|n| serde_json::json!({"type": 1, "data": {"id": (9001 + n % 7).to_string(), "name": format!("{} {page}.{}", names[n % 7], n + 1), "description": "Grow a shared garden with friends."}}))
         .collect();
     serde_json::json!({"results": results, "num_pages": 5, "result_count": 221, "counts_by_category": {"4": 63, "6": 118, "9": 27, "10": 13}})
+}
+
+fn demo_powerups() -> serde_json::Value {
+    let art = "https://cdn.discordapp.com/assets/content/33e98755a49cf85d07b8189a0001926c17d91599d53662a39999329f5253254f.svg";
+    let perk = |id: &str, title: &str, text: &str, price: u32| {
+        serde_json::json!({"summary": title, "description": text, "powerup_metadata": {"category_type": "perk"},
+            "sku": {"id": id, "powerup_metadata": {"boost_price": price, "static_image_url": art}}})
+    };
+    serde_json::json!([
+        perk("1351706802684952639", "Server Tag", "Show your community with a tag next to members' names.", 3),
+        perk("1354906318279807056", "Enhanced Role Styles", "Gradient and holographic colors for your roles.", 3),
+        perk("1479204648718958665", "Game Nights", "Plan game nights with your community.", 4),
+        perk("1341586379779604700", "Custom Invite Link", "Pick a link that is easy to remember.", 5),
+    ])
 }
 
 fn demo_directory_app(path: &str) -> Option<serde_json::Value> {

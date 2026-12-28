@@ -2,6 +2,7 @@ pub mod analytics;
 pub mod automod;
 pub mod boost_layer;
 pub mod boost;
+pub mod boost_powerups;
 pub mod community;
 pub mod community_page;
 pub mod delete;
