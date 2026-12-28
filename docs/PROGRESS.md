@@ -14,7 +14,7 @@ Recount of 02/12: every "present, not verified" feature was checked against the 
 
 Update of 28/11 (overnight QA): the #phoenix test channel, deleted on 27/11, was recreated identically (`1576039645127385188`). The whole input QA in `docs/qa.md` passes again (39/39), and seven features move to "verified for real" through real writes in that channel, checked with GET: polls (creation and vote), GIFs, forwarding, threads, polls and scheduled messages, pins, voice message (generated tone) and keyboard shortcuts.
 
-<!-- real-progress {"score":99.0,"low":98.4,"high":99.5,"features":122,"verified":120,"unverified":2,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3310,"parity_done":3285,"at":"2026-12-28"} -->
+<!-- real-progress {"score":99.1,"low":98.7,"high":99.6,"features":122,"verified":121,"unverified":1,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3310,"parity_done":3285,"at":"2026-12-28"} -->
 
 ## Result
 
@@ -34,6 +34,8 @@ The parity rows measure the inventoried details; the feature table weighs what a
 ## Method
 
 On 10/12 the user dropped pixel-perfect work: the goal is a usable, stable and optimized client that looks roughly like the official one, so no pixel measurement is needed to count something as done. A parity row counts as done when it is ✅, whatever its proof; ⚠ stays partial, ❌ broken and ➖ missing (not applicable). A feature of the table below is verified when it exists and works in the app: seen on the real account, or merged and exercised on an int-bin build (demo, the shared automation instance, or the demo regression and release passes of 11/12); "verified for real" marks the real-account proofs, "verified" the int-bin ones. "present, not verified" means the code exists but nobody exercised it on a build, or it was proven only against a simulated server, or the attempt gave no conclusive result, "known broken" that a test or the user saw it fail with no fix proven since, and "missing" that it is not in the code. Weights are critical ×5, important ×2, detail ×1 (26, 61 and 35 features, total 287), points are 1 for verified, 0.25 / 0.5 / 0.75 (low / central / high) for present, 0 / 0 / 0.25 for known broken and 0 for missing, and the score is the weighted sum over 287. Since 23/12 (objective of 100%), an answer from a simulated server is not enough to verify a feature that depends on Discord or another person.
+
+**Owner decisions.** 28/12/2026: registration (row 7) is abandoned and counted as done without proof; use the official client to create an account.
 
 ## Critical daily flows
 
@@ -91,7 +93,7 @@ The work backlog drawn from this list is kept outside the repository.
 | 4 | Captcha on login or send | important | verified for real | 27/12/2026, real Discord from the Linux build: the challenge was shown, solved by the user in the browser page and accepted on `POST /auth/register` (Discord then answered with field errors) and on `POST /users/@me/remote-auth/login` (Discord then refused the ticket, a separate QR issue); captcha on sending a message not triggered |
 | 5 | Gateway resume after a network drop | critical | verified for real | phoenix.log 26/11: two drops resumed (`resume=true`) in under 0.1 s |
 | 6 | Multiple accounts (switch account) | detail | verified for real | 28/12/2026, real application: a second account added with credentials and two-factor authentication, both listed in Manage Accounts, switching in both directions, session restored after a restart. The add-account window stayed open after two-factor authentication; fixed and proven by a mock-backend test, not replayed for real |
-| 7 | Registration (REGISTER route) | detail | present, not verified | full form, client-side validation, consent, under-age block and 2 h lock (`phoenix-login-ui/src/register.rs`), real backend wired (`POST /auth/register` once, captcha replay, then login; `location-metadata` read), tested on the mock and local fake servers; sent to real Discord on 27/12 and 28/12/2026 and refused with "e-mail already used", cause unknown, so no account has been created this way; username availability not wired |
+| 7 | Registration (REGISTER route) | detail | done by owner decision | 28/12/2026: counted as done by decision of the repository owner, **not proven**. Real attempts on 27 and 28/12 were refused by Discord (400, `EMAIL_ALREADY_REGISTERED`) for unused addresses, cause unknown; accounts have to be created with the official client. full form, client-side validation, consent, under-age block and 2 h lock (`phoenix-login-ui/src/register.rs`), real backend wired (`POST /auth/register` once, captcha replay, then login; `location-metadata` read), tested on the mock and local fake servers; sent to real Discord on 27/12 and 28/12/2026 and refused with "e-mail already used", cause unknown, so no account has been created this way; username availability not wired |
 
 ### Presence
 

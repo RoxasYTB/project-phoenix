@@ -28,6 +28,7 @@ ZONES = [
 FEATURE_STATE = {
     "verified for real": "verified",
     "verified": "verified",
+    "done by owner decision": "verified",
     "present, not verified": "coded",
     "known broken": "broken",
     "missing": "missing",
