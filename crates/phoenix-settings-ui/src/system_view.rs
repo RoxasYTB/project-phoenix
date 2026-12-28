@@ -24,7 +24,7 @@ pub fn slider_row(title: &'static str, desc: &'static str, s: Div) -> AnyElement
         .node_opt("setting-row", nid)
         .flex()
         .flex_col()
-        .py(z(10.))
+        .py(z(phoenix_theme::space::xs()))
         .gap(z(4.))
         .child(title_text(title).node_opt("title", tid))
         .child(desc_text(tr(desc)))
@@ -100,7 +100,8 @@ pub fn language_row<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement
     div()
         .flex()
         .flex_col()
-        .py(z(12.))
+        .pt(z(phoenix_theme::space::xs() + 1.))
+        .pb(z(phoenix_theme::space::xs() + 3.))
         .gap(z(4.))
         .child(title_text(tr("sp.la.select")))
         .child(desc_text(tr("sp.la.select_d")))
@@ -208,7 +209,7 @@ pub fn a11y_preview<H: SettingsHost>(app: &H, _: &mut Context<H>) -> AnyElement 
         .child(controls::button_sm(eid("a11y-sample"), tr("sp.ac.sample_btn"), BtnKind::Primary));
     div()
         .tag(|| "a11y-preview".into())
-        .mb(z(38.))
+        .mb(z(48. - phoenix_theme::space::xs()))
         .flex()
         .flex_col()
         .gap(z(8.))
@@ -217,7 +218,10 @@ pub fn a11y_preview<H: SettingsHost>(app: &H, _: &mut Context<H>) -> AnyElement 
             div()
                 .flex()
                 .gap(z(8.))
-                .p(z(24.))
+                .pt(z(24.))
+                .pb(z(24.))
+                .pl(z(24.))
+                .pr(z(32.))
                 .max_h(z({
                     let vh = phoenix_shell_ui::title_bar::viewport_h_css();
                     0.25 * if vh > 0. { vh } else { 700. }

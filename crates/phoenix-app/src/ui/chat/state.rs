@@ -53,6 +53,7 @@ impl PhoenixApp {
         self.chat.attach_menu = false;
         self.chat.new_messages = None;
         self.chat.at_bottom = true;
+        self.backend.set_chat_at_bottom(true);
         self.chat.more_after = false;
         self.chat.reply_return = None;
         self.chat.emoji_target = None;
@@ -67,6 +68,67 @@ impl PhoenixApp {
         self.drop_thread_panel();
     }
 
+    pub fn is_reading_channel(&self, channel: Id) -> bool {
+        self.sel.channel == Some(channel)
+            && self.window_focused
+            && self.chat.at_bottom
+            && !self.messages.get(&channel).is_some_and(|e| e.detached)
+    }
+
+    fn selected_has_unread(&self, channel: Id) -> bool {
+        self.channels.get(&channel).is_some_and(|c| c.unread || c.mentions > 0)
+            || self.chat.new_messages.is_some()
+            || self.chat.unread_marker.is_some_and(|(c, _)| c == channel)
+    }
+
+    pub(crate) fn note_selected_unread(&mut self, channel: Id, author: Id, mention: bool) {
+        let guild = if let Some(c) = self.channels.get_mut(&channel) {
+            c.unread = true;
+            if mention || (c.guild.is_none() && !self.nav.is_blocked(author)) {
+                c.mentions += 1;
+            }
+            c.guild
+        } else {
+            return;
+        };
+        self.refresh_guild_mentions(guild);
+        self.rebuild_sidebar();
+    }
+
+    pub fn set_window_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
+        let was = self.window_focused;
+        if was == focused {
+            return;
+        }
+        self.window_focused = focused;
+        self.backend.set_activity(focused, self.voice.status == crate::voice::VoiceStatus::Connected);
+        if !was
+            && focused
+            && let Some(ch) = self.sel.channel
+            && self.is_reading_channel(ch)
+            && self.selected_has_unread(ch)
+        {
+            self.mark_channel_read(cx);
+        }
+    }
+
+    pub(crate) fn chat_set_at_bottom(&mut self, bottom: bool, cx: &mut Context<Self>) {
+        if bottom == self.chat.at_bottom {
+            return;
+        }
+        self.chat.at_bottom = bottom;
+        let detached = self.sel.channel.and_then(|c| self.messages.get(&c)).is_some_and(|e| e.detached);
+        self.backend.set_chat_at_bottom(bottom && !detached);
+        if bottom && self.window_focused && !detached {
+            if self.sel.channel.is_some_and(|ch| self.selected_has_unread(ch)) {
+                self.mark_channel_read(cx);
+            } else {
+                self.chat.new_messages = None;
+            }
+        }
+        cx.notify();
+    }
+
     pub fn chat_on_scroll(&mut self, ev: &ListScrollEvent, cx: &mut Context<Self>) {
         if super::emoji_popout::close() {
             cx.notify();
@@ -78,20 +140,32 @@ impl PhoenixApp {
             self.chat.more_after = more_after;
             cx.notify();
         }
-        if bottom != self.chat.at_bottom {
-            self.chat.at_bottom = bottom;
-            if bottom {
-                self.chat.new_messages = None;
-            }
-            cx.notify();
-        }
+        self.chat_set_at_bottom(bottom, cx);
     }
 
-    pub fn chat_note_incoming(&mut self, own: bool, ts: i64) {
+    pub fn chat_note_incoming(&mut self, channel: Id, msg_id: Id, own: bool, ts: i64) {
         if own {
             self.lists.message_list.scroll_to_end();
+            self.chat.at_bottom = true;
+            self.backend.set_chat_at_bottom(true);
             self.chat.new_messages = None;
-        } else if !self.chat.at_bottom || self.chat.new_messages.is_some() {
+            if let Some((c, m)) = self.chat.unread_marker.take() {
+                self.refresh_row(c, m);
+            }
+            let guild = self.channels.get_mut(&channel).filter(|c| c.unread || c.mentions > 0).map(|c| {
+                c.unread = false;
+                c.mentions = 0;
+                c.guild
+            });
+            if let Some(guild) = guild {
+                self.refresh_guild_mentions(guild);
+                self.rebuild_sidebar();
+            }
+        } else if !self.is_reading_channel(channel) || self.chat.new_messages.is_some() {
+            if self.chat.unread_marker.is_none_or(|(c, _)| c != channel) {
+                self.chat.unread_marker = Some((channel, msg_id));
+                self.refresh_row(channel, msg_id);
+            }
             let e = self.chat.new_messages.get_or_insert(NewMessages { count: 0, since: ts, estimated: false });
             e.count += 1;
         }
@@ -99,9 +173,20 @@ impl PhoenixApp {
 
     pub fn mark_channel_read(&mut self, cx: &mut Context<Self>) {
         self.chat.new_messages = None;
-        self.chat.unread_marker = None;
+        if let Some((c, m)) = self.chat.unread_marker.take() {
+            self.refresh_row(c, m);
+        }
         if let Some(ch) = self.sel.channel {
-            self.backend.select_channel(ch).detach_ok_chat();
+            let guild = self.channels.get_mut(&ch).map(|c| {
+                c.unread = false;
+                c.mentions = 0;
+                c.guild
+            });
+            if let Some(guild) = guild {
+                self.refresh_guild_mentions(guild);
+            }
+            self.rebuild_sidebar();
+            self.backend.mark_channel_read(ch).detach_ok_chat();
         }
         cx.notify();
     }
@@ -327,6 +412,9 @@ impl ChatActionsHost for PhoenixApp {
     fn ca_send_held(&self, ch: Id) -> bool {
         super::composer::send_held(self, ch)
     }
+    fn ca_delete_now(&mut self, ch: Id, id: Id, cx: &mut Context<Self>) {
+        self.request_delete(ch, id, true, cx)
+    }
     fn ca_emphasize_cooldown() {
         super::composer::emphasize_cooldown();
     }
@@ -466,5 +554,128 @@ mod tests {
             })
             .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[gpui::test]
+    fn background_messages_stay_unread_without_ack_and_ack_on_focus_at_bottom(cx: &mut gpui::TestAppContext) {
+        use crate::{backend::Backend, mock::MockBackend};
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        let ch = window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let g = app.guilds[0].id;
+                app.select_guild(Some(g), cx);
+                let ch = app.guild_channels[&g]
+                    .iter()
+                    .copied()
+                    .find(|c| app.channels[c].kind == crate::model::ChannelKind::Text)
+                    .unwrap();
+                app.select_channel(ch, cx);
+                ch
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, _, cx| {
+                app.window_focused = true;
+                app.set_window_focused(false, cx);
+                assert!(app.chat.at_bottom);
+                let me = app.me.id;
+                let other = Id(me.0 + 99);
+                let base_id = app.messages[&ch].msgs.last().map_or(1000, |m| m.id.0);
+                let m1 = Message {
+                    id: Id(base_id + 1),
+                    channel: ch,
+                    author: other,
+                    content: format!("ping <@{}>", me.0).into(),
+                    timestamp: 1000,
+                    ..Default::default()
+                };
+                let m2 = Message {
+                    id: Id(base_id + 2),
+                    channel: ch,
+                    author: other,
+                    content: "second".into(),
+                    timestamp: 1001,
+                    ..Default::default()
+                };
+                app.append_message(m1.clone(), cx);
+                app.append_message(m2, cx);
+                assert!(backend.acked_channels().is_empty());
+                assert!(app.channels[&ch].unread);
+                assert_eq!(app.channels[&ch].mentions, 1);
+                assert_eq!(app.chat.unread_marker, Some((ch, m1.id)));
+                assert_eq!(app.chat.new_messages.map(|n| n.count), Some(2));
+
+                app.set_window_focused(true, cx);
+                assert_eq!(backend.acked_channels(), vec![ch]);
+                assert!(!app.channels[&ch].unread);
+                assert_eq!(app.channels[&ch].mentions, 0);
+                assert!(app.chat.unread_marker.is_none());
+                assert!(app.chat.new_messages.is_none());
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn returning_to_foreground_while_scrolled_up_keeps_unread_until_read(cx: &mut gpui::TestAppContext) {
+        use crate::{backend::Backend, mock::MockBackend};
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        let ch = window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let g = app.guilds[0].id;
+                app.select_guild(Some(g), cx);
+                let ch = app.guild_channels[&g]
+                    .iter()
+                    .copied()
+                    .find(|c| app.channels[c].kind == crate::model::ChannelKind::Text)
+                    .unwrap();
+                app.select_channel(ch, cx);
+                ch
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, _, cx| {
+                app.window_focused = true;
+                app.chat_set_at_bottom(false, cx);
+                app.set_window_focused(false, cx);
+                let me = app.me.id;
+                let other = Id(me.0 + 99);
+                let base_id = app.messages[&ch].msgs.last().map_or(1000, |m| m.id.0);
+                let m1 = Message {
+                    id: Id(base_id + 1),
+                    channel: ch,
+                    author: other,
+                    content: "while away".into(),
+                    timestamp: 2000,
+                    ..Default::default()
+                };
+                app.append_message(m1.clone(), cx);
+                assert!(backend.acked_channels().is_empty());
+                assert!(app.channels[&ch].unread);
+                assert_eq!(app.chat.unread_marker, Some((ch, m1.id)));
+                assert_eq!(app.chat.new_messages.map(|n| n.count), Some(1));
+
+                app.set_window_focused(true, cx);
+                assert!(backend.acked_channels().is_empty());
+                assert!(app.channels[&ch].unread);
+                assert_eq!(app.chat.unread_marker, Some((ch, m1.id)));
+                assert_eq!(app.chat.new_messages.map(|n| n.count), Some(1));
+
+                app.chat_set_at_bottom(true, cx);
+                assert_eq!(backend.acked_channels(), vec![ch]);
+                assert!(!app.channels[&ch].unread);
+                assert!(app.chat.unread_marker.is_none());
+                assert!(app.chat.new_messages.is_none());
+            })
+            .unwrap();
     }
 }

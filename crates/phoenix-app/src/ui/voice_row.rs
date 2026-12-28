@@ -10,7 +10,7 @@ impl VoiceRowHost for PhoenixApp {
     }
 
     fn open_user_menu(user: Id, guild: Option<Id>, pos: Point<Pixels>, window: &mut gpui::Window) {
-        crate::ui::user_menu::open(user, guild, pos, window);
+        crate::ui::user_menu::open_media(user, guild, pos, window);
     }
 
     fn streamer_voice_channel(&self, user: Id) -> Option<&Channel> {

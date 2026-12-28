@@ -47,6 +47,7 @@ pub trait ChatActionsHost: ChatStateHost {
     fn ca_voice_enter(&mut self, cx: &mut Context<Self>) -> bool;
     fn ca_slash_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;
     fn ca_send_held(&self, ch: Id) -> bool;
+    fn ca_delete_now(&mut self, ch: Id, id: Id, cx: &mut Context<Self>);
     fn ca_emphasize_cooldown();
     fn ca_hero_channel(&self) -> Option<Id>;
     fn ca_drop_allowed(&self, ch: Id, thread: bool, paths: &[PathBuf], cx: &mut Context<Self>) -> bool;
@@ -145,6 +146,7 @@ pub trait ChatActionsHost: ChatStateHost {
         let Some(e) = self.chat().edit.as_ref() else { return };
         let (id, channel) = (e.id, e.channel);
         let text = crate::rich_input::peek_plain(e.input.read(cx).value().trim());
+        let text = if self.synced().flag("emoticons") { phoenix_text::emoticons::convert(&text) } else { text };
         let bare = self.find_msg(channel, id).is_none_or(|m| m.attachments.is_empty());
         if text.is_empty() && bare {
             self.chat_mut().edit = None;
@@ -154,29 +156,67 @@ pub trait ChatActionsHost: ChatStateHost {
         }
         let unchanged = self.find_msg(channel, id).is_some_and(|m| m.content.as_ref() == text);
         if !unchanged {
-            let original = self.find_msg(channel, id).cloned();
-            if let Some(mut m) = original.clone() {
-                m.content = text.clone().into();
-                m.edited = true;
-                m.edited_at = chrono::Utc::now().timestamp();
-                self.ca_replace_message(m, cx);
-            }
-            let fut = self.backend().edit_message(channel, id, text);
-            cx.spawn(async move |this, cx| {
-                let res = fut.await;
-                let _ = this.update(cx, |this, cx| match res {
-                    Ok(m) => this.ca_replace_message(m, cx),
-                    Err(e) => {
-                        if let Some(m) = original {
-                            this.ca_replace_message(m, cx);
-                        }
-                        this.chat_mut().error = Some(e.0.into());
-                    }
-                });
-            })
-            .detach();
+            self.apply_edit(channel, id, text, cx);
         }
         self.cancel_edit(window, cx);
+    }
+
+    fn run_text_command(&mut self, ch: Id, cmd: crate::text_commands::TextCommand, cx: &mut Context<Self>) -> bool {
+        use crate::text_commands::{TextCommand, replace};
+        match cmd {
+            TextCommand::React(name) => {
+                let Some(last) = self.messages().get(&ch).and_then(|e| e.msgs.last()).filter(|m| !Self::is_local(m)).map(|m| m.id) else { return false };
+                let Some((emoji, id)) = self.ca_emoji_by_name(&name) else { return false };
+                self.react_with(ch, last, emoji, id, cx);
+                true
+            }
+            TextCommand::Replace { from, to, all } => {
+                let Some(m) = self.messages().get(&ch).and_then(|e| e.msgs.iter().rev().find(|m| self.can_edit(m))) else { return true };
+                let text = replace(&m.content, &from, &to, all);
+                let (id, bare, changed) = (m.id, m.attachments.is_empty(), text != m.content.as_ref());
+                if text.trim().is_empty() && bare {
+                    self.ca_delete_now(ch, id, cx);
+                } else if changed {
+                    self.apply_edit(ch, id, text, cx);
+                }
+                true
+            }
+        }
+    }
+
+    fn ca_emoji_by_name(&self, name: &str) -> Option<(SharedString, Option<Id>)> {
+        let mut guilds: Vec<Id> = self.guilds().iter().map(|g| g.id).collect();
+        if let Some(sel) = self.selected_guild() {
+            guilds.sort_by_key(|g| *g != sel);
+        }
+        if let Some(e) = guilds.into_iter().flat_map(|g| self.backend().guild_emojis(g)).find(|e| e.available && e.name.as_ref() == name) {
+            return Some((e.token().into(), Some(e.id)));
+        }
+        phoenix_text::emoji_table::by_shortcode(name).map(|ix| (phoenix_text::emoji_table::glyph(ix).into(), None))
+    }
+
+    fn apply_edit(&mut self, channel: Id, id: Id, text: String, cx: &mut Context<Self>) {
+        let original = self.find_msg(channel, id).cloned();
+        if let Some(mut m) = original.clone() {
+            m.content = text.clone().into();
+            m.edited = true;
+            m.edited_at = chrono::Utc::now().timestamp();
+            self.ca_replace_message(m, cx);
+        }
+        let fut = self.backend().edit_message(channel, id, text);
+        cx.spawn(async move |this, cx| {
+            let res = fut.await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(m) => this.ca_replace_message(m, cx),
+                Err(e) => {
+                    if let Some(m) = original {
+                        this.ca_replace_message(m, cx);
+                    }
+                    this.chat_mut().error = Some(e.0.into());
+                }
+            });
+        })
+        .detach();
     }
 
     fn toggle_reaction(&mut self, channel: Id, msg: Id, r: &Reaction, cx: &mut Context<Self>) {
@@ -239,6 +279,43 @@ pub trait ChatActionsHost: ChatStateHost {
             self.unpin_from_popout(channel, m.id, cx);
         } else {
             self.set_pinned_by_id(channel, m.id, true, cx);
+        }
+        cx.notify();
+    }
+
+    fn request_suppress_embeds(&mut self, channel: Id, id: Id, skip_confirm: bool, cx: &mut Context<Self>) {
+        if skip_confirm {
+            self.suppress_embeds(channel, id, cx);
+        } else {
+            self.chat_mut().confirm_suppress = Some((channel, id));
+        }
+        cx.notify();
+    }
+
+    fn suppress_embeds(&mut self, channel: Id, id: Id, cx: &mut Context<Self>) {
+        let Some(original) = self.find_msg(channel, id).cloned() else { return };
+        let flags = original.flags | phoenix_model::SUPPRESS_EMBEDS;
+        let mut m = original.clone();
+        m.flags = flags;
+        m.embeds.clear();
+        self.ca_replace_message(m, cx);
+        let fut = self.backend().set_message_flags(channel, id, flags);
+        cx.spawn(async move |this, cx| {
+            let res = fut.await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(m) => this.ca_replace_message(m, cx),
+                Err(e) => {
+                    this.ca_replace_message(original, cx);
+                    this.chat_mut().error = Some(e.0.into());
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn confirm_suppress(&mut self, cx: &mut Context<Self>) {
+        if let Some((channel, id)) = self.chat_mut().confirm_suppress.take() {
+            self.suppress_embeds(channel, id, cx);
         }
         cx.notify();
     }
@@ -430,6 +507,7 @@ pub trait ChatActionsHost: ChatStateHost {
         input.update(cx, |s, cx| s.focus(window, cx));
         self.drop_thread_panel();
         self.chat_mut().thread = Some(ThreadPanel { thread, input, uploads: Vec::new(), _sub: sub });
+        crate::panels_view::thread_opened(id);
         let loaded = self.messages().get(&id).is_some_and(|e| e.loaded_once);
         if !loaded {
             self.messages_mut().entry(id).or_default().loading = true;
@@ -472,6 +550,7 @@ pub trait ChatActionsHost: ChatStateHost {
             t.input.update(cx, |s, cx| s.set_value("", window, cx));
             let files = self.chat_mut().thread.as_mut().map(|t| std::mem::take(&mut t.uploads)).unwrap_or_default().into_iter().inspect(|f| f.release(cx)).map(to_upload).collect();
             self.send_uploads(id, text, None, files, cx);
+            crate::panels_view::thread_sent(id);
             cx.notify();
             return;
         }
@@ -483,7 +562,10 @@ pub trait ChatActionsHost: ChatStateHost {
         cx.spawn(async move |this, cx| {
             let res = fut.await;
             let _ = this.update(cx, |this, cx| match res {
-                Ok(m) => this.ca_append_message(m, cx),
+                Ok(m) => {
+                    crate::panels_view::thread_sent(id);
+                    this.ca_append_message(m, cx)
+                }
                 Err(e) => {
                     this.chat_mut().error = Some(e.0.into());
                     cx.notify();
@@ -572,8 +654,17 @@ pub trait ChatActionsHost: ChatStateHost {
             cx.notify();
             return true;
         }
+        if self.chat().uploads.is_empty()
+            && let Some(cmd) = crate::text_commands::parse(&text)
+            && self.run_text_command(ch, cmd, cx)
+        {
+            self.composer().update(cx, |s, cx| s.set_value("", window, cx));
+            cx.notify();
+            return true;
+        }
         if let Some(at) = crate::scheduled::draft(ch).filter(|_| self.chat().uploads.is_empty()) {
             let text = crate::rich_input::take_plain(&text);
+            let text = if self.synced().flag("emoticons") { phoenix_text::emoticons::convert(&text) } else { text };
             self.composer().update(cx, |s, cx| s.set_value("", window, cx));
             let mut msg = phoenix_api::rest::CreateMessage::text(text);
             if let Some(r) = self.take_replying_to() {
@@ -587,6 +678,7 @@ pub trait ChatActionsHost: ChatStateHost {
         }
         crate::composer::note_sent(ch);
         let text = crate::rich_input::take_plain(&text);
+        let text = if self.synced().flag("emoticons") { phoenix_text::emoticons::convert(&text) } else { text };
         self.composer().update(cx, |s, cx| s.set_value("", window, cx));
         let reply = self.take_replying_to().map(|r| (r, self.chat().reply_mention));
         self.chat_mut().reply_mention = true;
@@ -618,7 +710,7 @@ pub trait ChatActionsHost: ChatStateHost {
             let (label, icon_class): (SharedString, &'static str) = if files.len() == 1 {
                 (files[0].filename.clone().into(), crate::attach::file_class(&files[0].filename))
             } else {
-                (phoenix_i18n::t!("chat.n_files", n = files.len()), "unknown")
+                (phoenix_i18n::t!("chat.uploading_n_files", n = files.len()), "unknown")
             };
             chat.sending.push(Sending { key, channel: ch, label, icon_class, size, started: Instant::now(), sent: Arc::new(0.into()), cancel: Arc::default(), nonce: None });
         }

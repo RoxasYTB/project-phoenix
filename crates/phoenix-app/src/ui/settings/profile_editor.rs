@@ -79,7 +79,7 @@ impl EditorHost for PhoenixApp {
     }
     fn editor_game_drafts(&self, strong: gpui::Hsla, muted: gpui::Hsla, card: gpui::Hsla, cx: &mut Cx) -> Vec<Div> {
         let Some(e) = self.editor() else { return Vec::new() };
-        super::game_draft::render(&e.game_drafts, &super::game_draft::Colors { strong, muted, card }, cx)
+        super::game_draft::render(self, &e.game_drafts, &super::game_draft::Colors { strong, muted, card }, cx)
     }
     fn editor_effect(&self, c: &super::collectibles::Collectible, w: f32, cx: &mut Cx) -> Option<AnyElement> {
         crate::ui::profile_fx::effect(self, c, w, cx)

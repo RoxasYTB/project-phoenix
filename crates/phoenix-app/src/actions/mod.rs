@@ -5,6 +5,7 @@ pub mod guard;
 pub mod message;
 pub mod mock;
 pub mod pins;
+pub mod stream_request;
 pub mod thread;
 pub mod user;
 

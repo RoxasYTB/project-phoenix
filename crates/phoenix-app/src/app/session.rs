@@ -25,6 +25,11 @@ impl PhoenixApp {
         if self.login.mfa_step && !self.login.with_token {
             return crate::auth::submit_mfa(self, cx);
         }
+        if self.login.with_token && self.login.token.read(cx).value().trim().is_empty() {
+            self.login.error = Some(crate::t!("login.required"));
+            cx.notify();
+            return;
+        }
         let creds = if self.login.with_token {
             Credentials::Token(self.login.token.read(cx).value().to_string())
         } else {
@@ -114,6 +119,7 @@ impl PhoenixApp {
 
     pub fn logout(&mut self, cx: &mut Context<Self>) {
         crate::ui::game_overlay::close(cx);
+        crate::ui::search::forget_all(cx);
         self.persist_chat_position();
         let fut = self.backend.logout();
         cx.spawn(async move |_, _| {
@@ -127,6 +133,7 @@ impl PhoenixApp {
         self.login.mfa_step = false;
         self.login_ui.mfa = Default::default();
         self.login.error = None;
+        self.login_ui.logged_out = true;
         self.screen = Screen::Login;
         cx.notify();
     }
@@ -148,6 +155,7 @@ impl PhoenixApp {
             return;
         }
         crate::ui::game_overlay::close(cx);
+        crate::ui::search::forget_all(cx);
         self.persist_chat_position();
         let fut = self.backend.switch_account(id);
         cx.spawn(async move |this, cx| {

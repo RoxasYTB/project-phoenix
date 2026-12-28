@@ -140,8 +140,10 @@ pub fn input<H: AppHost>(i: Input<H>, cx: &mut Context<H>) -> gpui::Div {
         .text_size(fz(16.))
         .line_height(fz(22.))
         .text_color(c(Palette::TEXT_NORMAL))
+        .node("textbox", || "composer-input".into())
         .child(
-            div().mx(z(-4.)).key_context("Composer").child(
+            crate::format_bar::track(div().mx(z(-4.)).key_context("Composer"), &area)
+                .child(
                 gpui_component::input::Textarea::new(&area)
                     .aria_label(label.clone())
                     .token(crate::rich_input::render_token)
@@ -189,6 +191,7 @@ pub fn apps_button<H: 'static>(probe: impl IntoElement, on_click: fn(&mut H, &mu
             .relative()
             .size(z(32.))
             .rounded(z(8.))
+            .node("button", || "composer-apps".into())
             .flex()
             .items_center()
             .justify_center()
@@ -251,16 +254,16 @@ pub struct Frame<H: 'static> {
     pub actions: gpui::Div,
 }
 
-pub const COMPOSER_INSET: f32 = 10.;
 pub const COMPOSER_BORDER: f32 = 2. / 3.;
 
 pub fn frame<H: AppHost>(f: Frame<H>, cx: &mut Context<H>) -> gpui::Div {
     let Frame { focused, above, typing, banners, has_banner, counter, on_key, voice_bar, attach, input, actions } = f;
+    let inset = phoenix_theme::space::xs();
     div().flex_none().relative().flex().flex_col().gap(z(8.)).children(above).child(
         div()
             .relative()
-            .px(z(COMPOSER_INSET))
-            .mb(z(COMPOSER_INSET))
+            .px(z(inset))
+            .mb(z(inset))
             .child(div().absolute().top(z(-24.)).left_0().right_0().child(typing))
             .child(
                 div()
@@ -273,8 +276,8 @@ pub fn frame<H: AppHost>(f: Frame<H>, cx: &mut Context<H>) -> gpui::Div {
                         d
                     })
                     .border_color(tk(idx::BORDER_MUTED))
-                    .tag(|| "composer".into())
                     .bg(phoenix_theme::client_theme::fixed_bg(tok(idx::CHAT_BACKGROUND_DEFAULT)))
+                    .tag(|| "composer".into())
                     .relative()
                     .children(phoenix_theme::client_theme::fixed_layer(phoenix_theme::client_theme::Level::Highest, z(7.)))
                     .when(focused, |d| d.child(phoenix_ui_kit::focus_ring::ring_box(8., 0., 0.)))

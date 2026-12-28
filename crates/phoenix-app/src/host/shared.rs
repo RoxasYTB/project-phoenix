@@ -60,6 +60,8 @@ impl SharedHost for PhoenixApp {
     }
 
     fn select_channel(&mut self, id: Id, cx: &mut Context<Self>) {
+        crate::ui::community::close(cx);
+        crate::ui::guide::close(cx);
         PhoenixApp::select_channel(self, id, cx)
     }
 

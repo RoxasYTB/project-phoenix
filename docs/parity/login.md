@@ -142,7 +142,7 @@ the MockBackend and unit tests only, no real login request.
 | Network | request failure | `login.network_error` | ✅ |
 | Disabled (20013) / scheduled for deletion (20011) | `i1`: card 480, title `j3rC+U` / `ZFWofo`, subtitle `6eNTWe` / `pCBti+`, full-width « Return to Login » (`JhDw5o`, `loginReset` clears both fields), « Change your mind? Restore Account » (`js2rr5`) that replays the login with `undelete: true`; QR column not shown | `AccountStatus`, `ui::login::account_status`, `restore_account` sends `undelete: true`, `return_to_login` clears the fields, QR socket closed meanwhile | ✅ (margins title 8 / subtitle 20 / link 4 from the `cWXVcV` margin helpers, inferred) |
 | Phone IP authorization (70007) | `PHONE_IP_AUTHORIZATION`: form `952116` (see below), `verifyPhone` + `authorizeIPAddress` then the same login again | `ui::login_gate::phone_form`, `auth::gate` | ✅ (30/11, see below) |
-| Suspended user (`suspended_user_token`) | `LOGIN_SUSPENDED_USER` → route `/account-standing`, `SuspendedUserSafetyHubPage` | `ui::login_gate::suspended_page` | ✅ (30/11, see below; appeal modal ❌) |
+| Suspended user (`suspended_user_token`) | `LOGIN_SUSPENDED_USER` → route `/account-standing`, `SuspendedUserSafetyHubPage` | `ui::login_gate::suspended_page` | ✅ (30/11, see below; appeal modal ✅, see « Appeal » below) |
 | QR expiry | server closes the socket (`timeout_ms` only logged), client reconnects with backoff 1.5 s → 30 s; `cancel` restarts | same | ✅ |
 
 Demo: `views out.png dark login-disabled|login-deletion` (`disabled@phoenix.demo`, `deleted@phoenix.demo`; « Restore Account » logs in).
@@ -250,3 +250,65 @@ calls `switchAccountToken`, which only then dispatches `LOGOUT {isSwitchingAccou
 |---|---|---|---|
 | header wash | captcha modal header gradient (expressive blue start → end, radial fade mask) | `phoenix_ui_kit::header_wash::wash` painted on a canvas: 24 horizontal linear-gradient segments per 2 px row instead of 24×12 flat cells, so no visible blocks (tests `bands_cover_the_box_in_thin_rows_without_gaps`, `neighbouring_segments_share_their_edge_colour`) | ✅ measured 2026-12-02: compare/post-disk-0212/captcha-demo-wash.png (`!captcha` in the private demo, continuous gradient, no bands) |
 | Escape | client modal layer closes on Escape | `Step::Captcha` runs first in `phoenix_desktop::escape::escape_stack`, calls `phoenix_captcha::cancel` | ✅ measured 2026-12-02: compare/post-disk-0212/captcha-demo-open.png then compare/post-disk-0212/captcha-demo-after-escape.png (Escape closes the modal, the pending message fails like a cancelled solve) |
+
+# Registration and under-age gate (16a, 02/12)
+
+Reference: module `341010` (`ViewsWithAuth`: register action `ni`, desktop form `lG`, invite variants `lQ`/`nh`/`nN`, under-age
+page `lk`, `AgeGateStore`), date of birth input `201505`, username rules `493527.attemptUsername` + `576326`, age gate actions
+`955437` / `612200` / `204925`, CSS modules `975639` (`_GO3mMW`), `270907` (`__vUhaG`), `970116` (`_LPqqme`), `221851`
+(margins), all read over CDP from `req.m` and `document.styleSheets` of the running client (no navigation, no request).
+Copies in `~/discord-phoenix-ref/register/` (private, never committed). Strings from the `en-US` / `fr` bundles.
+No account was created and no `POST /auth/register` was sent: everything below is tested on the mock.
+
+| Point | Client | Phoenix | State |
+|---|---|---|---|
+| Entry | « Register » link on the login card, route `/register` | `LoginAction::Register(Open)` from `login-register`; the QR socket is closed while the form is shown and restarts on « Log in » | ✅ |
+| Box | `AuthBox` 480, padding 32, title `wC4TlR` « Create an account » (24/32 semibold, centered), form `marginTop20` | `register::render` in the login backdrop | ✅ |
+| Fields | email (`dI4d4S`, required, autofocus), display name (`9AjdkD`, not required, `maxLength 32`), username (`TWzdWj`, required, lowercased on change), password (`CIGa+7`, required, revealable); each `marginBottom20` | same order, labels with the red `*` only on required fields, display name cut at 32 chars, username lowercased in the change handler, eye button on the password | ✅ |
+| Display name hint | `330TCc` shown while the field is focused (`nj` spring, top -12, bottom 20) | shown while focused, 14/18 `text-default` | ✅ (no spring animation ⚠) |
+| Username hint | `nI`: focused or local error → error in `messageNegative` (`text-feedback-critical`), otherwise `z7c4bP` | same; rules of `attemptUsername`: `^[A-Za-z0-9_.]*$` → `z7c4bP`, `..` → `C7G+gr`, length outside 2..32 (UTF-16) → `IpijXA` | ✅ local rules; ❌ availability (`POST /unique-username/username-attempt-unauthed`, debounce 800 ms) and the `pomelo` suggestion (`GET` unauthed) are not called |
+| Date of birth | `201505`: label `xNpFJ6` « Date of Birth » (required), three selects in moment's `L` order, month 35 %, day 30 % min `2ch+70`, year 30 % min `4ch+70`, `space-between`, `marginBottom4`; days 1..31, months from `localeData().months()`, years now..now-100; popout on top, 6 visible rows; picking one moves focus to the next; strict `DD/MM/YYYY` parse, invalid → `udnqh6`; wrapper `birthdayInput` margin 20/20 | same layout and options; order `en-US` M/D/Y, `fr` D/M/Y, `ja`/`zh`/`ko`/`hu`/`lt`/`sv-SE` Y/M/D; picking opens the next list; 29/02 checked with `chrono` | ✅ (option row height 40 and list surface inferred ⚠; type-ahead of `f` not built ❌; locale order table only covers the shipped locales ⚠) |
+| Promo e-mails | `no`: checkbox `0p3R0+` only when `location-metadata.promotional_email_opt_in.required`, pre-checked from `pre_checked`; sent as `promotional_email_opt_in` | `promo_block`, `LocationMetadata::promo_email` | ✅ |
+| Consent | `nr`: `consent_required` → checkbox `qMDAP0` (Terms + Privacy links) in `consentBox` (8/8); otherwise `KI+BSb` sub-text (14/18 `text-subtle`); consent defaults to `!consent_required`, unknown metadata keeps the button disabled; metadata failure or 5 s timeout → required | same; the backend default (`Backend::location_metadata`) is « consent required », like the client fallback | ✅ (tooltip `AY4IVA` « Tu dois accepter nos conditions d'utilisation pour continuer » on the disabled button while consent is missing, 09/12; the client tooltip is 200 wide above the button, `body-sm/medium`, padding 8 12, radius 8; Phoenix uses the shared `tooltip::tip`, not measured) |
+| Submit | `eg`: empty email / username / password / birthday → `EkokLy` « Required » on each; then `ni` posts `{fingerprint, email, username, global_name, password, invite, consent, phone_token, date_of_birth (YYYY-MM-DD), gift_code_sku_id, guild_template_code, promotional_email_opt_in}`; button disabled while consent is missing or during `retry_after` | `register::submit` → `RegisterRequest` → `Backend::register`; same required checks, `retry_after` disables the button | ✅ on the mock; ❌ the real backend keeps the default (`backend.register_unavailable`): no live request on purpose (16a rule) |
+| API errors | field errors under each field, arrays joined by `tY` (trailing dots dropped, `. `); `message` in red under the button; focus goes to the first field in error | `merge_fields` + `join_errors`; `message` under the button | ✅ (focus move ❌) |
+| Under-age | `date_of_birth` field error → `AGE_GATE_PREVENT_UNDERAGE_REGISTRATION`; `AgeGateStore.isUnderageAnonymous` (desktop: 2 h in memory, `bm = 2*HOUR`; web: `underage` cookie), cleared on `LOGIN_SUCCESS`; page `lk`: title `nCB6Ga` « Unable to register » (mb 8), `KQgoxG` with `Sn7icL` (minimum age) or `r2AEw1`, mb 24, « Learn More » with `LinkExternalSmallIcon` at the end → article 360040724612 | `mark_underage` / `is_underage_anonymous` (2 h), cleared in `finish_login`; `underage_page` | ✅ |
+| Existing-user age gate | login failure with `date_of_birth` → `LOGIN_AGE_GATE`, « Enter your birthday » modal that `PATCH /users/@me {date_of_birth}` (`955437.n7`) | not built | ❌ |
+| Invite / gift / template registration | `lQ` (display name + birthday), mobile web two-step `nv` | not built (no invite route on the login screen) | ➖ |
+
+Mock (`phoenix_mock::register_mock`): location metadata = consent required, minimum age 13, promo checkbox shown; birthday under 13 →
+`date_of_birth` error (under-age page); `taken@phoenix.demo` / username `taken` / password under 8 → field errors;
+`slow@phoenix.demo` → `retry_after` 5 s; anything else logs into the demo account.
+Tests: `register::tests` (order, years, strict date parse, username rules, error joining, required checks, 2 h lock),
+`register_mock::tests`.
+
+## Logged-out dumps, fixes (09/12)
+
+Read in `vanilla-register.json` and `vanilla-register-dob-open.json` (computed styles of `/register`):
+
+- Every register text field is `container_0PLWhS md_0PLWhS`: 40 high, input padding 1 12 (the e-mail too; only the login
+  e-mail uses the 44 high `input_b-mzk1`). Phoenix drew 44 / 10 on the fields without the eye; now 40 / 12.
+- Promo and consent checkboxes: label `body-md/normal` 16/20 in `text-subtle`, indicator 20, gap 12. Phoenix forced 14/18.
+- First measure (09/12): the promo and consent labels did not wrap (20 high against 60 and 40), which made the register
+  card 44 shorter than the client. The label of `controls::checkbox_option_el` now takes the rest of the row (`flex: 1`), as
+  `label_vTUVyc` does.
+- Month list `selectDropdown_vWC4bk`: width of the field, 4 above it, border `border-subtle`, radius 8, shadow
+  `0 2px 8px rgba(0,0,0,.16)`, list padding 4; rows `listBoxItem_b5PEJH` 40 high with content padding 3 4 3 8, 120 wide
+  in the 136 scroller (`scrollbarGutterStable` keeps 16 on the right). Phoenix had padding 12 on both sides, no gutter and no shadow.
+
+## Captures still needed (2026-12-09)
+
+Taken 2026-12-09 in an isolated headless Chrome (fresh temporary profile deleted afterwards, its own CDP port, `--lang=fr`, viewport 1280×700 at dpr 1.5, no account, nothing submitted) with the `dump` routine of `cdp.mjs`: `vanilla-login.json`, `vanilla-login-focus.json`, `vanilla-register.json`, `vanilla-register-dob-open.json`, `vanilla-register-consent-hover.json`. They are mapped in `scripts/parity/dump_map.json` and `row_map.json`; Phoenix is measured on `automation_host` with `PHX_LOGGED_OUT=1` (demo instance kept on the login screen). The login page autofocuses the e-mail field, so the idle dump blurs it first; the focus dump is a mouse focus (no `:focus-visible` ring, the border only turns `input-border-active`). The register card is 766 high and overflows the 700 viewport (top at -33), as in the client. The other rows below need an account and stay open.
+
+| Dump name | State to capture | Rows it would measure |
+|---|---|---|
+| `vanilla-login.json` (taken) | `/login` idle, QR loaded, no focus | Background, Logo, Card, Columns, Title / subtitle, Labels, Inputs, QR text |
+| `vanilla-login-focus.json` (taken) | e-mail field focused, password eye hovered | Inputs (focus ring, eye button 32) |
+| `vanilla-login-mfa-code.json` | MFA code step after a password submit on a throwaway test account with TOTP | Code (box 40×48, margin 4, spacer 16, font) |
+| `vanilla-login-mfa-webauthn.json` | MFA step with a security key offered (test account with a key) | Security key |
+| `vanilla-register.json` (taken, with both variants) | `/register` empty, then `-dob-open.json` with the month list open and `-consent-hover.json` hovering the disabled submit | Display name hint, Username hint, Date of birth (option row 40, list surface), Consent (tooltip `AY4IVA`), Submit |
+| `vanilla-login-captcha.json` | hCaptcha modal shown after repeated bad passwords on a throwaway address | hCaptcha widget inside the modal, Escape closes |
+| `vanilla-login-suspended.json` | suspended account notice and appeal modal (only if a suspended test account exists) | Suspended user (appeal modal) |
+| `vanilla-age-gate.json` | existing-user age gate (`/age-gate` flow on a test account) | Age check, Existing-user age gate |
+
+Rows that are behaviour gaps rather than layout (WebAuthn transport, `username-attempt-unauthed` availability, real-backend registration, focus move on API errors, Linux browser captcha) stay ❌ until the feature exists; a dump only gives their look.

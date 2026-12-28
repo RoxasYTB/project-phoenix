@@ -43,11 +43,14 @@ pub struct ChannelExtra {
     pub bypass_slowmode: bool,
     pub send_blocked: bool,
     pub attach_blocked: bool,
+    pub react_blocked: bool,
     pub thread_archived: bool,
     pub thread_locked: bool,
     pub can_manage_threads: bool,
     pub connect_denied: bool,
     pub media: bool,
+    pub only_system: bool,
+    pub spoiler: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -110,6 +113,7 @@ pub enum NavEvent {
     GameRequest { user: Id, app: Id, incoming: bool },
     Activity { user: Id, activity: Option<SharedString> },
     ThreadUpsert(Channel),
+    ThreadActive(Channel),
     ThreadDelete(Id),
     Extras(Vec<(Id, ChannelExtra)>),
     Banners(Vec<(Id, Option<String>)>),
@@ -155,6 +159,7 @@ pub enum NavRequest {
     CloseDm(Id),
     MessageRequest { channel: Id, accept: bool },
     RejectMessageRequests(Vec<Id>),
+    MessageRequestPreviews(Vec<Id>),
     AckChannel(Id),
     AckGuilds(Vec<Id>),
     Mute { guild: Option<Id>, channel: Option<Id>, muted: bool, secs: Option<u32> },
@@ -172,4 +177,5 @@ pub enum NavReply {
     Channel(Channel),
     Json(serde_json::Value),
     Relationships { records: Vec<Relationship>, users: Vec<phoenix_model::User> },
+    Previews(Vec<(Id, Option<phoenix_model::Message>)>),
 }

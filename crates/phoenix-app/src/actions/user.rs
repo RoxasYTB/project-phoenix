@@ -116,6 +116,7 @@ fn item(e: &Ent, label: gpui::SharedString, f: impl Fn(&mut PhoenixApp, &mut Con
 #[derive(Default)]
 pub struct VoiceItems {
     pub watch: Option<MenuItem>,
+    pub moves: Option<MenuItem>,
     pub mods: Vec<MenuItem>,
 }
 
@@ -132,8 +133,11 @@ pub fn voice_items(app: &PhoenixApp, user: Id, guild: Option<Id>, e: &Ent) -> Vo
             let key = crate::voice::stream::key(vc.1.map(|g| g.0), vc.0.0, user.0);
             crate::ui::voice_row::watch_from_sidebar(a, key, cx);
         }));
+    } else if !me {
+        out.watch = super::stream_request::item(app, vc.0, user, e);
     }
     let Some(g) = g else { return out };
+    out.moves = move_items(app, vc.0, g, user, e);
     out.mods.extend(crate::ui::stage::user_items(app, vc.0, user, e));
     if has(app, Some(g), MUTE_MEMBERS) {
         let on = f.server_mute;
@@ -163,6 +167,36 @@ pub fn voice_items(app: &PhoenixApp, user: Id, guild: Option<Id>, e: &Ent) -> Vo
         }));
     }
     out
+}
+
+fn move_items(app: &PhoenixApp, current: Id, guild: Id, user: Id, e: &Ent) -> Option<MenuItem> {
+    let me = user == app.me.id;
+    if !me && !has(app, Some(guild), MOVE_MEMBERS) {
+        return None;
+    }
+    let mut targets: Vec<_> = app
+        .channels
+        .values()
+        .filter(|c| c.guild == Some(guild) && c.id != current && matches!(c.kind, ChannelKind::Voice | ChannelKind::Stage))
+        .map(|c| (c.position, c.id, c.name.clone()))
+        .collect();
+    targets.sort_by_key(|t| (t.0, t.1.0));
+    if targets.is_empty() {
+        return None;
+    }
+    let rows = targets
+        .into_iter()
+        .map(|(_, ch, name)| {
+            item(e, name, move |a, cx| {
+                if me {
+                    a.join_voice(Some(ch), cx);
+                } else {
+                    voice_moderate(a, guild, user, VoiceMod::Move(Some(sf(ch))), cx);
+                }
+            })
+        })
+        .collect();
+    Some(MenuItem::submenu(crate::t!("voice.move_to"), rows))
 }
 
 fn hierarchy(app: &PhoenixApp, guild: Id) -> members::Hierarchy<'_> {

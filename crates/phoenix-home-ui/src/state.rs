@@ -60,11 +60,16 @@ pub struct NavState {
     pub quest_onboarding_dismissed: bool,
     pub expanded_folders: HashSet<u64>,
     pub threads: HashMap<Id, Vec<Channel>>,
+    pub other_threads: HashMap<Id, Vec<Channel>>,
     pub extras: HashMap<Id, ChannelExtra>,
     pub activities: HashMap<Id, SharedString>,
     pub message_requests: Vec<Id>,
     pub spam_requests: Vec<Id>,
     pub requests_spam_tab: bool,
+    pub request_previews: HashMap<Id, Option<phoenix_model::Message>>,
+    pub request_previews_loading: HashSet<Id>,
+    pub request_previews_failed: HashSet<Id>,
+    pub request_panel: Option<Id>,
     pub home: HomeView,
     pub friends_tab: FriendsTab,
     pub guild_menu: bool,
@@ -116,11 +121,11 @@ impl NavState {
     }
 
     pub fn thread_parent(&self, id: Id) -> Option<Id> {
-        self.threads.iter().find(|(_, v)| v.iter().any(|t| t.id == id)).map(|(p, _)| *p)
+        self.threads.iter().chain(self.other_threads.iter()).find(|(_, v)| v.iter().any(|t| t.id == id)).map(|(p, _)| *p)
     }
 
     pub fn find_thread(&self, id: Id) -> Option<&Channel> {
-        self.threads.values().flatten().find(|t| t.id == id)
+        self.threads.values().chain(self.other_threads.values()).flatten().find(|t| t.id == id)
     }
 
     pub fn replace_relationships(&mut self, relationships: Vec<Relationship>) {
@@ -135,6 +140,7 @@ impl NavState {
                 self.replace_relationships(relationships);
                 self.folders = folders;
                 self.threads.clear();
+                self.other_threads.clear();
                 for t in threads {
                     self.upsert_thread(t);
                 }
@@ -170,11 +176,12 @@ impl NavState {
                 }
             },
             NavEvent::ThreadUpsert(t) => self.upsert_thread(t),
+            NavEvent::ThreadActive(t) => self.add_other_thread(t),
             NavEvent::Folders(f) => self.folders = f,
             NavEvent::SoundsSeen(s) => self.sounds_seen.extend(s),
             NavEvent::QuestOnboardingDismissed(d) => self.quest_onboarding_dismissed = d,
             NavEvent::ThreadDelete(id) => {
-                for v in self.threads.values_mut() {
+                for v in self.threads.values_mut().chain(self.other_threads.values_mut()) {
                     v.retain(|t| t.id != id);
                 }
             }
@@ -194,8 +201,20 @@ impl NavState {
         }
     }
 
+    fn add_other_thread(&mut self, t: Channel) {
+        if self.threads.values().flatten().any(|x| x.id == t.id) {
+            return;
+        }
+        for v in self.other_threads.values_mut() {
+            v.retain(|x| x.id != t.id);
+        }
+        if let Some(p) = t.parent {
+            self.other_threads.entry(p).or_default().push(t);
+        }
+    }
+
     fn upsert_thread(&mut self, t: Channel) {
-        for v in self.threads.values_mut() {
+        for v in self.threads.values_mut().chain(self.other_threads.values_mut()) {
             v.retain(|x| x.id != t.id);
         }
         if let Some(p) = t.parent {

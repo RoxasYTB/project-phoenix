@@ -91,7 +91,7 @@ pub async fn request_with(allowed: bool, rest: RestClient, req: ActionRequest, e
             for ch in to {
                 rest.forward_message(sf(ch), sf(from), sf(msg), guild.map(sf)).await.map_err(e)?;
                 if !comment.trim().is_empty() {
-                    rest.send_message(sf(ch), phoenix_api::rest::CreateMessage::text(comment.trim())).await.map_err(e)?;
+                    rest.send_message(sf(ch), phoenix_api::rest::CreateMessage::text(comment.trim()).with_location("forwarding")).await.map_err(e)?;
                 }
             }
             ActionReply::Done

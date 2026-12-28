@@ -1,12 +1,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::AsyncReadExt;
 use gpui::{div, img, prelude::*, AnyElement, App, Global, Hsla, ImageCacheError, RenderImage, Rgba, SharedString};
 
+use phoenix_media::lru::Seen;
 use phoenix_model::User;
 use phoenix_theme::z;
+
+use crate::tag::Tag as _;
 
 fn palette_for_theme(dark: u32) -> u32 {
     if !phoenix_theme::is_light() {
@@ -48,6 +51,14 @@ pub fn layer(user: &User, h: f32, place: Place, hovered: bool, selected: bool) -
 struct Widths(HashMap<(u8, u64), f32>);
 
 impl Global for Widths {}
+
+fn place_name(place: Place) -> &'static str {
+    match place {
+        Place::Member => "member",
+        Place::Channel => "channel",
+        Place::Account => "account",
+    }
+}
 
 fn place_key(place: Place) -> u8 {
     match place {
@@ -93,6 +104,8 @@ impl Fade {
 }
 
 const MAX_CACHED: usize = 128;
+const KEEP_FOR: Duration = Duration::from_secs(5);
+const SWEEP_EVERY: u64 = 64;
 
 const MAX_RATIO: f32 = 60.;
 
@@ -106,12 +119,41 @@ struct MaskKey {
 enum State {
     Loading,
     Ready(Arc<RenderImage>),
+    Left,
     Failed,
 }
 
 #[derive(Default)]
 struct Store {
-    images: HashMap<MaskKey, (State, Instant)>,
+    images: HashMap<MaskKey, (State, Instant, Seen)>,
+    sources: HashMap<SharedString, Arc<[u8]>>,
+    loads: u64,
+}
+
+impl Store {
+    fn sweep(&mut self) -> Vec<Arc<RenderImage>> {
+        let mut gone = Vec::new();
+        for (st, used, seen) in self.images.values_mut() {
+            if let State::Ready(img) = st
+                && seen.left_screen()
+                && used.elapsed() >= KEEP_FOR
+                && Arc::strong_count(img) == 1
+            {
+                gone.push(img.clone());
+                *st = State::Left;
+            }
+        }
+        let images = &self.images;
+        self.sources.retain(|url, _| images.keys().any(|k| k.url == *url));
+        gone
+    }
+
+    fn source(&self, url: &SharedString) -> Option<Arc<[u8]>> {
+        if url.starts_with('/') {
+            return std::fs::read(url.as_ref()).ok().map(Arc::from);
+        }
+        self.sources.get(url).cloned()
+    }
 }
 
 impl Global for Store {}
@@ -153,17 +195,43 @@ fn load_masked(
     let key = MaskKey { url: url.clone(), start_q, end_q };
 
     let store = cx.default_global::<Store>();
+    store.loads += 1;
+    if store.loads.is_multiple_of(SWEEP_EVERY) {
+        for img in store.sweep() {
+            cx.drop_image(img, None);
+        }
+    }
+    let store = cx.default_global::<Store>();
     let same_url = |store: &Store| {
         store
             .images
             .iter()
             .filter(|(k, _)| k.url == *url)
-            .find_map(|(_, (st, _))| if let State::Ready(img) = st { Some(Ok(img.clone())) } else { None })
+            .find_map(|(_, (st, _, _))| if let State::Ready(img) = st { Some(Ok(img.clone())) } else { None })
     };
-    let cached = store.images.get_mut(&key).map(|(st, used)| {
+    let rebake = match store.images.get(&key) {
+        Some((State::Left, _, _)) => Some(store.source(url)),
+        _ => None,
+    };
+    if let Some(source) = rebake {
+        let baked = source.and_then(|bytes| bake_masked(&bytes, start_q as f32 / 1000.0, end_q as f32 / 1000.0));
+        match baked {
+            Some(img) => {
+                let img = Arc::new(img);
+                if let Some(entry) = store.images.get_mut(&key) {
+                    entry.0 = State::Ready(img.clone());
+                }
+            }
+            None => {
+                store.images.remove(&key);
+            }
+        }
+    }
+    let cached = store.images.get_mut(&key).map(|(st, used, seen)| {
         *used = Instant::now();
+        seen.mark();
         match st {
-            State::Loading => None,
+            State::Loading | State::Left => None,
             State::Ready(img) => Some(Ok(img.clone())),
             State::Failed => Some(Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!("nameplate decode failed"))))),
         }
@@ -176,12 +244,12 @@ fn load_masked(
         && let Some(old) = store
             .images
             .iter()
-            .filter(|(_, (st, _))| !matches!(st, State::Loading))
-            .min_by_key(|(_, (_, t))| *t)
+            .filter(|(_, (st, _, _))| !matches!(st, State::Loading))
+            .min_by_key(|(_, (_, t, _))| *t)
             .map(|(k, _)| k.clone())
     {
         match store.images.remove(&old) {
-            Some((State::Ready(img), _)) => Some(img),
+            Some((State::Ready(img), _, _)) => Some(img),
             _ => None,
         }
     } else {
@@ -202,12 +270,16 @@ fn load_masked(
             State::Ready(img) => Some(Ok(img.clone())),
             _ => Some(Err(ImageCacheError::Other(Arc::new(anyhow::anyhow!("nameplate local decode failed"))))),
         };
-        store.images.insert(key, (state, Instant::now()));
+        let mut seen = Seen::default();
+        seen.mark();
+        store.images.insert(key, (state, Instant::now(), seen));
         return res;
     }
 
     let fallback = same_url(store);
-    store.images.insert(key.clone(), (State::Loading, Instant::now()));
+    let mut seen = Seen::default();
+    seen.mark();
+    store.images.insert(key.clone(), (State::Loading, Instant::now(), seen));
     let http = cx.http_client();
     let fetch = url.clone();
     let s = start_q as f32 / 1000.0;
@@ -218,9 +290,15 @@ fn load_masked(
             Ok(mut r) => r.status().is_success() && r.body_mut().read_to_end(&mut bytes).await.is_ok(),
             Err(_) => false,
         };
-        let img = if ok { cx.background_spawn(async move { bake_masked(&bytes, s, e) }).await } else { None };
+        let bytes: Arc<[u8]> = Arc::from(bytes);
+        let baking = bytes.clone();
+        let img = if ok { cx.background_spawn(async move { bake_masked(&baking, s, e) }).await } else { None };
         cx.update(|cx| {
-            if let Some(entry) = cx.default_global::<Store>().images.get_mut(&key) {
+            let store = cx.default_global::<Store>();
+            if img.is_some() {
+                store.sources.insert(key.url.clone(), bytes);
+            }
+            if let Some(entry) = store.images.get_mut(&key) {
                 entry.0 = match img {
                     Some(i) => State::Ready(Arc::new(i)),
                     None => State::Failed,
@@ -283,41 +361,38 @@ pub fn layer_with_fade(user: &User, h: f32, place: Place, hovered: bool, selecte
     }
 
     let img_w = h * (16. / 3.);
+    let tag = place_name(place);
+    let uid = user.id.0;
+    let frame = div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .h_full()
+        .w(z(img_w))
+        .opacity(base_opacity)
+        .node("img", move || format!("{tag}-nameplate-img-{uid}"));
     if place == Place::Account {
         let src = if url.starts_with('/') {
             gpui::ImageSource::from(std::path::PathBuf::from(url.as_ref()))
         } else {
             gpui::ImageSource::from(url)
         };
-        d = d.child(
-            img(src)
-                .h_full()
-                .w(z(img_w))
-                .object_fit(gpui::ObjectFit::Fill)
-                .opacity(base_opacity)
-                .absolute()
-                .top_0()
-                .right_0()
-                .rounded_r(z(8.)),
-        );
+        d = d.child(frame.child(img(src).size_full().object_fit(gpui::ObjectFit::Fill).rounded_r(z(8.))));
     } else {
         d = d.child(
-            img(move |_: &mut gpui::Window, cx: &mut App| {
-                let f = fade.resolve(cx);
-                load_masked(&url, (f / img_w).max(0.), ((f + 50.) / img_w).max(0.), cx)
-            })
-            .h_full()
-            .w(z(img_w))
-            .object_fit(gpui::ObjectFit::Fill)
-            .opacity(base_opacity)
-            .absolute()
-            .top_0()
-            .right_0()
-            .rounded_r(z(8.)),
+            frame.child(
+                img(move |_: &mut gpui::Window, cx: &mut App| {
+                    let f = fade.resolve(cx);
+                    load_masked(&url, (f / img_w).max(0.), ((f + 50.) / img_w).max(0.), cx)
+                })
+                .size_full()
+                .object_fit(gpui::ObjectFit::Fill)
+                .rounded_r(z(8.)),
+            ),
         );
     }
 
-    Some(d.into_any_element())
+    Some(d.node("nameplate", move || format!("{tag}-nameplate-{uid}")).into_any_element())
 }
 
 #[cfg(test)]

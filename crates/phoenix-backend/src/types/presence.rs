@@ -5,8 +5,9 @@ use phoenix_model::Member;
 pub const XBOX_APPLICATION_ID: &str = "438122941302046720";
 pub const EMBEDDED_FLAG: u64 = 1 << 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ActivityKind {
+    #[default]
     Playing,
     Streaming,
     Listening,
@@ -15,7 +16,7 @@ pub enum ActivityKind {
     Competing,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Activity {
     pub kind: ActivityKind,
     pub name: SharedString,
@@ -30,6 +31,11 @@ pub struct Activity {
     pub party: Option<SharedString>,
     pub platform: Option<SharedString>,
     pub flags: u64,
+    pub end: Option<i64>,
+    pub party_size: Option<(u64, u64)>,
+    pub buttons: Vec<SharedString>,
+    pub sync_id: Option<SharedString>,
+    pub session_id: Option<SharedString>,
 }
 
 impl Activity {
@@ -70,7 +76,7 @@ impl Activity {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ListEntry {
     Group { id: SharedString, count: u32 },
     Member(Member, Option<SharedString>),
@@ -103,6 +109,7 @@ pub struct Profile {
     pub discriminator: Option<SharedString>,
     pub connections: Vec<Connection>,
     pub private: bool,
+    pub popular_commands: Vec<Id>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -277,6 +277,17 @@ mod tests {
     }
 
     #[test]
+    fn every_discord_mapped_key_has_an_english_fallback() {
+        let (en, _) = local_tables();
+        let mut missing: Vec<_> = messages::mappings()
+            .keys()
+            .filter(|k| !en.contains_key(*k) && !phoenix_table().contains_key(&("en-US", **k)))
+            .collect();
+        missing.sort();
+        assert!(missing.is_empty(), "en.yml is missing keys mapped in discord.yml: {missing:?}");
+    }
+
+    #[test]
     fn placeholders_match_between_locales() {
         let holes = |s: &str| {
             let mut v: Vec<String> = s

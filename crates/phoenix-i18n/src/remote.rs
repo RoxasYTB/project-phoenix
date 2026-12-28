@@ -186,23 +186,9 @@ pub fn parse_loader_chunks(bundle: &str, locale: &str) -> Vec<String> {
 }
 
 fn download_js(file: &str) -> Option<String> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-    rt.block_on(async {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .build()
-            .ok()?;
-        let r = client
-            .get(format!("https://discord.com/assets/{file}"))
-            .header(reqwest::header::USER_AGENT, "Mozilla/5.0")
-            .send()
-            .await
-            .ok()?;
-        if !r.status().is_success() {
-            return None;
-        }
-        r.text().await.ok()
-    })
+    let url = format!("https://discord.com/assets/{file}");
+    let body = phoenix_base::net::block_on(phoenix_base::net::fetch(&url, Some(std::time::Duration::from_secs(20)), Some("Mozilla/5.0")))?;
+    Some(String::from_utf8_lossy(&body).into_owned())
 }
 
 pub fn extract_messages(js: &str, out: &mut HashMap<String, Value>) {

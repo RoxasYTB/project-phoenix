@@ -37,14 +37,7 @@ pub fn spawn(clicks: mpsc::UnboundedSender<Click>) -> bool {
     let (t, rx) = mpsc::unbounded::<Cmd>();
     *tx() = Some(t);
     let spawned = std::thread::Builder::new().name("phoenix-notify".into()).spawn(move || {
-        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(rt) => rt,
-            Err(e) => {
-                tracing::warn!("desktop notifications unavailable: {e}");
-                return;
-            }
-        };
-        if let Err(e) = rt.block_on(serve(rx, clicks)) {
+        if let Err(e) = phoenix_base::net::block_on(serve(rx, clicks)) {
             tracing::warn!("desktop notifications unavailable: {e}");
         }
         *tx() = None;

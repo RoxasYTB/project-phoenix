@@ -4,6 +4,7 @@ use phoenix_model::{Attachment, AttachmentKind, Embed, Id};
 use phoenix_text::richtext::{ClickTarget, RBlock, RichText};
 use phoenix_theme::{Palette, c, fz, generated::idx, z};
 use phoenix_ui_kit::icon::{Icon, icon};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::host::ChatHost;
 use crate::message_bits::embed_player;
@@ -13,17 +14,22 @@ use crate::{embed_rules, safety_notice, selection, tk, video_player};
 pub const EMBED_STREAM_GROUP: &str = "embed-stream";
 
 pub fn message_attachment<H: ChatHost>(a: &Attachment, entity: &Entity<H>, msg: phoenix_model::Id, i: usize, cx: &App) -> AnyElement {
+    let node_id = phoenix_ui_kit::tag::id_for(|| format!("message-attachment-{}-{i}", msg.0));
     match (&a.kind, crate::panels::sticker_id(&a.url)) {
         (AttachmentKind::Sticker(fmt), Some(id)) => {
             let key: SharedString = format!("{}-{i}", msg.0).into();
-            div().self_start().child(H::sticker_wrap(entity, key, id, a.filename.clone(), *fmt, attachment::<H>(a, cx))).into_any_element()
+            div().self_start().node_opt("sticker", node_id).child(H::sticker_wrap(entity, key, id, a.filename.clone(), *fmt, attachment::<H>(a, cx))).into_any_element()
         }
-        _ => attachment::<H>(a, cx),
+        _ => attachment_tagged::<H>(a, node_id, cx),
     }
 }
 
 pub fn attachment<H: ChatHost>(a: &Attachment, cx: &App) -> AnyElement {
-    let el = attachment_inner::<H>(a, cx);
+    attachment_tagged::<H>(a, None, cx)
+}
+
+fn attachment_tagged<H: ChatHost>(a: &Attachment, node_id: Option<String>, cx: &App) -> AnyElement {
+    let el = attachment_inner::<H>(a, node_id, cx);
     match (&a.kind, crate::panels::sticker_id(&a.url)) {
         (AttachmentKind::Sticker(_), Some(id)) => {
             let t = crate::panels::MenuItemTarget { sticker: true, id, image: Some(a.url.clone()), fav: None };
@@ -33,7 +39,7 @@ pub fn attachment<H: ChatHost>(a: &Attachment, cx: &App) -> AnyElement {
     }
 }
 
-fn attachment_inner<H: ChatHost>(a: &Attachment, cx: &App) -> AnyElement {
+fn attachment_inner<H: ChatHost>(a: &Attachment, node_id: Option<String>, cx: &App) -> AnyElement {
     let remote = crate::files::loadable(&a.url);
     let spoiler = a.obscured();
     let inline = H::inline_attachments();
@@ -67,7 +73,7 @@ fn attachment_inner<H: ChatHost>(a: &Attachment, cx: &App) -> AnyElement {
         AttachmentKind::Image | AttachmentKind::Video if remote && inline => {
             let size = media::fit(a.width, a.height, media::MAX_W, media::MAX_H);
             if spoiler && let Some(cover) = spoiler_cover(a.url.clone(), &a.url, a.kind == AttachmentKind::Video, size, Obscure::of(a.harm_obscured(), a.scan_pending()), cx) {
-                return div().mt(z(4.)).child(cover).into_any_element();
+                return div().mt(z(4.)).node_opt(if a.kind == AttachmentKind::Video { "video" } else { "image" }, node_id).child(cover).into_any_element();
             }
             if a.kind == AttachmentKind::Video {
                 let alt = H::alt_description(a, false);
@@ -78,29 +84,51 @@ fn attachment_inner<H: ChatHost>(a: &Attachment, cx: &App) -> AnyElement {
                     .max_w_full()
                     .relative()
                     .group(hover.clone())
+                    .node_opt("video", node_id)
                     .child(crate::attach::video_card::<H>(a, size, cx))
-                    .children(H::media_bar(a, hover, size.0, true))
+                    .children(H::media_bar(a, hover, size.0, true, true))
                     .children(alt.map(|t| H::alt_video_badge(a.url.clone(), t, crate::attach::video_group(&a.url))))
                     .into_any_element();
             }
             let link = if a.original.is_empty() { a.url.clone() } else { a.original.clone() };
             let alt = H::alt_description(a, false);
-            let hover: SharedString = format!("mhover-{}", a.url).into();
+            let hover: SharedString = format!("mhover-{}-{}", a.id.0, a.url).into();
+            let fav = crate::row::attachment_favorite(a);
+            let fav_id: SharedString = match node_id.as_deref() {
+                Some(id) => format!("att-{id}").into(),
+                None => format!("att-{}-{}", a.id.0, a.url).into(),
+            };
             return div()
                 .mt(z(4.))
                 .w(z(size.0))
                 .max_w_full()
                 .relative()
                 .group(hover.clone())
+                .node_opt("image", node_id)
                 .on_mouse_down(gpui::MouseButton::Right, move |_, _, _| H::set_menu_media(link.clone()))
                 .child({
                     let gif = media::is_animated(&a.filename) || media::is_animated(&a.url) || media::is_animated(&a.original);
                     let still = gif && !media::gif_plays(&a.url);
                     let im = media_image_with(&a.url, a.original.clone(), a.filename.clone(), (a.width, a.height), size, still);
-                    if gif { media::gif_hover(a.url.clone(), im).into_any_element() } else { im.into_any_element() }
+                    if gif {
+                        let (w, h) = (media::device_px(size.0), media::device_px(size.1));
+                        let source = |play: bool| media::gif_image_sources(&a.url, &a.original, w, h, play).into_iter().next();
+                        let poster = if still { None } else { source(true).filter(|s| !media::lru::ready(s)).and_then(|_| source(false)) };
+                        match poster {
+                            Some(p) => {
+                                let under = media::lru::cached(img(p)).absolute().top_0().left_0().size_full().rounded(z(8.)).object_fit(gpui::ObjectFit::Cover);
+                                let im = im.with_loading(|| div().size_full().into_any_element());
+                                media::gif_hover(a.url.clone(), div().relative().w(z(size.0)).max_w_full().child(under).child(im)).into_any_element()
+                            }
+                            None => media::gif_hover(a.url.clone(), im).into_any_element(),
+                        }
+                    } else {
+                        im.into_any_element()
+                    }
                 })
                 .children(alt.map(|t| H::alt_badge(a.url.clone(), t)))
-                .children(H::media_bar(a, hover, size.0, true))
+                .when_some(fav, |d, g| d.child(H::gif_favorite(fav_id, g, hover.clone(), cx)))
+                .children(H::media_bar(a, hover, size.0, true, true))
                 .into_any_element();
         }
         AttachmentKind::Audio => {
@@ -114,8 +142,9 @@ fn attachment_inner<H: ChatHost>(a: &Attachment, cx: &App) -> AnyElement {
                 .max_w_full()
                 .relative()
                 .group(hover.clone())
+                .node_opt("audio", node_id)
                 .child(crate::attach::audio_card(a, cx))
-                .children(H::media_bar(a, hover, 432., false))
+                .children(H::media_bar(a, hover, 432., false, false))
                 .into_any_element();
         }
         AttachmentKind::File if a.url.starts_with("https://") && inline && H::text_previewable(&a.filename) => {
@@ -134,6 +163,7 @@ fn attachment_inner<H: ChatHost>(a: &Attachment, cx: &App) -> AnyElement {
             .aspect_ratio(w / h.max(1.))
             .rounded(z(8.))
             .bg(c(Palette::BG_SECONDARY))
+            .node_opt("image", node_id)
             .flex()
             .flex_col()
             .items_center()
@@ -143,7 +173,7 @@ fn attachment_inner<H: ChatHost>(a: &Attachment, cx: &App) -> AnyElement {
             .child(div().text_size(z(12.)).text_color(c(Palette::TEXT_MUTED)).child(a.filename.clone()))
             .into_any_element();
     }
-    div().mt(z(4.)).child(crate::attach::file_card::<H>(a)).into_any_element()
+    div().mt(z(4.)).child(crate::attach::file_card_tagged::<H>(a, node_id)).into_any_element()
 }
 
 fn embed_blocks<H: ChatHost>(app: &H, src: &str) -> std::rc::Rc<[RBlock]> {
@@ -336,10 +366,26 @@ fn embed_text<H: ChatHost>(entity: &Entity<H>, key: Id, bi: usize, t: &RichText,
     push(row, last..t.text.len())
 }
 
-fn with_gif_favorite<H: ChatHost>(fav: Option<phoenix_api::rest::frecency::NewFavoriteGif>, width: f32, child: impl IntoElement, cx: &App) -> AnyElement {
+fn plain_sel(text: SharedString, px: f32, sel: Option<(u64, usize)>) -> AnyElement {
+    let Some((m, sb)) = sel else {
+        return phoenix_ui_kit::emoji_text::label(text, px);
+    };
+    let clean: SharedString = if text.contains(['\n', '\r']) { text.replace(['\r', '\n'], " ").into() } else { text };
+    selection::note(m, sb, clean.clone(), &[]);
+    if phoenix_text::richtext::emoji_ranges(&clean).is_empty() {
+        return selection::inherited(m, sb, 0, clean);
+    }
+    div()
+        .relative()
+        .child(selection::ghost(m, sb, clean.clone()))
+        .child(phoenix_ui_kit::emoji_text::label(clean, px))
+        .into_any_element()
+}
+
+fn with_gif_favorite<H: ChatHost>(fav: Option<phoenix_api::rest::frecency::NewFavoriteGif>, salt: u64, width: f32, child: impl IntoElement, cx: &App) -> AnyElement {
     let Some(g) = fav else { return child.into_any_element() };
-    let group: SharedString = format!("gif-fav-embed-{}", g.url).into();
-    let id: SharedString = format!("embed-{}", g.url).into();
+    let group: SharedString = format!("gif-fav-embed-{salt}-{}", g.url).into();
+    let id: SharedString = format!("embed-{salt}-{}", g.url).into();
     div().relative().w(z(width)).max_w_full().group(group.clone()).child(child).child(H::gif_favorite(id, g, group, cx)).into_any_element()
 }
 
@@ -348,9 +394,12 @@ pub fn embed<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, cx: &App) -> A
 }
 
 pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: Option<(u64, usize)>, spoiler: Option<SharedString>, cx: &App) -> AnyElement {
-    if let Some(card) = safety_notice::render(e, sel.map_or(0, |(m, i)| m.wrapping_mul(16).wrapping_add(i as u64))) {
+    if let Some(card) = safety_notice::render(e, sel.map_or(0, |(m, i)| m.wrapping_mul(16).wrapping_add(i as u64)), entity) {
         return card;
     }
+    let embed_id = sel.and_then(|(m, b)| {
+        phoenix_ui_kit::tag::id_for(|| format!("message-embed-{m}-{}", b.saturating_sub(selection::EMBED_BASE) / selection::EMBED_STRIDE))
+    });
     let spoiler = spoiler.filter(|k| !media::is_revealed(k, cx));
     let obscure = Obscure::of(e.harm_obscured(), e.scan_pending());
     let flagged = obscure != Obscure::Spoiler;
@@ -360,6 +409,7 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
         }
         spoiler_cover(SharedString::from(format!("embed-media-{url}")), url, false, size, obscure, cx)
     };
+    let fav_salt = sel.map_or(0, |(m, b)| m.wrapping_mul(31).wrapping_add(b as u64));
     let has_text = e.title.is_some() || e.description.is_some() || e.author.is_some() || !e.fields.is_empty();
     let media_only = e.kind.as_deref() == Some("gifv") || (e.kind.as_deref() == Some("image") && !has_text);
     if media_only && let Some(m) = e.thumbnail.as_ref().or(e.image.as_ref()) {
@@ -369,23 +419,25 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
         let gifv = e.kind.as_deref() == Some("gifv");
         let fav = embed_favorite(e);
         if let Some(cover) = cover(&m.url, size) {
-            return div().mt(z(4.)).child(cover).into_any_element();
+            return div().mt(z(4.)).node_opt("embed", embed_id).child(cover).into_any_element();
         }
         if let Some(key) = spoiler.clone()
             && let Some(cover) = spoiler_cover(key, &m.url, false, size, Obscure::Spoiler, cx)
         {
-            return div().mt(z(4.)).child(cover).into_any_element();
+            return div().mt(z(4.)).node_opt("embed", embed_id).child(cover).into_any_element();
         }
         if gifv
             && video_player::supported()
             && let Some(v) = e.video.as_ref().filter(|v| v.url.starts_with("https://"))
         {
-            let poster = media::video_poster(&m.url, (size.0 * 2.) as u32, (size.1 * 2.) as u32);
+            let poster = media::video_poster(&m.url, media::device_px(size.0), media::device_px(size.1));
             let plays = media::gif_plays(&original);
             return div()
                 .mt(z(4.))
+                .node_opt("embed", embed_id)
                 .child(with_gif_favorite::<H>(
                     fav,
+                    fav_salt,
                     size.0,
                     media::gif_hover(
                         original,
@@ -406,9 +458,9 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
             .flatten();
         let Some(src) = animated else {
             let still = media_image_with(&m.url, original.clone(), "".into(), (m.width, m.height), size, !media::gif_plays(&original));
-            return div().mt(z(4.)).child(with_gif_favorite::<H>(fav, size.0, media::gif_hover(original, still), cx)).into_any_element();
+            return div().mt(z(4.)).node_opt("embed", embed_id).child(with_gif_favorite::<H>(fav, fav_salt, size.0, media::gif_hover(original, still), cx)).into_any_element();
         };
-        let still = media::video_poster(&m.url, (size.0 * 2.) as u32, (size.1 * 2.) as u32);
+        let still = media::video_poster(&m.url, media::device_px(size.0), media::device_px(size.1));
         let key = original.clone();
         let hovered = media::gif_hover(key, media_image(&src, original, "".into(), (m.width, m.height), size).with_loading(move || {
                 let mut im = img(still.clone());
@@ -423,7 +475,8 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
             }));
         return div()
             .mt(z(4.))
-            .child(with_gif_favorite::<H>(fav, size.0, hovered, cx))
+            .node_opt("embed", embed_id)
+            .child(with_gif_favorite::<H>(fav, fav_salt, size.0, hovered, cx))
             .into_any_element();
     }
     let side_thumb = e.image.is_none() && !matches!(e.kind.as_deref(), Some("video" | "article"));
@@ -461,8 +514,8 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
         for r in rows {
             let mut row = div().flex().gap(z(8.));
             for f in r {
-                let name_sel = sel.map(|(m, b)| (m, b + 200 + fi * 20));
-                let val_sel = sel.map(|(m, b)| (m, b + 200 + fi * 20 + 1));
+                let name_sel = sel.map(|(m, b)| (m, b + selection::EMBED_FIELDS + fi * 20));
+                let val_sel = sel.map(|(m, b)| (m, b + selection::EMBED_FIELDS + fi * 20 + 1));
                 fi += 1;
                 row = row.child(
                     div()
@@ -513,12 +566,32 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(tk(idx::TEXT_DEFAULT))
                     .children(parts.into_iter().enumerate().flat_map(|(i, p)| {
-                        let sep = (i > 0).then(|| div().mx(z(4.)).child("\u{2022}").into_any_element());
-                        sep.into_iter().chain(std::iter::once(div().child(phoenix_ui_kit::emoji_text::label(SharedString::from(p), 12.)).into_any_element()))
+                        let at = sel.map(|(m, b)| (m, b + selection::EMBED_FOOTER + i * 2));
+                        let sep = (i > 0).then(|| {
+                            let dot = SharedString::from("\u{2022}");
+                            let el = match at {
+                                Some((m, sb)) => {
+                                    selection::note_inline(m, sb - 1, dot.clone());
+                                    selection::inherited(m, sb - 1, 0, dot)
+                                }
+                                None => dot.into_any_element(),
+                            };
+                            div().mx(z(4.)).child(el).into_any_element()
+                        });
+                        let text = SharedString::from(p);
+                        let el = match at {
+                            Some((m, sb)) if i > 0 => {
+                                selection::note_inline(m, sb, text.clone());
+                                selection::inherited(m, sb, 0, text)
+                            }
+                            _ => plain_sel(text, 12., at),
+                        };
+                        sep.into_iter().chain(std::iter::once(div().child(el).into_any_element()))
                     })),
             )
     });
 
+    let author_sel = sel.map(|(m, b)| (m, b + selection::EMBED_AUTHOR));
     let author = e.author.clone().map(|a| {
         let url = a.url.clone();
         div()
@@ -536,9 +609,15 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk(idx::TEXT_STRONG))
                     .when(url.is_some(), |d| d.hover(|s| s.underline()))
-                    .child(phoenix_ui_kit::emoji_text::label(a.name.clone(), 14.)),
+                    .child(plain_sel(a.name.clone(), 14., author_sel)),
             )
-            .when_some(url, |d, u| d.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&u)))
+            .when_some(url, |d, u| {
+                d.cursor_pointer().on_click(move |_, _, cx| {
+                    if !selection::has_selection() {
+                        cx.open_url(&u);
+                    }
+                })
+            })
     });
 
     let title = e.title.clone().map(|t| {
@@ -551,8 +630,14 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(if url.is_some() { tk(idx::TEXT_LINK) } else { tk(idx::TEXT_STRONG) })
             .when(url.is_some(), |d| d.hover(|s| s.underline()))
-            .child(embed_title_el(entity, rich, 0, sel.map(|(m, b)| (m, b + 1))))
-            .when_some(url, |d, u| d.cursor_pointer().on_click(move |_, _, cx| cx.open_url(&u)))
+            .child(embed_title_el(entity, rich, 0, sel.map(|(m, b)| (m, b + selection::EMBED_TITLE))))
+            .when_some(url, |d, u| {
+                d.cursor_pointer().on_click(move |_, _, cx| {
+                    if !selection::has_selection() {
+                        cx.open_url(&u);
+                    }
+                })
+            })
     });
 
     let (footer_in, footer_out) = if has_thumb { (None, footer) } else { (footer, None) };
@@ -566,6 +651,7 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
         .overflow_hidden()
         .bg(tk(idx::BACKGROUND_SURFACE_HIGH))
         .when(!hidden, |d| d.border_l(z(4.)).border_color(embed_rules::border_color(e).map(c).unwrap_or_else(|| tk(idx::BORDER_NORMAL))))
+        .node_opt("embed", embed_id)
         .child(
             div()
                 .rounded_r(z(4.))
@@ -605,15 +691,19 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
                                     .when_some(url, |d, u| {
                                         d.cursor_pointer()
                                             .hover(|s| s.underline().text_color(tk(idx::INTERACTIVE_TEXT_HOVER)))
-                                            .on_click(move |_, _, cx| cx.open_url(&u))
+                                            .on_click(move |_, _, cx| {
+                                                if !selection::has_selection() {
+                                                    cx.open_url(&u);
+                                                }
+                                            })
                                     })
-                                    .child(phoenix_ui_kit::emoji_text::label(p, 12.)),
+                                    .child(plain_sel(p, 12., sel.map(|(m, b)| (m, b + selection::EMBED_PROVIDER)))),
                             )
                         })
                         .children(author)
                         .children(title)
                         .when_some(e.description.clone().filter(|_| !matches!(e.kind.as_deref(), Some("image" | "video" | "gifv"))), |d, t| {
-                            d.child(embed_markdown(app, entity, &t, 14., sel.map(|(m, b)| (m, b + 10))))
+                            d.child(embed_markdown(app, entity, &t, 14., sel.map(|(m, b)| (m, b + selection::EMBED_DESCRIPTION))))
                         })
                         .children(fields)
                         .when_some(big, |d, m| {
@@ -628,7 +718,7 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
                             }
                             let original = m.url.clone();
                             if let Some(v) = direct_video(e) {
-                                let poster = media::video_poster(&m.url, (size.0 * 2.) as u32, (size.1 * 2.) as u32);
+                                let poster = media::video_poster(&m.url, media::device_px(size.0), media::device_px(size.1));
                                 return d.child(embed_player(&v, poster, size, cx));
                             }
                             let video = (e.kind.as_deref() == Some("video")).then(|| e.url.clone().unwrap_or_else(|| m.url.clone()));
@@ -638,7 +728,7 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
                                 .map(|u| SharedString::from(phoenix_media::ytdlp::key(u)));
                             if let Some(key) = stream.clone().filter(|k| video_player::has_player(cx, k)) {
                                 let page = video.clone().unwrap_or_default();
-                                let poster = media::resized(&m.url, (size.0 * 2.) as u32, (size.1 * 2.) as u32);
+                                let poster = media::resized(&m.url, media::device_px(size.0), media::device_px(size.1));
                                 return d.child(
                                     div()
                                         .mt(z(8.))
@@ -665,21 +755,20 @@ pub fn embed_for_msg<H: ChatHost>(app: &H, entity: &Entity<H>, e: &Embed, sel: O
                                         .child(crate::attach::stream_open_button(page)),
                                 );
                             }
-                            d.child(
-                                div()
-                                    .mt(z(8.))
-                                    .relative()
-                                    .w(z(size.0))
-                                    .max_w_full()
-                                    .aspect_ratio(size.0 / size.1.max(1.))
-                                    .child(media_image(&m.url, original, "".into(), (m.width, m.height), size).size_full().rounded(z(4.)))
-                                    .children(video.map(|u| crate::attach::video_embed_actions(u, stream))),
-                            )
+                            let fav = (e.kind.as_deref() != Some("video")).then(|| embed_favorite(e)).flatten();
+                            let media_box = div()
+                                .relative()
+                                .w(z(size.0))
+                                .max_w_full()
+                                .aspect_ratio(size.0 / size.1.max(1.))
+                                .child(media_image(&m.url, original, "".into(), (m.width, m.height), size).size_full().rounded(z(4.)))
+                                .children(video.map(|u| crate::attach::video_embed_actions(u, stream)));
+                            d.child(div().mt(z(8.)).child(with_gif_favorite::<H>(fav, fav_salt, size.0, media_box, cx)))
                         })
                         .when_some(direct_video(e).filter(|_| e.image.is_none() && e.thumbnail.is_none()), |d, v| {
                             let (mw, mh) = embed_rules::media_max(e);
                             let size = media::fit(v.width, v.height, mw, mh);
-                            d.child(embed_player(&v, media::video_poster(&v.url, (size.0 * 2.) as u32, (size.1 * 2.) as u32), size, cx))
+                            d.child(embed_player(&v, media::video_poster(&v.url, media::device_px(size.0), media::device_px(size.1)), size, cx))
                         })
                         .when(gallery.len() >= 2 && !has_thumb, |d| {
                             let refs: Vec<&phoenix_model::Attachment> = gallery.iter().collect();

@@ -38,6 +38,8 @@ by `src/mock_showcase.rs` with one message of each kind). ✅ = matches CSS/JS v
 | Embed description | `embedDescription_` body-sm/normal --text-default | 14/18 | ui/chat.rs `embed_markdown` | ✅ |
 | Embed fields grid | `embedFields_` grid gap 8, mt 8; name body-sm/semibold --text-strong mb 2; value body-sm/normal | inline ≤3 per row (2 with thumb) | ui/chat.rs `embed` | ✅ |
 | Embed footer | `embedFooterText_` body-xs/medium --text-default; icon 20 + 8; text, then `embedFooterSeparator_` "•" (margin 0 4px, medium), then the timestamp | | ui/chat.rs `embed` | ✅ (the separator was " • " with spaces) |
+| Embed footer copy | Footer markup is `<span>{text}<span class=embedFooterSeparator_>•</span>{timestamp}</span>` with no whitespace text nodes (chunk 7bb3541081984f39.js). The separator is inline-block, so Chromium's Selection.toString() and innerText give `text•time`; reproduced in headless Chrome: `"v1.0•Today at 14:00"` | | phoenix-chat-ui embed.rs, selection.rs | ✅ measured 2026-12-08: headless Chrome selection of the same markup |
+| Tooltip pointer border | Two pointers are rendered (332923 chunk): `tooltipPointer_ tooltipPointerBg_` first, whose `:after` triangle is `--border-subtle`, then the fill pointer in `--tooltip-pointer-bg` shifted 1.5px toward the body (`margin-*:-1.5px`, z-index 1), leaving a ~1px outline and covering the body border under the arrow | | phoenix-ui-kit tooltip.rs | ✅ |
 | Embed thumbnail / media | `embedThumbnail_` ml 16 mt 8; `embedMedia_` mt 16 radius 4 | | ui/chat.rs `embed` | ✅ |
 | Link preview (article) | same grid, side thumbnail 80 | | ui/chat.rs `embed` | ✅ |
 | Image / gifv embeds | bare media, gifv max-h 300 | | ui/chat.rs `embed` | ✅ (real compare earlier) |
@@ -270,8 +272,9 @@ Source: web chunk `dd476ff1959306ee.js` (mosaic item hover group, function `T`),
 | Button count capped at floor((width - 8) / 32), keeping the last ones | ✅ |
 | Pencil opens the Modify Attachment modal: filename disabled, description (images and videos, 1024 max), Mark as spoiler, Save; submit sends `PATCH /channels/{c}/messages/{m}` with every `{id}` plus `description` and `is_spoiler` on the edited one | ✅ |
 | Trash asks "Are you sure?" / "This will remove this attachment from this message permanently." / Remove Attachment, then PATCHes the remaining attachments | ✅ |
-| Disabled input look (opacity 0.5) | ❌ not measured against the client yet |
-| Single CLIP item hides edit and download (`"CLIP"===type&&isSingleMosaicItem`) | ❌ clips are not a separate kind in Phoenix |
+| Disabled input look (opacity 0.5) | ➖ no such state in the 2026 client (checked 2026-12-10): the hover group `T` of `dd476ff1959306ee.js` only adds or drops buttons (`canEditItem`, `canRemoveItem` = owner and more than one attachment or some text, the CLIP rule below), and `hoverButtonGroup_n2rO26` / `hoverButton_n2rO26` carry no disabled or `opacity: .5` rule |
+| Single CLIP item hides edit and download (`"CLIP"===type&&isSingleMosaicItem`) | ⚠ done from the JS, not measured (no CLIP attachment in any dump): a video attachment with flag `IS_CLIP` (1) is a clip (`NI` in `c30b23bab1166ada.js`), and when it is the single item of its mosaic row (`ec`, `isSingleItem:!0`: one visual item, or the first row when the count is 3n+1 above 4) Modify Attachment and Download are dropped, Remove stays; `media_actions::actions`, test `a_clip_alone_keeps_only_remove` |
+| Thumbnail attachments | ⚠ done from the JS, not measured: `renderAttachments` (`2420b0c09d1ff9a5.js`) drops attachments flagged `IS_THUMBNAIL` (2) before laying out the mosaic, and `canRemoveItem` counts the remaining ones; Phoenix skips them in `message_view` and in the remove rule (test `thumbnails_do_not_count_as_a_second_attachment`) |
 
 Note: the 2026 client has no image editor behind this pencil. It edits the attachment's alt text and spoiler flag on the sent message. "Edit Image" (`DxAYCF`, crop/rotate) exists only in the composer upload preview.
 
@@ -284,3 +287,15 @@ Note: the 2026 client has no image editor behind this pencil. It edits the attac
 ## Needs live CDP
 
 Audit 2026-12-02: no ✅ row of this page could be matched one-to-one between a vanilla dump and the Phoenix ui_tree of the demo instance. Every ✅ row not annotated "measured" needs a live CDP capture of the same view.
+
+## Captures still needed (2026-12-09)
+
+Checked on 2026-12-09: no dump in `/mnt/windata/project-phoenix/dumps` holds the elements of the open ⚠/❌ rows (`vp-legacy-*` show the legacy `MediaPlayer` `wrapper_FJ99sr`, not `DiscordVideoPlayer`; no dump has a voice channel status, a long card or a CLIP item), so none of them is in `row_map.json`. Read-only captures, 1280×657 CSS px, dpr 1.5, French locale, from a channel that already shows the content (no posting needed):
+
+| Dump name | State to capture | Row |
+|---|---|---|
+| `vanilla-link-title.json` + screenshot | pointer resting 2 s on a markdown link with a title (`[a](url "title")`) | Link tooltip (native title box look) |
+| `vanilla-dvp-idle.json`, `vanilla-dvp-hover.json`, `vanilla-dvp-volume.json` | a video attachment with the `2026-05-dvp-for-attachments` experiment on: idle, hovered controls, volume slider open | Inline video player (`discord-web-video-player`) |
+| `vanilla-embed-long-card.json` | the Lofi Girl card at 125 % zoom (dpr 1.25) and at 100 % | Long cards |
+| `vanilla-voice-status.json` | a voice channel with a status set by its owner, sidebar and chat header | Voice channel status |
+| `vanilla-clip-single.json` | a message with a single CLIP attachment, hovered | Single CLIP item hides edit and download |

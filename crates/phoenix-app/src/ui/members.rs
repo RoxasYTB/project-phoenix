@@ -17,8 +17,8 @@ pub use phoenix_members_ui::{parts::*, view::*};
 pub fn on_event(app: &mut PhoenixApp, ev: AppEvent, cx: &mut Context<PhoenixApp>) -> bool {
     match ev {
         AppEvent::MemberListRows { guild, rows } => {
-            app.people.lists.insert(guild, rows);
-            if app.sel.guild == Some(guild) {
+            let old = app.people.lists.insert(guild, rows);
+            if app.sel.guild == Some(guild) && !remeasure_changed_rows(app, guild, old.as_deref()) {
                 sync_server_list(app);
             }
         }
@@ -38,6 +38,37 @@ pub fn on_event(app: &mut PhoenixApp, ev: AppEvent, cx: &mut Context<PhoenixApp>
         _ => return false,
     }
     cx.notify();
+    true
+}
+
+fn remeasure_changed_rows(app: &mut PhoenixApp, guild: Id, old: Option<&[crate::presence::ListEntry]>) -> bool {
+    let (Some(old), None, Some(new)) = (old, host::open_thread(app), app.people.lists.get(&guild)) else {
+        return false;
+    };
+    if old.len() != new.len() || app.lists.member_list.item_count() != new.len() + 1 {
+        return false;
+    }
+    let top = app.lists.member_list.logical_scroll_top();
+    let changed: Vec<usize> = std::iter::once(0).chain(old.iter().zip(new).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i + 1)).collect();
+    if top.offset_in_item > gpui::px(0.) && changed.contains(&top.item_ix) {
+        return false;
+    }
+    app.lists.member_rows.clear();
+    for i in changed {
+        app.lists.member_list.remeasure_items(i..i + 1);
+    }
+    true
+}
+
+pub fn remeasure_top(app: &mut PhoenixApp) -> bool {
+    let Some(len) = app.sel.guild.and_then(|g| app.list_entries(g)).map(|l| l.len() + 1) else {
+        return false;
+    };
+    if app.lists.member_list.item_count() != len {
+        return false;
+    }
+    app.lists.member_rows.clear();
+    app.lists.member_list.remeasure_items(0..1);
     true
 }
 
@@ -122,7 +153,7 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> impl IntoElemen
         .flex()
         .flex_col()
         .bg(crate::theme::client_theme::surface(crate::theme::client_theme::Level::Chat, Some(crate::theme::client_theme::Level::AppFrame), Palette::BG_SECONDARY))
-        .border_l_1()
+        .border_l(z(phoenix_ui_kit::viewport::hairline_css()))
         .border_color(c(Palette::DIVIDER))
         .child(
             crate::ui::a11y::named(div().id("member-list").tag(|| "members".into()), gpui::Role::List, || crate::t!("a11y.members"))

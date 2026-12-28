@@ -173,6 +173,10 @@ impl GuardedWrite {
         write(Method::PATCH, format!("/users/@me/mfa/webauthn/credentials/{credential}"), Some(json!({ "name": name })))
     }
 
+    pub fn safety_request_review(classification: u64, signal: Option<u8>, user_input: &str) -> Self {
+        write(Method::PUT, format!("/safety-hub/request-review/{classification}"), Some(json!({ "signal": signal, "user_input": user_input })))
+    }
+
     pub fn delete_webauthn(credential: &str) -> Self {
         write(Method::DELETE, format!("/users/@me/mfa/webauthn/credentials/{credential}"), None)
     }

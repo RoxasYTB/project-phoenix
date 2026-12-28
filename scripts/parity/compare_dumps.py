@@ -3,6 +3,7 @@ import argparse
 import datetime
 import fnmatch
 import json
+import math
 import os
 import re
 import shutil
@@ -21,6 +22,8 @@ ROWS = Path(__file__).with_name("row_map.json")
 PARITY_MOCK = Path(os.environ.get("PHX_MOCK_PARITY", OUT / "parity-mock.json"))
 BIN = Path(os.environ.get("PHX_BIN", Path.home() / "discord-phoenix/int-bin")) / "automation_host"
 TOL = 1.0
+DPRS = (1, 1.25, 1.5, 1.75, 2, 2.5, 3)
+SNAPPED = ("border-top", "border-bottom", "border-left", "border-right", "outline")
 INTERACTIVE = {"link", "button", "tab", "menuitem", "menuitemradio", "menuitemcheckbox", "switch", "checkbox", "radio", "option", "treeitem", "listitem", "dialog", "textbox", "combobox", "searchbox", "slider"}
 
 
@@ -41,27 +44,38 @@ class Instance:
             ui["hwaccel"] = widths["hwaccel"]
         if ui:
             (self.run / "config" / "settings.json").write_text(json.dumps({"ui": ui}))
+        dpr = widths.get("dpr", 1)
         if widths.get("thread"):
             (self.run / "config" / "thread_sidebar_width").write_text(f"{widths['thread']:g}\n")
         d = 300 + os.getpid() % 500
         while Path(f"/tmp/.X{d}-lock").exists():
             d += 1
         self.display = f":{d}"
-        self.xvfb = subprocess.Popen(["Xvfb", self.display, "-screen", "0", "1920x1200x24", "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        screen = f"{max(1920, math.ceil(w * dpr) + 8)}x{max(1200, math.ceil(h * dpr) + 8)}x24"
+        self.xvfb = subprocess.Popen(["Xvfb", self.display, "-screen", "0", screen, "-nolisten", "tcp"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         while subprocess.run(["xdpyinfo", "-display", self.display], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
             if self.xvfb.poll() is not None:
                 raise RuntimeError(f"Xvfb {self.display} did not start")
             time.sleep(0.2)
         env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "DISPLAY", "PHX_QA_REAL")}
-        env.update(DISPLAY=self.display, PHOENIX_MOCK="1", PHOENIX_MULTI_INSTANCE="1", PHX_AGENT="1", PHX_AUTOMATION="1", PHX_DEV="1",
+        env.update(DISPLAY=self.display, PHOENIX_MOCK="1", PHOENIX_MULTI_INSTANCE="1", PHX_AGENT="1", PHX_AUTOMATION="1", PHX_DEV="1", PHX_CSD="1",
                    PHOENIX_CONFIG_DIR=str(self.run / "config"), PHX_AUTOMATION_NAME=name, PHX_W=str(w), PHX_H=str(h),
                    PHOENIX_LOCALE=os.environ.get("PHOENIX_LOCALE", "fr"))
         if PARITY_MOCK.exists():
             env["PHX_MOCK_PARITY"] = str(PARITY_MOCK)
         if widths.get("billing"):
             env["PHX_MOCK_BILLING"] = str(widths["billing"])
+        if dpr != 1:
+            env["PHX_SCALE"] = f"{dpr:g}"
         if widths.get("sidebar"):
             env["PHX_SIDEBAR_W"] = f"{widths['sidebar']:g}"
+        if widths.get("density"):
+            env["PHX_MOCK_DENSITY"] = widths["density"]
+        if "mana" in widths:
+            env["PHX_MOCK_PARITY_MANA"] = str(widths["mana"])
+        if widths.get("notice") == 0:
+            env["PHX_MOCK_NOTICE_CLOSED"] = "1"
+        env.update(widths.get("env", {}))
         self.log = open(self.run / "host.log", "w")
         self.host = subprocess.Popen(["phoenix-nice", str(BIN)], env=env, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         deadline = time.time() + 300
@@ -123,22 +137,53 @@ def norm(s):
     return re.sub(r"\s+", " ", (s or "").replace(" ", " ")).strip().lower()
 
 
+def infer_dpr(nodes):
+    widths = set()
+    for n in nodes:
+        s = n.get("style") or {}
+        for k in SNAPPED:
+            m = re.match(r"([\d.]+)px", s.get(k) or "")
+            if m and float(m.group(1)) % 1:
+                widths.add(float(m.group(1)))
+    if not widths:
+        return 1
+    return next((d for d in DPRS if all(abs(v * d - round(v * d)) < 0.02 for v in widths)), 1)
+
+
 class Dump:
-    def __init__(self, path):
+    def __init__(self, path, dpr=None):
         d = json.loads(path.read_text())
         self.path = path
         self.viewport = tuple(d["viewport"])
         self.nodes = d["nodes"]
-        self.widths = {k: w for k, w in (("sidebar", self.width("sidebarList_")), ("thread", self.width("threadSidebar"))) if w}
+        self.dpr = dpr or d.get("dpr") or infer_dpr(self.nodes)
+        self.widths = {k: w for k, w in (("sidebar", self.sidebar_width()), ("thread", self.width("threadSidebar"))) if w}
+        if self.dpr != 1:
+            self.widths["dpr"] = self.dpr
         cls = d.get("htmlClass", "").split()
         theme = next((i for c, i in (("theme-midnight", 3), ("theme-darker", 2), ("theme-light", 0), ("theme-dark", 1)) if c in cls), None)
         if theme is not None:
             self.widths["theme"] = theme
+        density = next((c[len("density-"):] for c in cls if c in ("density-compact", "density-default")), None)
+        if density:
+            self.widths["density"] = density
         if self.width("warning_vb4RFD"):
             self.widths["hwaccel"] = 0
+        if not self.width("bar_8PBDGr"):
+            self.widths["notice"] = 0
+        margins = {(n.get("style") or {}).get("margin") for n in self.nodes if "separator_M3qk4j" in n["cls"].split()}
+        if margins in ({"8px 0px"}, {"8px"}):
+            self.widths["mana"] = 1 if margins == {"8px 0px"} else 0
         sources = sum(1 for n in self.nodes if "paymentSourceRow_" in n["cls"] and n["box"][3] == 42)
         if sources:
             self.widths["billing"] = sources
+
+    def sidebar_width(self):
+        n = next((n for n in self.nodes if n["box"][2] > 0 and any(c.startswith("sidebarList_") for c in n["cls"].split())), None)
+        if n is None:
+            return None
+        css = px((n.get("style") or {}).get("width"))
+        return round(css + 1, 3) if css else n["box"][2]
 
     def width(self, cls):
         return next((n["box"][2] for n in self.nodes if n["box"][2] > 0 and any(c.startswith(cls) for c in n["cls"].split())), None)
@@ -181,12 +226,22 @@ class Dump:
                 continue
             if "x_within" in sel and not (sel["x_within"][0] <= n["box"][0] < sel["x_within"][1]):
                 continue
-            hit = n
-            if "climb" in sel:
-                hit = next((a for a in self.ancestors(n) if a["role"] == sel["climb"] or any(c.startswith(sel["climb"]) for c in a["cls"].split())), None)
-            if hit is not None and hit not in out:
-                out.append(hit)
+            climbs = sel["climb"] if isinstance(sel.get("climb"), list) else [sel.get("climb")]
+            for climb in climbs:
+                hit = n if climb is None else next((a for a in self.ancestors(n) if a["role"] == climb or any(c.startswith(climb) for c in a["cls"].split())), None)
+                if hit is not None and sel.get("foreign"):
+                    hit = foreign(hit)
+                if hit is not None and hit not in out:
+                    out.append(hit)
         return out
+
+
+def foreign(n):
+    m = re.search(r'<foreignObject x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"', n.get("svg") or "")
+    if not m:
+        return n
+    x, y, w, h = map(float, m.groups())
+    return {**n, "box": [n["box"][0] + x, n["box"][1] + y, w, h]}
 
 
 def climb_to(dump, n, climb, outer=False, prefer=False):
@@ -226,9 +281,11 @@ def detail_pairs(rules, dump, tree, seen):
             if rule["by"] != "order" and not (n.get("text") or "").strip():
                 continue
             hit = climb_to(dump, n, sel.get("climb"), sel.get("outer", False), sel.get("prefer", False))
+            if hit is not None and sel.get("foreign"):
+                hit = foreign(hit)
             if hit is None or not inside(hit["box"], darea) or not inside(hit["box"], view):
                 continue
-            if all(h is not hit for h, _ in cands):
+            if all(h["i"] != hit["i"] for h, _ in cands):
                 cands.append((hit, n))
         mine = [e for e in tree if fnmatch.fnmatchcase(e["id"], rule["glob"]) and e["id"] not in seen
                 and (not rule.get("role") or e["role"] in rule["role"]) and inside(e["bounds"], parea) and inside(e["bounds"], view)]
@@ -278,6 +335,59 @@ def style_of(n):
             "font_weight": s.get("font-weight"), "font_family": s.get("font-family"), "radius": s.get("border-radius"), "opacity": s.get("opacity")}
 
 
+def bezier_points(d, steps=64):
+    head = re.match(r"M[^A-Za-z]*(?:C[^A-Za-z]*)+", d)
+    nums = [float(v) for v in re.findall(r"-?[\d.]+", head.group())] if head else []
+    if len(nums) < 8:
+        return []
+    cur, k, pts = (nums[0], nums[1]), 2, []
+    while k + 6 <= len(nums):
+        c = nums[k:k + 6]
+        ctrl = [cur, (c[0], c[1]), (c[2], c[3]), (c[4], c[5])]
+        for i in range(steps + 1):
+            t = i / steps
+            w = [(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t ** 3]
+            pts.append(tuple(sum(b * q[j] for b, q in zip(w, ctrl)) for j in (0, 1)))
+        cur, k = ctrl[3], k + 6
+    return pts
+
+
+def corner_fit(pts, size):
+    corner = [(x, y) for x, y in pts if x <= size / 2 and y <= size / 2]
+    if not corner:
+        return None
+
+    def dev(r):
+        out = 0.0
+        for x, y in corner:
+            if x < r and y < r:
+                out = max(out, abs(math.hypot(x - r, y - r) - r))
+            else:
+                out = max(out, min(x, y))
+        return out
+
+    best = min((r / 20 for r in range(0, int(size * 10) + 1)), key=dev)
+    return best, dev(best)
+
+
+def mask_style(dump, node):
+    box = node["box"]
+    for n in [node, *(m for m in dump.nodes if m["p"] == node["i"]), *(m for c in dump.nodes if c["p"] == node["i"] for m in dump.nodes if m["p"] == c["i"])]:
+        svg = n.get("svg") or ""
+        for use in re.finditer(r'<mask id="[^"]+"[^>]*>(?:(?!</mask>).)*?<use href="#([^"]+-blob_mask)" fill="white"', svg):
+            path = re.search(r'<path d="([^"]+)" id="' + re.escape(use.group(1)) + '"', svg)
+            obj = re.search(r'<foreignObject mask="url\(#' + re.escape(use.group(1)[:-len("-blob_mask")]) + r'\)"[^>]*width="([\d.]+)"', svg)
+            if not path or not obj:
+                continue
+            size = float(obj.group(1))
+            fit = corner_fit(bezier_points(path.group(1)), size)
+            if fit is None:
+                continue
+            scale = min(box[2], box[3]) / size if min(box[2], box[3]) > 0 else 1
+            return {"radius": f"{fit[0] * scale:g}px", "masked": f"blob mask {size:g}px, best rounded rect r {fit[0] * scale:g} (max {fit[1] * scale:.2f} px off)"}
+    return None
+
+
 def srgb(x):
     x = max(0.0, min(1.0, x))
     return 12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055
@@ -306,9 +416,26 @@ def px(v):
     return float(m.group()) if m else None
 
 
-def style_gaps(dump_node, pe, leaf=None):
+def radius_px(v, box):
+    if v is None or px(v) is None:
+        return None
+    first = str(v).split()[0]
+    half = min(box[2], box[3]) / 2 if box and len(box) >= 4 and min(box[2], box[3]) > 0 else None
+    if first.endswith("%"):
+        if half is None:
+            return None
+        if abs(box[2] - box[3]) > 1:
+            return max(box[2], box[3]) * px(first) / 100
+        return min(half * 2 * px(first) / 100, half)
+    return min(px(first), half) if half is not None else px(first)
+
+
+def style_gaps(dump_node, pe, leaf=None, dump=None):
     ps = pe.get("style") or {}
     ds = style_of(dump_node)
+    masked = mask_style(dump, dump_node) if dump is not None else None
+    if masked:
+        ds = {**ds, **masked}
     gaps = []
     text_node = leaf if leaf is not None else dump_node
     if text_node.get("text") and pe.get("text"):
@@ -322,11 +449,12 @@ def style_gaps(dump_node, pe, leaf=None):
             gaps.append(f"font-weight {ps['font_weight']} vs {ds['font_weight']}")
         if ds["font_family"] and ps.get("font_family") and norm(ps["font_family"]) not in norm(ds["font_family"]).split(",")[0].strip('" '):
             gaps.append(f"font-family {ps['font_family']} vs {ds['font_family'].split(',')[0]}")
-    if ps.get("background"):
+    if ps.get("background") and not ds.get("masked"):
         db, pb = rgba(ds["background"]), rgba(ps["background"])
         if pb and pb[3] > 0 and (db is None or max(abs(a - b) for a, b in zip(db[:3], pb[:3])) > 2 or abs(db[3] - pb[3]) > 0.02):
             gaps.append(f"background {ps['background']} vs {ds['background']}")
-    if ps.get("radius") is not None and px(ds["radius"]) is not None and abs(px(ps["radius"]) - px(ds["radius"])) > 0.5:
+    pr, dr = radius_px(ps.get("radius"), pe.get("bounds")), radius_px(ds["radius"], dump_node.get("box"))
+    if pr is not None and dr is not None and abs(pr - dr) > 0.5:
         gaps.append(f"radius {ps['radius']} vs {ds['radius']}")
     if ps.get("opacity") is not None and ds["opacity"] and abs(float(ps["opacity"]) - float(ds["opacity"])) > 0.02:
         gaps.append(f"opacity {ps['opacity']} vs {ds['opacity']}")
@@ -338,6 +466,9 @@ def unscroll(dump, u):
         return 0
     c, k = dump.find({"cls": u["container"]}), dump.find({"cls": u["content"]})
     return (c[0]["box"][1] + u.get("offset", 0)) - k[0]["box"][1] if c and k else 0
+
+
+ROW_CLIMB = {"channel": ["containerDefault_", "link_"], "voice_user": ["voiceUser_"]}
 
 
 def compare(spec, dump, tree, labels):
@@ -359,7 +490,9 @@ def compare(spec, dump, tree, labels):
                 break
         else:
             if e.get("text") and e["role"] not in ("message", "list", "window"):
-                pairs.append({"phoenix": key, "dump": {"text": e["text"]}, "auto": "text"})
+                climb = "menuitem" if key.startswith("menu-item-") else ROW_CLIMB.get(e["role"])
+                sel = {"text": e["text"], "climb": climb} if climb else {"text": e["text"]}
+                pairs.append({"phoenix": key, "dump": sel, "auto": "text"})
     rows = []
     for p in pairs:
         pe = phoenix_find(tree, p["phoenix"])
@@ -386,12 +519,13 @@ def compare(spec, dump, tree, labels):
         worst = max((abs(v) for k, v in enumerate(delta) if k not in {skip[a] for a in p.get("ignore", [])}), default=0)
         title = phoenix_find(tree, f"{pe['id']}-title") if pe["id"].startswith("setting-row-") else None
         tpe = {**pe, "style": {**(pe.get("style") or {}), **{k: v for k, v in (title.get("style") or {}).items() if k in ("color", "font_size", "font_weight", "font_family")}}} if title else pe
-        sg = style_gaps(best, tpe, p.get("leaf"))
+        sg = style_gaps(best, tpe, p.get("leaf"), dump)
+        masked = mask_style(dump, best)
         rows.append({
             "element": name, "match": p.get("auto", "map"), "dump_node": best["i"], "dump_cls": best["cls"][:60],
             "phoenix": [round(v, 1) for v in pb], "dump": db, "delta": delta, "worst": worst,
             "status": "OK" if worst <= TOL and not sg else "⚠", "geometry_ok": worst <= TOL, "style_gaps": sg,
-            "dump_style": style_of(best), "phoenix_style": pe.get("style"), "dump_text": (p.get("leaf") or best).get("text", "")[:80],
+            "dump_style": {**style_of(best), **(masked or {})}, "phoenix_style": pe.get("style"), "dump_text": (p.get("leaf") or best).get("text", "")[:80],
             **({"ignored": p["ignore"]} if p.get("ignore") else {}),
         })
     return rows
@@ -414,6 +548,14 @@ def run_steps(inst, steps):
         tool = s.pop("tool")
         wait = s.pop("wait", 0.35)
         reveal = s.pop("reveal", None)
+        if "glob" in s:
+            pat, label = s.pop("glob"), s.pop("text", None)
+            end = time.time() + 20
+            while not (hits := sorted((e for e in inst.call("ui_tree")["elements"] if fnmatch.fnmatchcase(e["id"], pat) and e.get("bounds") and (label is None or norm(e.get("text")) == norm(label))), key=lambda e: e["bounds"][1])):
+                if time.time() > end:
+                    raise RuntimeError(f"{pat} never showed up")
+                time.sleep(0.4)
+            s["id"] = hits[-1]["id"]
         if "id" in s:
             wait_for(inst, s["id"], reveal=reveal)
         if tool != "sleep":
@@ -446,6 +588,11 @@ def reset(inst):
         time.sleep(0.15)
     inst.call("navigate", route="home")
     time.sleep(0.3)
+    ids = {e["id"]: e for e in inst.call("ui_tree")["elements"]}
+    friends = ids.get("dm-nav-friends")
+    if friends and "selected" not in str(friends.get("role", "")):
+        inst.call("click", id="dm-nav-friends")
+        time.sleep(0.3)
 
 
 def report_md(name, spec, rows, when):
@@ -549,7 +696,8 @@ def apply_row_map(results, when):
             name = hits[0][0]
             what = f"{', '.join(check)} of {sum(len(r) for _, r in hits)} elements" if check else f"{len(row['elements'])} elements within {TOL:g} px, same colour and font"
             proof = f"✅ measured {when}: measured against reference dump {name} ({what}, {len(hits)} dumps)"
-            make = lambda c: None if not c.startswith("✅") or "✅ measured" in c else f"{proof}{'; ' + c[1:].strip(' ,;') if c[1:].strip(' ,;') else ''}"
+            make = lambda c: (f"{proof}; was {c}" if c.startswith("⚠ measured") or (row.get("from_warning") and c.startswith("⚠")) else
+                              None if not c.startswith("✅") or "✅ measured" in c else f"{proof}{'; ' + c[1:].strip(' ,;') if c[1:].strip(' ,;') else ''}")
         else:
             name, r = bad[0]
             warn = f"⚠ measured {when} against reference dump {name}: {gap_text(r)}"
@@ -569,6 +717,7 @@ def main():
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--recompare", type=Path, default=None, help="pair and compare again the Phoenix trees saved by an earlier run (no new measurement)")
     ap.add_argument("--reuse", type=Path, default=None, help="apply the row table to the reports of an earlier run instead of measuring")
+    ap.add_argument("--dpr", type=float, default=None, help="render Phoenix at this scale instead of the dump's own (default: the dump's dpr field, else inferred from its device-pixel-snapped borders)")
     a = ap.parse_args()
     cfg = json.loads(MAP.read_text())
     if a.reuse:
@@ -608,7 +757,9 @@ def main():
         if not p.exists():
             print(f"skip {n}: no such dump", file=sys.stderr)
             continue
-        d = Dump(p)
+        d = Dump(p, a.dpr)
+        if cfg["dumps"][n].get("env"):
+            d.widths["env"] = cfg["dumps"][n]["env"]
         groups.setdefault((*d.viewport, json.dumps(d.widths, sort_keys=True), n if cfg["dumps"][n].get("isolate") else ""), []).append((n, d))
     summary, changed, t0, results = [], [], time.time(), {}
     for (w, h, wk, solo), items in sorted(groups.items(), key=lambda g: (g[0][3], g[0][2])):
@@ -628,7 +779,8 @@ def main():
             for n, d in items:
                 spec = resolve(cfg, n)
                 try:
-                    reset(inst)
+                    if not spec.get("env", {}).get("PHX_LOGGED_OUT"):
+                        reset(inst)
                     run_steps(inst, spec["steps"])
                     time.sleep(spec.get("settle", 0.8))
                     tree = inst.call("ui_tree")["elements"]
@@ -638,10 +790,10 @@ def main():
                     print(f"{n}: {e}", file=sys.stderr)
                     continue
                 stem = n.removesuffix(".json")
-                (out / f"{stem}.json").write_text(json.dumps({"dump": n, "viewport": [w, h], "measured": when, "elements": rows, "phoenix_tree": tree}, indent=1, ensure_ascii=False))
+                (out / f"{stem}.json").write_text(json.dumps({"dump": n, "viewport": [w, h], "dpr": d.dpr, "measured": when, "elements": rows, "phoenix_tree": tree}, indent=1, ensure_ascii=False))
                 (out / f"{stem}.md").write_text(report_md(n, spec, rows, when))
                 ok = sum(r["status"] == "OK" for r in rows)
-                summary.append({"dump": n, "view": spec.get("view", ""), "note": spec.get("note", ""), "matched": sum("delta" in r for r in rows), "ok": ok, "total": len(rows)})
+                summary.append({"dump": n, "dpr": d.dpr, "view": spec.get("view", ""), "note": spec.get("note", ""), "matched": sum("delta" in r for r in rows), "ok": ok, "total": len(rows)})
                 print(f"{n}: {ok}/{len(rows)} OK", flush=True)
                 results[n] = rows
                 if a.apply:

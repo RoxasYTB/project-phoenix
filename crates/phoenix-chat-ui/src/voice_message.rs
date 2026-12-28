@@ -149,6 +149,7 @@ pub struct Store {
     pub fades: HashMap<&'static str, Fade>,
     pub meta: HashMap<SharedString, Option<f32>>,
     pub track_hover: Option<(SharedString, f32)>,
+    pub views: HashSet<gpui::EntityId>,
 }
 
 #[derive(Clone, Copy)]
@@ -171,6 +172,7 @@ impl Default for Store {
             muted: HashSet::new(),
             volume: 1.,
             ticking: false,
+            views: HashSet::new(),
             next_token: 0,
             bars: HashMap::new(),
             looks: HashMap::new(),
@@ -433,8 +435,22 @@ pub fn tick(cx: &mut App) -> bool {
     if !busy {
         st.ticking = false;
     }
-    cx.refresh_windows();
+    let views: Vec<gpui::EntityId> = st.views.drain().collect();
+    if views.is_empty() {
+        cx.refresh_windows();
+    }
+    for v in views {
+        cx.notify(v);
+    }
     busy
+}
+
+pub fn watch_view(view: gpui::EntityId, cx: &mut App) {
+    store(cx).views.insert(view);
+}
+
+pub fn view_tracker() -> AnyElement {
+    gpui::canvas(|_, _, _| {}, |_, _, window, cx| watch_view(window.current_view(), cx)).absolute().size_0().into_any_element()
 }
 
 pub fn audio_for(cx: &App, key: &SharedString) -> Option<Audio> {
@@ -1585,6 +1601,7 @@ pub fn player(url: &SharedString, meta: &VoiceMeta, cx: &App) -> AnyElement {
         )
         .child(phoenix_ui_kit::focus_ring::ring(rate, ring_key("rate", &key), 4.))
         .child(phoenix_ui_kit::focus_ring::ring(vol, ring_key("vol", &key), 4.))
+        .child(view_tracker())
         .into_any_element()
 }
 
@@ -1912,6 +1929,7 @@ pub fn attachment_controls(url: &SharedString, cx: &App) -> AnyElement {
         .child(time)
         .child(track)
         .child(vol)
+        .child(view_tracker())
         .into_any_element()
 }
 

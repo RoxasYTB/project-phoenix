@@ -484,6 +484,11 @@ pub fn layers<H: LoginHost>(app: &H, cx: &mut Cx<H>) -> Vec<AnyElement> {
     let view = &app.login_ui().suspended;
     let mut out = Vec::new();
     let Some(id) = view.detail else { return out };
+    if view.signed_in && view.hub == HubState::Loading {
+        let loading = card(600.).h(z(240.)).flex().items_center().justify_center().child(phoenix_ui_kit::spinner::spinner()).child(close_button("appeal-detail-close", LoginAction::CloseDetail, cx));
+        out.push(overlay("appeal-detail-layer", loading.into_any_element(), LoginAction::CloseDetail, cx));
+        return out;
+    }
     let Some(v) = state::violation(app.login_ui(), id).cloned() else { return out };
     let f = flags(app, &v);
     let name = username(app);

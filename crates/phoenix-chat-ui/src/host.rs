@@ -39,6 +39,7 @@ pub trait ChatHost: AppHost + crate::mosaic::MosaicHost {
         crate::mention::leave(msg, bi, seed, scope, window)
     }
     fn mention_click(entity: &Entity<Self>, m: &Mention, window: &mut Window, cx: &mut App);
+    fn open_classification(entity: &Entity<Self>, id: u64, cx: &mut App);
     fn rich_context_menu(entity: &Entity<Self>, msg: Id, bi: usize, pos: Point<Pixels>, window: &mut Window, cx: &mut App);
     fn rich_with_emoji(entity: &Entity<Self>, msg: Id, bi: usize, t: &RichText, k: f32) -> AnyElement;
     fn reveal_spoiler(&mut self, msg: Id, spoiler: usize, cx: &mut Context<Self>);

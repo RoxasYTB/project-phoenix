@@ -43,7 +43,7 @@ fn section_title(t: SharedString) -> gpui::Div {
 fn card<H: HomeHost>(ix: usize, p: &Perk, pill: Option<SharedString>, caption: Option<SharedString>, w: f32, cx: &mut Context<H>) -> AnyElement {
     let group: SharedString = format!("nitro-card-{ix}").into();
     let cta = p.cta;
-    div()
+    let inner = div()
         .id(("nitro-card", ix))
         .group(group.clone())
         .w(z(w))
@@ -53,9 +53,9 @@ fn card<H: HomeHost>(ix: usize, p: &Perk, pill: Option<SharedString>, caption: O
         .bg(c(tok(idx::BACKGROUND_SURFACE_HIGH)))
         .border_1()
         .border_color(c(tok(idx::BORDER_SUBTLE)))
-        .node_opt("card", phoenix_ui_kit::tag::seq("nitro-card"))
         .overflow_hidden()
         .relative()
+        .node_opt("card", phoenix_ui_kit::tag::seq("nitro-card-inner"))
         .p(z(20.))
         .flex()
         .flex_col()
@@ -137,7 +137,14 @@ fn card<H: HomeHost>(ix: usize, p: &Perk, pill: Option<SharedString>, caption: O
                         .on_click(cx.listener(move |a, _, _, cx| run(a, cta, cx)))
                         .child(phoenix_i18n::t!("nitro.take_me_there")),
                 )
-        }))
+        }));
+    div()
+        .w(z(w))
+        .h(z(CARD_H))
+        .flex_none()
+        .rounded(z(12.))
+        .node_opt("card", phoenix_ui_kit::tag::seq("nitro-card"))
+        .child(inner)
         .into_any_element()
 }
 

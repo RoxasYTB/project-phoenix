@@ -1,9 +1,12 @@
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, AppContext, Context, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled, Subscription, Window, div, img, prelude::*};
+use gpui::{AnyElement, AppContext, Context, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled, Subscription, Task, Window, div, img, prelude::*};
 use gpui_component::input::{Input, InputState};
 use phoenix_backend::backend::Backend;
-use phoenix_backend::types::profile_games::Game;
+use phoenix_backend::types::game_mention::GameHit;
+use phoenix_backend::types::profile_games::{Game, excluded};
+use phoenix_chat_ui::game_mention::{closest, normalize};
 use phoenix_i18n::t;
 use phoenix_theme::{c, generated::idx, icons, tok, z};
 use serde_json::{Value, json};
@@ -18,6 +21,9 @@ pub use phoenix_settings_ui::editor::{GameDraft, kind_of, kind_str};
 struct Picker {
     slot: usize,
     input: Entity<InputState>,
+    query: Option<String>,
+    committed: Option<Instant>,
+    debounce: Option<Task<()>>,
     _sub: Subscription,
 }
 
@@ -68,6 +74,74 @@ pub fn matches(games: &[Game], query: &str, taken: &[u64]) -> Vec<Game> {
     games.iter().filter(|g| !taken.contains(&g.id) && (q.is_empty() || g.name.to_lowercase().contains(&q))).cloned().collect()
 }
 
+pub fn remote(hits: &[GameHit], taken: &[u64]) -> Vec<Game> {
+    hits.iter()
+        .filter(|h| !excluded(h.id) && !taken.contains(&h.id))
+        .map(|h| Game { id: h.id, name: h.name.clone(), cover: None, icon: h.icon.clone() })
+        .collect()
+}
+
+pub fn debounce(since_commit: Option<Duration>) -> Duration {
+    let since = since_commit.map_or(u64::MAX, |d| d.as_millis() as u64);
+    Duration::from_millis(500u64.saturating_sub(since).min(200))
+}
+
+fn commit(query: Option<String>) {
+    PICKER.with_borrow_mut(|p| {
+        if let Some(p) = p {
+            p.query = query;
+            p.committed = Some(Instant::now());
+        }
+    });
+}
+
+fn typed<H: EditorHost>(value: &str, cx: &mut Context<H>) {
+    let next = normalize(value);
+    let Some((prev, at)) = PICKER.with_borrow_mut(|p| {
+        p.as_mut().map(|p| {
+            p.debounce = None;
+            (p.query.clone(), p.committed)
+        })
+    }) else {
+        return;
+    };
+    if next == prev {
+        return;
+    }
+    if next.is_none() || prev.is_none() {
+        commit(next);
+        return;
+    }
+    let wait = debounce(at.map(|t| t.elapsed()));
+    let task = cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(wait).await;
+        commit(next);
+        let _ = this.update(cx, |_, cx| cx.notify());
+    });
+    PICKER.with_borrow_mut(|p| {
+        if let Some(p) = p {
+            p.debounce = Some(task);
+        }
+    });
+}
+
+fn hydrate<H: EditorHost>(app: &H, slot: usize, id: u64, cx: &mut Context<H>) {
+    let fut = app.backend().games(vec![id]);
+    cx.spawn(async move |this, cx| {
+        let Ok(games) = fut.await else { return };
+        let Some(full) = games.into_iter().find(|g| g.id == id) else { return };
+        let _ = this.update(cx, |a, cx| {
+            with_draft(a, slot, |d| {
+                if let Some(g) = d.games.iter_mut().find(|g| g.id == id) {
+                    *g = full;
+                }
+            });
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 pub fn add_game(d: &mut GameDraft, g: Game) {
     if d.games.len() < d.cap() && !d.games.iter().any(|x| x.id == g.id) {
         d.games.push(g);
@@ -96,9 +170,13 @@ fn with_draft<H: EditorHost>(a: &mut H, slot: usize, f: impl FnOnce(&mut GameDra
 
 fn open_picker<H: EditorHost>(slot: usize, window: &mut Window, cx: &mut Context<H>) {
     let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("pe.game_search")));
-    let sub = cx.observe(&input, |_, _, cx| cx.notify());
+    let sub = cx.observe(&input, |_, input, cx| {
+        let value = input.read(cx).value().to_string();
+        typed(&value, cx);
+        cx.notify();
+    });
     input.update(cx, |i, cx| i.focus(window, cx));
-    PICKER.with_borrow_mut(|p| *p = Some(Picker { slot, input, _sub: sub }));
+    PICKER.with_borrow_mut(|p| *p = Some(Picker { slot, input, query: None, committed: None, debounce: None, _sub: sub }));
     cx.notify();
 }
 
@@ -113,14 +191,25 @@ fn cover(g: &Game, w: f32, h: f32, radius: f32) -> Div {
         .children(url.map(|u| img(u).size_full().object_fit(gpui::ObjectFit::Cover)))
 }
 
-fn picker_popout<H: EditorHost>(slot: usize, taken: &[u64], cx: &mut Context<H>) -> Option<AnyElement> {
-    let (pslot, input) = PICKER.with_borrow(|p| p.as_ref().map(|p| (p.slot, p.input.clone())))?;
+fn picker_popout<H: EditorHost>(app: &H, slot: usize, taken: &[u64], cx: &mut Context<H>) -> Option<AnyElement> {
+    let (pslot, input, committed) = PICKER.with_borrow(|p| p.as_ref().map(|p| (p.slot, p.input.clone(), p.query.clone())))?;
     if pslot != slot {
         return None;
     }
-    let query = input.read(cx).value().to_string();
-    let hits = matches(&suggestions(), &query, taken);
-    let rows: Vec<AnyElement> = if hits.is_empty() {
+    let raw = input.read(cx).value().to_string();
+    let query = normalize(&raw);
+    let (hits, loading) = match &query {
+        None => (matches(&suggestions(), "", taken), false),
+        Some(q) => {
+            let shown = committed.as_deref().unwrap_or(q);
+            let found = phoenix_chat_ui::game_mention::results(app, true, shown, |_, cx| cx.notify(), cx);
+            let fresh = closest(shown).is_some_and(|(k, _)| k == shown);
+            (remote(&found, taken), committed.as_deref() != Some(q.as_str()) || !fresh)
+        }
+    };
+    let rows: Vec<AnyElement> = if hits.is_empty() && loading {
+        Vec::new()
+    } else if hits.is_empty() {
         vec![div().px(z(12.)).py(z(8.)).text_size(z(16.)).line_height(z(24.)).text_color(c(tok(idx::TEXT_MUTED))).child(t!("pe.game_none")).into_any_element()]
     } else {
         hits.into_iter()
@@ -143,8 +232,12 @@ fn picker_popout<H: EditorHost>(slot: usize, taken: &[u64], cx: &mut Context<H>)
                     .active(|s| s.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))))
                     .on_click(cx.listener(move |a, _, _, cx| {
                         let g = g.clone();
+                        let bare = g.cover.is_none().then_some(g.id);
                         with_draft(a, slot, |d| add_game(d, g));
                         close_picker();
+                        if let Some(id) = bare {
+                            hydrate(a, slot, id, cx);
+                        }
                         cx.notify();
                     }))
                     .child(div().truncate().child(name))
@@ -193,7 +286,7 @@ pub struct Colors {
     pub card: gpui::Hsla,
 }
 
-pub fn render<H: EditorHost>(drafts: &[GameDraft], col: &Colors, cx: &mut Context<H>) -> Vec<Div> {
+pub fn render<H: EditorHost>(app: &H, drafts: &[GameDraft], col: &Colors, cx: &mut Context<H>) -> Vec<Div> {
     let sugg = suggestions();
     drafts
         .iter()
@@ -226,7 +319,7 @@ pub fn render<H: EditorHost>(drafts: &[GameDraft], col: &Colors, cx: &mut Contex
                             .on_click(cx.listener(move |_, _, window, cx| open_picker::<H>(slot, window, cx)))
                             .child(gpui::svg().path(icons::path("plus")).size(z(24.)).text_color(col.muted)),
                     )
-                    .child(div().absolute().top_0().left(z(91.)).children(picker_popout(slot, &taken, cx)))
+                    .child(div().absolute().top_0().left(z(91.)).children(picker_popout(app, slot, &taken, cx)))
             });
             let head = div()
                 .flex()
@@ -316,6 +409,17 @@ mod tests {
         assert_eq!(matches(&all, "call", &[]).len(), 1);
         assert_eq!(matches(&all, "", &[1]).iter().map(|g| g.id).collect::<Vec<_>>(), [2, 3]);
         assert_eq!(suggestion_ids(&[5, 0, 5, 7]), [5, 7]);
+    }
+
+    #[test]
+    fn remote_search_drops_excluded_and_taken_games_and_waits_like_the_client() {
+        let hit = |id: u64, name: &str| GameHit { id, name: name.to_owned().into(), icon: None, platforms: Vec::new() };
+        let hits = [hit(484425151631589378, "Blocked"), hit(9, "Sea of Thieves"), hit(4, "Taken"), hit(12, "Seafall")];
+        assert_eq!(remote(&hits, &[4]).iter().map(|g| g.id).collect::<Vec<_>>(), [9, 12]);
+        assert_eq!(debounce(None), Duration::ZERO);
+        assert_eq!(debounce(Some(Duration::from_millis(100))), Duration::from_millis(200));
+        assert_eq!(debounce(Some(Duration::from_millis(400))), Duration::from_millis(100));
+        assert_eq!(debounce(Some(Duration::from_secs(2))), Duration::ZERO);
     }
 
     #[test]

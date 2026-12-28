@@ -6,6 +6,8 @@ use phoenix_ui_kit::{a11y, scrollbar};
 
 use crate::{channel_dnd, channel_list::drop_empty_categories, sidebar_resize, sidebar_view::SidebarHost};
 
+const SCROLL_GUTTER: f32 = 8.;
+
 pub trait SidebarListHost: SidebarHost + phoenix_host::SharedHost + phoenix_backend::state::Slices {
     fn channel_visible(&self, guild: Id, channel: Id) -> bool;
     fn view_as_active(guild: Id) -> bool;
@@ -49,12 +51,20 @@ pub fn thread_unread<H: SidebarListHost>(app: &H, id: Id) -> (bool, u32) {
 }
 
 pub fn build_rows<H: SidebarListHost>(app: &mut H) {
+    rebuild_rows(app, false);
+}
+
+pub fn refresh_rows<H: SidebarListHost>(app: &mut H) {
+    rebuild_rows(app, true);
+}
+
+fn rebuild_rows<H: SidebarListHost>(app: &mut H, keep_same: bool) {
     let anchor = app.sidebar_lists().sidebar_list.logical_scroll_top();
     let anchor_row = anchor.item_ix.checked_sub(1).and_then(|i| app.sidebar_lists().sidebar_rows.get(i).copied());
     let old_guild = app.sidebar_lists().sidebar_rows_guild;
     let favorites = app.favorites_view();
     app.sidebar_lists_mut().sidebar_rows_guild = if favorites { Some(H::favorites_guild()) } else { app.selected_guild() };
-    app.sidebar_lists_mut().sidebar_rows.clear();
+    let old = std::mem::take(&mut app.sidebar_lists_mut().sidebar_rows);
     let rows = match app.selected_guild() {
         _ if favorites => app.favorites_rows(),
         None => {
@@ -74,6 +84,10 @@ pub fn build_rows<H: SidebarListHost>(app: &mut H) {
         Some(g) => guild_rows(app, g),
     };
     let lists = app.sidebar_lists_mut();
+    if keep_same && old_guild == lists.sidebar_rows_guild && rows == old {
+        lists.sidebar_rows = rows;
+        return;
+    }
     lists.sidebar_rows = rows;
     lists.sidebar_list.reset(lists.sidebar_rows.len() + 1);
     if old_guild == lists.sidebar_rows_guild {
@@ -114,6 +128,7 @@ fn guild_rows<H: SidebarListHost>(app: &H, g: Id) -> Vec<SidebarRow> {
             .into_iter()
             .flatten()
             .filter(|t| all_threads || (t.unread && !t.muted) || Some(t.id) == sel)
+            .chain(nav.other_threads.get(&id).into_iter().flatten().filter(|t| Some(t.id) == sel))
             .map(|t| t.id)
             .collect();
         let mentioned = ch.mentions > 0;
@@ -161,11 +176,12 @@ fn guild_rows<H: SidebarListHost>(app: &H, g: Id) -> Vec<SidebarRow> {
 }
 
 fn frame_border() -> impl IntoElement {
-    div().absolute().inset_0().border_l_1().border_t_1().border_color(c(Palette::APP_FRAME_BORDER)).rounded_tl(z(m::FRAME_RADIUS))
+    let hair = z(phoenix_ui_kit::viewport::hairline_css());
+    div().absolute().inset_0().border_l(hair).border_t(hair).border_color(c(Palette::APP_FRAME_BORDER)).rounded_tl(z(m::FRAME_RADIUS))
 }
 
 pub fn render<H: SidebarListHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
-    let width = z(sidebar_resize::width() + m::sidebar_extra_w());
+    let width = z(sidebar_resize::width() + m::sidebar_extra_w() - 1. + phoenix_ui_kit::viewport::hairline_css());
     if let Some(sidebar) = H::discovery_sidebar(cx) {
         return div()
             .w(width)
@@ -184,12 +200,6 @@ pub fn render<H: SidebarListHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
         app.ensure_home_quests(cx);
     }
     let entity = cx.entity();
-    let weak = entity.downgrade();
-    app.sidebar_lists().sidebar_list.set_scroll_handler(move |ev: &gpui::ListScrollEvent, _w, cx: &mut App| {
-        if ev.visible_range.start <= 1 {
-            let _ = weak.update(cx, |_, cx| cx.notify());
-        }
-    });
     let guild = app.selected_guild();
     a11y::named(div().id("channels-nav"), gpui::Role::Navigation, || match guild.and_then(|g| app.guild(g)) {
         Some(g) => phoenix_i18n::t!("a11y.guild_nav", name = g.name),
@@ -214,7 +224,7 @@ pub fn render<H: SidebarListHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
             .flex_1()
             .min_h_0()
             .when(guild.is_some(), |d| d.mr(z(1.)).mb(z(3.)))
-            .when(guild.is_none(), |d| d.ml(z(1.)).mb(z(-1.)))
+            .when(guild.is_none(), |d| d.ml(z(phoenix_ui_kit::viewport::hairline_css())).mb(z(-1.)))
             .relative()
             .group(scrollbar::THIN_FADE_GROUP)
             .when(favorites, |d| d.on_mouse_down(gpui::MouseButton::Right, |ev, w, _| H::open_favorites_add(ev.position, w)))
@@ -249,7 +259,12 @@ fn row<H: SidebarListHost>(entity: &Entity<H>, ix: usize, cx: &mut App) -> AnyEl
         channel_dnd::set_over(None);
     }
     match r {
-        SidebarRow::Category(id) => crate::sidebar_view::reorderable(app, entity, id, crate::sidebar_rows::category_row(app, entity, id)),
+        SidebarRow::Category(id) => crate::sidebar_view::reorderable(
+            app,
+            entity,
+            id,
+            div().w_full().pr(z(SCROLL_GUTTER)).child(crate::sidebar_rows::category_row(app, entity, id)).into_any_element(),
+        ),
         SidebarRow::Channel(id) => crate::sidebar_view::reorderable(app, entity, id, crate::channel_row::channel_row(app, entity, id)),
         _ => other_row(app, entity, r, ix),
     }

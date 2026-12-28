@@ -545,7 +545,7 @@ fn mic_test_controls<H: VoicePageHost>(place: MicTestPlace, in_call: bool, cx: &
             .aria_label(label);
         phoenix_ui_kit::focus_ring::ring(button, phoenix_ui_kit::hover::key("voice-noise-mic-test"), 8.)
     } else {
-        button("vs-mic-test", label, if testing { 0x4E5058 } else { Palette::BLURPLE }, if testing { 0x6D6F78 } else { 0x4752C4 })
+        button("vs-mic-test", label, if testing { 0x4E5058 } else { Palette::BLURPLE }, if testing { 0x6D6F78 } else { 0x4752C4 }).min_w(z(129.))
     };
     div()
         .flex()

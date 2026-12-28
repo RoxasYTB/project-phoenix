@@ -4,6 +4,7 @@ use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedSt
 use phoenix_backend::types::{local_prefs::{LocalPrefs, MCP_AUTOMATION, PROTECTED_WRITES}, synced::{SettingsPatch, SyncedSettings}};
 use phoenix_theme::{AppTheme, c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{self, BtnKind};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::appearance::{LOCAL_CLIENT_THEME, LOCAL_THEME, client_source};
 use crate::blocks::*;
@@ -86,7 +87,10 @@ impl<H: PagesHost> Pages<H> {
     pub const DATA: &'static [B<H>] = &[
         B::Title("sp.data.t1"),
         B::Custom("sp.data.core", |_, _| {
-            item(tr("sp.data.core"), Some(crate::widgets::linked_desc(tr("sp.data.core_d"))), None, false).into_any_element()
+            item(tr("sp.data.core"), Some(crate::widgets::linked_desc(tr("sp.data.core_d"))), None, false)
+                .mx(z(-12.))
+                .p(z(12.))
+                .into_any_element()
         }),
         B::Switch("data-improve", "sp.data.improve", "sp.data.improve_d", Bind::Proto),
         B::Switch("data-personalize", "sp.data.personalize", "sp.data.personalize_d", Bind::Proto),
@@ -344,6 +348,7 @@ impl<H: PagesHost> Pages<H> {
         B::Title("sp.at.t1"),
         B::Switch("act-share", "sp.at.share", "sp.at.share_d", Bind::Proto),
         B::Switch("act-online", "sp.at.online", "sp.at.online_d", Bind::Proto),
+        B::Switch("act-status", "sp.at.status", "sp.at.status_d", Bind::Proto),
         B::Switch("act-stream", "sp.at.stream", "sp.at.stream_d", Bind::Proto),
         B::Related("game-controller", "sp.games", "sp.games_d", Page::RegisteredGames),
         B::Divider,
@@ -482,8 +487,12 @@ fn theme_row<H: PagesHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .pt(z(19.))
-        .child(title_text(tr("sp.ap.defaults")).font_weight(FontWeight::SEMIBOLD).pb(z(25.)))
+        .pt(z(phoenix_theme::space::md()))
+        .child({
+            let title = tr("sp.ap.defaults");
+            let hid = phoenix_ui_kit::tag::id_for(|| format!("heading-{}", phoenix_ui_kit::tag::slug(&title)));
+            div().pb(z(24.)).child(title_text(title).font_weight(FontWeight::SEMIBOLD).node_opt("heading", hid))
+        })
         .child(
             div()
                 .flex()
@@ -509,6 +518,7 @@ fn theme_row<H: PagesHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
                                 p.ui.insert("theme-sync".into(), 1);
                             }, cx)
                         }))
+                        .node("swatch", || "theme-swatch-sync".into())
                         .child(gpui::svg().path(phoenix_theme::icons::path("refresh")).size(z(24.)).text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT)))),
                 ),
         )

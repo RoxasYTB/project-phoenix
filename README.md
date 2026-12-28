@@ -42,12 +42,13 @@ as a native application with the goals of:
 
 ## Status
 
-Public beta. The latest preview is [v0.1.0-beta.3.2](https://github.com/RoxasYTB/project-phoenix/releases); beta 4 will follow once 1:1 parity is complete. The code is being split into feature crates; the split changes nothing visible. Every screen is compared side by side with the official 2026 client
-(same size, same zoom, same account) and measured values come from the client's own CSS. The parity
+Public beta. Prebuilt previews are on the [releases page](https://github.com/RoxasYTB/project-phoenix/releases). The code has been split into feature crates; the split changes nothing visible. Screens were compared side by side with the official 2026 client
+(same size, same zoom, same account) and measured values come from the client's own CSS. Since December 2026 the focus is on stability,
+missing features and performance rather than pixel-level differences. The parity
 tables in [`docs/parity/`](docs/parity) track about 1,950 checked items.
 
 <p align="center">
-  <a href="docs/PROGRESS.md"><img src="https://img.shields.io/badge/weighted%20real%20score-75%25-2ea043" alt="Weighted real score: 75%"></a>
+  <a href="docs/PROGRESS.md"><img src="https://img.shields.io/badge/weighted%20real%20score-76%25-2ea043" alt="Weighted real score: 76%"></a>
 </p>
 
 <p align="center">
@@ -72,10 +73,10 @@ red broken, grey missing.
 | Composer | Mostly works | Rich editor with live markdown, slash commands, autocomplete, uploads, voice messages, polls, scheduled messages. |
 | Threads and forums | Works | Thread browser, private threads, forum list and gallery views, tags, guidelines. |
 | DMs, group DMs, calls | Mostly works | Friends, message requests, group DMs, ringing and incoming calls, call view above the DM. |
-| Voice, video, screen share | Partial | Real voice, push-to-talk, noise suppression, soundboard, camera and Go Live sending, stream viewing. DAVE is implemented but not verified yet. |
+| Voice, video, screen share | Partial | Real voice, push-to-talk, noise suppression, soundboard, camera and Go Live sending, stream viewing. DAVE end-to-end encryption was active in a real call. |
 | Members and profiles | Works | Role groups, Activity section, nameplates, server tags, profile popout and full profile with themes, effects and widgets. |
 | Inbox, search, pins | Works | Unreads, Mentions, Saved, Reminders and Scheduled; search with filters, sort and pagination. |
-| User settings | Mostly works | The 2026 settings modal with search, synced through Discord's settings protocol. Account changes are blocked on purpose for now. |
+| User settings | Mostly works | The 2026 settings modal with search, synced through Discord's settings protocol. Account changes are off by default (see Known gaps). |
 | Server and channel settings | Mostly works | The 2026 layout: roles, members, invites, AutoMod, audit log, bans, onboarding, channel permissions and webhooks. |
 | Moderation | Mostly works | Mod View, timeout, kick and ban, report flows, View Server As Role. |
 | Discover, Quests, Shop, Nitro | Partial | Real data is shown; nothing can be bought. |
@@ -141,17 +142,16 @@ red broken, grey missing.
 
 **Known gaps**
 - Receiving other people's camera and streams has not been checked with a second account yet.
-- DAVE end-to-end encryption is written but not tested in a channel that requires it.
-- No Activities and no built-in video player.
-- Account changes (email, phone, password, username, 2FA) and purchases are blocked on purpose.
+- Activities cannot run inside the client: there is no web view.
+- Account changes (email, phone, password, username, 2FA), moderation, server management and purchases are off by default.
+  They only go through when "Allow protected actions" is turned on in Settings > Developer.
 
 ## Screenshots
 
 > [!WARNING]
 > <strong><ins>WORK IN PROGRESS. THESE SCREENSHOTS SHOW A DEVELOPMENT PREVIEW.</ins></strong>
 
-Discord Phoenix rendered these views with demo data. The images were published on 2026-11-28.
-The development version on `main` is `0.1.0-beta.3.3` (2026-12-02).
+Discord Phoenix rendered these views with demo data. The images were published on 2026-11-28 and come from an older development build.
 The media commits record the publication date. The exact capture date and build revision were not recorded.
 
 <p align="center">
@@ -231,7 +231,7 @@ Keep the target directory on a fast local filesystem, and edit code in the small
 
 ## Project layout
 
-The code is a Cargo workspace of 38 crates under [`crates/`](crates), each with its own README. From the bottom up:
+The code is a Cargo workspace of 39 crates under [`crates/`](crates), each with its own README. From the bottom up:
 
 - Discord protocol: [`phoenix-api`](crates/phoenix-api) (REST, gateway, models) and [`phoenix-voice`](crates/phoenix-voice) (voice and video transport, DAVE). Neither knows about the UI.
 - Foundations: `phoenix-base`, `phoenix-i18n`, `phoenix-model`, `phoenix-theme`, `phoenix-text`, `phoenix-media`.
@@ -242,7 +242,7 @@ The code is a Cargo workspace of 38 crates under [`crates/`](crates), each with 
 
 ### Modularization
 
-Until late November 2026 almost everything lived in `phoenix-app`: 246.6k lines of Rust. The UI was then split by area into its own crates, and `phoenix-app` is now about 24k lines. What is left there is the app state, event handling, the render root and the impls that connect the crates.
+Until late November 2026 almost everything lived in `phoenix-app`: 246.6k lines of Rust. The UI was then split by area into its own crates, and `phoenix-app` is now about 26k lines. What is left there is the app state, event handling, the render root and the impls that connect the crates.
 
 The split relies on two patterns:
 

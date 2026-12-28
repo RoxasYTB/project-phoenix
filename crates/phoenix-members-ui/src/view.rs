@@ -5,11 +5,13 @@ use phoenix_backend::{snowflake_time, types::presence::ActivityKind, voice_flags
 use phoenix_i18n::t;
 use phoenix_model::{Id, Member, Presence, User};
 use phoenix_theme::{Palette, c, generated::idx, icons, m, role_color, space, tok, z};
-use phoenix_ui_kit::{avatar, nameplate, tooltip::Tipped as _};
+use phoenix_ui_kit::{avatar, nameplate, tag::Tag as _, tooltip::Tipped as _};
 
 use crate::{MembersHost, parts::*};
 
 static ACTIVITY_EXPANDED: AtomicBool = AtomicBool::new(false);
+
+pub const ACTIVITY_HIDDEN: &str = "member-activity-hidden";
 
 pub fn empty_thread() -> gpui::Div {
     div()
@@ -64,6 +66,7 @@ pub fn activity_section<H: MembersHost>(app: &H, entity: &Entity<H>, g: Id) -> A
     let acts = app.feed_cards(g);
     let count = acts.len();
     let expanded = ACTIVITY_EXPANDED.load(Ordering::Relaxed);
+    let hidden = app.local_prefs().flag(ACTIVITY_HIDDEN, false);
     if acts.is_empty() || !app.activity_feed_shown(g) {
         return div().into_any_element();
     }
@@ -88,15 +91,21 @@ pub fn activity_section<H: MembersHost>(app: &H, entity: &Entity<H>, g: Id) -> A
                     .child(t!("members.activity", n = count))
                     .child(
                         div()
+                            .id("activity-settings")
                             .size(z(24.))
                             .p(z(4.))
                             .flex()
                             .items_center()
                             .justify_center()
+                            .cursor_pointer()
+                            .on_click(|ev, window, cx| {
+                                cx.stop_propagation();
+                                H::open_activity_menu(ev.position(), window);
+                            })
                             .child(gpui::svg().path(icons::path("gear")).size(z(12.)).text_color(muted)),
                     )
                     .child(div().flex_1())
-                    .when(acts.len() > 3, |d| {
+                    .when(!hidden && acts.len() > 3, |d| {
                         let ent = entity.clone();
                         d.child(
                             div()
@@ -123,8 +132,10 @@ pub fn activity_section<H: MembersHost>(app: &H, entity: &Entity<H>, g: Id) -> A
                     }),
             ),
     );
-    for e in acts.into_iter().take(if expanded { usize::MAX } else { 3 }) {
+    let shown = if hidden { 0 } else if expanded { usize::MAX } else { 3 };
+    for e in acts.into_iter().take(shown) {
         let uid = e.author;
+        let feed_app = e.app;
         let user_cow = app.member_user(Some(g), uid);
         let user = user_cow.as_deref();
         let mem = app.member_in(g, uid);
@@ -188,6 +199,10 @@ pub fn activity_section<H: MembersHost>(app: &H, entity: &Entity<H>, g: Id) -> A
                 .on_click(move |ev, window, cx| {
                     let at = ev.position();
                     ent.update(cx, |a, cx| a.open_member_profile(uid, Some(g), at, window, cx));
+                })
+                .on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
+                    cx.stop_propagation();
+                    H::open_feed_card_menu(uid, feed_app, ev.position, window);
                 })
                 .child(
                     div()
@@ -269,19 +284,20 @@ pub fn group_header<H: MembersHost>(app: &H, g: Id, id: &str, count: u32) -> Any
         .pb(z(space::xxs()))
         .pl(z(space::md()))
         .pr(z(space::xxs()))
+        .text_size(z(14.))
+        .line_height(z(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(c(Palette::TEXT_MUTED))
         .child(
             div()
                 .h(z(18.))
                 .flex()
-                .text_size(z(14.))
-                .line_height(z(18.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c(Palette::TEXT_MUTED))
                 .when_some(icon, |d, url| d.child(gpui::img(url).flex_none().size(z(16.)).mr(z(4.))))
                 .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child({ let t = name.trim(); if t.len() == name.len() { SharedString::from(name) } else { SharedString::from(t.to_owned()) } }))
                 .child(div().flex_none().whitespace_nowrap().child(SharedString::from(format!("\u{a0}— {count}")))),
         )
         .id(SharedString::from(format!("member-group-{id}")))
+        .node("heading", || format!("member-group-{id}"))
         .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Heading, move || spoken))
         .into_any_element()
 }
@@ -423,6 +439,7 @@ pub fn member_row_in<H: MembersHost>(app: &H, entity: &Entity<H>, g: Option<Id>,
             |d, l| d.child(l),
         )
         .when(sel, |d| d.bg(c(tok(idx::INTERACTIVE_BACKGROUND_SELECTED))).opacity(1.))
+        .node("listitem", move || format!("member-item-{}", uid.0))
         .on_click(move |ev, window, cx| {
             let at = ev.position();
             let shift = ev.modifiers().shift;
@@ -445,19 +462,26 @@ pub fn member_row_in<H: MembersHost>(app: &H, entity: &Entity<H>, g: Option<Id>,
                         .relative()
                         .flex_none()
                         .child({
-                            let cut = move |d: gpui::Div| {
-                                d.group_hover("member-row", |s| s.bg(c(tok(idx::INTERACTIVE_BACKGROUND_HOVER))))
-                                    .when(sel, |d| d.bg(c(tok(idx::INTERACTIVE_BACKGROUND_SELECTED))))
-                            };
                             let deco = H::deco_source(user, Some(key));
                             let play = sel || H::deco_plays(key);
                             if typing {
                                 let pill = if streaming { c(tok(idx::PLATFORM_TWITCH)) } else { avatar::presence_color(mem.presence) };
-                                phoenix_shell_ui::widgets::typing_cutout_colored(deco_avatar(user, deco, play), 32., pill)
+                                phoenix_shell_ui::widgets::typing_cutout_colored(deco_avatar(user, deco, play, uid), 32., pill)
+                                    .node("avatar", move || format!("member-avatar-{}", uid.0))
                             } else if mem.presence == Presence::Online && phoenix_backend::mobile_status::is_mobile(uid.0) {
-                                mobile_avatar_at(deco_avatar(user, deco, play), 32.)
+                                mobile_avatar_at(deco_avatar(user, deco, play, uid), 32.)
+                                    .node("avatar", move || format!("member-avatar-{}", uid.0))
                             } else {
-                                avatar::avatar_with_status_deco_hover(user, 32., mem.presence, c(Palette::BG_SECONDARY), cut, deco, play)
+                                avatar::avatar_with_status_tagged(
+                                    user,
+                                    32.,
+                                    mem.presence,
+                                    c(Palette::BG_SECONDARY),
+                                    deco,
+                                    play,
+                                    None,
+                                    phoenix_ui_kit::tag::id_for(|| format!("member-avatar-{}", uid.0)).map(|a| (a, format!("member-status-{}", uid.0))),
+                                )
                             }
                         })
                         .when(streaming && !typing, |d| d.child(streaming_dot())),
@@ -489,6 +513,7 @@ pub fn member_row_in<H: MembersHost>(app: &H, entity: &Entity<H>, g: Option<Id>,
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
+                                        .node("username", move || format!("member-name-{}", uid.0))
                                         .child(H::role_name_text(name, user, 16., g.is_some(), role_grad, H::deco_hovered(key))),
                                 )
                                 .when_some(tag, |d, t| d.child(H::tag_chip(server_tag(&t).my(z(1.)), ("member-tag", uid.0).into(), user.and_then(|u| u.tag_guild), &t, entity.clone())))
@@ -515,15 +540,26 @@ pub fn member_row_in<H: MembersHost>(app: &H, entity: &Entity<H>, g: Option<Id>,
                                     )
                                 }),
                         )
-                        .when(two_lines, |d| d.child(sub_text::<H>(in_voice, voice_icon, user.is_some_and(|u| u.bot), sub, mem.activity.clone().filter(|_| acts.is_empty())))),
+                        .when(two_lines, |d| {
+                            d.child(
+                                sub_text::<H>(in_voice, voice_icon, user.is_some_and(|u| u.bot), sub, mem.activity.clone().filter(|_| acts.is_empty()))
+                                    .node("status", move || format!("member-activity-{}", uid.0)),
+                            )
+                        }),
                 )
                 .when(has_plate, |d| d.child(nameplate::width_probe(nameplate::Place::Member, uid.0))),
         )))
         .into_any_element()
 }
 
-fn deco_avatar(user: Option<&User>, deco: Option<SharedString>, play: bool) -> gpui::Div {
-    div().relative().size(px(32.)).child(avatar::avatar_hover(user, 32., play)).when_some(deco, |d, src| d.child(phoenix_ui_kit::deco::layer(src, 32.)))
+fn deco_avatar(user: Option<&User>, deco: Option<SharedString>, play: bool, uid: Id) -> gpui::Div {
+    let id = deco.as_ref().and_then(|_| phoenix_ui_kit::tag::id_for(|| format!("deco-member-avatar-{}", uid.0)));
+    div()
+        .relative()
+        .size(px(32.))
+        .child(avatar::avatar_hover(user, 32., play))
+        .when_some(deco, |d, src| d.child(phoenix_ui_kit::deco::layer(src, 32.)))
+        .when_some(id, |d, id| d.child(phoenix_ui_kit::deco::marker(32., id)))
 }
 
 pub fn dm_sub_text<H: MembersHost>(app: &H, uid: Id, selected: bool) -> Option<gpui::Div> {
@@ -568,6 +604,7 @@ pub fn self_sub_text<H: MembersHost>(app: &H) -> Option<gpui::Div> {
             .mt(z(0.))
             .h(z(13.))
             .line_height(z(13.))
+            .font_weight(FontWeight::MEDIUM)
             .text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT))),
     )
 }

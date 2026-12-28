@@ -268,6 +268,7 @@ pub fn message_entry<H: AppHost>(
         s,
     );
     inbox_box()
+        .node("listitem", move || format!("inbox-item-{}", id.0))
         .flex_col_reverse()
         .child(div().pt(z(12.)).pb(z(12.)).child(cozy_message(app, m, 2., cx)))
         .child(sticky_head(div().id(("inbox-head", id.0)).child(head), s))

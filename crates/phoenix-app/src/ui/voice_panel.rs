@@ -149,7 +149,7 @@ impl VoicePanelHost for PhoenixApp {
         pos: Point<Pixels>,
         window: &mut Window,
     ) {
-        crate::ui::user_menu::open(user, guild, pos, window);
+        crate::ui::user_menu::open_media(user, guild, pos, window);
     }
 
     fn voice_row_record(user: Id, bounds: Bounds<Pixels>) {

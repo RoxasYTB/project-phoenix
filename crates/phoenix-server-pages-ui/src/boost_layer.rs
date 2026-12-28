@@ -5,6 +5,7 @@ use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, ParentElement, Sh
 use phoenix_backend::backend::Backend as _;
 use phoenix_model::Id;
 use phoenix_theme::{c, generated::idx, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 pub const HEADER_IMAGE: &str = "https://cdn.discordapp.com/assets/content/f91111a24ca4c59e87a462e8a3523938628e03e3723c31e5681991a07b0acf48.png";
 pub const CONTENT_MAX_W: f32 = 1224.;
@@ -418,6 +419,7 @@ fn unavailable_notice() -> AnyElement {
                 .bg(gpui::hsla(0., 0., 1., 0.1))
                 .border_2()
                 .border_color(gpui::white())
+                .tag(|| "boost-unavailable".into())
                 .child(text(16., 20., FontWeight::MEDIUM, gpui::white(), phoenix_i18n::t!("boost.unavailable").to_uppercase()))
                 .tip(phoenix_i18n::t!("boost.unavailable_tip", name = phoenix_i18n::t!("sp.su.squad"))),
         )
@@ -446,6 +448,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .flex()
         .items_center()
         .gap(z(2.))
+        .tag(|| "boost-count".into())
         .child(gem(18., if g.boosts > 0 { pink } else { gpui::hsla(0., 0., 1., 0.6) }).flex_none())
         .child(text(16., 20., FontWeight::SEMIBOLD, white, boosts_label(g.boosts)));
     let server = div()
@@ -454,9 +457,9 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .items_center()
         .gap(z(12.))
         .child(icon)
-        .child(div().flex().flex_col().items_center().gap(z(4.)).child(text(20., 24., FontWeight::SEMIBOLD, white, g.name.clone())).child(count));
+        .child(div().flex().flex_col().items_center().gap(z(4.)).child(text(20., 24., FontWeight::SEMIBOLD, white, g.name.clone()).tag(|| "boost-guild-name".into())).child(count));
     let group_member = app.backend().premium_group_member();
-    let disable = |b: gpui::Stateful<gpui::Div>| b.opacity(0.5).cursor_not_allowed().hover(|s| s).active(|s| s);
+    let disable = |b: gpui::Stateful<gpui::Div>| b.opacity(0.5).child(div().absolute().top_0().left_0().right_0().bottom_0().occlude().cursor_not_allowed());
     let boost_btn = phoenix_ui_kit::controls::button_icon("boost-layer-cta", "boost", phoenix_i18n::t!("boost.cta"), phoenix_ui_kit::controls::BtnKind::Expressive);
     let boost_btn = if group_member { disable(boost_btn) } else { boost_btn.on_click(cx.listener(|a, _, _, cx| a.stub(&phoenix_i18n::t!("boost.cta"), cx))) };
     let tier2 = app.backend().premium_tier2();
@@ -482,6 +485,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
                 .font_weight(FontWeight::BOLD)
                 .font_family(phoenix_text::fonts::display_family(phoenix_text::fonts::NITRO))
                 .text_color(tk(idx::TEXT_STRONG))
+                .tag(|| "boost-heading".into())
                 .child(phoenix_i18n::t!("boost.heading").to_uppercase()),
         )
         .children(group_member.then(unavailable_notice))
@@ -560,6 +564,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .size(z(40.))
         .rounded(z(12.))
         .bg(rgba(0x10101280))
+        .tag(|| "boost-layer-close".into())
         .hover(|s| s.bg(rgba(0x101012b3)))
         .flex()
         .items_center()
@@ -586,7 +591,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
     .absolute()
     .size_0();
     Some(
-        phoenix_media::lru::deferred_full(div().id("boost-layer").absolute().inset_0().occlude().child(scroller).child(close_btn).child(keys))
+        phoenix_media::lru::deferred_full(div().id("boost-layer").absolute().inset_0().occlude().tag(|| "boost-layer".into()).child(scroller).child(close_btn).child(keys))
             .with_priority(5)
             .into_any_element(),
     )

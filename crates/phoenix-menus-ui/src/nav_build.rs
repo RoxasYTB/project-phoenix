@@ -24,6 +24,10 @@ pub trait NavBuildHost: NavMenusHost + MenusHost + UiSlices + FavoritesHost {
     fn under_lockdown(&self, guild: Id) -> bool;
     fn incident_perms(&self) -> u64;
     fn has_entrance_sound(&self, channel: Id) -> bool;
+    fn spoiler_revealed(&self, channel: Id) -> bool;
+    fn rehide_spoiler(&mut self, channel: Id, cx: &mut Context<Self>);
+    fn voice_status_set(&self, channel: Id) -> bool;
+    fn clear_voice_status(&mut self, channel: Id, cx: &mut Context<Self>);
     fn guild_tag_chip(&self, guild: Id) -> Option<AnyElement>;
     fn server_settings_visible(&self, guild: Id, key: &str) -> bool;
     fn server_settings_section(&self, key: &str) -> usize;
@@ -103,6 +107,7 @@ pub trait NavBuildHost: NavMenusHost + MenusHost + UiSlices + FavoritesHost {
     fn toggle_hide_muted(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_security_actions(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_report_raid(&mut self, guild: Id, cx: &mut Context<Self>);
+    fn open_report_guild(&mut self, guild: Id, cx: &mut Context<Self>);
     fn mark_nav_read(&mut self, target: Target, cx: &mut Context<Self>);
     fn mark_guilds_read(&mut self, guilds: Vec<Id>, cx: &mut Context<Self>);
     fn toggle_category_saved(&mut self, category: Id, cx: &mut Context<Self>);
@@ -298,6 +303,9 @@ fn channel_items<H: NavBuildHost>(app: &H, e: &Entity<H>, id: Id, dev: bool, ite
         items.push(act(e, t!(invite), move |a, _, cx| phoenix_host::SharedHost::open_invite_people(a, g, cx)));
         items.push(app.pin_item(e, id, false));
         items.push(copy(t!("menu.copy_link"), channel_link(g, id)));
+        if app.spoiler_revealed(id) {
+            items.push(act(e, t!("spoiler_gate.rehide"), move |a, _, cx| a.rehide_spoiler(id, cx)));
+        }
         if voice {
             items.push(MenuItem::Separator);
             items.push(act(e, t!("menu.open_voice_chat"), move |a, _, cx| a.open_channel_chat(id, cx)));
@@ -306,6 +314,8 @@ fn channel_items<H: NavBuildHost>(app: &H, e: &Entity<H>, id: Id, dev: bool, ite
             }
             if app.voice_channel() == Some(id) {
                 items.push(act(e, t!("menu.set_voice_status"), move |a, _, cx| a.open_voice_status(id, cx)));
+            } else if manage && app.voice_status_set(id) {
+                items.push(act(e, t!("menu.clear_voice_status"), move |a, _, cx| a.clear_voice_status(id, cx)));
             }
             let hidden = app.voice_names_hidden(id);
             let e2 = e.clone();
@@ -466,6 +476,9 @@ fn guild_items<H: NavBuildHost>(app: &H, e: &Entity<H>, g: Id, items: &mut Vec<M
     if let Some(mv) = app.rail_move_item(e, RailRef::Guild(g)) {
         items.push(mv);
         items.push(MenuItem::Separator);
+    }
+    if !owner {
+        items.push(act(e, t!("menu.report_server"), move |a, _, cx| a.open_report_guild(g, cx)));
     }
     if app.guilds().iter().any(|x| x.id == g && x.community) && perms(app, g, app.incident_perms()) {
         let label = if app.under_lockdown(g) { t!("menu.security_actions_edit") } else { t!("menu.security_actions") };

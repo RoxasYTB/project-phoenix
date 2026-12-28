@@ -59,10 +59,13 @@ impl RenderOnce for CustomEmojiImage {
         let play = should_play(auto, *hovered.read(cx));
         let src = if play { emoji.url(px_size) } else { emoji.static_url(px_size) };
         let fallback = retry(emoji.unsized_url(play));
+        let still = (play && !super::lru::ready(&src)).then(|| super::lru::cached(img(emoji.static_url(px_size))).absolute().top_0().left_0().size(px(size)));
         div()
             .id(key)
             .flex_none()
+            .relative()
             .size(px(size))
+            .children(still)
             .on_hover(move |h, _, cx| {
                 hovered.update(cx, |s, cx| {
                     if *s != *h {

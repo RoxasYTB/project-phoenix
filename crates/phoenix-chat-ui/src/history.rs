@@ -30,6 +30,7 @@ pub struct ChannelMessages {
     pub loaded_once: bool,
     pub reached_start: bool,
     pub detached: bool,
+    pub jumping_present: Option<std::time::Instant>,
     pub last_used: u64,
 }
 
@@ -164,46 +165,14 @@ pub fn preload<H: HistoryHost>(app: &mut H, id: Id, cx: &mut Context<H>) {
     }
 }
 
-pub fn hover_channel<H: HistoryHost>(app: &mut H, id: Id, cx: &mut Context<H>) {
-    if preload_off() {
-        app.history_backend().prefetch_messages(id);
-        return;
-    }
-    if !preloadable(app, id) {
-        return;
-    }
-    if app.history_backend().has_cached_messages(id) {
+pub fn press_target<H: HistoryHost>(app: &mut H, key: Id, cx: &mut Context<H>) {
+    if app.channel_kind(key).is_some() {
+        preload(app, key, cx);
+    } else if app.selected_guild() != Some(key)
+        && let Some(id) = app.guild_target(Some(key))
+    {
         preload(app, id, cx);
-    } else {
-        app.history_backend().prefetch_messages(id);
     }
-}
-
-pub fn hover_guild<H: HistoryHost>(app: &mut H, guild: Id, cx: &mut Context<H>) {
-    if preload_off() || app.selected_guild() == Some(guild) {
-        return;
-    }
-    if let Some(id) = app.guild_target(Some(guild)) {
-        hover_channel(app, id, cx);
-    }
-}
-
-pub fn warm_recent<H: HistoryHost>(app: &H, cx: &mut Context<H>) {
-    if preload_off() {
-        return;
-    }
-    let backend = app.history_backend().clone();
-    cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
-        let ids = cx.background_executor().spawn(async move { backend.recent_cached_channels(8) }).await;
-        for id in ids {
-            if this.update(cx, |a, cx| preload(a, id, cx)).is_err() {
-                return;
-            }
-            cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
-        }
-    })
-    .detach();
 }
 
 #[derive(Default)]
@@ -514,10 +483,21 @@ fn finish_first_page<H: HistoryHost>(a: &mut H, id: Id, loaded: bool, msgs: Vec<
     }
 }
 
+pub fn fill_from_page<H: HistoryHost>(app: &mut H, id: Id, cx: &mut Context<H>) {
+    let Some(msgs) = app.history_backend().fresh_page(id) else { return };
+    let (resolver, me, off, revealed) = layout_inputs(app, &msgs);
+    let rendered = render_page(&msgs, &resolver, me, off, &revealed);
+    app.observe_history(id, &msgs);
+    insert_first_page(app, id, msgs, rendered, cx);
+}
+
 pub fn load_first_page<H: HistoryHost>(app: &H, id: Id, cx: &mut Context<H>) {
     let fut = app.history_backend().load_messages(id, None, 50);
     cx.spawn(async move |this, cx| {
         let res = fut.await;
+        if this.update(cx, |a, _| a.history(id).is_some_and(|e| e.loaded_once)).unwrap_or(false) {
+            return;
+        }
         let loaded = res.is_ok();
         let on_screen = this.update(cx, |a, _| a.selected_channel() == Some(id)).unwrap_or(false);
         let msgs = match res {
@@ -541,7 +521,11 @@ pub fn load_first_page<H: HistoryHost>(app: &H, id: Id, cx: &mut Context<H>) {
             return;
         }
         let Some((msgs, rendered)) = layout(&this, cx, msgs).await else { return };
-        let _ = this.update(cx, |a, cx| finish_first_page(a, id, loaded, msgs, rendered, cx));
+        let _ = this.update(cx, |a, cx| {
+            if !a.history(id).is_some_and(|e| e.loaded_once) {
+                finish_first_page(a, id, loaded, msgs, rendered, cx);
+            }
+        });
     })
     .detach();
 }

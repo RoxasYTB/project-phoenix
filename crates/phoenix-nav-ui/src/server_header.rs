@@ -4,6 +4,7 @@ use phoenix_theme::{Palette, c, generated::idx, m, z};
 use phoenix_ui_kit::{
     a11y,
     icon::{Icon, icon},
+    tag::Tag as _,
 };
 
 use crate::{
@@ -122,6 +123,7 @@ pub fn render<H: RailHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
                         .child(
                             a11y::named(div().id("guild-header"), gpui::Role::Button, || phoenix_i18n::t!("a11y.guild_actions", name = g.name))
                                 .when(a11y::on(), |d| d.aria_expanded(menu_open))
+                                .tag(|| "guild-header".into())
                                 .h(z(32.))
                                 .min_w_0()
                                 .px(z(10.))
@@ -144,27 +146,7 @@ pub fn render<H: RailHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
                                         .gap(z(10.))
                                         .when_some(guild_badge_el, |d, b| d.child(div().w(z(20.)).flex_none().flex().justify_center().child(b)))
                                         .when(badge_kind == crate::guild_badge::Kind::Discoverable, |d| {
-                                            d.child(
-                                                div().w(z(20.)).flex_none().flex().justify_center().child(
-                                                    div()
-                                                        .relative()
-                                                        .size(z(18.))
-                                                        .child(
-                                                            gpui::svg()
-                                                                .path(phoenix_theme::icons::path("discovery-badge"))
-                                                                .absolute()
-                                                                .size(z(18.))
-                                                                .text_color(t(idx::BADGE_INVERTED_BACKGROUND)),
-                                                        )
-                                                        .child(
-                                                            gpui::svg()
-                                                                .path(phoenix_theme::icons::path("discovery-badge-fg"))
-                                                                .absolute()
-                                                                .size(z(18.))
-                                                                .text_color(t(idx::BADGE_INVERTED_TEXT)),
-                                                        ),
-                                                ),
-                                            )
+                                            d.child(div().w(z(20.)).flex_none().flex().justify_center().child(crate::guild_badge::discovery(18.)))
                                         })
                                         .child(
                                     div()

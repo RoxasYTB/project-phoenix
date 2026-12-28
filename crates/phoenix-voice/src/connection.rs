@@ -64,6 +64,7 @@ pub struct ConnStats {
     pub packets_received: u64,
     pub packets_lost: u64,
     pub outbound_loss_pct: Option<f32>,
+    pub outbound_highest_seq: Option<u32>,
     pub video_packets_sent: u64,
     pub video_rtcp_received: u64,
     pub video_frames_received: u64,
@@ -831,9 +832,10 @@ async fn run(
                             }
                         }
                         if let Some(m) = media.as_ref()
-                            && let Some((_, frac)) = rtp::rtcp::report_blocks(&r).into_iter().find(|(ssrc, _)| *ssrc == m.ssrc)
+                            && let Some((_, frac, highest)) = rtp::rtcp::report_blocks(&r).into_iter().find(|(ssrc, ..)| *ssrc == m.ssrc)
                         {
                             stats.outbound_loss_pct = Some(frac as f32 * 100.0 / 256.0);
+                            stats.outbound_highest_seq = Some(highest);
                         }
                         continue;
                     }
@@ -965,13 +967,16 @@ async fn run(
                     if sound_log {
                         let v = vrx.stats();
                         eprintln!(
-                            "voice-net: stream={} connected={connected} dave={} v{} dave_keys={:?} rtp_audio={} lost={} {} video_packets={} rtx={} frames={} shown={} dropped={} nacks={} plis={} video_decrypt_errors={}",
+                            "voice-net: stream={} connected={connected} dave={} v{} dave_keys={:?} rtp_audio={} lost={} sent_audio={} server_rr_seq={:?} out_loss={:?} {} video_packets={} rtx={} frames={} shown={} dropped={} nacks={} plis={} video_decrypt_errors={}",
                             cfg.info.stream,
                             dave.is_active(),
                             dave.protocol_version(),
                             dave.key_users(),
                             stats.packets_received,
                             stats.packets_lost,
+                            stats.packets_sent,
+                            stats.outbound_highest_seq,
+                            stats.outbound_loss_pct,
                             rx.summary(),
                             v.packets,
                             v.rtx,

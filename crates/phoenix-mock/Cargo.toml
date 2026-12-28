@@ -16,6 +16,7 @@ phoenix-discord = { path = "../phoenix-discord" }
 phoenix-i18n = { path = "../phoenix-i18n" }
 phoenix-media = { path = "../phoenix-media" }
 phoenix-model = { path = "../phoenix-model" }
+phoenix-theme = { path = "../phoenix-theme" }
 phoenix-voice = { path = "../phoenix-voice", features = ["audio"] }
 anyhow = "1"
 base64 = "0.23"

@@ -43,11 +43,12 @@ pub struct CollectionSale {
     pub style: CountdownStyle,
     pub show_cta: bool,
     pub align_left: bool,
+    pub daily: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
-    Hero { banner: Option<SharedString>, logo: Option<SharedString>, backdrop: Option<(u32, u32)>, skus: Vec<u64>, sale: Option<CollectionSale> },
+    Hero { banner: Option<SharedString>, logo: Option<SharedString>, backdrop: Option<(u32, u32)>, skus: Vec<u64>, sale: Option<CollectionSale>, daily: Option<crate::daily::Daily> },
     Wide { title: SharedString, body: SharedString, banner: SharedString, logo: Option<SharedString> },
     Marketing(Vec<Tile>),
     Shelf { name: SharedString, skus: Vec<u64>, button: Option<SharedString>, category: Option<u64> },
@@ -195,6 +196,7 @@ pub fn promotion_sale(promos: &Value, b: &Value, now: i64) -> Option<CollectionS
             style,
             show_cta: meta.get("show_countdown_cta").and_then(Value::as_bool).unwrap_or(true),
             align_left: meta.get("countdown_position").and_then(Value::as_str) == Some("LEFT"),
+            daily: false,
         })
     })
 }
@@ -232,6 +234,10 @@ pub fn parse_home(home: &Value, catalog: &Value) -> Home {
 }
 
 pub fn parse_home_with(home: &Value, catalog: &Value, promos: &Value, now: i64) -> Home {
+    parse_home_full(home, catalog, promos, &Value::Null, now)
+}
+
+pub fn parse_home_full(home: &Value, catalog: &Value, promos: &Value, offers: &Value, now: i64) -> Home {
     let mut cards = std::collections::HashMap::new();
     for c in categories(catalog).chain(categories(home)) {
         let bg = url(c, "pdp_bg_url");
@@ -250,7 +256,8 @@ pub fn parse_home_with(home: &Value, catalog: &Value, promos: &Value, now: i64) 
                 logo: url(b, "hero_logo_url"),
                 backdrop: b.get("banner_display_config").and_then(|c| c.get("background_style")).and_then(Value::as_str).and_then(backdrop),
                 skus: skus(b, "ranked_sku_ids"),
-                sale: promotion_sale(promos, b, now),
+                sale: promotion_sale(promos, b, now).or_else(|| crate::daily::sequenced_sale(promos, b, now)),
+                daily: crate::daily::parse_daily(offers, promos, home, catalog, b, now),
             }),
             Some(1) => blocks.push(Block::Marketing(
                 b.get("subblocks")
@@ -535,6 +542,7 @@ pub fn pick_width(inner: f32, cols: usize) -> f32 {
 
 pub fn block_height(b: &Block, inner: f32) -> f32 {
     match b {
+        Block::Hero { daily: Some(_), sale, .. } => crate::daily::hero_h(sale.as_ref(), crate::daily::copy_lines()),
         Block::Hero { .. } => HERO_H,
         Block::Marketing(_) => MARKETING_H + 2. * BLOCK_PAD,
         Block::Wide { .. } => wide_height(inner) + 2. * BLOCK_PAD,

@@ -39,7 +39,11 @@ fn st<H: SettingsViewHost>(app: &mut H) -> Option<&mut SettingsState> {
 }
 
 pub fn h1(t: impl Into<SharedString>) -> Div {
-    controls::section_title(t)
+    controls::section_title(t).pb(z(phoenix_theme::space::lg()))
+}
+
+pub fn divider_gap() -> f32 {
+    phoenix_theme::space::xxl() * 1.25
 }
 
 pub fn note(t: impl Into<SharedString>) -> Div {
@@ -47,11 +51,11 @@ pub fn note(t: impl Into<SharedString>) -> Div {
 }
 
 pub fn divider() -> Div {
-    div().my(z(50.)).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE)))
+    div().my(z(divider_gap())).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE)))
 }
 
 pub fn category(title: impl Into<SharedString>, rows: Vec<AnyElement>) -> Div {
-    div().flex().flex_col().child(h1(title)).child(div().flex().flex_col().gap(z(10.)).children(rows))
+    div().flex().flex_col().child(h1(title)).child(div().h(z(1.))).child(div().flex().flex_col().gap(z(phoenix_theme::space::xs())).children(rows))
 }
 
 pub fn secondary(id: impl Into<String>, label: impl Into<SharedString>) -> Stateful<Div> {
@@ -86,7 +90,7 @@ pub fn field_row(label: impl Into<SharedString>, value: SharedString, action: Op
     let trailing = div()
         .flex()
         .items_center()
-        .gap(z(20.))
+        .gap(z(phoenix_theme::space::md()))
         .child(div().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_DEFAULT))).child(value))
         .children(action);
     controls::control_item(label, None, Some(trailing.into_any_element())).into_any_element()
@@ -100,7 +104,7 @@ pub fn filtered(q: &str, title: Option<SharedString>, rows: Vec<(SharedString, A
     }
     Some(match title {
         Some(t) => category(t, kept),
-        None => div().flex().flex_col().gap(z(10.)).children(kept),
+        None => div().flex().flex_col().gap(z(phoenix_theme::space::xs())).children(kept),
     })
 }
 
@@ -176,6 +180,15 @@ pub fn devices() -> Div {
     )
 }
 
+fn theme_key(t: AppTheme) -> &'static str {
+    match t {
+        AppTheme::Light => "light",
+        AppTheme::Ash => "ash",
+        AppTheme::Dark => "dark",
+        AppTheme::Onyx => "onyx",
+    }
+}
+
 pub fn theme_card(t: AppTheme, selected: bool) -> Stateful<Div> {
     div()
         .id(eid(format!("theme-{}", t.label())))
@@ -189,7 +202,8 @@ pub fn theme_card(t: AppTheme, selected: bool) -> Stateful<Div> {
                 .rounded(z(8.))
                 .bg(c(t.swatch()))
                 .border_1()
-                .border_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT))),
+                .border_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT)))
+                .node("swatch", || format!("theme-swatch-{}", theme_key(t))),
         )
         .when(selected, |d| {
             d.child(
@@ -200,7 +214,8 @@ pub fn theme_card(t: AppTheme, selected: bool) -> Stateful<Div> {
                     .size(z(52.))
                     .rounded(z(8.))
                     .border(z(4.))
-                    .border_color(c(tok(idx::BRAND_500))),
+                    .border_color(c(tok(idx::BRAND_500)))
+                    .node("ring", || "theme-swatch-ring".into()),
             )
             .child(
                 div()
@@ -282,11 +297,11 @@ fn nav_item(id: impl Into<String>, icon: &str, label: impl Into<SharedString>, s
             phoenix_ui_kit::hover::forget(fade_key);
             d
         })
-        .p(z(10.))
+        .p(z(phoenix_theme::space::xs()))
         .rounded(z(8.))
         .flex()
         .items_center()
-        .gap(z(10.))
+        .gap(z(phoenix_theme::space::xs()))
         .cursor_pointer()
         .text_color(c(tok(fg)))
         .when(!selected && !destructive, |d| {
@@ -317,22 +332,24 @@ fn subnav<H: SettingsViewHost>(rows: Vec<SharedString>, active: usize, cx: &mut 
     let total = rows.len();
     let n = total as f32;
     let active = active.min(total.saturating_sub(1));
+    let (xs, row_gap) = (phoenix_theme::space::xs(), phoenix_theme::space::md());
+    let track_pad = xs + 9.;
     div()
-        .pt(z(6.))
-        .pb(z(10.))
-        .ml(z(19.))
+        .pt(z(xs - 4.))
+        .pb(z(xs))
+        .ml(z(track_pad))
         .flex()
-        .gap(z(19.))
+        .gap(z(track_pad))
         .child(
             div()
                 .flex_none()
                 .w(z(2.))
-                .h(z(20. * n + 20. * (n - 1.)))
+                .h(z(20. * n + row_gap * (n - 1.)))
                 .rounded(z(1.))
                 .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
-                .child(div().mt(z(40. * active as f32)).w_full().h(z(20.)).rounded_full().bg(c(tok(idx::INTERACTIVE_TEXT_ACTIVE)))),
+                .child(div().mt(z((20. + row_gap) * active as f32)).w_full().h(z(20.)).rounded_full().bg(c(tok(idx::INTERACTIVE_TEXT_ACTIVE)))),
         )
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(z(20.)).children(rows.into_iter().enumerate().map(|(i, t)| {
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(z(row_gap)).children(rows.into_iter().enumerate().map(|(i, t)| {
             phoenix_ui_kit::bidi::align(div(), &t)
                 .id(("settings-subnav", i))
                 .cursor_pointer()
@@ -551,7 +568,7 @@ fn nav<H: SettingsViewHost>(app: &H, inner: Option<f32>, cx: &mut Context<H>) ->
     }
     let profile = div()
         .id("nav-profiles")
-        .p(z(10.))
+        .p(z(phoenix_theme::space::xs()))
         .rounded(z(8.))
         .flex()
         .items_center()
@@ -652,11 +669,11 @@ fn nav<H: SettingsViewHost>(app: &H, inner: Option<f32>, cx: &mut Context<H>) ->
         .pl(z(4.))
         .pr(z(16.))
         .flex_none()
-        .child(div().pb(z(10.)).child(profile))
+        .child(div().pb(z(phoenix_theme::space::xs())).child(profile))
         .child(search);
 
     let searching = !query.is_empty();
-    let mut list = div().flex().flex_col().gap(z(10.));
+    let mut list = div().flex().flex_col().gap(z(phoenix_theme::space::xs()));
     let sections: Vec<(&str, Vec<Page>)> = NAV
         .iter()
         .map(|(t, pages)| (*t, pages.iter().copied().filter(|p| H::page_matches(*p, &query)).collect::<Vec<_>>()))
@@ -664,7 +681,7 @@ fn nav<H: SettingsViewHost>(app: &H, inner: Option<f32>, cx: &mut Context<H>) ->
         .collect();
     let last = sections.len().saturating_sub(1);
     for (ix, (title, pages)) in sections.into_iter().enumerate() {
-        let mut sec = div().pb(z(10.)).flex().flex_col().gap(z(4.));
+        let mut sec = div().pb(z(phoenix_theme::space::xs())).flex().flex_col().gap(z(4.));
         if ix != last {
             sec = sec.border_b_1().border_color(c(tok(idx::BORDER_SUBTLE)));
         }
@@ -803,15 +820,16 @@ fn content_header<H: SettingsViewHost>(label: SharedString, nested: Option<Neste
                     .child(crumb(n.title(), true)),
             ),
     };
+    let hair = phoenix_ui_kit::viewport::hairline_css();
     div()
-        .h(z(48.))
+        .h(z(48. + hair))
         .flex_none()
         .pl(z(if nested.is_some() { 8. } else { 16. }))
         .pr(z(8.))
         .flex()
         .items_center()
         .justify_between()
-        .border_b_1()
+        .border_b(z(hair))
         .border_color(c(tok(idx::BORDER_MUTED)))
         .child(left)
         .child(

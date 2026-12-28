@@ -8,6 +8,7 @@ use phoenix_ui_kit::{
     controls::{BtnKind, button_sm},
     hover_buttons::{composer_button, composer_button_ext, composer_button_full},
     icon::Icon,
+    tag::Tag as _,
 };
 
 use crate::announce_view::AnnounceHost;
@@ -56,22 +57,25 @@ fn reply_bar<H: ComposerHost>(app: &H, cx: &mut Context<H>) -> Option<gpui::Div>
     let name = app.user(m.author).map(|u| u.display_name.clone()).unwrap_or_else(|| phoenix_i18n::t!("common.unknown"));
     let own = m.author == app.me().id;
     let cancel = phoenix_shell_ui::widgets::icon_button("cancel-reply", Icon::Close, tk(idx::INTERACTIVE_TEXT_DEFAULT), 16.);
-    Some(composer_bars::reply_bar(
-        name,
-        own,
-        app.chat().reply_mention,
-        cancel,
-        |a: &mut H, cx| {
-            let m = &mut a.chat_mut().reply_mention;
-            *m = !*m;
-            cx.notify();
-        },
-        |a: &mut H, cx| {
-            a.compose_mut().replying_to = None;
-            cx.notify();
-        },
-        cx,
-    ))
+    Some(
+        composer_bars::reply_bar(
+            name,
+            own,
+            app.chat().reply_mention,
+            cancel,
+            |a: &mut H, cx| {
+                let m = &mut a.chat_mut().reply_mention;
+                *m = !*m;
+                cx.notify();
+            },
+            |a: &mut H, cx| {
+                a.compose_mut().replying_to = None;
+                cx.notify();
+            },
+            cx,
+        )
+        .node("banner", || "composer-reply-bar".into()),
+    )
 }
 
 pub fn upload_tray<H: ComposerHost>(app: &H, which: Tray, cx: &mut Context<H>) -> Option<AnyElement> {
@@ -220,9 +224,10 @@ fn render_text_area<H: ComposerHost>(app: &H, window: &mut Window, cx: &mut Cont
     banners.extend(reply.map(IntoElement::into_any_element));
     banners.extend(sched);
     banners.extend(tray);
-    let attach = (!voice_on).then(|| ci::attach_button(composer_button("attach", Icon::Plus).on_click(cx.listener(|a, ev, _, cx| attach_click(a, ev, cx))), blocked));
+    let attach = (!voice_on).then(|| ci::attach_button(composer_button("attach", Icon::Plus).node("button", || "composer-upload".into()).on_click(cx.listener(|a, ev, _, cx| attach_click(a, ev, cx))), blocked));
     let mut buttons = vec![
         composer_button_ext("gift", Icon::Gift, 20., false)
+            .node("button", || "composer-gift".into())
             .on_click(cx.listener(|a: &mut H, _, _, cx| {
                 let recipient = a.cmp_dm_peer();
                 a.open_gift_nitro(recipient, cx);
@@ -230,24 +235,27 @@ fn render_text_area<H: ComposerHost>(app: &H, window: &mut Window, cx: &mut Cont
             .into_any_element(),
     ];
     if full_buttons() {
-        buttons.push(composer_button("gif", Icon::Gif).on_click(cx.listener(|a: &mut H, _, w, cx| a.toggle_gif_picker(w, cx))).into_any_element());
-        buttons.push(composer_button("sticker", Icon::Sticker).on_click(cx.listener(|a: &mut H, _, w, cx| a.cmp_toggle_sticker_picker(w, cx))).into_any_element());
+        buttons.push(composer_button("gif", Icon::Gif).node("button", || "composer-gif".into()).on_click(cx.listener(|a: &mut H, _, w, cx| a.toggle_gif_picker(w, cx))).into_any_element());
+        buttons.push(composer_button("sticker", Icon::Sticker).node("button", || "composer-sticker".into()).on_click(cx.listener(|a: &mut H, _, w, cx| a.cmp_toggle_sticker_picker(w, cx))).into_any_element());
     }
     buttons.push({
         use phoenix_pickers_ui::state::{EmojiTarget as P, Tab};
         let emoji_open = matches!(phoenix_pickers_ui::frame::open_tab(cx), Some((Tab::Emoji, P::Composer)));
         composer_button_full("emoji", Icon::Emoji, 18., true, emoji_open)
             .when(emoji_open, |d| d.bg(c(tok(idx::INTERACTIVE_BACKGROUND_SELECTED))))
+            .node("button", || "composer-emoji".into())
             .on_click(cx.listener(|a: &mut H, _, _, cx| a.open_composer_emoji(cx)))
             .into_any_element()
     });
     buttons.push(ci::apps_button(app_launcher::anchor_probe(), |a: &mut H, w, cx| app_launcher::toggle(a, w, cx), cx).into_any_element());
-    let send = show_send_button.then(|| composer_bars::send_button(can_send, |a: &mut H, w, cx| a.submit_composer(w, cx), cx).into_any_element());
+    let send = show_send_button.then(|| composer_bars::send_button(can_send, |a: &mut H, w, cx| a.submit_composer(w, cx), cx).node("button", || "composer-send".into()).into_any_element());
     let focused = phoenix_ui_kit::focus_ring::tab_focused(&gpui::Focusable::focus_handle(area.read(cx), cx), window);
+    let format_bar = crate::format_bar::render(&area, gpui::Focusable::focus_handle(area.read(cx), cx).is_focused(window), cx);
     let input = ci::input(
         Input { area, label, blocked, empty: placeholder_empty, on_context: H::cmp_open_textarea_menu, on_paste: |a: &mut H, item, cx| a.paste_clipboard(item, cx) },
         cx,
-    );
+    )
+    .children(format_bar);
     ci::frame(
         Frame {
             focused,

@@ -73,6 +73,7 @@ pub struct Colors {
     pub card: Hsla,
     pub themed: bool,
     pub popout: bool,
+    pub menu: bool,
     pub header_size: f32,
 }
 
@@ -85,12 +86,13 @@ impl Colors {
             card: c(tok(idx::USER_PROFILE_OVERLAY_BACKGROUND)),
             themed,
             popout: true,
+            menu: true,
             header_size: 12.,
         }
     }
 
     pub fn sidebar(themed: bool) -> Self {
-        Self { header_size: 14., ..Self::popout(themed) }
+        Self { header_size: 14., menu: false, ..Self::popout(themed) }
     }
 
     pub fn modal(themed: bool) -> Self {
@@ -101,6 +103,7 @@ impl Colors {
             card: c(tok(idx::USER_PROFILE_OVERLAY_BACKGROUND)),
             themed,
             popout: false,
+            menu: false,
             header_size: 12.,
         }
     }
@@ -195,7 +198,7 @@ pub fn card<H: VoiceCardHost>(app: &H, user: Id, col: Colors, entity: Entity<H>)
         .justify_between()
         .gap(z(4.))
         .child(header_text)
-        .when(!app.user(user).is_some_and(|u| u.bot), |d| d.child(
+        .when(col.menu && !app.user(user).is_some_and(|u| u.bot), |d| d.child(
             div()
                 .id(("profile-voice-more", user.0))
                 .mr(z(4.))
@@ -382,6 +385,14 @@ mod tests {
                 assert!(sl.top + sl.size <= POPOUT_THUMB - 2. && sl.left + sl.size <= POPOUT_THUMB - 2.);
             }
         }
+    }
+
+    #[test]
+    fn only_the_popout_voice_card_has_a_menu() {
+        assert!(Colors::popout(false).menu);
+        assert!(!Colors::sidebar(false).menu);
+        assert!(!Colors::modal(true).menu);
+        assert!(Colors::sidebar(true).popout);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use gpui::{AnyElement, App, Context, Entity, FontWeight, IntoElement, ParentElement, Pixels, Point, SharedString, Styled, Window, div, prelude::*, px};
 use phoenix_backend::{backend::Backend, perms::has_perm};
 use phoenix_model::Id;
-use phoenix_theme::{Palette, c, generated::idx, m, z};
+use phoenix_theme::{Palette, c, generated::idx, m, space, z};
 use phoenix_ui_kit::{
     a11y, bidi,
     tag::Tag as _,
@@ -289,26 +289,27 @@ pub fn guild_top<H: SidebarHost>(app: &H, entity: Entity<H>, cx: &App) -> impl I
         && (has("COMMUNITY") || has("ENABLED_MODERATION_EXPERIENCE_FOR_NON_COMMUNITY") || has("MEMBER_VERIFICATION_MANUAL_APPROVAL"));
     let (guide_on, page_on) = (app.guide_open(cx), app.community_open(cx));
     let item = |id: &'static str, glyph: &'static str, label: SharedString, on: bool| {
-        div().pl(z(10.)).pr(z(8.)).py(z(1.)).child(
+        div().pl(z(space::xs())).pr(z(8.)).py(z(1.)).child(
             div()
                 .id(id)
-                .h(z(36.))
-                .px(z(10.))
+                .h(z(space::channels_name_lh() + 8.))
+                .px(z(space::xs()))
                 .rounded(z(ROW_RADIUS))
                 .flex()
                 .items_center()
-                .gap(z(10.))
+                .gap(z(space::xs()))
                 .cursor_pointer()
                 .text_color(t(if on { idx::INTERACTIVE_TEXT_ACTIVE } else { idx::CHANNELS_DEFAULT }))
                 .when(on, |d| d.bg(t(idx::INTERACTIVE_BACKGROUND_SELECTED)))
                 .when(!on, |d| d.hover(|s| s.bg(t(idx::INTERACTIVE_BACKGROUND_HOVER)).text_color(t(idx::INTERACTIVE_TEXT_HOVER))))
+                .tag(move || id.into())
                 .child(gpui::svg().path(phoenix_theme::icons::path(glyph)).size(z(20.)).flex_none().text_color(t(if on { idx::INTERACTIVE_TEXT_ACTIVE } else { idx::CHANNEL_ICON })))
                 .child(
                     bidi::align(div(), &label)
                         .flex_1()
                         .min_w_0()
                         .text_size(z(16.))
-                        .line_height(z(28.))
+                        .line_height(z(space::channels_name_lh()))
                         .font_weight(FontWeight::MEDIUM)
                         .text_ellipsis()
                         .child(label),
@@ -383,7 +384,7 @@ pub fn guild_top<H: SidebarHost>(app: &H, entity: Entity<H>, cx: &App) -> impl I
                 })
                 .child(item("g-boosts", "boost", phoenix_i18n::t!("guild.top.boosts"), false)),
         )
-        .child(div().mt(z(15.)).ml(z(20.)).mr(z(20.)).h(z(1.)).bg(t(idx::BORDER_SUBTLE)))
+        .child(div().mt(z(space::sm() - 1.)).ml(z(space::md())).mr(z(space::md() - 9. + 8.)).h(z(1.)).bg(t(idx::BORDER_SUBTLE)).tag(|| "guild-top-divider".into()))
         .child(div().h(z(12.)))
 }
 
@@ -392,13 +393,28 @@ fn frame_bg(fallback: u32) -> gpui::Hsla {
     surface(Level::AppFrame, Some(Level::AppFrame), fallback)
 }
 
-pub const PANELS_OVERLAP: f32 = 16.;
+pub const PANELS_OVERLAP: f32 = m::PANELS_OVERLAP;
+
+pub fn panels_spacing() -> f32 {
+    phoenix_theme::space::xs()
+}
+
+pub fn panels_frame<S: Styled>(s: S) -> S {
+    s.flex_none()
+        .w(z(m::SERVER_BAR_W + crate::sidebar_resize::width() - 1. + phoenix_ui_kit::viewport::hairline_css()))
+        .mt(z(-panels_spacing() - PANELS_OVERLAP))
+        .flex()
+        .flex_col()
+}
 
 pub fn panels<H: SidebarHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
+    panels_frame(div()).child(panels_body(app, cx))
+}
+
+pub fn panels_body<H: SidebarHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
+    let spacing = panels_spacing();
     div()
-        .flex_none()
-        .w(z(m::SERVER_BAR_W + crate::sidebar_resize::width()))
-        .mt(z(-10. - PANELS_OVERLAP))
+        .w_full()
         .relative()
         .child(div().absolute().top(z(10.)).bottom_0().left_0().w(z(m::server_bar_w())).bg(frame_bg(Palette::BG_TERTIARY)))
         .child(
@@ -414,14 +430,14 @@ pub fn panels<H: SidebarHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement 
         )
         .child(H::quest_probe())
         .child(panels_card(app, cx))
-        .children(app.quest_overlay(10. + 1. + m::USER_PANEL_H, 11., cx))
+        .children(app.quest_overlay(spacing + 1. + m::USER_PANEL_H, spacing + 1., cx))
 }
 
 fn panels_card<H: SidebarHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
     use phoenix_theme::client_theme::{Level, fixed_bg, fixed_layer};
     a11y::named(div().id("user-area"), gpui::Role::Region, || phoenix_i18n::t!("a11y.user_area"))
         .flex_none()
-        .m(z(10.))
+        .m(z(panels_spacing()))
         .rounded(z(8.))
         .border_1()
         .border_color(t(idx::BORDER_MUTED))

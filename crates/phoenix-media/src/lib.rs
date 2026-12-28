@@ -12,6 +12,25 @@ use std::collections::HashSet;
 
 use gpui::{AnyElement, App, Global, ParentElement, SharedString, Styled, div, img, prelude::*, px};
 
+static DEVICE_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn set_device_scale(scale: f32) {
+    if scale.is_finite() && scale > 0. {
+        DEVICE_SCALE.store(scale.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub fn device_scale() -> f32 {
+    match f32::from_bits(DEVICE_SCALE.load(std::sync::atomic::Ordering::Relaxed)) {
+        s if s > 0. => s,
+        _ => 2.,
+    }
+}
+
+pub fn device_px(css: f32) -> u32 {
+    (css * device_scale()) as u32
+}
+
 pub const MAX_W: f32 = 550.;
 pub const MAX_H: f32 = 350.;
 
@@ -172,11 +191,14 @@ pub fn avatar_image(url: SharedString, size: f32) -> AnyElement {
     if hovered && let Some(cache) = lru::chat() {
         im = im.image_cache(&cache);
     }
+    let still = (hovered && !lru::ready(&url)).then(|| img(static_variant(&url)).absolute().top_0().left_0().size(px(size)).rounded_full());
     let key = url.clone();
     div()
         .id(gpui::ElementId::Name(format!("avatar-hover-{url}").into()))
         .flex_none()
+        .relative()
         .size(px(size))
+        .children(still)
         .child(im.id(anim_id(&url)).size(px(size)).rounded_full())
         .on_hover(move |h, window, _| {
             let changed = HOVERED_AVATAR.with(|cur| {

@@ -115,7 +115,8 @@ mod tests {
         let separator = buttons + 32. + b.pad_bottom;
         assert_eq!((ping, buttons, separator), (15., 59., 105.));
         let d = panel_box(false);
-        assert_eq!(d.pad_top + 32. + d.gap + 32. + d.pad_bottom, 100.);
+        let pad = phoenix_theme::space::md() - phoenix_theme::space::xs() + 4.;
+        assert_eq!(d.pad_top + 32. + d.gap + 32. + d.pad_bottom, 2. * pad + 76.);
     }
 
     #[test]

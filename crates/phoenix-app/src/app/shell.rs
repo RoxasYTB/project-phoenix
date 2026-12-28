@@ -20,7 +20,7 @@ impl PhoenixApp {
     pub(super) fn wire_root(&self, d: gpui::Stateful<gpui::Div>, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         d.key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &QuickSwitcher, w, cx| this.open_switcher(w, cx)))
+            .on_action(cx.listener(|this, _: &QuickSwitcher, w, cx| this.toggle_switcher(w, cx)))
             .on_action(cx.listener(Self::on_escape))
             .on_action(cx.listener(ui::settings::open_action))
             .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, _, cx| {
@@ -57,6 +57,10 @@ impl PhoenixApp {
 
     pub(super) fn root_layers(&mut self, boot: Option<gpui::AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut v = Vec::new();
+        if phoenix_ui_kit::tag::enabled() {
+            use phoenix_ui_kit::tag::Tag as _;
+            v.push(div().absolute().size_0().tag(|| phoenix_ui_kit::tag::LAYERS.into()).into_any_element());
+        }
         push(&mut v, ui::settings::render(self, window, cx));
         push(&mut v, ui::boost_layer::render(self, window, cx).map(|e| if crate::actions::with_modal(|m| m.is_some()) { gpui::deferred(e).with_priority(27).into_any_element() } else { e }));
         push(&mut v, ui::chat::panels::overlays(self, cx));
@@ -64,16 +68,23 @@ impl PhoenixApp {
         if let Some(sw) = self.switcher.as_ref() {
             v.push(ui::switcher::render(self, sw, cx).into_any_element());
         }
-        push(&mut v, ui::image_viewer::render(window, cx));
+        let viewer_on_profile = self.people.modal.is_some();
+        if !viewer_on_profile {
+            push(&mut v, ui::image_viewer::render(window, cx));
+        }
         push(&mut v, ui::autocomplete::render_for_edit(self, window, cx));
         push(&mut v, ui::pickers::render_overlays(self, window, cx));
         push(&mut v, ui::chat::app_launcher::render(self, window, cx));
         push(&mut v, ui::profile::overlays(self, window, cx));
+        if viewer_on_profile {
+            push(&mut v, ui::image_viewer::render(window, cx));
+        }
         push(&mut v, ui::tag_popout::render(self, window, cx));
         push(&mut v, ui::components::overlays(self, window, cx));
         push(&mut v, ui::voice_panel::overlays(self, window, cx));
         push(&mut v, ui::pip::render(self, window, cx));
         push(&mut v, crate::actions::overlays(self, window, cx));
+        push(&mut v, ui::safety_detail::layers(self, cx));
         push(&mut v, ui::pickers::render_status_picker(self, window, cx));
         push(&mut v, crate::shortcuts::render_help(self, window, cx));
         v.extend(boot);

@@ -36,7 +36,7 @@ pub trait PickerHost: phoenix_host::AppHost + PickersHost {
     fn picker_region(&self) -> Option<gpui::AnyElement>;
     fn picker_popout(el: gpui::AnyElement) -> gpui::AnyElement;
     fn picker_deferred(el: gpui::AnyElement) -> gpui::AnyElement;
-    fn picker_gif_favorite(gif: &phoenix_backend::types::pickers::GifItem, group: SharedString, cx: &App) -> gpui::AnyElement;
+    fn picker_gif_favorite(index: usize, gif: &phoenix_backend::types::pickers::GifItem, group: SharedString, cx: &App) -> gpui::AnyElement;
     fn picker_notify(&self, cx: &mut Context<Self>);
     fn picker_side_width(&self) -> f32;
     fn picker_mark_burst_education(&mut self);

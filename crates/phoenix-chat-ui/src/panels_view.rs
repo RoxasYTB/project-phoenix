@@ -54,7 +54,24 @@ pub fn overlays<H: ChatPanelsHost>(app: &H, cx: &mut Context<H>) -> Vec<AnyEleme
     if let Some((ch, m)) = &app.chat().confirm_pin {
         out.push(pin_modal(app, *ch, m, cx));
     }
+    if app.chat().confirm_suppress.is_some() {
+        out.push(suppress_modal(cx));
+    }
     out
+}
+
+fn suppress_modal<H: ChatPanelsHost>(cx: &mut Context<H>) -> AnyElement {
+    let e = cx.entity();
+    let e2 = e.clone();
+    crate::confirm::suppress_embeds(
+        Rc::new(move |_, cx| e.update(cx, |a, cx| crate::actions::ChatActionsHost::confirm_suppress(a, cx))),
+        Rc::new(move |_, cx| {
+            e2.update(cx, |a, cx| {
+                crate::composer_view::ChatSlices::chat_mut(a).confirm_suppress = None;
+                cx.notify();
+            })
+        }),
+    )
 }
 
 fn message_card<H: ChatPanelsHost>(app: &H, m: &Message, cx: &mut Context<H>) -> Div {
@@ -113,6 +130,15 @@ fn pin_modal<H: ChatPanelsHost>(app: &H, ch: Id, msg: &Message, cx: &mut Context
 
 thread_local! {
     static THREAD_SCROLL: gpui::ScrollHandle = gpui::ScrollHandle::new();
+    static THREAD_PENDING: std::cell::Cell<Option<(Id, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn thread_opened(thread: Id) {
+    THREAD_PENDING.with(|p| p.set(Some((thread, false))));
+}
+
+pub fn thread_sent(thread: Id) {
+    THREAD_PENDING.with(|p| p.set(Some((thread, true))));
 }
 
 fn forum_of<H: ChatPanelsHost>(app: &H, thread: Id) -> Option<&phoenix_model::Channel> {
@@ -176,9 +202,20 @@ pub fn thread_panel<H: ChatPanelsHost>(app: &H, width: gpui::Pixels, cx: &mut Co
         body = body.child(bar);
     }
     let tname = t.thread.name.clone();
+    let dm = app.channel(id).is_some_and(|c| c.guild.is_none());
     match app.mv_messages(id) {
         Some(entry) if entry.loaded_once => {
-            if entry.reached_start && forum_post_bar_absent(app, id) {
+            if let Some((pending, to_end)) = THREAD_PENDING.with(|p| p.get())
+                && pending == id
+            {
+                THREAD_PENDING.with(|p| p.set(None));
+                if to_end || forum_of(app, id).is_none() {
+                    scroll.scroll_to_bottom();
+                } else {
+                    scroll.set_offset(gpui::Point::default());
+                }
+            }
+            if entry.reached_start && !dm && forum_post_bar_absent(app, id) {
                 body = body.child(thread_intro(app, id, tname, entry));
             }
             for (m, r) in entry.msgs.iter().zip(entry.rendered.iter()) {
@@ -193,6 +230,7 @@ pub fn thread_panel<H: ChatPanelsHost>(app: &H, width: gpui::Pixels, cx: &mut Co
         thread: id,
         name: t.thread.name.clone(),
         is_post: forum_of(app, id).is_some(),
+        dm,
         width,
         input: t.input.clone(),
         empty: t.input.read(cx).value().is_empty(),
@@ -207,13 +245,26 @@ pub fn thread_panel<H: ChatPanelsHost>(app: &H, width: gpui::Pixels, cx: &mut Co
     Some(thread_frame(root, frame, body, cx))
 }
 
-pub fn new_messages_bar<H: ChatPanelsHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElement> {
-    crate::bars::new_messages_bar(app.chat().new_messages, cx)
+pub fn new_messages_bar<H: crate::summaries::SummariesHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElement> {
+    let nm = app.chat().new_messages;
+    let Some((ch, list)) = app.sel().channel.and_then(|c| crate::summaries::for_channel(app, c, cx).map(|l| (c, l))) else {
+        return crate::bars::new_messages_bar(nm, None, cx);
+    };
+    let bar = match nm {
+        Some(_) => {
+            let pill = crate::summaries::pill(ch, &list, true, cx);
+            crate::bars::new_messages_bar(nm, Some(pill), cx)?
+        }
+        None => crate::summaries::standalone_bar(ch, &list, cx),
+    };
+    let drop = crate::summaries::dropdown(app, ch, &list, cx);
+    Some(div().absolute().top_0().left_0().right_0().child(bar).children(drop).into_any_element())
 }
 
 pub fn jump_bar<H: ChatPanelsHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElement> {
     let scrolled_up = app.chat().more_after || crate::detached::is_detached(app);
-    crate::bars::jump_bar(scrolled_up, app.chat().reply_return.filter(|(ch, _)| Some(*ch) == app.sel().channel), cx)
+    let loading = app.sel().channel.and_then(|c| app.history(c)).filter(|e| e.detached && e.loading).and_then(|e| e.jumping_present);
+    crate::bars::jump_bar(scrolled_up, app.chat().reply_return.filter(|(ch, _)| Some(*ch) == app.sel().channel), loading, cx)
 }
 
 pub fn track_drop<H: ChatPanelsHost>(el: gpui::Stateful<Div>, zone: Zone) -> gpui::Stateful<Div> {

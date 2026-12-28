@@ -55,6 +55,11 @@ impl Chat {
         self.window.update(&mut self.vcx, |a, _, _| f(a)).unwrap()
     }
 
+    fn wheel(&mut self, at: gpui::Point<gpui::Pixels>, dy: f32) {
+        self.vcx.simulate_event(gpui::ScrollEvent { position: at, delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(dy))), ..Default::default() });
+        self.vcx.run_until_parked();
+    }
+
     fn y_of(&mut self, id: Id) -> Option<f32> {
         let ch = self.channel;
         self.read(|a| {
@@ -163,3 +168,31 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
     }
     arm_before_main
 };
+
+#[gpui::test]
+fn scrolling_back_to_bottom_marks_the_channel_read(cx: &mut TestAppContext) {
+    let mut chat = setup(cx);
+    let ch = chat.channel;
+    for _ in 0..30 {
+        if rows::is_settled() {
+            break;
+        }
+        chat.draw();
+    }
+    let at = chat.read(|a| a.lists.message_list.viewport_bounds().center());
+    chat.vcx.simulate_mouse_move(at, None::<gpui::MouseButton>, gpui::Modifiers::none());
+    chat.vcx.run_until_parked();
+    chat.act(|a, _| {
+        let last = a.messages[&ch].msgs.last().unwrap().id;
+        a.chat.unread_marker = Some((ch, last));
+    });
+    chat.wheel(at, 800.);
+    chat.wheel(at, 800.);
+    assert!(!chat.read(|a| a.chat.at_bottom), "the chat did not scroll away from the bottom");
+    chat.wheel(at, -800.);
+    chat.wheel(at, -800.);
+    chat.act(|a, _| a.window_focused = true);
+    chat.wheel(at, -1.);
+    assert!(chat.read(|a| a.chat.at_bottom), "the chat did not follow the tail again at the bottom");
+    assert!(chat.read(|a| a.chat.unread_marker.is_none()), "the channel was not marked read at the bottom");
+}

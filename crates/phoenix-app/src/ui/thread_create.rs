@@ -103,12 +103,18 @@ impl PhoenixApp {
             self.action(ActionRequest::CreateThread { channel, msg, name }, cx, move |a, r, cx| match r {
                 Ok(ActionReply::Channel(id)) => {
                     a.attach_thread_to_message(channel, msg, crate::model::ThreadRef { id, name: thread_name.clone().into(), message_count: 0 }, cx);
+                    a.messages.entry(id).or_default();
                     a.show_created_thread(&form, id, thread_name, handle, cx);
                     if !starter.is_empty() {
                         let fut = a.backend.send_message(id, starter, None);
                         cx.spawn(async move |this, cx| {
-                            if let Ok(m) = fut.await {
-                                let _ = this.update(cx, |this, cx| this.append_message(m, cx));
+                            match fut.await {
+                                Ok(m) => {
+                                    let _ = this.update(cx, |this, cx| this.append_message(m, cx));
+                                }
+                                Err(e) => {
+                                    let _ = this.update(cx, |this, cx| this.parity_toast(e.0, cx));
+                                }
                             }
                         })
                         .detach();
@@ -128,12 +134,18 @@ impl PhoenixApp {
         let thread_name = name.clone();
         self.action(ActionRequest::CreateStandaloneThread { channel, name, private, announcement }, cx, move |a, r, cx| match r {
             Ok(ActionReply::Channel(id)) => {
+                a.messages.entry(id).or_default();
                 a.show_created_thread(&form, id, thread_name, handle, cx);
                 if !starter.is_empty() {
                     let fut = a.backend.send_message(id, starter, None);
                     cx.spawn(async move |this, cx| {
-                        if let Ok(m) = fut.await {
-                            let _ = this.update(cx, |this, cx| this.append_message(m, cx));
+                        match fut.await {
+                            Ok(m) => {
+                                let _ = this.update(cx, |this, cx| this.append_message(m, cx));
+                            }
+                            Err(e) => {
+                                let _ = this.update(cx, |this, cx| this.parity_toast(e.0, cx));
+                            }
                         }
                     })
                     .detach();
@@ -156,5 +168,67 @@ impl PhoenixApp {
                 })
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::{
+        app::PhoenixApp,
+        backend::{Backend, Credentials},
+        mock::MockBackend,
+        model::{ChannelKind, Id, Message},
+    };
+
+    #[gpui::test]
+    fn creating_a_thread_keeps_the_starter_message_in_the_side_panel(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        let ch = window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let g = app.guilds[0].id;
+                app.select_guild(Some(g), cx);
+                let ch = app.guild_channels[&g].iter().copied().find(|c| app.channels[c].kind == ChannelKind::Text).unwrap();
+                app.select_channel(ch, cx);
+                ch
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let src = window
+            .update(cx, |app, window, cx| {
+                let src = app.messages[&ch].msgs.last().unwrap().id;
+                app.open_create_thread_from(ch, src, window, cx);
+                let form = app.chat.create_thread.as_ref().unwrap();
+                let (name, starter) = (form.name.clone(), form.starter.clone());
+                name.update(cx, |i, cx| i.set_value("Plan", window, cx));
+                starter.update(cx, |i, cx| i.set_value("First reply", window, cx));
+                app.submit_create_thread(window, cx);
+                src
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, _, cx| {
+                assert_eq!(app.chat.thread.as_ref().map(|t| t.thread.id), Some(src));
+                let entry = app.messages.get(&src).expect("thread messages entry");
+                assert!(entry.loaded_once);
+                assert!(entry.msgs.iter().any(|m| m.content.as_ref() == "First reply"));
+                let trigger = Message { id: src, channel: src, content: "Trigger".into(), ..Default::default() };
+                app.insert_history(src, vec![trigger], false, cx);
+                let entry = app.messages.get(&src).expect("thread messages entry after reload");
+                assert_eq!(entry.msgs.first().map(|m| m.content.as_ref()), Some("Trigger"));
+                assert_eq!(entry.msgs.last().map(|m| m.content.as_ref()), Some("First reply"));
+                assert_eq!(entry.msgs.iter().filter(|m| m.content.as_ref() == "First reply").count(), 1);
+                app.messages.remove(&src);
+                let late = Message { id: Id(u64::MAX - 1), channel: src, content: "Late reply".into(), ..Default::default() };
+                app.append_message(late, cx);
+                assert!(app.messages.get(&src).is_some_and(|e| e.msgs.iter().any(|m| m.content.as_ref() == "Late reply")));
+            })
+            .unwrap();
     }
 }

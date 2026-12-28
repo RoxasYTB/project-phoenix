@@ -297,7 +297,55 @@ impl<M: InputModeKind> InputBaseState<M> {
         crate::LayoutDirection::global(cx).is_rtl() && !self.is_code_editor()
     }
 
+    /// Where Left (or Right) takes the caret at `offset` when its line has right-to-left text:
+    /// the next stop on screen, or across the line edge to the neighbouring line. `None` on a
+    /// line without right-to-left text, which keeps the logical movement.
+    pub(super) fn visual_target(&self, offset: usize, rightward: bool) -> Option<usize> {
+        if self.masked || self.is_code_editor() {
+            return None;
+        }
+        let last_layout = self.last_layout.as_ref()?;
+        let point = self.text.offset_to_point(offset);
+        let line_text: String = self.text.slice_line(point.row).into();
+        if !gpui::has_right_to_left_text(&line_text) {
+            return None;
+        }
+        let line = last_layout.line(point.row)?;
+        let line_start = offset - point.column;
+        if let Some(column) =
+            line.visual_step(point.column, rightward, self.line_end_affinity_at(offset))
+        {
+            return Some(line_start + column);
+        }
+        Some(if point.column == 0 {
+            self.previous_boundary(offset)
+        } else if point.column >= line_text.len() {
+            self.next_boundary(offset)
+        } else {
+            offset
+        })
+    }
+
+    fn move_visually(&mut self, rightward: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.selections.is_single() || !self.active_selection().is_empty() {
+            return false;
+        }
+        let Some(target) = self.visual_target(self.cursor(), rightward) else {
+            return false;
+        };
+        self.move_all_cursors(
+            move |s, _| (target, s.preferred_column_for(target), false),
+            None,
+            window,
+            cx,
+        );
+        true
+    }
+
     pub(super) fn left(&mut self, _: &MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.move_visually(false, window, cx) {
+            return;
+        }
         if self.arrows_mirrored(cx) {
             self.move_forward(window, cx);
         } else {
@@ -306,6 +354,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn right(&mut self, _: &MoveRight, window: &mut Window, cx: &mut Context<Self>) {
+        if self.move_visually(true, window, cx) {
+            return;
+        }
         if self.arrows_mirrored(cx) {
             self.move_backward(window, cx);
         } else {

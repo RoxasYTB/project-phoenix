@@ -7,6 +7,7 @@ use phoenix_backend::backend::Backend as _;
 use phoenix_host::AppHost;
 use phoenix_model::Id;
 use phoenix_theme::{c, generated::idx, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 pub const NAME_ROW_GROUP: &str = "profile-name-row";
 
@@ -158,6 +159,7 @@ pub fn note_section<H: AppHost>(note: Option<SharedString>, uid: Id, cx: &mut Co
                 .text_size(z(14.))
                 .line_height(z(18.))
                 .text_color(c(tok(idx::TEXT_DEFAULT)))
+                .node("field", || "profile-note".into())
                 .child(Input::new(&input).appearance(false).bordered(false))
                 .into_any_element(),
         );
@@ -173,6 +175,7 @@ pub fn note_section<H: AppHost>(note: Option<SharedString>, uid: Id, cx: &mut Co
             .text_size(z(14.))
             .line_height(z(18.))
             .text_color(c(tok(idx::TEXT_DEFAULT)))
+            .node("field", || "profile-note".into())
             .on_click(cx.listener(move |a: &mut H, _, window, cx| start_note_edit(a, uid, window, cx)))
             .child(note)
             .into_any_element(),
@@ -230,7 +233,8 @@ pub fn modal_note<H: AppHost>(note: SharedString, uid: Id, look: NoteLook, cx: &
             .min_h(z(46.))
             .rounded(z(3.))
             .when(focused, |d| d.bg(c(tok(idx::USER_PROFILE_NOTE_BACKGROUND_FOCUS)))),
-    };
+    }
+    .node("field", || "profile-note".into());
     let field = match editing {
         Some(input) => field.child(Textarea::new(&input).appearance(false).bordered(false)),
         None => field

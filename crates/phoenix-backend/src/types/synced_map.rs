@@ -72,6 +72,7 @@ pub static ENTRIES: &[Entry] = &[
     b("quiet-mode", &[7, 5], false),
     b("share-update", &[7, 24], true),
     b("act-online", &[7, 25], true),
+    b("act-status", &[7, 27], true),
     b("act-friends", &[8, 1], true),
     b("act-voice", &[8, 2], true),
     Entry { id: "fr-everyone", path: &[8, 11], wrapper: true, kind: Kind::Bits(8), default: 1 },

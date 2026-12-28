@@ -75,7 +75,8 @@ pub fn tab_bar<H: AppHost>(sel: InboxTab, on_tab: OnTab<H>, cx: &mut Context<H>)
         .mx(z(-16.))
         .flex()
         .border_b_1()
-        .border_color(tk(idx::BORDER_SUBTLE));
+        .border_color(tk(idx::BORDER_SUBTLE))
+        .node("tablist", || "inbox-tabs".into());
     for (i, (t, id, key)) in TABS.into_iter().enumerate() {
         let on = t == sel;
         bar = bar.child(
@@ -88,6 +89,7 @@ pub fn tab_bar<H: AppHost>(sel: InboxTab, on_tab: OnTab<H>, cx: &mut Context<H>)
                 .relative()
                 .px(z(8.))
                 .pb(z(16.))
+                .mb(z(-1.))
                 .flex()
                 .justify_center()
                 .when(!on, |d| d.cursor_pointer())
@@ -103,7 +105,7 @@ pub fn tab_bar<H: AppHost>(sel: InboxTab, on_tab: OnTab<H>, cx: &mut Context<H>)
                 })
                 .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(phoenix_i18n::t!(key)))
                 .when(on, |d| {
-                    d.child(div().absolute().left_0().right_0().bottom(z(-1.)).h(z(2.)).rounded_t(z(2.)).bg(tk(idx::TEXT_BRAND)))
+                    d.child(div().absolute().left_0().right_0().bottom_0().h(z(2.)).rounded_t(z(2.)).bg(tk(idx::TEXT_BRAND)))
                 }),
         );
     }
@@ -118,6 +120,7 @@ pub fn caught_up(tip: Option<SharedString>) -> AnyElement {
         .flex_col()
         .items_center()
         .justify_center()
+        .node("region", || "inbox-caught-up".into())
         .child(
             div()
                 .mb(z(16.))
@@ -291,6 +294,8 @@ pub fn scheduled_demo() -> AnyElement {
         )
         .into_any_element()
 }
+
+pub const STUCK_GAP: f32 = 8.;
 
 #[derive(Clone, Copy, Default)]
 pub struct Stick {

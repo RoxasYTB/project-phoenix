@@ -14,6 +14,7 @@ pub struct Snap {
     pub mute: bool,
     pub channel: Option<Id>,
     pub stage: bool,
+    pub invited: bool,
     pub afk: bool,
     pub connected: bool,
     pub reconnecting: bool,
@@ -23,10 +24,38 @@ pub struct Snap {
     pub me: Id,
     pub incoming: bool,
     pub outgoing: bool,
+    pub activities: Vec<(u64, Vec<u64>)>,
 }
 
 pub fn cues(a: &Snap, b: &Snap, moved: bool) -> Vec<&'static str> {
-    voice_cues(a, b, moved)
+    let mut out = voice_cues(a, b, moved);
+    out.extend(activity_cue(a, b));
+    out
+}
+
+pub fn activity_cue(a: &Snap, b: &Snap) -> Option<&'static str> {
+    b.channel?;
+    let mine = |s: &Snap| s.activities.iter().find(|(_, u)| u.contains(&s.me.0)).map(|(_, u)| u.len());
+    let (before, after) = (mine(a), mine(b));
+    let mut cue = None;
+    if a.activities.len() < b.activities.len() && a.channel.is_some() {
+        cue = Some("activity_launch");
+    }
+    if after.is_none() && before.is_some() {
+        cue = Some("activity_end");
+    }
+    if before.is_none() && after.is_some_and(|n| n > 1) {
+        cue = Some("activity_user_join");
+    }
+    if let (Some(x), Some(y)) = (before, after) {
+        if y > x {
+            cue = Some("activity_user_join");
+        }
+        if y < x {
+            cue = Some("activity_user_left");
+        }
+    }
+    cue
 }
 
 pub fn toggle_cue(a: &Snap, b: &Snap) -> Option<&'static str> {
@@ -52,6 +81,9 @@ fn voice_cues(a: &Snap, b: &Snap, moved: bool) -> Vec<&'static str> {
         }
     } else if a.connected && !b.connected && !b.reconnecting && !a.stage {
         out.push("disconnect");
+    }
+    if b.invited && !a.invited && b.channel.is_some() {
+        out.push("reconnect");
     }
     if moved && a.channel.is_some() && b.channel.is_some() && a.channel != b.channel {
         out.push("user_moved");
@@ -180,6 +212,27 @@ mod tests {
     }
 
     #[test]
+    fn activity_cues_follow_the_client() {
+        let a = s();
+        let launched = Snap { activities: vec![(7, vec![5])], ..a.clone() };
+        assert_eq!(activity_cue(&a, &launched), Some("activity_launch"));
+        let joined = Snap { activities: vec![(7, vec![5, 9])], ..a.clone() };
+        assert_eq!(activity_cue(&launched, &joined), Some("activity_user_join"));
+        let third = Snap { activities: vec![(7, vec![5, 9, 6])], ..a.clone() };
+        assert_eq!(activity_cue(&joined, &third), Some("activity_user_join"));
+        assert_eq!(activity_cue(&third, &joined), Some("activity_user_left"));
+        assert_eq!(activity_cue(&joined, &launched), Some("activity_end"));
+        let alone = Snap { activities: vec![(7, vec![9])], ..a.clone() };
+        assert_eq!(activity_cue(&a, &alone), Some("activity_launch"));
+        assert_eq!(activity_cue(&alone, &a), Some("activity_end"));
+        let watching = Snap { activities: vec![(7, vec![5, 6])], ..a.clone() };
+        assert_eq!(activity_cue(&launched, &watching), None, "others joining an activity we are not in");
+        let idle = Snap { channel: None, connected: false, ..joined.clone() };
+        assert_eq!(activity_cue(&joined, &Snap { activities: vec![], ..idle }), None, "leaving voice is silent");
+        assert_eq!(cues(&a, &launched, false), ["activity_launch"]);
+    }
+
+    #[test]
     fn voice_cues() {
         let a = s();
         assert!(cues(&a, &Snap { deaf: true, ..a.clone() }, false).is_empty(), "restored state is silent");
@@ -207,5 +260,9 @@ mod tests {
         let reconn = Snap { connected: false, reconnecting: true, ..a.clone() };
         assert!(cues(&a, &reconn, false).is_empty(), "entering reconnect does not play disconnect");
         assert_eq!(cues(&reconn, &a, false), ["reconnect"]);
+        let stage = Snap { stage: true, ..a.clone() };
+        let invited = Snap { invited: true, ..stage.clone() };
+        assert_eq!(cues(&stage, &invited, false), ["reconnect"], "an invite to speak plays the client cue");
+        assert!(cues(&invited, &invited, false).is_empty());
     }
 }

@@ -131,7 +131,7 @@ fn guild_preview<H: ReportHost>(app: &H, guild: Id) -> gpui::Div {
 
 fn reported_user<H: ReportHost>(app: &H, target: &ReportTarget) -> Option<(Id, Option<Id>)> {
     match *target {
-        ReportTarget::Message { channel, message } => {
+        ReportTarget::Message { channel, message } | ReportTarget::FirstDm { channel, message } => {
             let ch = Id(channel.0);
             let m = app.reported_message(ch, Id(message.0))?;
             Some((m.author, Some(ch)))
@@ -199,7 +199,7 @@ fn more_you_can_do<H: ReportHost>(app: &H, r: &Report, n: &ReportNode, cx: &mut 
         return None;
     }
     let (user, channel) = reported_user(app, &r.target)?;
-    let msg_target = matches!(r.target, ReportTarget::Message { .. });
+    let msg_target = matches!(r.target, ReportTarget::Message { .. } | ReportTarget::FirstDm { .. });
     let name = user_name(app, user, channel);
     let blocked = app.is_blocked(user);
     let ignored = app.is_ignored(user);
@@ -244,7 +244,7 @@ fn more_you_can_do<H: ReportHost>(app: &H, r: &Report, n: &ReportNode, cx: &mut 
                 }
             }
             _ => {
-                if let ReportTarget::Message { message, .. } = target {
+                if let ReportTarget::Message { message, .. } | ReportTarget::FirstDm { message, .. } = target {
                     a.delete_message(Id(message.0), cx);
                 }
             }
@@ -261,7 +261,7 @@ fn more_you_can_do<H: ReportHost>(app: &H, r: &Report, n: &ReportNode, cx: &mut 
 }
 
 fn recommended_settings<H: ReportHost>(app: &H, r: &Report, n: &ReportNode, cx: &mut Context<H>) -> Option<gpui::Div> {
-    let ReportTarget::Message { channel, .. } = r.target else { return None };
+    let (ReportTarget::Message { channel, .. } | ReportTarget::FirstDm { channel, .. }) = r.target else { return None };
     if !n.has("settings_upsells") {
         return None;
     }
@@ -348,7 +348,7 @@ pub fn render<H: ReportHost>(app: &H, r: &Report, cx: &mut Context<H>) -> AnyEle
                 top = top.child(sub);
             }
             match r.target {
-                ReportTarget::Message { channel, message } if n.has("message_preview") => {
+                ReportTarget::Message { channel, message } | ReportTarget::FirstDm { channel, message } if n.has("message_preview") => {
                     body = body.children(message_preview(app, Id(channel.0), Id(message.0)).map(|d| d.mb(z(8.))));
                 }
                 ReportTarget::User { user, .. } if n.has("user_preview") => body = body.child(user_preview(app, Id(user.0)).mb(z(8.))),

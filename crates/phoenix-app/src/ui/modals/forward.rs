@@ -22,6 +22,10 @@ impl ForwardHost for PhoenixApp {
         destinations_of(self, query, favorites)
     }
 
+    fn forward_channel(&self, id: Id) -> Option<&crate::model::Channel> {
+        self.channels.get(&id).or_else(|| self.nav.find_thread(id))
+    }
+
     fn is_group_dm(&self, channel: Id) -> bool {
         self.nav.extras.get(&channel).is_some_and(|e| e.recipients > 1 || e.group_icon.is_some())
     }
@@ -66,6 +70,13 @@ impl ForwardHost for PhoenixApp {
     }
 }
 
+fn thread_sub(parent: &SharedString, last: Option<Id>) -> SharedString {
+    match last {
+        Some(m) => format!("{parent} \u{2022} {}", phoenix_i18n::stamps::recent((((m.0 >> 22) + 1_420_070_400_000) / 1000) as i64)).into(),
+        None => parent.clone(),
+    }
+}
+
 pub fn destinations(app: &PhoenixApp, q: &str) -> Vec<(Id, SharedString, Option<SharedString>)> {
     destinations_of(app, q, false)
 }
@@ -87,6 +98,10 @@ fn destinations_of(app: &PhoenixApp, q: &str, favorites: bool) -> Vec<(Id, Share
             };
             if let Some(ch) = app.channels.get(id).filter(kinds).filter(|c| !favorites || !crate::ui::favorites::is_favorite(app, c.id)) {
                 out.push((*id, ch.name.clone(), Some(g.name.clone())));
+            }
+            let parent = app.channels.get(id).map(|c| c.name.clone()).unwrap_or_default();
+            for t in app.nav.threads.get(id).into_iter().flatten().filter(|t| !favorites || !crate::ui::favorites::is_favorite(app, t.id)) {
+                out.push((t.id, t.name.clone(), Some(thread_sub(&parent, app.thread_state(t.id).last_message))));
             }
         }
     }

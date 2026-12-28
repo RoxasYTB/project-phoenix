@@ -31,8 +31,5 @@ phoenix-text = { path = "../phoenix-text" }
 phoenix-ui-kit = { path = "../phoenix-ui-kit" }
 phoenix-voice = { path = "../phoenix-voice", features = ["audio"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "5.19", default-features = false, features = ["async-io"] }
-
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }

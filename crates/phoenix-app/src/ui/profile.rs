@@ -30,6 +30,18 @@ impl PhoenixApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_profile_at(user, guild, at, None, window, cx);
+    }
+
+    pub fn open_profile_at(
+        &mut self,
+        user: Id,
+        guild: Option<Id>,
+        at: Point<Pixels>,
+        beside: Option<gpui::Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         crate::ui::profile_toolbar::reset();
         phoenix_profile_ui::role_picker::close();
         if self.people.popout.as_ref().is_some_and(|p| p.user == user) {
@@ -46,7 +58,7 @@ impl PhoenixApp {
         });
         self.people.status_picker = false;
         let anchor = row_anchor(user).filter(|b| b.contains(&at));
-        self.people.popout = Some(Popout { user, guild, at, anchor, note: note.clone(), _sub: sub });
+        self.people.popout = Some(Popout { user, guild, at, anchor, beside, note: note.clone(), _sub: sub });
         let backend = self.backend.clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut got = None;
@@ -103,12 +115,7 @@ impl PhoenixApp {
 
     pub fn message_user(&mut self, user: Id, cx: &mut Context<Self>) {
         self.people.close_overlays();
-        let fut = self.backend.open_dm(user);
-        cx.spawn(async move |this, cx| {
-            let Ok(ch) = fut.await else { return };
-            let _ = this.update(cx, |a, cx| a.select_channel(ch, cx));
-        })
-        .detach();
+        self.open_dm_with(user, cx);
         cx.notify();
     }
 }
@@ -141,7 +148,11 @@ pub fn overlays(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixA
     );
     let vp = window.viewport_size();
     if let Some(p) = &app.people.popout {
-        let (x, y) = popout_origin(p.at, p.anchor);
+        let w = popout_width(app.people.profiles.get(&p.user).is_some_and(|pr| pr.theme.is_some()));
+        let (x, y) = match p.beside {
+            Some(b) => beside_origin(b, vp.width, w),
+            None => popout_origin(p.at, p.anchor, w),
+        };
         out.push(
             gpui::anchored()
                 .position(gpui::point(x, y))
@@ -153,7 +164,7 @@ pub fn overlays(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixA
                     div()
                         .id("profile-popout")
                         .tag(|| "user-popout".into())
-                        .w(px(POPOUT_W + if app.people.profiles.get(&p.user).is_some_and(|x| x.theme.is_some()) { 4. } else { 0. }))
+                        .w(px(w))
                         .max_h(vp.height - px(20.))
                         .flex()
                         .flex_col()

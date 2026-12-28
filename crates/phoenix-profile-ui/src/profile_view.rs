@@ -7,7 +7,7 @@ use phoenix_backend::types::profile_activity::RecentGame;
 use phoenix_i18n::t;
 use phoenix_model::{Id, Presence, User};
 use phoenix_theme::{c, generated::idx, profile_theme, tok, z};
-use phoenix_ui_kit::{controls, scrollbar, tooltip::tip};
+use phoenix_ui_kit::{controls, scrollbar, tag::Tag as _, tooltip::tip};
 
 use crate::card::{self, TAB_BOARD, TAB_FRIENDS, TAB_SERVERS, TAB_WISHLIST};
 use crate::header::{HeaderHost, avatar_block, banner, bio_block, ensure_avatar_colour, info, mod_view_allowed, mutual_guilds_in_rail_order, mutuals_row, name_block_clickable};
@@ -61,6 +61,7 @@ pub fn roles_section<H: HeaderHost + RolesHost>(app: &H, guild: Option<Id>, uid:
             .flex()
             .flex_col()
             .gap(z(4.))
+            .node("region", || "profile-roles-section".into())
             .child(section_heading(if roles.len() == 1 { t!("profile.role") } else { t!("profile.roles") }))
             .child(roles_block(app, guild, uid, roles, true, cx))
     })
@@ -109,14 +110,14 @@ fn popout_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, cx
     let header = div()
         .relative()
         .flex_none()
-        .min_h(z(105. + 35.))
+        .min_h(z(105. + if theme.is_some() { 33. } else { 35. }))
         .child(banner::<H>(&i, 105., if theme.is_some() { 6. } else { 8. }))
         .child(
             div()
                 .id(("profile-avatar", uid.0))
                 .absolute()
-                .left(z(10.))
-                .top(z(55.))
+                .left(z(if theme.is_some() { 8. } else { 10. }))
+                .top(z(if theme.is_some() { 53. } else { 55. }))
                 .cursor_pointer()
                 .on_click(card::open_profile_click(e.clone(), uid))
                 .child(avatar_block::<H>(&i, 80., 6., bg)),
@@ -201,7 +202,7 @@ fn popout_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, cx
         body = body.child(roles_block(app, guild, uid, i.roles.clone(), false, cx));
     }
 
-    let footer = if me { Some(card::popout_footer_column(H::edit_profile_button(uid, guild, cx))) } else { None };
+    let footer = if me { Some(card::popout_footer_column(H::edit_profile_button(uid, guild, cx).node("button", || "profile-edit-btn".into()))) } else { None };
     let footer = footer.or_else(|| app.can_dm(uid, guild).then(|| card::popout_message_bar(uid, i.display.clone(), e.clone())));
 
     let (fx_sku, frame_sku) = i.prof.map(|p| (p.effect_sku, p.frame_sku)).unwrap_or_default();
@@ -259,7 +260,6 @@ fn modal_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, vp:
     let mb = modal_box(f32::from(vw), f32::from(vp.height), false);
     let pw = modal_profile_w(f32::from(vw), false);
     let pad = if f32::from(vw) >= 1025. { 48. } else { 32. };
-    let system_bar = mb.system_bar;
     use card::BANNER;
 
     let e2 = e.clone();
@@ -327,7 +327,7 @@ fn modal_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, vp:
                 pbody = pbody.child(bio_block::<H>(p.bio.clone(), false, None));
             }
             let since = member_since_row(app, p, guild);
-            pbody = pbody.child(card::heading_group(section_heading(t!("profile.member_since")), since));
+            pbody = pbody.child(card::heading_group(section_heading(t!("profile.member_since")).node("heading", || "profile-heading-member-since".into()), since));
             if let Some(t) = rel_info.filter(|r| r.0 == RelationshipKind::Friend).and_then(|r| r.1) {
                 pbody = pbody.child(card::heading_group(section_heading(t!("profile.friends_since")), card::date_text(H::format_date(t))));
             }
@@ -343,7 +343,15 @@ fn modal_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, vp:
 
     let profile = card::modal_profile_shell(pw, theme, card_bg)
         .child(banner::<H>(&i, BANNER, 16.))
-        .child(card::modal_avatar_slot(avatar_block::<H>(&i, card::AV, card::RING, card_bg)))
+        .child(card::modal_avatar_slot(match crate::header::view_avatar(&i) {
+            Some(open) => div()
+                .id(("profile-modal-avatar", uid.0))
+                .cursor_pointer()
+                .tooltip(tip(t!("profile.view_avatar")))
+                .on_click(open)
+                .child(avatar_block::<H>(&i, card::AV, card::RING, card_bg)),
+            None => div().id(("profile-modal-avatar", uid.0)).child(avatar_block::<H>(&i, card::AV, card::RING, card_bg)),
+        }))
         .children(toolbar::status(app, uid, guild, Layout::Modal, theme.is_some(), i.custom.clone(), cx).map(card::modal_status_slot))
         .children(toolbar::toast(uid, BANNER))
         .child(card::modal_banner_spacer())
@@ -487,7 +495,7 @@ fn modal_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, vp:
     let right = card::tabs_column(card::tab_bar(tabs), card::tab_scroller(sel, panel));
 
     let backdrop = i.prof.and_then(|p| p.banner.clone()).and_then(|b| profile_bg::get(&b, mb.w, cx));
-    let close = card::close_button(system_bar, e.clone());
+    let close = card::close_button(&mb, e.clone());
 
     card::modal_frame(&mb, pad, theme, backdrop)
         .child({

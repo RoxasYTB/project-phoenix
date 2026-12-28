@@ -75,9 +75,9 @@ fn render_inner<H: StatusViewHost>(app: &H, window: &mut Window, cx: &mut Contex
     })
     .on_click(|_, w, _| set_sub(!status_open(), w))
     .when(sub_open, |d| {
-        d.child(deferred(
-            anchored().position_mode(gpui::AnchoredPositionMode::Local).position(point(px(252. + 12.), px(-14.))).snap_to_window().child(status_submenu(app, cx)),
-        ))
+        d.child(div().absolute().top_0().left_0().child(deferred(
+            anchored().position_mode(gpui::AnchoredPositionMode::Local).position(point(z(252. + 12.), z(-14.))).snap_to_window().child(phoenix_theme::profile_theme::scoped(None, || status_submenu(cx))),
+        )))
     });
     let hover_off = |id: &'static str, ic: &str, label: SharedString| {
         pop_row(id, icon(ic), text(label), None, false).on_hover(|h, w, _| {
@@ -143,7 +143,7 @@ fn render_inner<H: StatusViewHost>(app: &H, window: &mut Window, cx: &mut Contex
         .overflow_y_scroll()
         .track_scroll(&phoenix_ui_kit::scrollbar::handle("acct-body"))
         .pt(z(4.))
-        .pr(z(8.))
+        .pr(z(16.))
         .pb(z(16.))
         .pl(z(16.))
         .flex()
@@ -202,5 +202,6 @@ fn render_inner<H: StatusViewHost>(app: &H, window: &mut Window, cx: &mut Contex
                 .child(phoenix_ui_kit::scrollbar::host(phoenix_ui_kit::scrollbar::Bar::Thin).flex_1().min_h_0().child(body).children(phoenix_ui_kit::scrollbar::bar_for("acct-body", phoenix_ui_kit::scrollbar::Bar::Thin))),
         );
 
-    div().absolute().left(px(10.)).bottom(px(76.)).child(card).into_any_element()
+    let xs = phoenix_theme::space::xs();
+    div().absolute().left(px(xs)).bottom(px(xs + 66.)).child(card).into_any_element()
 }

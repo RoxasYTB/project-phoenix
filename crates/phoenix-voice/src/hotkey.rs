@@ -42,24 +42,41 @@ impl Drop for GlobalPtt {
 }
 
 pub fn xdg_trigger(keystroke: &str) -> String {
-    keystroke
-        .split('-')
+    let (mods, key) = crate::keystroke::split(keystroke);
+    mods.split('-')
         .filter(|p| !p.is_empty())
         .map(|p| match p {
-            "ctrl" => "CTRL".to_string(),
-            "alt" => "ALT".to_string(),
-            "shift" => "SHIFT".to_string(),
-            "cmd" | "super" | "platform" => "LOGO".to_string(),
-            "space" => "space".to_string(),
-            k => k.to_string(),
+            "ctrl" => "CTRL",
+            "alt" => "ALT",
+            "shift" => "SHIFT",
+            "cmd" | "win" | "super" | "platform" => "LOGO",
+            k => k,
         })
+        .chain((!key.is_empty()).then(|| xkb_name(key)))
         .collect::<Vec<_>>()
         .join("+")
 }
 
+fn xkb_name(key: &str) -> &str {
+    match key {
+        "-" => "minus",
+        "=" => "equal",
+        ";" => "semicolon",
+        "'" => "apostrophe",
+        "," => "comma",
+        "." => "period",
+        "/" => "slash",
+        "\\" => "backslash",
+        "[" => "bracketleft",
+        "]" => "bracketright",
+        "`" => "grave",
+        k => k,
+    }
+}
+
 pub fn eligible(keystroke: &str) -> bool {
-    let mut keys = keystroke.split('-').filter(|p| !p.is_empty() && !matches!(*p, "ctrl" | "alt" | "shift" | "cmd" | "super" | "platform"));
-    keys.next().is_some() && keys.next().is_none()
+    let (mods, key) = crate::keystroke::split(keystroke);
+    !key.is_empty() && !crate::keystroke::is_modifier(key) && mods.split('-').filter(|p| !p.is_empty()).all(crate::keystroke::is_modifier)
 }
 
 pub fn start(
@@ -148,5 +165,12 @@ mod tests {
         assert!(super::eligible("grave"));
         assert!(!super::eligible("ctrl"));
         assert!(!super::eligible(""));
+        assert_eq!(super::xdg_trigger("ctrl--"), "CTRL+minus");
+        assert_eq!(super::xdg_trigger("`"), "grave");
+        assert_eq!(super::xdg_trigger("alt-;"), "ALT+semicolon");
+        assert!(super::eligible("ctrl--"));
+        assert!(super::eligible("-"));
+        assert!(!super::eligible("ctrl-"));
+        assert!(!super::eligible("ctrl-m-k"));
     }
 }

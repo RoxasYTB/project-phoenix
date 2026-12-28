@@ -12,8 +12,8 @@ impl AttachHost for PhoenixApp {
         self.chat.sending.iter().find(|s| s.nonce == Some(nonce))
     }
 
-    fn cancel_sending(&mut self, key: u64, cx: &mut Context<Self>) {
-        self.cancel_upload(key, cx);
+    fn cancel_sending(&mut self, key: u64, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.cancel_upload(key, window, cx);
     }
 }
 

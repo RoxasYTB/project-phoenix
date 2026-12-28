@@ -110,7 +110,7 @@ impl Backend for ReadOnly {
     fn logout(&self) -> BoxFuture<()> {
         denied()
     }
-    fn notify_prefs(&self) -> Option<phoenix_app::notifications::NotifyPrefs> {
+    fn notify_prefs(&self) -> Option<std::sync::Arc<phoenix_app::notifications::NotifyPrefs>> {
         self.0.notify_prefs()
     }
     fn is_media_channel(&self, c: Id) -> bool {

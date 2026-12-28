@@ -247,9 +247,83 @@ Coûts par frame relevés dans le rendu (environ 30 lignes de message, 40 membre
 | `phoenix-app/src/ui/chat.rs:1048`, `phoenix-chat-ui/src/row.rs:230` | mode compact : clone de tout le `RichText`, 2 mesures de texte, `format!` | corrigé : `indent_rich_cached`, préfixe et runs mis en cache par (id, bloc, débordement, génération de style), vérifiés sur le texte source |
 | `phoenix-app/src/app/members.rs:180` | `member_user` clone un `User` complet, 1 à 2 fois par ligne | non fait : seulement pour les membres avec avatar, déco ou plaque de serveur, et ce clone ne fait que des incréments d'`Arc` (plus le `Vec` de `name_style`). Le supprimer demande un autre type de retour sur ~40 appels ou une arène `unsafe` |
 | `phoenix-app/src/ui/chat.rs:1003` | `author_role_style` / `author_role_dot` : 3 à 4 parcours des rôles par ligne | corrigé : rôle coloré le plus haut mis en cache par (serveur, hash des rôles du membre, génération), invalidé par `roles_changed` (READY, GuildRoles, GuildCreate, déconnexion) |
-| `phoenix-app/src/ui/chat.rs:1149` | parcours des 64 derniers messages pour le pseudo de l'auteur cité | à faire |
+| `phoenix-app/src/ui/chat.rs:1149` | parcours des 64 derniers messages pour le pseudo de l'auteur cité | non fait : seulement quand ni le message ni la liste des membres n'ont de pseudo, au plus 64 comparaisons de `u64` par réponse visible (`docs/optimization/2026-12-10-chat.md`) |
 | `phoenix-app/src/ui/server_bar.rs:20` | rail reconstruit à chaque rendu (HashSet, Vec par dossier, `find` O(serveurs × dossiers)) | corrigé : `rail_entries` en cache derrière une empreinte (ids et noms des serveurs, dossiers, dossiers ouverts) |
 | `phoenix-nav-ui/src/sidebar_list.rs:36` | tri des utilisateurs vocaux : `to_lowercase` + `id.to_string()` par clé | non fait : clé numérique possible, mais l'ordre change si deux noms égaux ont des ids de longueurs différentes |
 | `phoenix-members-ui/src/view.rs:262` | `group_name` parcourt deux fois les rôles par en-tête | à faire |
 
 Parité des lots ci-dessus : exemples `views` (6 scènes, avec et sans `PHX_MOCK_FOLDERS`) et `screenshot` (normal et `PHX_COMPACT`), sous Xvfb avec `PHX_FIXED_NOW`, identiques au pixel près avant et après. La scène `guild-menu` avec dossiers varie parfois d'un lancement à l'autre, sur les deux binaires.
+
+## Release CPU, Discord cache scans and dependencies (10/12)
+
+Details and numbers: `docs/optimization/2026-12-10-release-cpu.md`.
+
+| Item | Before | After |
+|---|---|---|
+| Backend CPU, 620-event replay (dev) | 676 ms | 384 ms |
+| Backend allocations per event | 815 | 295 |
+| GUILD_MEMBER_LIST_UPDATE adapt (dev) | 1194 us, 2300 allocations | 275 us, 690 allocations |
+| VOICE_STATE_UPDATE UI allocations | 20,145 | 8,017 |
+| SESSIONS_REPLACE redraw allocations | 19,577 | 2 |
+| Discord cache scan (31,547 files) | full header pass each time: 0.7 s warm, 8.9 s cold, about 14 scans at start-up | `read_dir` (36 ms) + index |
+| `notify_prefs()` | deep copy of every guild's settings, also while rendering | `Arc` clone |
+| Unused dependencies | tokio, reqwest, tracing-subscriber in phoenix-app, tokio in phoenix-modals-ui | removed |
+
+What is left of the UI cost per event is the redraw itself (about 8,000
+allocations for a full window redraw in the bench), which belongs to the
+frame time work.
+
+## Scrolling and frame time (10/12 night)
+
+Details, method and pixel checks: `docs/optimization/2026-12-10-scroll.md`. GPUI side:
+`docs/gpui-patches.md` sections 30 and 31.
+
+Dev build of `frames 2000`, cached scenarios (the realistic ones: only what changed is drawn
+again), before the night → after the three batches:
+
+| Scenario | CPU ms / frame | Allocations / frame |
+|---|---|---|
+| `scroll_chat_wheel_cached` | 36.1 → 13 to 19 | 11 681 → about 4 770 |
+| `scroll_members_cached` | 23.0 → 13.0 | 8 042 → 3 820 |
+| `scroll_channels_cached` | 20.2 → about 11 | 7 068 → about 3 400 |
+| `scroll_rail_cached` | 6.9 → 5.5 | 2 293 → 1 722 |
+
+Release (shared bench build `2f40477b4`): `scroll_chat_wheel_cached` p95 11 to 12 ms,
+`scroll_members_cached` 5 to 6 ms, `scroll_channels_cached` 4 to 5 ms, live chat scroll
+(`scroll_chat_notches`) p95 13 to 17 ms against 54 to 55 ms for the 29/11 release. The 16 ms
+target is met for the chat, member list and channel list scrolls.
+
+What changed: nested cached views are replayed when clean, the chat rows, the channel header,
+the composer, the user panel and the title bar are their own cached regions, cached views can
+take their height from their content (`cached_fit`), list heights are read in one pass, glyph
+raster bounds are bounded, and the channel list scroll no longer redraws the whole app.
+
+Left: every visible row of the list being scrolled is still rebuilt each frame (40 to 50 % of a
+scroll frame). Replaying rows at a new offset would need GPUI to move primitives, hitboxes and
+the bounds captured by listeners, and hover would need per-row views notified with the
+messages region. Glyph tiles in the sprite atlas are never freed; freeing them safely needs the
+tiles replayed by cached views to count as used.
+## Only what is on screen stays in memory (10/12 and 11/12)
+
+Details, inventory and method: `docs/optimization/2026-12-10-ram-visible.md`.
+
+Dev `real_shots` soak on the real account, read only: 30 channel
+switches, then one minute idle, jemalloc heap profile at the end. Before is
+main at 16:31 on 10/12 (no change of this series), after is main with the
+first two batches.
+
+| Item | Before | After |
+|---|---|---|
+| RSS after 30 switches | 591 MB | 571 MB |
+| RSS after one minute idle | 584 MB | 560 MB |
+| Live heap after 30 switches | 194 MB | 186 MB |
+| Channels with history kept by the app | 32 (610 messages) | 2 (2 messages) |
+| Nameplate masks | 14.9 MiB | 2.1 MiB |
+| serde_json trees (lottie icons and the rest) | 15.6 MiB | 8.6 MiB |
+| Copies of messages in backend pages | 5.8 MiB | 0 |
+| REST requests on hover | one page per hovered server or channel | 0 |
+
+Taffy and the GPUI element arena grew by 27 MiB between the two builds
+of main; that comes from GPUI changes merged in between, not from this
+series, and hides part of the gain in the RSS line.
+

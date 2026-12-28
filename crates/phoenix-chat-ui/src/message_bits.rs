@@ -127,7 +127,7 @@ pub fn embed_player(v: &EmbedMedia, poster: SharedString, size: (f32, f32), cx: 
         .into_any_element()
 }
 
-type ReplyPreview = (gpui::SharedString, Vec<std::ops::Range<usize>>);
+type ReplyPreview = (gpui::SharedString, Vec<phoenix_text::richtext::PreviewSpan>);
 
 thread_local! {
     static REPLY_PREVIEWS: std::cell::RefCell<std::collections::HashMap<(phoenix_model::Id, u64), ReplyPreview>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -135,7 +135,7 @@ thread_local! {
 
 const REPLY_PREVIEWS_CAP: usize = 4_096;
 
-pub fn reply_preview_cached(id: phoenix_model::Id, text: &str, build: impl FnOnce() -> (String, Vec<std::ops::Range<usize>>)) -> ReplyPreview {
+pub fn reply_preview_cached(id: phoenix_model::Id, text: &str, build: impl FnOnce() -> (String, Vec<phoenix_text::richtext::PreviewSpan>)) -> ReplyPreview {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut h);

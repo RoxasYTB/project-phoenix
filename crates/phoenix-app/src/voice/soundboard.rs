@@ -38,15 +38,7 @@ fn download(id: Id) -> Option<Vec<u8>> {
     if phoenix_api::offline::active() {
         return None;
     }
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-    rt.block_on(async {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().ok()?;
-        let r = client.get(sound_url(id)).send().await.ok()?;
-        if !r.status().is_success() {
-            return None;
-        }
-        Some(r.bytes().await.ok()?.to_vec())
-    })
+    phoenix_base::net::get(&sound_url(id), Some(Duration::from_secs(20)))
 }
 
 pub fn load(id: Id) -> Option<Arc<Pcm>> {

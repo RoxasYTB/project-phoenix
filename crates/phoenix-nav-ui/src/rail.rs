@@ -10,6 +10,7 @@ use gpui::{
 };
 use phoenix_model::{Guild, Id, ImageRef};
 use phoenix_theme::{Palette, c, generated::idx, m, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::rail_dnd::{self, RailDrop, RailNode};
 
@@ -318,7 +319,7 @@ pub fn jump_frame(window: &mut Window, _: &mut App) {
 
 pub const ICON: f32 = 40.;
 pub const FOLDER: f32 = 48.;
-pub const ICON_RADIUS: f32 = 12.;
+pub const ICON_RADIUS: f32 = 11.;
 pub const FOLDER_RADIUS: f32 = 16.;
 pub fn gap() -> f32 {
     phoenix_theme::space::xs()
@@ -351,27 +352,56 @@ pub fn right_tooltip(text: SharedString, item_h: f32) -> AnyElement {
 
 pub const TOOLTIP_MAX_USERS: usize = 6;
 
+pub const TOOLTIP_MAX_SPEAKERS: usize = 3;
+
 pub fn tooltip_avatar_slice(len: usize) -> (usize, usize) {
-    if len <= TOOLTIP_MAX_USERS {
+    tooltip_avatar_slice_max(len, TOOLTIP_MAX_USERS)
+}
+
+pub fn tooltip_avatar_slice_max(len: usize, max: usize) -> (usize, usize) {
+    if len <= max {
         (len, 0)
     } else {
-        let shown = TOOLTIP_MAX_USERS - 1;
+        let shown = max - 1;
         (shown, (len - shown).min(99))
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuildTooltipState {
+    pub stage: Vec<Id>,
+    pub listeners: usize,
     pub voice: Vec<Id>,
     pub stream: Vec<Id>,
     pub activity: Vec<Id>,
     pub muted: bool,
+    pub muted_until: Option<i64>,
 }
 
 impl GuildTooltipState {
     pub fn is_empty(&self) -> bool {
-        !self.muted && self.voice.is_empty() && self.stream.is_empty() && self.activity.is_empty()
+        !self.muted && self.stage.is_empty() && self.voice.is_empty() && self.stream.is_empty() && self.activity.is_empty()
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StageParticipant {
+    pub user: Id,
+    pub speaker: bool,
+    pub hidden_user: bool,
+}
+
+pub fn stage_row(participants: &[StageParticipant]) -> (Vec<Id>, usize) {
+    let mut speakers = Vec::new();
+    let mut listeners = 0;
+    for p in participants {
+        if !p.speaker {
+            listeners += 1;
+        } else if !p.hidden_user && !speakers.contains(&p.user) {
+            speakers.push(p.user);
+        }
+    }
+    (speakers, listeners)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -424,6 +454,7 @@ pub fn right_tooltip_el(head: AnyElement, extra: Option<gpui::Div>, item_h: f32)
         .line_height(z(20.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c(Palette::TEXT_NORMAL))
+        .tag(|| "rail-tooltip".into())
         .child(head)
         .children(extra);
     let mut pointer = div().flex().flex_col().justify_center().items_end().w(z(5.));
@@ -640,24 +671,24 @@ pub fn corners<E: Styled>(el: E, r: [f32; 4]) -> E {
     el.rounded_tl(z(r[0])).rounded_tr(z(r[1])).rounded_br(z(r[2])).rounded_bl(z(r[3]))
 }
 
-pub fn guild_inner(g: &Guild, size: f32, r: [f32; 4]) -> AnyElement {
+pub fn guild_inner(g: &Guild, size: f32, r: [f32; 4], play: bool) -> AnyElement {
     match &g.icon {
         ImageRef::Url(u) if phoenix_media::is_animated(u) => {
-            let group = SharedString::new_static("phx-guild-icon");
+            let still = corners(phoenix_media::lru::cached(img(phoenix_media::static_variant(u))).size(z(size)), r);
+            if !(play && phoenix_media::emoji::window_focused()) {
+                return still.into_any_element();
+            }
             div()
                 .relative()
                 .size(z(size))
-                .group(group.clone())
-                .child(corners(img(phoenix_media::static_variant(u)).size(z(size)), r))
+                .when(!phoenix_media::lru::ready(u), |d| d.child(still))
                 .child(corners(
-                    img(u.clone())
+                    phoenix_media::lru::cached(img(u.clone()))
                         .id(phoenix_media::anim_id(u))
                         .absolute()
                         .top_0()
                         .left_0()
-                        .size(z(size))
-                        .invisible()
-                        .group_hover(group, |s| s.visible()),
+                        .size(z(size)),
                     r,
                 ))
                 .into_any_element()
@@ -763,13 +794,17 @@ pub fn drop_marks(node: RailNode, folder: Option<u64>, last: bool, h: f32) -> Op
 }
 
 pub fn separator() -> AnyElement {
+    separator_tagged("rail-separator")
+}
+
+pub fn separator_tagged(id: &'static str) -> AnyElement {
     div()
         .w_full()
         .h(z(1.))
         .flex_none()
         .flex()
         .justify_center()
-        .child(div().w(z(32.)).h(z(1.)).rounded(z(1.)).bg(c(Palette::GUILD_SEPARATOR)))
+        .child(div().w(z(32.)).h(z(1.)).rounded(z(1.)).bg(c(Palette::GUILD_SEPARATOR)).node("separator", move || id.into()))
         .into_any_element()
 }
 
@@ -964,6 +999,18 @@ mod media_tests {
         assert_eq!(tooltip_avatar_slice(6), (6, 0));
         assert_eq!(tooltip_avatar_slice(7), (5, 2));
         assert_eq!(tooltip_avatar_slice(200), (5, 99));
+    }
+
+    #[test]
+    fn stage_row_lists_visible_speakers_and_counts_every_listener() {
+        let sp = |u, speaker, hidden_user| StageParticipant { user: Id(u), speaker, hidden_user };
+        let (speakers, listeners) = stage_row(&[sp(1, true, false), sp(2, false, false), sp(3, true, true), sp(4, false, true), sp(1, true, false)]);
+        assert_eq!(speakers, vec![Id(1)]);
+        assert_eq!(listeners, 2);
+        assert_eq!(tooltip_avatar_slice_max(3, TOOLTIP_MAX_SPEAKERS), (3, 0));
+        assert_eq!(tooltip_avatar_slice_max(5, TOOLTIP_MAX_SPEAKERS), (2, 3));
+        let s = GuildTooltipState { stage: speakers, listeners, ..Default::default() };
+        assert!(!s.is_empty());
     }
 
     #[test]

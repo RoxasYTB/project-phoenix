@@ -175,7 +175,7 @@ fn request(key: Key, cx: &mut App) {
 }
 
 fn background(url: &'static str) -> impl IntoElement {
-    let bg = rgb(c(tok(idx::BACKGROUND_BASE_LOWEST)));
+    let bg = rgb(c(card_tok(idx::BACKGROUND_BASE_LOWEST)));
     let sigma = f32::from(z(BLUR));
     let img = STATE.with(|s| s.borrow().baked.as_ref().filter(|(k, _)| k.url == url && k.bg == bg).map(|(_, i)| i.clone()));
     div()
@@ -206,9 +206,14 @@ fn background(url: &'static str) -> impl IntoElement {
         )
 }
 
+fn card_tok(i: usize) -> u32 {
+    if phoenix_theme::active() == phoenix_theme::AppTheme::Light { phoenix_theme::generated::THEMES[0][i] } else { tok(i) }
+}
+
 pub fn render<H: AppHost>(has_xbox: bool, cx: &mut Context<H>) -> Option<AnyElement> {
     let offer = offer(crate::subscriptions::get().as_ref())?;
     let footer = offer == Offer::Upsell && !has_xbox;
+    let narrow = narrow(phoenix_ui_kit::viewport::viewport_w_css());
     let (title, cta): (SharedString, _) = match offer {
         Offer::Claim => (
             phoenix_i18n::t!("sp.cn.xbox_claim"),
@@ -236,12 +241,8 @@ pub fn render<H: AppHost>(has_xbox: bool, cx: &mut Context<H>) -> Option<AnyElem
         .child(gpui::svg().path(phoenix_theme::icons::path("nitro")).size(z(16.)).text_color(c(tok(idx::ICON_DEFAULT))));
     let top = div()
         .relative()
-        .min_h(z(100.))
-        .px(z(24.))
-        .py(z(16.))
         .flex()
-        .items_center()
-        .gap(z(16.))
+        .map(|d| if narrow { d.flex_col().items_stretch().gap(z(12.)).p(z(16.)) } else { d.min_h(z(100.)).px(z(24.)).py(z(16.)).items_center().gap(z(16.)) })
         .child(
             div()
                 .flex_1()
@@ -257,37 +258,35 @@ pub fn render<H: AppHost>(has_xbox: bool, cx: &mut Context<H>) -> Option<AnyElem
                         .text_size(z(20.))
                         .line_height(z(24.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c(tok(idx::TEXT_STRONG)))
+                        .text_color(c(card_tok(idx::TEXT_STRONG)))
                         .child(title),
                 ),
         )
-        .child(div().flex_none().child(cta));
+        .child(div().flex_none().child(cta.when(narrow, |b| b.w_full())));
     let bottom = footer.then(|| {
         div()
             .relative()
             .flex()
             .flex_col()
-            .child(div().h(z(1.)).w_full().bg(c(tok(idx::BORDER_SUBTLE))))
+            .child(div().h(z(1.)).w_full().bg(c(card_tok(if narrow { idx::BORDER_STRONG } else { idx::BORDER_SUBTLE }))))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(z(8.))
-                    .px(z(24.))
-                    .py(z(12.))
-                    .child(gpui::svg().path(phoenix_theme::icons::path("gift")).flex_none().size(z(16.)).text_color(c(tok(idx::ICON_STRONG))))
+                    .map(|d| if narrow { d.gap(z(12.)).pt(z(12.)).px(z(16.)).pb(z(16.)) } else { d.gap(z(8.)).px(z(24.)).py(z(12.)) })
+                    .child(gpui::svg().path(phoenix_theme::icons::path("gift")).flex_none().size(z(16.)).text_color(c(card_tok(idx::ICON_STRONG))))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .text_size(z(14.))
                             .line_height(z(18.))
-                            .text_color(c(tok(idx::TEXT_DEFAULT)))
+                            .text_color(c(card_tok(idx::TEXT_DEFAULT)))
                             .child(phoenix_i18n::t!("sp.cn.xbox_member"))
                             .child(
                                 div()
                                     .id("rewards-xbox-link")
-                                    .text_color(c(tok(idx::TEXT_LINK)))
+                                    .text_color(c(card_tok(idx::TEXT_LINK)))
                                     .cursor_pointer()
                                     .hover(|d| d.underline())
                                     .on_click(cx.listener(|app, _, _, cx| app.connect_account("xbox", cx)))
@@ -304,13 +303,19 @@ pub fn render<H: AppHost>(has_xbox: bool, cx: &mut Context<H>) -> Option<AnyElem
         .flex_col()
         .rounded(z(8.))
         .border_1()
-        .border_color(c(tok(idx::BORDER_SUBTLE)))
-        .bg(c(tok(idx::BACKGROUND_BASE_LOWEST)))
+        .border_color(c(card_tok(idx::BORDER_SUBTLE)))
+        .bg(c(card_tok(idx::BACKGROUND_BASE_LOWEST)))
         .child(background(if footer { ART_FOOTER } else { ART }))
         .child(top)
         .children(bottom);
     Some(div().flex().flex_col().child(header).child(card).into_any_element())
 }
+
+pub fn narrow(viewport_css: f32) -> bool {
+    viewport_css > 0. && viewport_css <= NARROW_MAX
+}
+
+pub const NARROW_MAX: f32 = 485.;
 
 #[cfg(test)]
 mod tests {
@@ -319,6 +324,14 @@ mod tests {
 
     fn sub(tier: u8) -> Subscription {
         Subscription { plan: "p", tier, period_end: None, canceled: false }
+    }
+
+    #[test]
+    fn the_card_stacks_under_the_client_breakpoint() {
+        assert!(narrow(485.));
+        assert!(narrow(400.));
+        assert!(!narrow(486.));
+        assert!(!narrow(0.));
     }
 
     #[test]

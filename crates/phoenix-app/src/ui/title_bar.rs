@@ -33,6 +33,7 @@ fn title(app: &PhoenixApp) -> Option<(Icon, SharedString)> {
 pub fn render(app: &PhoenixApp, window: &gpui::Window, cx: &mut Context<PhoenixApp>) -> impl IntoElement {
     let vw = record_viewport(window);
     let heading = title(app);
+    let (can_back, can_forward) = (crate::shortcuts::keymap::history_can(true), crate::shortcuts::keymap::history_can(false));
     let favorites = app.side.favorites_view && crate::ui::discovery::current().is_none();
     let guild = app.sel.guild.filter(|_| crate::ui::discovery::current().is_none() && !favorites).and_then(|g| app.guilds.iter().find(|x| x.id == g));
     crate::ui::window_chrome::drag_region(div().id("app-title-bar"))
@@ -90,8 +91,12 @@ pub fn render(app: &PhoenixApp, window: &gpui::Window, cx: &mut Context<PhoenixA
                 .flex()
                 .justify_center()
                 .gap(z(2.))
-                .child(nav_arrow("title-back", "title/back", true, true))
-                .child(nav_arrow("title-forward", "title/forward", false, false)),
+                .child(phoenix_ui_kit::focus_ring::ring(
+                    history_arrow(nav_arrow("title-back", "title/back", true, can_back), true, can_back, cx).relative(),
+                    phoenix_ui_kit::focus_ring::BACK_KEY,
+                    6.,
+                ))
+                .child(history_arrow(nav_arrow("title-forward", "title/forward", false, can_forward), false, can_forward, cx)),
         )
         .child(
             div()
@@ -140,6 +145,14 @@ pub fn render(app: &PhoenixApp, window: &gpui::Window, cx: &mut Context<PhoenixA
         )
 }
 
+fn history_arrow(d: gpui::Stateful<gpui::Div>, back: bool, enabled: bool, cx: &mut Context<PhoenixApp>) -> gpui::Stateful<gpui::Div> {
+    d.debug_selector(move || if back { "title-back".to_owned() } else { "title-forward".to_owned() })
+        .when(enabled, |d| d.on_click(cx.listener(move |a, _, _, cx| {
+            a.history_step(back, cx);
+            cx.notify();
+        })))
+}
+
 pub fn login_bar(window: &gpui::Window, cx: &mut Context<PhoenixApp>) -> impl IntoElement {
     crate::ui::window_chrome::drag_region(div().id("login-title-bar"))
         .absolute()
@@ -156,7 +169,7 @@ pub fn login_bar(window: &gpui::Window, cx: &mut Context<PhoenixApp>) -> impl In
 
 fn close_window(a: &mut PhoenixApp, w: &mut gpui::Window, _: &mut Context<PhoenixApp>) {
     a.persist_chat_position();
-    if a.prefs.local.minimize_to_tray && crate::tray::running() {
+    if a.prefs.local.minimize_to_tray && crate::tray::running() && w.window_controls().minimize {
         w.minimize_window();
     } else {
         w.remove_window();

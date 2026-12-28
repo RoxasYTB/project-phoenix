@@ -208,6 +208,7 @@ pub struct ThreadFrame {
     pub thread: Id,
     pub name: SharedString,
     pub is_post: bool,
+    pub dm: bool,
     pub width: Pixels,
     pub input: Entity<InputState>,
     pub empty: bool,
@@ -229,7 +230,7 @@ fn header_btn(id: &'static str, path: &'static str) -> Stateful<Div> {
 }
 
 pub fn thread_frame<H: ThreadHost>(root: Stateful<Div>, f: ThreadFrame, body: impl IntoElement, cx: &mut Context<H>) -> AnyElement {
-    let ThreadFrame { thread: id, name, is_post, width, input, empty, tray, overlay } = f;
+    let ThreadFrame { thread: id, name, is_post, dm, width, input, empty, tray, overlay } = f;
     root.w(width)
         .flex_none()
         .h_full()
@@ -254,7 +255,7 @@ pub fn thread_frame<H: ThreadHost>(root: Stateful<Div>, f: ThreadFrame, body: im
                 .items_center()
                 .border_b_1()
                 .border_color(tk(idx::BORDER_SUBTLE))
-                .when(!is_post, |d| {
+                .when(!is_post && !dm, |d| {
                     d.child(
                         div()
                             .size(z(32.))
@@ -272,8 +273,8 @@ pub fn thread_frame<H: ThreadHost>(root: Stateful<Div>, f: ThreadFrame, body: im
                         .pl(z(10.))
                         .flex()
                         .gap(z(10.))
-                        .when(!is_post, |d| d.child(header_btn("thread-notify", "bell").tip(t!("menu.notify_settings")).on_click(move |ev, w, _| H::thread_bell(id, ev.position(), w))))
-                        .child(header_btn("thread-more", "more-horizontal").tip(t!("header.more")).on_click(move |ev, w, _| H::thread_more(id, ev.position(), w)))
+                        .when(!is_post && !dm, |d| d.child(header_btn("thread-notify", "bell").tip(t!("menu.notify_settings")).on_click(move |ev, w, _| H::thread_bell(id, ev.position(), w))))
+                        .when(!dm, |d| d.child(header_btn("thread-more", "more-horizontal").tip(t!("header.more")).on_click(move |ev, w, _| H::thread_more(id, ev.position(), w))))
                         .child(header_btn("close-thread", "close").on_click(cx.listener(|h, _, window, cx| h.thread_close(window, cx)))),
                 ),
         )
@@ -281,8 +282,8 @@ pub fn thread_frame<H: ThreadHost>(root: Stateful<Div>, f: ThreadFrame, body: im
         .child(
             div()
                 .flex_none()
-                .mx(z(10.))
-                .mb(z(10.))
+                .mx(z(phoenix_theme::space::xs()))
+                .mb(z(phoenix_theme::space::xs()))
                 .rounded(z(8.))
                 .border_1()
                 .border_color(tk(idx::BORDER_SUBTLE))

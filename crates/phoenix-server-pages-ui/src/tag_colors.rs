@@ -5,17 +5,11 @@ use gpui::{AnyElement, Bounds, Context, DispatchPhase, Focusable, IntoElement, M
 use super::{t, text};
 use phoenix_model::Id;
 use phoenix_theme::{generated::idx, z};
+pub use phoenix_ui_kit::color::{Hsv, hex_to_rgb, hsv_to_rgb, parse_hex_input, portal_rgb, rgb_to_hex, rgb_to_hsv};
 
 pub const PICKER_W: f32 = 150.;
 pub const SATURATION_H: f32 = 150.;
 pub const HUE_H: f32 = 8.;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hsv {
-    pub h: f32,
-    pub s: f32,
-    pub v: f32,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
@@ -36,52 +30,6 @@ struct Popout {
 
 thread_local! {
     static POP: RefCell<Popout> = RefCell::new(Popout::default());
-}
-
-pub fn hex_to_rgb(s: &str) -> Option<[u8; 3]> {
-    let h = s.trim().trim_start_matches('#');
-    if h.len() != 6 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let v = u32::from_str_radix(h, 16).ok()?;
-    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
-}
-
-pub fn rgb_to_hex(c: [u8; 3]) -> String {
-    format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
-}
-
-pub fn rgb_to_hsv(c: [u8; 3]) -> Hsv {
-    let [r, g, b] = c.map(|x| x as f32 / 255.);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let d = max - min;
-    let h = if d == 0. {
-        0.
-    } else if max == r {
-        60. * (((g - b) / d).rem_euclid(6.))
-    } else if max == g {
-        60. * ((b - r) / d + 2.)
-    } else {
-        60. * ((r - g) / d + 4.)
-    };
-    Hsv { h, s: if max == 0. { 0. } else { d / max }, v: max }
-}
-
-pub fn hsv_to_rgb(c: Hsv) -> [u8; 3] {
-    let h = c.h.rem_euclid(360.) / 60.;
-    let ch = c.v * c.s;
-    let x = ch * (1. - (h % 2. - 1.).abs());
-    let (r, g, b) = match h as u32 {
-        0 => (ch, x, 0.),
-        1 => (x, ch, 0.),
-        2 => (0., ch, x),
-        3 => (0., x, ch),
-        4 => (x, 0., ch),
-        _ => (ch, 0., x),
-    };
-    let m = c.v - ch;
-    [r, g, b].map(|v| ((v + m) * 255.).round().clamp(0., 255.) as u8)
 }
 
 fn rgba(c: [u8; 3]) -> gpui::Hsla {
@@ -221,11 +169,6 @@ fn hex_key(i: usize) -> String {
     format!("tag-hex-{i}")
 }
 
-pub fn parse_hex_input(v: &str) -> Option<[u8; 3]> {
-    let v = v.trim().trim_start_matches('#');
-    (v.len() == 6).then(|| hex_to_rgb(&format!("#{v}"))).flatten()
-}
-
 fn current(i: usize, colors: [Option<Hsv>; 2]) -> Hsv {
     colors[i].unwrap_or_else(|| rgb_to_hsv(hex_to_rgb(if i == 0 { phoenix_theme::icons::clan_badges::PALETTES[0].0 } else { phoenix_theme::icons::clan_badges::PALETTES[0].1 }).unwrap_or([0; 3])))
 }
@@ -261,42 +204,6 @@ fn set_picked(i: usize, rgb: [u8; 3]) {
     });
 }
 
-pub fn portal_rgb(color: (f64, f64, f64)) -> [u8; 3] {
-    let ch = |v: f64| (v.clamp(0., 1.) * 255.).round() as u8;
-    [ch(color.0), ch(color.1), ch(color.2)]
-}
-
-#[cfg(target_os = "linux")]
-async fn pick_screen_color() -> Option<[u8; 3]> {
-    use futures::StreamExt;
-    use zbus::zvariant::Value;
-    const PORTAL: &str = "org.freedesktop.portal.Desktop";
-    let conn = zbus::Connection::session().await.ok()?;
-    let token = format!("phoenix_pick_{}", std::process::id());
-    let sender = conn.unique_name()?.as_str().trim_start_matches(':').replace('.', "_");
-    let path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
-    let request = zbus::Proxy::new(&conn, PORTAL, path.as_str(), "org.freedesktop.portal.Request").await.ok()?;
-    let mut responses = request.receive_signal("Response").await.ok()?;
-    let screenshot = zbus::Proxy::new(&conn, PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Screenshot").await.ok()?;
-    let mut options: std::collections::HashMap<&str, Value<'_>> = std::collections::HashMap::new();
-    options.insert("handle_token", Value::from(token.as_str()));
-    let _: zbus::zvariant::OwnedObjectPath = screenshot.call("PickColor", &("", options)).await.ok()?;
-    let msg = responses.next().await?;
-    let body = msg.body();
-    let (code, results): (u32, std::collections::HashMap<String, Value<'_>>) = body.deserialize().ok()?;
-    if code != 0 {
-        return None;
-    }
-    let Some(Value::Structure(s)) = results.get("color") else { return None };
-    let f: Vec<f64> = s.fields().iter().filter_map(|v| if let Value::F64(x) = v { Some(*x) } else { None }).collect();
-    (f.len() == 3).then(|| portal_rgb((f[0], f[1], f[2])))
-}
-
-#[cfg(not(target_os = "linux"))]
-async fn pick_screen_color() -> Option<[u8; 3]> {
-    None
-}
-
 fn dropper<H: crate::Host>(i: usize, cx: &mut Context<H>) -> AnyElement {
     div()
         .id(("tag-hex-dropper", i))
@@ -305,7 +212,7 @@ fn dropper<H: crate::Host>(i: usize, cx: &mut Context<H>) -> AnyElement {
         .child(super::icon("server/dropper", 20., idx::INTERACTIVE_ICON_DEFAULT))
         .on_click(cx.listener(move |_, _, _, cx| {
             cx.stop_propagation();
-            let job = cx.background_executor().spawn(async move { zbus_block(pick_screen_color()) });
+            let job = cx.background_executor().spawn(async move { phoenix_ui_kit::color::pick_screen_color() });
             cx.spawn(async move |this, cx| {
                 if let Some(rgb) = job.await {
                     set_picked(i, rgb);
@@ -315,16 +222,6 @@ fn dropper<H: crate::Host>(i: usize, cx: &mut Context<H>) -> AnyElement {
             .detach();
         }))
         .into_any_element()
-}
-
-#[cfg(target_os = "linux")]
-fn zbus_block<F: std::future::Future>(f: F) -> F::Output {
-    zbus::block_on(f)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn zbus_block<F: std::future::Future>(f: F) -> F::Output {
-    futures::executor::block_on(f)
 }
 
 fn hex_field<H: crate::Host>(guild: Id, i: usize, c: Hsv, cx: &mut Context<H>) -> AnyElement {
@@ -437,16 +334,6 @@ pub fn render<H: crate::Host>(guild: Id, badge: u32, cx: &mut Context<H>) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hex_and_hsv_round_trip() {
-        for hex in ["#ff1c90", "#ff7fc0", "#222222", "#cccccc", "#00ff00", "#123456"] {
-            let rgb = hex_to_rgb(hex).unwrap();
-            assert_eq!(rgb_to_hex(hsv_to_rgb(rgb_to_hsv(rgb))), hex);
-        }
-        assert_eq!(hex_to_rgb("12345"), None);
-        assert_eq!(hex_to_rgb("#zzzzzz"), None);
-    }
 
     #[test]
     fn saturation_and_hue_follow_the_pointer() {

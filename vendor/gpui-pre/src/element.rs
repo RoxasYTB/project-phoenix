@@ -883,7 +883,7 @@ impl Element for Empty {
 #[inline(never)]
 fn prepare_element_id(element_id: ElementId, window: &mut Window) -> GlobalElementId {
     window.element_id_stack.push(element_id);
-    window.element_id_stack.global_id()
+    window.global_ids.get(&window.element_id_stack)
 }
 
 #[cfg(any(feature = "inspector", debug_assertions))]

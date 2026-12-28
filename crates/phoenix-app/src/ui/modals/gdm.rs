@@ -59,6 +59,7 @@ impl PhoenixApp {
         let f = self.nav.folders.iter().find(|f| f.id == Some(id));
         let initial = f.and_then(|f| f.name.clone()).map(|n| n.to_string()).unwrap_or_default();
         let color = f.and_then(|f| f.color);
+        phoenix_modals_ui::color_popout::close();
         open_modal(Modal::FolderSettings(Folder { id, initial, color, name: None }), None);
         cx.notify();
     }

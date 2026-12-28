@@ -21,6 +21,9 @@ pub trait ForwardHost: ModalsHost {
     fn with_forward(f: &mut dyn FnMut(&mut Forward));
     fn forward_destinations(&self, query: &str, favorites: bool) -> Vec<(Id, SharedString, Option<SharedString>)>;
     fn is_group_dm(&self, channel: Id) -> bool;
+    fn forward_channel(&self, id: Id) -> Option<&phoenix_model::Channel> {
+        self.channel(id)
+    }
     fn add_forward_favorites(&mut self, cx: &mut Context<Self>);
     fn send_forward(&mut self, cx: &mut Context<Self>);
 }
@@ -106,7 +109,7 @@ fn guild_channel_icon<H: ForwardHost>(app: &H, ch: &phoenix_model::Channel) -> A
 }
 
 fn share_row<H: ForwardHost>(app: &H, id: Id, label: SharedString, sub: Option<SharedString>, on: bool, disabled: bool, cx: &mut Context<H>) -> AnyElement {
-    let ch = app.channel(id);
+    let ch = app.forward_channel(id);
     let group = ch.is_some_and(|c| c.guild.is_none()) && app.is_group_dm(id);
     let peer = ch.filter(|c| c.guild.is_none() && !group).and_then(|c| c.voice_users.first().copied());
     let ring = c(tok(idx::BACKGROUND_SURFACE_HIGH));

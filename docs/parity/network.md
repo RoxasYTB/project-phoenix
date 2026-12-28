@@ -11,7 +11,7 @@ Measured on 2026-11-29 against the official Linux desktop client (stable 1.0.171
 - `X-Debug-Options: bugReporterEnabled`, `X-Discord-Locale: <app locale>`, `X-Discord-Timezone: <IANA zone>`.
 - `Accept-Language`: Chromium's list, e.g. `fr,fr-FR;q=0.9,fr-FR;q=0.8`. Phoenix sends `fr,fr-FR;q=0.9`; the duplicated tail comes from Chromium's accept-languages pref and is not reproduced.
 - `Referer`: the current route (`https://discord.com/channels/...`). Phoenix sends `https://discord.com/channels/@me`.
-- Cookies: `__dcfduid`, `__sdcfduid`, `_cfuvid` (Set-Cookie from API responses), plus `cf_clearance`, `__stripe_mid`, `dbind` from page loads and Stripe. Phoenix keeps the first group (and `__cfruid`) from Set-Cookie and sends them back; the others never come from the API.
+- Cookies: `__dcfduid`, `__sdcfduid`, `_cfuvid` (Set-Cookie from API responses), plus `cf_clearance`, `__stripe_mid`, `dbind` from page loads and Stripe, and `locale=<locale>; path=/` set in JS (`web.b63d846b329d6470.js`, module `855522`). Phoenix persists expiry-bearing cookies (`__dcfduid`, `__sdcfduid`, etc.) in `config_dir/network/cookies.json` (mode `0600`), sets the session `locale` cookie on startup and locale updates, and awaits `GET /experiments?with_guild_experiments=true` before `GET /users/@me` whenever `__dcfduid`/`__sdcfduid` are absent or expired so early requests never race on an empty jar.
 
 ## X-Super-Properties
 
@@ -34,9 +34,21 @@ Base64 JSON, key order:
 
 ## Science
 
-`POST /api/v9/science` with `{token: <analytics token from READY>, events: [{type, properties}]}`. Over four minutes of normal use the client posted 45 batches. Self-emitted events (no user action): `client_heartbeat`, `desktop_perf_heartbeat`, `client_ad_heartbeat`, `experiment_user_evaluation_exposed`; the rest follow user actions (`channel_opened`, `guild_viewed`, `ack_messages`, `open_popout`, `search_*`, `user_profile_action`, `member_list_*`...). `POST /api/v9/metrics/v2` also appears.
+Source: `web.b63d846b329d6470.js` (module `613412` `AnalyticsTrackingStore`, module `187207` `ClientUuid`, `SessionHeartbeatScheduler` at offset `4587500`).
 
-Phoenix has `rest::science` (event and batch builders, `RestClient::track`, `track_heartbeat`). It is gated by `science::permitted(released, usage_statistics, agent)`: off until the coordinator releases it (`science::set_released`), off when the user's "use data to improve Discord" setting is off, and always off in agent sessions. Nothing calls it yet.
+- `POST /api/v9/science` with `{token: <analytics_token from READY>, events: [{type, properties}]}`.
+- Each event carries `client_track_timestamp`, `client_heartbeat_session_id`, `event_sequence_number` (monotonic from 1), `client_uuid` (24-byte LE base64: `user_id: u64`, `random_prefix: u32`, `creation_time_ms: u64`, `seq: u32`), and `client_send_timestamp` stamped at flush time.
+- Events are queued and flushed in batches after a `1500 ms` drain timeout (queue cap `10_000`); the first `/science` POST in a session includes `x-science-test: <uuid v4>`.
+- `SessionHeartbeatScheduler` emits `client_heartbeat` every 15 min with `client_heartbeat_initialization_timestamp`, `client_heartbeat_version: 31`, `is_idle`, `idle_duration_ms`, `is_afk`, `is_system_suspended`, `is_system_locked`.
+- ✅ Phoenix deserializes `analytics_token` and `consents` from `READY`, syncs `usage_statistics` from `READY.consents`, `GET /users/@me/consent`, and consent toggles, and wires `phoenix_discord::science::ScienceSession` (1500 ms batching, `ClientUuid`, `event_sequence_number`, `x-science-test`, 15 min `client_heartbeat`, `channel_opened`, throttled `guild_viewed` and `ack_messages`).
+- Gated by `science::permitted(released, usage_statistics, agent)`: released only in `phoenix-app` for non-mock, non-agent sessions, off when `usage_statistics` is disabled, and always off when `PHX_AGENT` / `PHX_AUTOMATION` is active.
+
+## Message requests and nonces (08/12)
+
+Source: `web.b63d846b329d6470.js` (modules `195880`, `363270`, `381941`, `handleSend` at `4078158`, `sendGreetMessage` at `2706287`, `sendPoll` at `2706791`), `ceb73656db6e6af4.js` (`32237`), `0c62fcff99686819.js` (`968`–`1501`).
+
+- ✅ Nonces: `fromTimestampWithSequence(Date.now(), seq)` resets `seq` to `0` on a new millisecond and increments `0..=4095` within the same millisecond (`((ms - DISCORD_EPOCH_MS) << 22) | seq`); `enforce_nonce` is never sent. Phoenix `Snowflake::next_nonce()` matches this across `send_message`, `forward_message` (fixed missing `DISCORD_EPOCH_MS` subtraction), `poll_body`, `commands`, and `make_nonce`.
+- ✅ `X-Context-Properties`: `handleSend` strips `analyticsLocation` from the JSON body and sends `x-context-properties: base64({"location": ...})` (`"chat_input"` for chat messages, `"voice_message"` for voice messages, `"forwarding"` for forwards and forward comments, `"poll_creation"` for polls, `"greet"` / `"send_wave"` for greets). Phoenix now sends the matching `x-context-properties` header and preserves client JSON key order (`mobile_network_type, content, nonce, tts, message_reference?, allowed_mentions?, flags, ...`) through `send_queue` on text, uploads, forwards, and polls.
 
 ## Send pacing
 

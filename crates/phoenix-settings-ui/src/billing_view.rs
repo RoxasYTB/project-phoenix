@@ -2,7 +2,7 @@ use std::marker::PhantomData;
 
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_theme::{c, generated::idx, tok, z};
-use phoenix_ui_kit::controls::{self, BtnKind};
+use phoenix_ui_kit::{controls::{self, BtnKind}, tag::Tag as _};
 
 use crate::blocks::{B, desc_text, eid, tr};
 use crate::host::SettingsHost;
@@ -11,7 +11,6 @@ pub struct Billing<H>(PhantomData<H>);
 
 impl<H: SettingsHost> Billing<H> {
     pub const PAGE: &'static [B<H>] = &[
-        B::Title("sp.bl.t1"),
         B::Custom("sp.bl.t1", sources::<H>),
         B::Divider,
         B::Title("sp.bl.t2"),
@@ -64,16 +63,25 @@ fn sources<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
                 .on_click(|_, _, cx| cx.open_url(crate::subscriptions::DISCORD_BILLING)))
             .into_any_element()
     });
+    let title = tr("sp.bl.t1");
+    let heading_id = phoenix_ui_kit::tag::id_for(|| format!("heading-{}", phoenix_ui_kit::tag::slug(&title)));
+    let heading = div()
+        .node_opt("heading", heading_id)
+        .text_size(z(24.))
+        .line_height(z(32.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(c(tok(idx::TEXT_STRONG)))
+        .child(title);
     let country = data.country.as_deref().map(|cc| {
         let key = format!("country.{cc}");
         let name = tr(&key);
         let name = if *name == *key { cc.to_owned().into() } else { name };
-        div().mt(z(-20.)).child(desc_text(phoenix_i18n::t!("sp.bl.country", name = name)))
+        div().mt(z(4.)).h(z(18.67)).flex().items_center().child(desc_text(phoenix_i18n::t!("sp.bl.country", name = name)))
     });
     div()
-        .mt(z(-1.))
         .flex()
         .flex_col()
+        .child(heading)
         .children(country)
         .children(source_rows)
         .when(has_sources, |d| d.child(line().mt(z(16.))))
@@ -214,16 +222,17 @@ fn expanded(p: &crate::billing::Payment) -> gpui::Stateful<Div> {
 static COPIED: parking_lot::RwLock<Option<String>> = parking_lot::RwLock::new(None);
 
 fn pager<H: SettingsHost>(page: usize, pages: usize, cx: &mut Context<H>) -> Div {
+    let hair = phoenix_ui_kit::viewport::hairline_css();
     let arrow = |id: &'static str, icon: &'static str, label: &'static str, enabled: bool, to: usize, cx: &mut Context<H>| {
-        div().id(id).size(z(32.)).rounded(z(8.)).flex().items_center().justify_center()
+        div().id(id).size(z(38. + hair * 2.)).flex_none().rounded(z(8.)).border(z(hair)).border_color(gpui::transparent_black()).flex().items_center().justify_center()
             .tooltip(phoenix_ui_kit::tooltip::tip(tr(label)))
             .child(gpui::svg().path(phoenix_theme::icons::path(icon)).size(z(20.)).text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT))))
             .when(!enabled, |d| d.opacity(0.5).cursor_not_allowed())
             .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
                 .on_click(cx.listener(move |a, _, _, cx| crate::billing::go_to(to, a, cx))))
     };
-    div().mt(z(16.)).w_full().child(
-        div().mx_auto().py(z(4.)).flex().items_center()
+    div().node("pager", || "billing-pager".into()).w_full().py(z(20.)).flex().justify_center().child(
+        div().p(z(4.)).flex().items_center().gap(z(8.)).rounded(z(12.)).border(z(hair)).border_color(c(tok(idx::BORDER_SUBTLE)))
             .child(arrow("billing-prev", "chevron-small-left", "sp.bl.prev", page > 0, page.saturating_sub(1), cx))
             .child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_DEFAULT))).whitespace_nowrap()
                 .child(phoenix_i18n::t!("sp.bl.page", n = page + 1)))
@@ -243,6 +252,7 @@ fn history<H: SettingsHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
     let pages = crate::billing::num_pages(pays.len());
     let page = crate::billing::current_page().min(pages - 1);
     let shown = crate::billing::page(&pays, page);
+    let hair = phoenix_ui_kit::viewport::hairline_css();
     let col = |t: &str| div().text_size(z(12.)).line_height(z(12.)).font_weight(FontWeight::SEMIBOLD).text_color(c(tok(idx::TEXT_DEFAULT))).child(tr(t));
     div()
         .mt(z(-1.))
@@ -250,31 +260,34 @@ fn history<H: SettingsHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
         .flex_col()
         .child(
             div()
+                .node("history", || "billing-history".into())
                 .mt(z(3.))
-                .border_1()
+                .border(z(hair))
                 .border_color(c(tok(idx::BORDER_SUBTLE)))
                 .rounded(z(8.))
                 .overflow_hidden()
                 .bg(c(tok(idx::BACKGROUND_BASE_LOWER)))
+                .flex()
+                .flex_col()
                 .child(div()
-                .h(z(53.))
+                .node("head", || "billing-history-head".into())
+                .h(z(52. + hair))
                 .flex()
                 .items_center()
-                .border_b_1()
+                .border_b(z(hair))
                 .border_color(c(tok(idx::BORDER_SUBTLE)))
                 .child(div().ml(z(21.)).w(z(130.)).flex_none().child(col("sp.bl.date")))
                 .child(div().flex_1().child(col("sp.bl.desc")))
                 .child(div().mr(z(64.)).child(col("sp.bl.amount"))))
-                .children(shown.iter().enumerate().map(|(i, p)| {
+                .child(div().pr(z(8.)).flex().flex_col().border_b(z(hair)).border_color(c(tok(idx::BORDER_SUBTLE))).children(shown.iter().enumerate().map(|(i, p)| {
                     let open = crate::billing::is_open(&p.id);
                     let id = p.id.clone();
                     let summary = div()
                         .id(eid(format!("billing-row-{}", p.id)))
-                        .h(z(57.))
+                        .h(z(56.))
                         .px(z(16.))
                         .flex()
                         .items_center()
-                        .gap(z(16.))
                         .cursor_pointer()
                         .when(open, |d| d.bg(c(tok(idx::BACKGROUND_MOD_MUTED))))
                         .when(!open, |d| d.hover(|h| h.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))))
@@ -293,16 +306,18 @@ fn history<H: SettingsHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
                                 )),
                         )
                         .child(amount(p, p.amount.clone()).text_size(z(16.)).line_height(z(16.)).text_color(c(tok(idx::TEXT_STRONG))))
-                        .child(gpui::svg().path(phoenix_theme::icons::path(if open { "chevron-up" } else { "chevron" })).ml(z(4.)).size(z(24.)).flex_none().text_color(c(tok(idx::TEXT_STRONG))));
+                        .child(gpui::svg().path(phoenix_theme::icons::path(if open { "chevron-up" } else { "chevron" })).ml(z(20.)).size(z(24.)).flex_none().text_color(c(tok(idx::TEXT_STRONG))));
                     div()
+                        .node("receipt", move || format!("billing-receipt-{i}"))
                         .flex()
                         .flex_col()
                         .when(open, |d| d.bg(c(tok(idx::BACKGROUND_MOD_MUTED))))
-                        .when(i + 1 < shown.len(), |d| d.border_b_1().border_color(c(tok(idx::BORDER_SUBTLE))))
+                        .border_b(z(hair))
+                        .border_color(c(tok(idx::BORDER_SUBTLE)))
                         .child(summary)
                         .when(open, |d| d.child(expanded(p)))
-                })),
+                })))
+                .when(pages > 1 || data.cursor.is_some(), |d| d.child(pager(page, pages, cx))),
         )
-        .when(pages > 1 || data.cursor.is_some(), |d| d.child(pager(page, pages, cx)))
         .into_any_element()
 }

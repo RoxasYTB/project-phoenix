@@ -5,6 +5,7 @@ use phoenix_backend::types::wishlist::WishItem;
 use phoenix_host::AppHost;
 use phoenix_model::Id;
 use phoenix_theme::{c, generated::idx, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::parts::{mana_button, section_heading};
 
@@ -51,7 +52,7 @@ pub fn member_since_row<H: SectionsHost>(app: &H, p: &Profile, guild: Option<Id>
 }
 
 pub fn member_since_section<H: SectionsHost>(app: &H, p: &Profile, guild: Option<Id>) -> Div {
-    div().flex().flex_col().gap(z(8.)).child(section_heading(phoenix_i18n::t!("profile.member_since"))).child(member_since_row(app, p, guild))
+    div().flex().flex_col().gap(z(8.)).child(section_heading(phoenix_i18n::t!("profile.member_since")).node("heading", || "profile-heading-member-since".into())).child(member_since_row(app, p, guild))
 }
 
 pub fn connections_section<H: SectionsHost>(list: &[Connection]) -> Option<Div> {

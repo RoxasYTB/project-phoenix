@@ -45,16 +45,16 @@ GIF après (démo, rendu hors écran à ~18 i/s) au changelog du dashboard le 29
 | Salon (`link_TNyK-N`) | `pointer`, y compris sélectionné (le `cursor:default` de `.modeSelected` est sur le conteneur, le lien garde `pointer`) | `pointer` | ✅ |
 | Salon verrouillé `modeLocked_TNyK-N` | `not-allowed` | pas de salon « verrouillé » distinct dans Phoenix | ➖ |
 | Membre `clickable_J1Adu_` | `pointer` au survol | `pointer` | ✅ |
-| Barre d'actions, bouton désactivé `disabled_Z0MHyc` | `default`, opacité .5 | — | ❌ non vérifié |
+| Barre d'actions, bouton désactivé `disabled_Z0MHyc` | `default`, opacité .5 | opacité .5, curseur `not-allowed` (Publier déjà publié) | ⚠ curseur `not-allowed` au lieu de `default` |
 | Bouton du compositeur désactivé `disabled_hfM7yP` | `not-allowed`, opacité .5 | — | ❌ non vérifié |
-| Réaction en lecture seule `reactionReadOnly_MmKct8` | `not-allowed` | — | ❌ non vérifié |
+| Réaction en lecture seule `reactionReadOnly_MmKct8` | `not-allowed` | `message_ext::reaction_gate` (rules of module 707985: lurking, timeout, system DM, locked thread, media post, no `ADD_REACTIONS`), pill click and tooltip off, add buttons hidden | ✅ |
 | Élément de menu non interactif / désactivé `nonInteractive_M3qk4j`, `disabled_M3qk4j` | `default` (désactivé : opacité .5, sans pointer-events) | `MenuItem::Disabled` sans `cursor_pointer` | ✅ |
 | Onglet de la boîte de réception sélectionné `selected_6zZYhF` | `default` (désactivé en haut : `not-allowed`) | `default` quand l'onglet est actif (`inbox::tab_bar`) | ✅ corrigé |
 | Case à cocher désactivée `checkboxOption_vTUVyc[data-disabled]` | `not-allowed`, opacité .5 | — | ❌ non vérifié |
 | Ancien curseur à poignée `grabber_p3RiOL` | `ew-resize` | le curseur Mana de Phoenix (`marker_slider`) est un rond, `pointer` | ➖ autre composant |
-| Carte produit de la boutique `productCardContainer_UGbKo5` | `pointer` ; `.hovered` : aperçu translateY(-6px) .25s ease, bordure `--border-subtle` .2s, pied (prix ↔ boutons) .25s | aperçu : `states::eased_fade` 250 ms `EASE` (était instantané) ; bordure et pied encore instantanés | ✅ aperçu, ❌ bordure et pied |
+| Carte produit de la boutique `productCardContainer_UGbKo5` | `pointer` ; `.hovered` : aperçu translateY(-6px) .25s ease, bordure `--border-subtle` .2s, pied (prix ↔ boutons) .25s | aperçu : `states::eased_fade` 250 ms `EASE` ; bordure `--border-subtle` en fondu 200 ms ; pied : hauteur 24 → 46, prix en fondu, boutons opacité et translateY(20 % → 0) en 250 ms (`shop-ui page.rs card_sized`) | ✅ |
 | Carte de la boutique `shopCard_lmQhFf` | `pointer`, `.shopCardAnimation:hover` top -4px (1s), box-shadow .5s | ancienne carte, non utilisée par la page Boutique 2026 de Phoenix | ➖ |
-| Tuile d'appel `tile_7NOr2f` | `pointer`, `inherit` quand inactive | non vérifié | ❌ |
+| Tuile d'appel `tile_7NOr2f` | `pointer`, `inherit` quand inactive | `pointer` (`call_tile`) | ✅ |
 
 ## Vérification
 

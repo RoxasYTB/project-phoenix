@@ -38,6 +38,7 @@ pub fn directory_path_allowed(path: &str) -> bool {
         ["application-directory-static", "applications", a] | ["application-directory-static", "applications", a, "similar"] => id(a),
         ["applications", a, "public"] | ["applications", a, "application-command-index"] | ["oauth2", "applications", a, "assets"] => id(a),
         ["quests", "@me", "claimed"] | ["oauth2", "authorize"] => true,
+        ["users", u, "sessions", session, "activities", a, "metadata"] => id(u) && id(a) && !session.is_empty() && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
         _ => false,
     }
 }

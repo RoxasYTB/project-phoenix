@@ -197,6 +197,7 @@ pub fn render<H: SwitcherHost>(app: &H, input: &Entity<InputState>, results: &[R
         .id("switcher-backdrop")
         .absolute()
         .inset_0()
+        .occlude()
         .bg(tk(idx::BACKGROUND_SCRIM))
         .flex()
         .justify_center()

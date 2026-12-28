@@ -306,11 +306,13 @@ fn popped_out<H: CallRoomHost>(cx: &mut Context<H>) -> gpui::Stateful<gpui::Div>
 fn call_tiles<H: CallRoomHost>(app: &H, ch_id: Id, users: &[Id]) -> Vec<Tile> {
     let mut tiles = Vec::new();
     let hide_no_video = crate::call_menus::no_video_hidden(ch_id);
+    let hide_own_stream = crate::call_menus::self_stream_hidden(ch_id);
+    let me = app.me().id;
     let mut keyed = Vec::new();
     for &u in users {
         let f = phoenix_backend::voice_flags::flags(u);
         let name = voice_user_name(app, u);
-        if f.stream {
+        if f.stream && !(hide_own_stream && u == me) {
             keyed.push((sort_key(true, f.video, true, &name, u), Tile { user: u, stream: true, invite: false, activity: None }));
         }
         if !hide_no_video || f.video {

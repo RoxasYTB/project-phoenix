@@ -8,6 +8,8 @@ pub const RING: u32 = 0x00b0f4;
 const WIDTH: f32 = 4.;
 
 const MODAL_KEY: u64 = 0x6d6f64616c5f7472;
+pub const BACK_KEY: u64 = 0x7068_785f_6261_636b;
+pub const ACCOUNT_KEY: u64 = 0x7068_785f_6163_6374;
 
 thread_local! {
     static HANDLES: RefCell<HashMap<u64, FocusHandle>> = Default::default();
@@ -45,6 +47,22 @@ pub fn tab_focused(handle: &FocusHandle, window: &Window) -> bool {
 
 pub fn shown(key: u64) -> bool {
     VISIBLE.with(|v| v.get()) == Some(key)
+}
+
+pub fn focus_key(key: u64, window: &mut Window, cx: &mut App) -> bool {
+    let Some(h) = HANDLES.with(|h| h.borrow().get(&key).cloned()) else { return false };
+    window.focus(&h, cx);
+    TABBED.with(|t| *t.borrow_mut() = Some(h));
+    window.refresh();
+    true
+}
+
+pub fn known(key: u64) -> bool {
+    HANDLES.with(|h| h.borrow().contains_key(&key))
+}
+
+pub fn focused_key(window: &Window) -> Option<u64> {
+    HANDLES.with(|h| h.borrow().iter().find(|(_, f)| f.is_focused(window)).map(|(k, _)| *k))
 }
 
 pub fn owns_focus(window: &Window) -> bool {

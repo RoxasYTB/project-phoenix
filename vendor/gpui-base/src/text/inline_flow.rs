@@ -1837,7 +1837,7 @@ fn shape_line(
 /// Unlike `Window::line_height`, it is not first rounded to a whole logical
 /// pixel, which would make a flow line taller than a plain one.
 fn plain_line_height(text_style: &TextStyle, rem_size: Pixels, window: &Window) -> Pixels {
-    window.pixel_snap(
+    window.snap_line_height(
         text_style
             .line_height
             .to_pixels(text_style.font_size, rem_size),
@@ -2344,7 +2344,7 @@ mod tests {
         // inline code must not grow to fit them.
         window.update(|_, window, cx| {
             let layout = layout_flow(&items, &[None], &style, None, window, cx);
-            assert_eq!(layout.size.height, window.pixel_snap(px(30.)));
+            assert_eq!(layout.size.height, window.snap_line_height(px(30.)));
         });
     }
 

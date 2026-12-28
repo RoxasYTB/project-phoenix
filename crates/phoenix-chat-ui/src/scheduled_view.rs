@@ -12,6 +12,7 @@ use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::{
     context_menu::MenuItem,
     controls::{BtnKind, button},
+    tag::Tag as _,
 };
 
 use crate::scheduled::*;
@@ -120,7 +121,8 @@ fn field<H: ScheduledHost>(
     } else {
         phoenix_ui_kit::controls::select_field(id, value)
     };
-    base.when(open, |d| d.border_color(c(tok(idx::INPUT_BORDER_ACTIVE))))
+    base.tag(move || id.into())
+        .when(open, |d| d.border_color(c(tok(idx::INPUT_BORDER_ACTIVE))))
         .on_click(cx.listener(move |_, _, _, cx| {
             let mut at = None;
             H::with_picker(&mut |p| {

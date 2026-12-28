@@ -9,7 +9,7 @@ use phoenix_host::AppHost;
 use phoenix_model::{Guild, ImageRef};
 use phoenix_text::emoji_table as emoji;
 use phoenix_theme::generated::idx;
-use phoenix_ui_kit::icon::{Icon, icon};
+use phoenix_ui_kit::{icon::{Icon, icon}, tag::Tag as _};
 
 pub use crate::item::PickItem;
 use crate::{
@@ -210,6 +210,7 @@ pub fn rail_shell(list: impl IntoElement, shortcut: impl IntoElement) -> gpui::D
         .when(phoenix_theme::high_contrast(), |d| d.border_r_1().border_color(tk(idx::BORDER_SUBTLE)))
         .flex()
         .flex_col()
+        .node("navigation", || "picker-category-rail".into())
         .child(list)
         .child(
             div()
@@ -251,6 +252,7 @@ pub fn rail_item(id: (&'static str, usize), guild: bool, active: bool, mb: f32) 
         .cursor_pointer()
         .when(!guild && active, |d| d.bg(tk(idx::BACKGROUND_BASE_LOW)))
         .when(!guild && !active, |d| d.hover(|s| s.bg(tk(idx::INTERACTIVE_BACKGROUND_HOVER))))
+        .node_opt("button", phoenix_ui_kit::tag::seq("picker-category-item"))
         .child(rail_pill(active))
 }
 
@@ -300,6 +302,7 @@ pub fn inspector(graphic: Option<AnyElement>, title: Option<SharedString>, from:
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
+                .node("text", || "picker-inspector-name".into())
                 .child(t),
         );
     }
@@ -327,6 +330,7 @@ pub fn inspector(graphic: Option<AnyElement>, title: Option<SharedString>, from:
         .border_color(tk(idx::BORDER_NORMAL))
         .flex()
         .items_center()
+        .node("footer", || "picker-inspector".into())
         .children(graphic.map(|g| div().size(px(28.)).flex_none().flex().items_center().justify_center().child(g)))
         .child(text)
         .children(trailing)

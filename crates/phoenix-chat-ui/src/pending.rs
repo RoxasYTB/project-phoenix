@@ -101,7 +101,15 @@ pub fn send_optimistic<H: PendingHost>(
 ) -> u64 {
     let nonce = make_nonce();
     crate::announce::take_next(nonce);
-    let local = local_copy(app.my_id(), channel, nonce, &content, reply);
+    let (silent, content) = match phoenix_backend::silent::split(&content) {
+        Some(rest) if !rest.is_empty() || !files.is_empty() => (true, rest.to_owned()),
+        _ => (false, content),
+    };
+    let mut local = local_copy(app.my_id(), channel, nonce, &content, reply);
+    if silent {
+        local.flags |= phoenix_model::SUPPRESS_NOTIFICATIONS;
+        phoenix_backend::silent::mark(nonce);
+    }
     PAYLOADS.with(|p| p.borrow_mut().insert(nonce, Payload { content, reply, files, upload }));
     app.push_message(local, cx);
     post_pending(app, channel, nonce, cx);
@@ -127,6 +135,7 @@ fn post_pending<H: PendingHost>(app: &mut H, channel: Id, nonce: u64, cx: &mut C
             }
             match res {
                 Ok(mut m) => {
+                    phoenix_backend::silent::forget(nonce);
                     m.nonce.get_or_insert(nonce);
                     this.after_sent(channel, nonce, m.id, cx);
                     if !take_echo(this, &m, cx) {

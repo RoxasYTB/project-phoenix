@@ -3,6 +3,7 @@ use gpui::{div, prelude::*, AnyElement, FontWeight, SharedString};
 use phoenix_model::Embed;
 use phoenix_theme::{generated::idx, z};
 
+use crate::host::ChatHost;
 use crate::tk;
 
 pub const SYSTEM_NOTIFICATION: &str = "safety_system_notification";
@@ -111,7 +112,11 @@ fn icon(kind: Option<&str>) -> Option<AnyElement> {
     }
 }
 
-pub fn render_notification(n: &Notification, key: u64) -> AnyElement {
+fn classification(id: Option<&str>) -> Option<u64> {
+    id?.parse().ok()
+}
+
+pub fn render_notification<H: ChatHost>(n: &Notification, key: u64, entity: &gpui::Entity<H>) -> AnyElement {
     let danger = n.theme.as_deref() == Some("danger");
     let age = age_text(days_ago(n.timestamp, now()));
     let footer = div()
@@ -126,6 +131,8 @@ pub fn render_notification(n: &Notification, key: u64) -> AnyElement {
         })
         .children(ctas(n).into_iter().enumerate().map(|(i, cta)| {
             let link = n.learn_more_link.clone();
+            let violation = classification(n.classification_id.as_deref());
+            let e = entity.clone();
             let label = match cta {
                 Cta::Details => phoenix_i18n::t!("safety.see_details"),
                 Cta::Learn => phoenix_i18n::t!("safety.learn_more"),
@@ -139,10 +146,10 @@ pub fn render_notification(n: &Notification, key: u64) -> AnyElement {
                 .cursor_pointer()
                 .when(!danger, |d| d.text_color(tk(idx::TEXT_LINK)))
                 .hover(|s| s.underline())
-                .on_click(move |_, _, cx| {
-                    if let (Cta::Learn, Some(l)) = (cta, &link) {
-                        cx.open_url(l);
-                    }
+                .on_click(move |_, _, cx| match (cta, &link, violation) {
+                    (Cta::Learn, Some(l), _) => cx.open_url(l),
+                    (Cta::Details, _, Some(id)) => H::open_classification(&e, id, cx),
+                    _ => {}
                 })
                 .child(label)
         }));
@@ -157,8 +164,9 @@ pub fn render_notification(n: &Notification, key: u64) -> AnyElement {
         .into_any_element()
 }
 
-pub fn render_policy(incident: f64, key: u64) -> AnyElement {
+pub fn render_policy<H: ChatHost>(incident: f64, violation: Option<u64>, key: u64, entity: &gpui::Entity<H>) -> AnyElement {
     let age = age_text(days_ago(incident, now()));
+    let e = entity.clone();
     div()
         .id(("safety-policy", key))
         .w_full()
@@ -167,6 +175,11 @@ pub fn render_policy(incident: f64, key: u64) -> AnyElement {
         .rounded(z(8.))
         .bg(tk(idx::BACKGROUND_BASE_LOWER))
         .cursor_pointer()
+        .on_click(move |_, _, cx| {
+            if let Some(id) = violation {
+                H::open_classification(&e, id, cx);
+            }
+        })
         .child(content(Some(warning_icon()), phoenix_i18n::t!("safety.policy_title"), age, phoenix_i18n::t!("safety.policy_body")))
         .child(
             div()
@@ -185,11 +198,11 @@ pub fn render_policy(incident: f64, key: u64) -> AnyElement {
         .into_any_element()
 }
 
-pub fn render(e: &Embed, key: u64) -> Option<AnyElement> {
+pub fn render<H: ChatHost>(e: &Embed, key: u64, entity: &gpui::Entity<H>) -> Option<AnyElement> {
     if let Some(n) = notification(e) {
-        return Some(render_notification(&n, key));
+        return Some(render_notification(&n, key, entity));
     }
-    policy_incident(e).map(|t| render_policy(t, key))
+    policy_incident(e).map(|t| render_policy(t, classification(field(e, "classification_id")), key, entity))
 }
 
 #[cfg(test)]

@@ -1,8 +1,36 @@
 use super::*;
 use phoenix_backend::reducers::events as ev;
 
+thread_local! {
+    static NOTIFIED_AT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static USERS_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static MEMBERS_BUILT: std::cell::Cell<Option<(Id, u64)>> = const { std::cell::Cell::new(None) };
+}
+
 impl PhoenixApp {
+    fn unchanged_by(&self, ev: &AppEvent) -> bool {
+        if NOTIFIED_AT.get() != Some(phoenix_backend::live_revision::get()) {
+            return false;
+        }
+        match ev {
+            AppEvent::Users(users) => users.iter().all(|u| self.users.get(&u.id) == Some(u)),
+            AppEvent::Nav(phoenix_backend::types::home::NavEvent::Activity { user, activity }) => self.nav.activities.get(user) == activity.as_ref(),
+            AppEvent::MemberListRows { guild, rows } => self.people.lists.get(guild) == Some(rows),
+            AppEvent::GuildMembers { guild, members } => self.members.get(guild) == Some(members),
+            _ => false,
+        }
+    }
+
+    fn sidebar_may_show(&self, channel: Id) -> bool {
+        let shown = self.lists.sidebar_rows_guild;
+        self.side.favorites_view || shown != self.sel.guild || self.channels.get(&channel).is_none_or(|c| c.guild == shown)
+    }
+
     pub fn handle_event(&mut self, ev: AppEvent, cx: &mut Context<Self>) {
+        if self.unchanged_by(&ev) {
+            crate::sounds::watch::watch(self);
+            return;
+        }
         match ev {
             AppEvent::Ready => {
                 self.pull_server_collapse();
@@ -51,6 +79,7 @@ impl PhoenixApp {
                 if user != self.me.id {
                     ev::typing_start(&mut self.composing, channel, user, nick, Instant::now());
                     self.update_typing_label();
+                    self.ensure_second_tick(cx);
                 }
             }
             AppEvent::PresenceUpdate { user, presence } => {
@@ -65,19 +94,29 @@ impl PhoenixApp {
                 if !changed {
                     return;
                 }
-                self.rebuild_members();
+                if !ui::members::remeasure_top(self) {
+                    self.rebuild_members();
+                }
             }
             AppEvent::GuildMembers { guild, members } => {
-                self.members.insert(guild, members);
-                crate::member_index::invalidate(guild);
-                if self.sel.guild == Some(guild) {
-                    self.rebuild_members();
-                    self.rebuild_sidebar();
+                let built = MEMBERS_BUILT.get() == Some((guild, USERS_GEN.get())) && self.sel.guild == Some(guild);
+                if !built || self.members.get(&guild) != Some(&members) {
+                    self.members.insert(guild, members);
+                    crate::member_index::invalidate(guild);
+                    if self.sel.guild == Some(guild) {
+                        if !ui::members::remeasure_top(self) {
+                            self.rebuild_members();
+                        }
+                        ui::sidebar::refresh_rows(self);
+                        MEMBERS_BUILT.set(Some((guild, USERS_GEN.get())));
+                    }
                 }
             }
             AppEvent::ChannelUnread { channel, unread, mentions } => {
                 ev::channel_unread(&mut self.channels, channel, unread, mentions);
-                self.rebuild_sidebar();
+                if self.sidebar_may_show(channel) {
+                    ui::sidebar::refresh_rows(self);
+                }
             }
             AppEvent::VoiceFlags { user, flags } => crate::ui::voice_panel::set_flags(user, flags),
             AppEvent::GuildVoiceReset(guild) => {
@@ -91,7 +130,7 @@ impl PhoenixApp {
                 if own && user == self.me.id {
                     self.maybe_play_entrance_sound(cx);
                 }
-                self.rebuild_sidebar();
+                ui::sidebar::refresh_rows(self);
             }
             AppEvent::Voice(e) => {
                 if let crate::voice::VoiceUiEvent::Stream(crate::voice::StreamUiEvent::Preview { key, thumbnail }) = &e
@@ -124,9 +163,13 @@ impl PhoenixApp {
                 self.voice.apply(e);
                 if connected {
                     self.maybe_play_entrance_sound(cx);
+                    crate::ui::device_suggest::watch(cx.weak_entity(), cx);
                 }
             }
             AppEvent::Users(users) => {
+                if users.iter().any(|u| self.users.get(&u.id) != Some(u)) {
+                    USERS_GEN.set(USERS_GEN.get() + 1);
+                }
                 let fresh = ev::merge_users(&mut self.users, users);
                 self.rerender_mentions_of(&fresh);
             }
@@ -176,8 +219,8 @@ impl PhoenixApp {
                 }
             }
             AppEvent::DmUpsert(ch) => {
-                let selected = self.sel.channel == Some(ch.id);
-                let Some(id) = ev::dm_upsert(&mut self.channels, ch, selected) else { return };
+                let clear_unread = self.is_reading_channel(ch.id);
+                let Some(id) = ev::dm_upsert(&mut self.channels, ch, clear_unread) else { return };
                 self.place_dm(id);
                 if self.sel.guild.is_none() {
                     self.rebuild_sidebar();
@@ -224,6 +267,7 @@ impl PhoenixApp {
             }
         }
         crate::sounds::watch::watch(self);
+        NOTIFIED_AT.set(Some(phoenix_backend::live_revision::get()));
         cx.notify();
     }
 }

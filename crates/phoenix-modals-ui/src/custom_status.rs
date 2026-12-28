@@ -199,7 +199,7 @@ pub fn render<H: CustomStatusHost>(app: &H, s: &CustomStatus, cx: &mut Context<H
         .child(selected_label(s.clear_after))
         .child(gpui::svg().path(icons::path("chevron")).size(z(16.)).text_color(tk(idx::INTERACTIVE_TEXT_DEFAULT)))
         .when(s.select_open, |d| d.child(clear_after_menu(s.clear_after, cx)));
-    let save = button("cstatus-save", t!("cstatus.save"), BtnKind::Primary).px(z(16.)).on_click(cx.listener(|a, _, _, cx| a.save_custom_status(cx)));
+    let save = button("cstatus-save", t!("cstatus.save"), BtnKind::Primary).node("button", || "modal-primary-btn".into()).on_click(cx.listener(|a, _, _, cx| a.save_custom_status(cx)));
     let footer = div().w_full().flex().items_center().justify_between().child(select).child(save);
     card(480., t!("cstatus.title"), None, body.into_any_element(), Some(footer.into_any_element()), cx)
 }

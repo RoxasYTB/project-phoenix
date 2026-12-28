@@ -9,6 +9,7 @@ use phoenix_model::{Id, Presence};
 use phoenix_ui_kit::count_badge::badge;
 use phoenix_theme::{Palette, c, generated::idx, m, tok, z};
 use phoenix_ui_kit::icon::{Icon, icon};
+use phoenix_ui_kit::tag::Tag as _;
 use phoenix_ui_kit::tooltip::Tipped as _;
 
 use super::{model::*, parts::*};
@@ -55,6 +56,8 @@ pub fn render<H: FriendsHost>(app: &mut H, window: &mut Window, cx: &mut Context
         FriendsTab::AddFriend => add_friend(app, window, cx).into_any_element(),
         tab => list(app, tab, cx).into_any_element(),
     };
+    let sf = window.scale_factor().max(1.);
+    let hair = px((phoenix_theme::zoom() * sf).floor().max(1.) / sf);
     div()
         .flex_1()
         .min_w_0()
@@ -62,6 +65,8 @@ pub fn render<H: FriendsHost>(app: &mut H, window: &mut Window, cx: &mut Context
         .flex()
         .flex_col()
         .bg(c(Palette::BG_PRIMARY))
+        .border_t(hair)
+        .border_color(c(Palette::APP_FRAME_BORDER))
         .child(header(app, cx))
         .child(
             div()
@@ -69,7 +74,7 @@ pub fn render<H: FriendsHost>(app: &mut H, window: &mut Window, cx: &mut Context
                 .min_h_0()
                 .flex()
                 .flex_row()
-                .child(div().flex_1().min_w_0().h_full().child(body))
+                .child(div().flex_1().min_w_0().h_full().node("tabpanel", || "friends-column".into()).child(body))
                 .when(phoenix_shell_ui::title_bar::active_now_shown(phoenix_ui_kit::viewport::viewport_w_css()), |d| d.child(super::active_now::active_now(app, cx))),
         )
         .into_any_element()
@@ -204,6 +209,7 @@ fn header<H: FriendsHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
                 d.hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))).text_color(c(tok(idx::TEXT_STRONG))))
                     .active(|s| s.bg(c(tok(idx::BACKGROUND_MOD_STRONG))).text_color(c(tok(idx::TEXT_STRONG))))
             })
+            .node(if sel { "tab-selected" } else { "tab" }, move || format!("friends-{id}"))
             .on_click(cx.listener(move |a, _, _, cx| {
                 a.nav_mut().friends_tab = t;
                 cx.notify();
@@ -215,13 +221,14 @@ fn header<H: FriendsHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
     div()
         .h(px(m::HEADER_H))
         .flex_none()
-        .pl(z(20.))
+        .pl(z(phoenix_theme::space::md()))
         .pr(z(8.))
         .py(z(8.))
         .flex()
         .items_center()
         .border_b_1()
         .border_color(c(Palette::HEADER_SHADOW))
+        .node("header", || "friends-header".into())
         .child(div().size(z(32.)).flex().items_center().justify_center().child(icon(Icon::Friends, 20. * phoenix_theme::zoom(), c(Palette::CHANNEL_ICON))))
         .child(
             div()
@@ -230,6 +237,7 @@ fn header<H: FriendsHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
                 .line_height(z(20.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c(Palette::TEXT_HEADER))
+                .node("heading", || "friends-title".into())
                 .child(phoenix_i18n::t!("friends.title")),
         )
         .child(div().mx(z(4.)).size(z(4.)).rounded_full().bg(c(Palette::BG_MOD_SELECTED)))
@@ -246,11 +254,12 @@ fn header<H: FriendsHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
                         .hover(|s| s.bg(c(tok(idx::CONTROL_PRIMARY_BACKGROUND_HOVER))))
                         .active(|s| s.bg(c(tok(idx::CONTROL_PRIMARY_BACKGROUND_ACTIVE))))
                 })
+                .node(if add_sel { "tab-selected" } else { "tab" }, || "friends-tab-add".into())
                 .on_click(cx.listener(|a, _, _, cx| {
                     a.nav_mut().friends_tab = FriendsTab::AddFriend;
                     cx.notify();
                 }))
-                .child(phoenix_i18n::t!("friends.add_tab")),
+                .child(div().font_weight(FontWeight::MEDIUM).child(phoenix_i18n::t!("friends.add_tab"))),
         )
         .child(div().flex_1())
         .when(phoenix_shell_ui::title_bar::friends_invite_shown(phoenix_ui_kit::viewport::viewport_w_css()), |d| {
@@ -267,6 +276,7 @@ fn header<H: FriendsHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
+                            .node("button", || "friends-new-group-dm".into())
                             .tip(phoenix_i18n::t!("friends.new_group_dm"))
                             .on_click(cx.listener(|a, _, _, cx| a.open_group_dm_picker(cx)))
                             .child(
@@ -326,6 +336,7 @@ fn list<H: FriendsHost>(app: &H, tab: FriendsTab, cx: &mut Context<H>) -> impl I
         .bg(c(gpui_input_bg()))
         .flex()
         .items_center()
+        .node("searchbox", || "friends-search".into())
         .child(div().size(z(30.)).flex().items_center().justify_center().child(icon(Icon::Search, 16. * phoenix_theme::zoom(), c(Palette::TEXT_MUTED))))
         .when_some(app.nav().friends_search.clone(), |d, i| {
             d.child(div().flex_1().child(Input::new(&i).appearance(false).bordered(false).pl(z(0.)).text_size(z(16.)).line_height(z(20.))))
@@ -335,7 +346,7 @@ fn list<H: FriendsHost>(app: &H, tab: FriendsTab, cx: &mut Context<H>) -> impl I
     }
     let scroll = FRIENDS_SCROLL.with(|h| h.clone());
     let mut col =
-        div().id("friends-list").size_full().overflow_y_scroll().track_scroll(&scroll).pb(z(8.)).pr(z(16.)).flex().flex_col();
+        div().id("friends-list").size_full().overflow_y_scroll().track_scroll(&scroll).pb(z(8.)).pr(z(16.)).flex().flex_col().node("list", || "friends-list".into());
     if rows.is_empty() {
         col = col.child(
             div().flex_1().flex().items_center().justify_center().child(
@@ -378,12 +389,14 @@ fn list<H: FriendsHost>(app: &H, tab: FriendsTab, cx: &mut Context<H>) -> impl I
                     .justify_between()
                     .child(
                         div()
+                            .flex_grow(1.)
                             .ml(z(24.))
                             .mr(z(20.))
                             .text_size(z(14.))
                             .line_height(z(18.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(Palette::TEXT_NORMAL))
+                            .node_opt("heading", phoenix_ui_kit::tag::seq("friends-section-title"))
                             .child(title),
                     )
                     .when(clear, |d| {
@@ -513,12 +526,12 @@ fn friend_row<H: FriendsHost>(app: &H, r: &Relationship, cx: &mut Context<H>) ->
         RelationshipKind::None => {}
         RelationshipKind::Friend => {
             actions = actions
-                .child(round_button(("fr-msg", user.0), "chat", hover, phoenix_i18n::t!("profile.message")).on_click(cx.listener(move |a, _, _, cx| {
+                .child(round_button(("fr-msg", user.0), "chat", hover, phoenix_i18n::t!("profile.message")).node("button", move || format!("friend-msg-{}", user.0)).on_click(cx.listener(move |a, _, _, cx| {
                     cx.stop_propagation();
                     a.open_dm_with(user, cx)
                 })))
                 .child({
-                    round_button(("fr-more", user.0), "more-vertical", hover, phoenix_i18n::t!("header.more")).on_click(move |ev, window, cx| {
+                    round_button(("fr-more", user.0), "more-vertical", hover, phoenix_i18n::t!("header.more")).node("button", move || format!("friend-more-{}", user.0)).on_click(move |ev, window, cx| {
                         cx.stop_propagation();
                         H::open_friend_row_menu(user, ev.position(), window);
                     })
@@ -526,18 +539,19 @@ fn friend_row<H: FriendsHost>(app: &H, r: &Relationship, cx: &mut Context<H>) ->
         }
         RelationshipKind::Incoming => {
             actions = actions
-                .child(action_button(("fr-ok", user.0), "check", true, phoenix_i18n::t!("friends.accept")).on_click(cx.listener(move |a, _, _, cx| {
+                .child(action_button(("fr-ok", user.0), "check", true, phoenix_i18n::t!("friends.accept")).node("button", move || format!("friend-accept-{}", user.0)).on_click(cx.listener(move |a, _, _, cx| {
                     cx.stop_propagation();
                     a.accept_friend_request(user, cx);
                 })))
-                .child(action_button(("fr-no", user.0), "close", false, phoenix_i18n::t!("friends.ignore")).on_click(act(RelAction::Remove)));
+                .child(action_button(("fr-no", user.0), "close", false, phoenix_i18n::t!("friends.ignore")).node("button", move || format!("friend-ignore-{}", user.0)).on_click(act(RelAction::Remove)));
         }
         RelationshipKind::Outgoing => {
-            actions = actions.child(action_button(("fr-cancel", user.0), "close", false, phoenix_i18n::t!("common.cancel")).on_click(act(RelAction::Remove)));
+            actions = actions.child(action_button(("fr-cancel", user.0), "close", false, phoenix_i18n::t!("common.cancel")).node("button", move || format!("friend-cancel-{}", user.0)).on_click(act(RelAction::Remove)));
         }
         RelationshipKind::Blocked => {
             actions = actions.child(
                 round_button(("fr-unblock", user.0), "members", c(tok(idx::ICON_FEEDBACK_CRITICAL)), phoenix_i18n::t!("friends.unblock"))
+                    .node("button", move || format!("friend-unblock-{}", user.0))
                     .on_click(act(RelAction::Remove)),
             );
         }
@@ -592,12 +606,13 @@ fn friend_row<H: FriendsHost>(app: &H, r: &Relationship, cx: &mut Context<H>) ->
         .items_center()
         .cursor_pointer()
         .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
+        .node("listitem", move || format!("friend-row-{}", user.0))
         .on_click(cx.listener(move |a, _, _, cx| if pending { a.open_profile_modal(user, cx) } else { a.open_dm_with(user, cx) }))
         .on_mouse_down(gpui::MouseButton::Right, move |ev, w, cx| {
             cx.stop_propagation();
             H::open_user_menu(user, ev.position, w);
         })
-        .child(div().mr(z(12.)).child(if pending && p == Presence::Offline {
+        .child(div().flex_1().min_w_0().flex().items_start().child(div().mr(z(12.)).node("avatar", move || format!("friend-avatar-{}", user.0)).child(if pending && p == Presence::Offline {
             div()
                 .relative()
                 .size(z(32.))
@@ -635,6 +650,7 @@ fn friend_row<H: FriendsHost>(app: &H, r: &Relationship, cx: &mut Context<H>) ->
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c(Palette::TEXT_HEADER))
                                 .text_ellipsis()
+                                .node("text", move || format!("friend-name-{}", user.0))
                                 .child(name),
                         )
                         .when_some(tag, |d, t| d.child(H::server_tag(&t).ml(z(4.))))
@@ -659,10 +675,11 @@ fn friend_row<H: FriendsHost>(app: &H, r: &Relationship, cx: &mut Context<H>) ->
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(if pending { tok(idx::TEXT_SUBTLE) } else { Palette::TEXT_MUTED }))
                             .text_ellipsis()
+                            .node("status", move || format!("friend-status-{}", user.0))
                             .child(sub),
                     ),
                 }),
-        )
+        ))
         .child(actions)
 }
 
@@ -722,14 +739,18 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
     } else {
         (tok(idx::INPUT_BACKGROUND_DEFAULT), tok(idx::INPUT_BORDER_DEFAULT))
     };
+    let sf = window.scale_factor().max(1.);
+    let hair = gpui::px((phoenix_theme::zoom() * sf).floor().max(1.) / sf);
     let can_send = form.can_send;
     let send = phoenix_ui_kit::controls::button("send-fr", phoenix_i18n::t!("friends.send_request"), phoenix_ui_kit::controls::BtnKind::Primary)
-        .h(z(32.))
+        .border(hair)
+        .h(z(30.) + hair * 2.)
         .min_w(z(60.))
-        .px(z(12.))
+        .px(z(11.))
         .text_size(z(14.))
         .line_height(z(18.))
         .when(!can_send, |b| b.opacity(0.5).cursor_default())
+        .node("button", || "add-friend-send".into())
         .on_click(cx.listener(move |a, _, _, cx| {
             if a.nav().add_friend.can_send {
                 send_request(a, cx);
@@ -761,11 +782,12 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
         .mt(z(16.))
         .px(z(12.))
         .rounded(z(16.))
-        .border_1()
+        .border(hair)
         .border_color(c(border))
         .bg(c(bg))
         .flex()
         .flex_col()
+        .node("form", || "add-friend-form".into())
         .child(
             div()
                 .py(z(2.))
@@ -784,13 +806,14 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
                         .line_height(z(20.))
                         .font_weight(field_weight)
                         .text_color(c(tok(idx::TEXT_DEFAULT)))
+                        .node("textbox", || "add-friend-input".into())
                         .when_some(input, |d, i| d.child(Input::new(&i).appearance(false).bordered(false).pl(z(0.)).text_size(z(16.)).line_height(z(20.)).letter_spacing(z(16. * 0.04)))),
                 )
                 .child(send),
         )
         .child(
             div()
-                .border_t_1()
+                .border_t(hair)
                 .border_color(c(tok(idx::BORDER_SUBTLE)))
                 .py(z(12.))
                 .flex()
@@ -798,17 +821,19 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
                 .child(
                     div()
                         .h(z(41.))
-                        .mx(z(-4.))
+                        .mb(z(2.67))
                         .text_size(z(16.))
                         .line_height(z(20.))
                         .font_weight(field_weight)
                         .text_color(c(tok(idx::TEXT_SUBTLE)))
+                        .node("textbox", || "add-friend-note".into())
                         .when_some(note, |d, n| {
                             d.child(
                                 gpui_component::input::Textarea::new(&n)
                                     .appearance(false)
                                     .bordered(false)
                                     .xsmall()
+                                    .px(z(0.))
                                     .text_size(z(16.))
                                     .line_height(z(20.))
                                     .letter_spacing(z(16. * 0.04)),
@@ -825,6 +850,13 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
                     ),
                 ),
         );
+    let explore_label: SharedString = phoenix_i18n::t!("friends.explore_discovery");
+    let explore_w = {
+        let mut font = phoenix_text::richtext::ui_font();
+        font.weight = FontWeight::MEDIUM;
+        let run = gpui::TextRun { len: explore_label.len(), font, color: c(tok(idx::TEXT_DEFAULT)), background_color: None, underline: None, strikethrough: None };
+        window.text_system().shape_line(explore_label.clone(), z(16.), &[run], None).width
+    };
     let explore = div()
         .id("add-friend-discovery")
         .group("add-friend-discovery")
@@ -835,12 +867,13 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
         .flex()
         .items_center()
         .rounded(z(8.))
-        .border_1()
+        .border(hair)
         .border_color(c(tok(idx::BORDER_SUBTLE)))
         .bg(c(tok(idx::BACKGROUND_BASE_LOWER)))
         .hover(|s| s.bg(c(tok(idx::INTERACTIVE_BACKGROUND_HOVER))))
         .active(|s| s.bg(c(tok(idx::INTERACTIVE_BACKGROUND_ACTIVE))))
         .cursor_pointer()
+        .node("button", || "add-friend-discovery".into())
         .on_click(cx.listener(|_, _, _, cx| {
             H::open_discovery_servers();
             cx.notify();
@@ -860,12 +893,13 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
         .child(
             div()
                 .flex_initial()
+                .flex_basis(explore_w)
                 .min_w_0()
                 .text_size(z(16.))
                 .line_height(z(20.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c(tok(idx::TEXT_DEFAULT)))
-                .child(phoenix_i18n::t!("friends.explore_discovery")),
+                .child(explore_label),
         )
         .child({
             let w = DISCOVERY_ARROW_W.with(std::cell::Cell::get);
@@ -914,11 +948,12 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
                 .flex_none()
                 .px(z(30.))
                 .py(z(20.))
-                .border_b_1()
+                .border_b(hair)
                 .border_color(c(tok(idx::BORDER_SUBTLE)))
                 .flex()
                 .flex_col()
-                .child(heading(phoenix_i18n::t!("friends.h_add")).mb(z(8.)))
+                .node("header", || "add-friend-header".into())
+                .child(heading(phoenix_i18n::t!("friends.h_add")).mb(z(8.)).node("heading", || "add-friend-title".into()))
                 .child(
                     div()
                         .relative()

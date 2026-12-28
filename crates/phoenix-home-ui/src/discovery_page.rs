@@ -9,6 +9,7 @@ use crate::discovery::*;
 use crate::discovery_view::*;
 use crate::host::DiscoveryHost;
 use phoenix_backend::backend::Backend as _;
+use phoenix_ui_kit::tag::Tag as _;
 
 #[derive(Default)]
 struct Search {
@@ -340,12 +341,13 @@ fn card<H: DiscoveryHost>(g: &DiscoverableGuild, cx: &mut Context<H>) -> AnyElem
         .child(maximize)
         .child(details)
         .child(icon)
+        .node_opt("card", phoenix_ui_kit::tag::seq("discovery-card"))
         .into_any_element()
 }
 
 fn tab_strip<H: DiscoveryHost>(items: Vec<TabItem>, cx: &mut Context<H>) -> gpui::Div {
-    let mut tabs = div().h_full().flex().items_center().gap(z(30.));
-    for (id, label, on, target) in items {
+    let mut tabs = div().h_full().flex().items_center().gap(z(24.));
+    for (n, (id, label, on, target)) in items.into_iter().enumerate() {
         let mut t = div()
             .id(id)
             .h_full()
@@ -359,7 +361,8 @@ fn tab_strip<H: DiscoveryHost>(items: Vec<TabItem>, cx: &mut Context<H>) -> gpui
             .text_color(if on { tk(idx::TEXT_STRONG) } else { tk(idx::TEXT_SUBTLE) })
             .hover(|s| s.text_color(tk(idx::TEXT_STRONG)))
             .child(label)
-            .when(on, |d| d.child(div().absolute().left_0().right_0().bottom_0().h(z(2.)).bg(tk(idx::BRAND_500))));
+            .when(on, |d| d.child(div().absolute().left_0().right_0().bottom_0().h(z(2.)).bg(tk(idx::BRAND_500))))
+            .node("tab", move || format!("discovery-tab-{n}"));
         if let Some(c) = target {
             t = t.on_click(cx.listener(move |_, _, _, cx| {
                 set_category(c);
@@ -579,7 +582,7 @@ fn more_menu() -> Option<AnyElement> {
                 MORE_OPEN.with(|m| m.set(None));
                 w.refresh();
             });
-            MenuItem::Action { label, icon: on.then_some(SharedString::new_static("circle-check")), subtext: None, danger: false, on_click }
+            MenuItem::Action { label, icon: on.then_some(SharedString::new_static("circle-check")), subtext: None, danger: false, trailing: None, on_click }
         })
         .collect();
     let dismiss: Dismiss = std::rc::Rc::new(|w: &mut Window, _: &mut gpui::App| {
@@ -664,7 +667,7 @@ pub fn page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>)
     body = body.child(hero(&[phoenix_i18n::t!(texts.title)], phoenix_i18n::t!(texts.desc)));
     if let Some(sec) = texts.section {
         body = body
-            .child(div().pt(z(24.)).pl(z(32.)).h(z(48.)).child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!(sec))))
+            .child(div().pt(z(24.)).pl(z(32.)).h(z(48.)).child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!(sec))).node("heading", || "discovery-section-title".into()))
             .child(guild_grid(guilds.as_ref(), cols, (GRID_PAD_X, GRID_PAD_X, 20.), GRID_GAP, cx));
     }
     let items = CATEGORIES.iter().enumerate().map(|(n, c)| (gpui::ElementId::from(("discovery-cat", n)), phoenix_i18n::t!(category_text(*c).tab), *c == cat, Some(*c))).collect();
@@ -846,6 +849,7 @@ fn app_card<H: DiscoveryHost>(a: &DirectoryApp, cx: &mut Context<H>) -> AnyEleme
                 .when(has_info, |d| d.child(info))
                 .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), a.description.clone()).mt(z(8.)).max_h(z(36.)).overflow_hidden()),
         )
+        .node_opt("card", phoenix_ui_kit::tag::seq("discovery-app"))
         .into_any_element()
 }
 

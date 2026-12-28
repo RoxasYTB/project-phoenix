@@ -1,6 +1,7 @@
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{self, BtnKind};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::blocks::{desc_text, eid, title_text, tr, update_local};
 use crate::state::Prefs;
@@ -135,7 +136,8 @@ fn app_icon_tile(i: usize, url: String) -> gpui::Stateful<Div> {
 
 pub fn theme_banner<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
     div()
-        .mt(z(29.))
+        .mt(z(phoenix_theme::space::md() + phoenix_theme::space::xs()))
+        .min_h(z(104.))
         .flex()
         .items_center()
         .gap(z(16.))
@@ -163,7 +165,7 @@ pub fn limited_theme<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElemen
     let end = if app.backend().premium_tier2() { LIMITED_THEME_END_NITRO } else { LIMITED_THEME_END_ALL };
     let left = limited_time_left(chrono::Utc::now().timestamp_millis(), end).map(time_left_label);
     div()
-        .mt(z(39.))
+        .mt(z(phoenix_theme::space::md() + phoenix_theme::space::xs()))
         .flex()
         .flex_col()
         .gap(z(4.))
@@ -232,12 +234,14 @@ pub fn limited_theme<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElemen
 }
 
 pub fn theme_title<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
+    let title = tr("sp.ap.t1");
+    let hid = phoenix_ui_kit::tag::id_for(|| format!("heading-{}", phoenix_ui_kit::tag::slug(&title)));
     div()
         .flex()
         .items_center()
         .justify_between()
-        .pb(z(15.))
-        .child(controls::section_title(tr("sp.ap.t1")).pb_0())
+        .pb(z(phoenix_theme::space::lg() - 9.))
+        .child(div().node_opt("heading", hid).text_size(z(24.)).line_height(z(32.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_STRONG))).child(title))
         .child(controls::button(eid("theme-preview"), tr("sp.ap.theme_preview"), BtnKind::Secondary))
         .into_any_element()
 }
@@ -345,7 +349,7 @@ pub fn nitro_themes<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement
     div()
         .flex()
         .flex_col()
-        .pt(z(30.))
+        .pt(z(phoenix_theme::space::md() + phoenix_theme::space::xs()))
         .child(
             div()
                 .flex()

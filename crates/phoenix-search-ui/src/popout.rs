@@ -575,7 +575,7 @@ fn popout_frame<H: SearchHost>(input: Entity<InputState>, body: gpui::Div, pad: 
                     }
                 }))
                 .absolute()
-                .top(z(layout::TITLE_BAR_H + layout::HEADER_H - 3.))
+                .top(z(layout::TITLE_BAR_H + layout::HEADER_H))
                 .right(z(12.))
                 .w(z(356.))
                 .when(pad, |d| d.px(z(8.)).py(z(12.)))

@@ -58,6 +58,20 @@ pub fn delete_message(card: Option<AnyElement>, on_confirm: Action, on_cancel: A
     })
 }
 
+pub fn suppress_embeds(on_confirm: Action, on_cancel: Action) -> AnyElement {
+    modal::confirm(modal::Confirm {
+        title: phoenix_i18n::t!("msg.suppress_title"),
+        body: vec![
+            div().text_size(z(16.)).child(phoenix_i18n::t!("msg.suppress_body")).into_any_element(),
+            div().text_size(z(16.)).text_color(c(Palette::TEXT_MUTED)).child(phoenix_i18n::t!("msg.suppress_hint")).into_any_element(),
+        ],
+        confirm_label: phoenix_i18n::t!("msg.suppress_confirm"),
+        danger: true,
+        on_confirm,
+        on_cancel,
+    })
+}
+
 pub fn pin_message(unpin: bool, guild_channel: Option<SharedString>, card: AnyElement, on_confirm: Action, on_cancel: Action) -> AnyElement {
     let subtitle = if unpin {
         phoenix_i18n::t!("msg.unpin_confirm")

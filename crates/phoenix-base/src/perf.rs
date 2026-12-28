@@ -56,7 +56,12 @@ pub fn channel_messages_ready(channel: u64, source: &str) {
     }
 }
 
+static FIRST_CHANNEL_FRAME: AtomicBool = AtomicBool::new(false);
+
 pub fn on_render(selected: Option<u64>, has_messages: bool) {
+    if has_messages && selected.is_some() && enabled() && !FIRST_CHANNEL_FRAME.swap(true, Ordering::Relaxed) {
+        mark("first_channel_frame");
+    }
     if !HAS_PENDING.load(Ordering::Relaxed) || !has_messages {
         return;
     }

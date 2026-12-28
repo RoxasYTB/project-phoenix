@@ -141,6 +141,9 @@ pub fn card<H: BotHost>(app: &H, uid: Id, guild: Option<Id>, vp: gpui::Size<Pixe
                 .absolute()
                 .left(z(24. - RING))
                 .top(z(-68. - RING))
+                .when_some(app.user(uid).and_then(|u| crate::header::avatar_viewer(u, i.display.clone())), |d, open| {
+                    d.cursor_pointer().tooltip(phoenix_ui_kit::tooltip::tip(phoenix_i18n::t!("profile.view_avatar"))).on_click(open)
+                })
                 .child(app.bot_avatar(uid, guild, AVATAR, RING, ring)),
         )
         .child(div().pt(z(16.)).flex().items_center().justify_end().gap(z(8.)).child(message).child(add_app));

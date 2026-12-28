@@ -110,10 +110,12 @@ fn init_base(cx: &mut App) {
     voice::call::install_hooks();
     memory::init();
     gpui_component::init(cx);
+    perf::mark("component_init");
     gpui::set_smooth_wheel_scroll(std::env::var_os("PHX_INSTANT_WHEEL").is_none());
     Theme::change(ThemeMode::Dark, None, cx);
     app::bind_keys(cx);
     app_menu::install(cx);
+    perf::mark("keys_bound");
     media::lru::init(cx);
     ui::chat::voice_message::set_call_hooks(ui::chat::voice_message::CallHooks {
         toggle_mute: ui::call_view::toggle_participant_mute,
@@ -135,9 +137,12 @@ pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Opt
     tray::spawn(cx);
     notifications::spawn(cx);
     let opts = window_options(cx);
+    perf::mark("main_window_start");
     cx.open_window(opts, move |window, cx| {
         window.set_window_title("Discord Phoenix");
+        let t0 = std::time::Instant::now();
         let view = cx.new(|cx| app::PhoenixApp::new(backend, window, cx));
+        perf::span("app_view_built", t0);
         tray::set_target(cx, view.downgrade());
         deeplink::set_target(view.downgrade(), cx);
         streamer::watch(view.downgrade(), cx);
@@ -148,7 +153,7 @@ pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Opt
             if let Some(view) = weak.upgrade() {
                 view.update(cx, |app, _| app.persist_chat_position());
             }
-            let hide = tray::running() && weak.upgrade().is_some_and(|v| v.read(cx).prefs.local.minimize_to_tray);
+            let hide = tray::running() && w.window_controls().minimize && weak.upgrade().is_some_and(|v| v.read(cx).prefs.local.minimize_to_tray);
             if hide {
                 w.minimize_window();
             }

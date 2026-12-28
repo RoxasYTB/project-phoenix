@@ -24,7 +24,7 @@ host=$!
 n=0
 until [ -S "$sock" ]; do
   n=$((n + 1))
-  if [ "$n" -ge 300 ] || ! kill -0 "$host" 2>/dev/null; then
+  if [ "$n" -ge "$(( ${PHX_DEMO_WAIT:-180} * 5 ))" ] || ! kill -0 "$host" 2>/dev/null; then
     echo "private-demo: host did not start, see $run/host.log" >&2
     kill "$host" "$xvfb" 2>/dev/null || true
     exit 1

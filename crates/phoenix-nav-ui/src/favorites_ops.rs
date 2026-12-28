@@ -61,18 +61,47 @@ fn nitro<H: FavoritesHost>(app: &H) -> bool {
     app.backend().premium_tier2()
 }
 
-pub fn voice_users<H: FavoritesHost>(app: &H) -> Vec<Id> {
-    let mut out = Vec::new();
+pub fn tooltip<H: FavoritesHost>(app: &H) -> crate::rail::GuildTooltipState {
+    let me = app.me().id;
+    let self_live = app.voice().own_stream.is_some() || app.own_stream_pending();
+    let mut voice = Vec::new();
+    let mut stage = Vec::new();
+    let mut stream = Vec::new();
+    let mut activity = Vec::new();
     for id in data(app).favorite_channels.keys() {
-        if let Some(ch) = app.channel(Id(*id)).filter(|c| c.kind == ChannelKind::Voice) {
-            for u in &ch.voice_users {
-                if !out.contains(u) {
-                    out.push(*u);
-                }
+        let Some(ch) = app.channel(Id(*id)) else { continue };
+        if let Some(g) = ch.guild {
+            for a in phoenix_model::guild_live::get(g.0).activities.values().filter(|a| a.channel == Some(ch.id.0)) {
+                activity.extend(a.users.iter().map(|u| Id(*u)));
+            }
+        }
+        for &u in &ch.voice_users {
+            let flags = phoenix_backend::voice_flags::flags(u);
+            if flags.stream || (u == me && self_live && app.vc().voice_channel == Some(ch.id)) {
+                stream.push(u);
+            }
+            match ch.kind {
+                ChannelKind::Voice => voice.push(u),
+                ChannelKind::Stage => stage.push(crate::rail::StageParticipant { user: u, speaker: !flags.suppress, hidden_user: false }),
+                _ => {}
             }
         }
     }
-    out
+    favorites_tooltip(voice, &stage, stream, activity)
+}
+
+pub fn favorites_tooltip(voice: Vec<Id>, stage: &[crate::rail::StageParticipant], stream: Vec<Id>, activity: Vec<Id>) -> crate::rail::GuildTooltipState {
+    let dedup = |v: Vec<Id>| v.into_iter().fold(Vec::<Id>::new(), |mut out, u| {
+        if !out.contains(&u) {
+            out.push(u);
+        }
+        out
+    });
+    let activity = dedup(activity);
+    let stream: Vec<Id> = dedup(stream).into_iter().filter(|u| !activity.contains(u)).collect();
+    let voice = dedup(voice).into_iter().filter(|u| !stream.contains(u) && !activity.contains(u)).collect();
+    let (speakers, listeners) = crate::rail::stage_row(stage);
+    crate::rail::GuildTooltipState { stage: speakers, listeners, voice, stream, activity, ..Default::default() }
 }
 
 pub fn badge<H: FavoritesHost>(app: &H) -> (bool, u32) {
@@ -295,4 +324,22 @@ pub fn save_thread_settings<H: FavoritesHost>(app: &mut H, cx: &mut Context<H>) 
     }
     save(app, fav, cx);
     app.close_modal(cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rail::StageParticipant;
+
+    #[test]
+    fn favorites_tooltip_splits_stage_voice_streams_and_activities() {
+        let sp = |u, speaker| StageParticipant { user: Id(u), speaker, hidden_user: false };
+        let s = favorites_tooltip(vec![Id(1), Id(2), Id(3), Id(1)], &[sp(7, true), sp(8, false), sp(9, false)], vec![Id(2), Id(4)], vec![Id(3), Id(4)]);
+        assert_eq!(s.voice, vec![Id(1)]);
+        assert_eq!(s.stream, vec![Id(2)]);
+        assert_eq!(s.activity, vec![Id(3), Id(4)]);
+        assert_eq!(s.stage, vec![Id(7)]);
+        assert_eq!(s.listeners, 2);
+        assert!(!s.muted);
+    }
 }

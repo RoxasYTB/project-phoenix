@@ -50,8 +50,9 @@ impl PhoenixApp {
     }
 
     fn report_send_inner(&mut self, req: ActionRequest, navigate: bool, cx: &mut gpui::Context<Self>) {
-        self.action(req, cx, move |_, res, _| {
-            with_modal(|m| {
+        self.action(req, cx, move |a, res, cx| {
+            let ok = res.is_ok();
+            let target = with_modal(|m| {
                 if let Some(Modal::Report(r)) = m {
                     let res = res.map(|_| ()).map_err(|e| e.0);
                     if navigate {
@@ -59,9 +60,26 @@ impl PhoenixApp {
                     } else if res.is_err() {
                         r.error = Some(crate::t!("report.error"));
                     }
+                    Some(r.target)
+                } else {
+                    None
                 }
             });
+            if ok && let Some(ReportTarget::FirstDm { channel, .. }) = target {
+                a.close_reported_request(Id(channel.0), cx);
+            }
         });
+    }
+
+    fn close_reported_request(&mut self, ch: Id, cx: &mut gpui::Context<Self>) {
+        self.nav.message_requests.retain(|c| *c != ch);
+        self.nav.spam_requests.retain(|c| *c != ch);
+        if self.nav.request_panel == Some(ch) {
+            self.nav.request_panel = None;
+            crate::ui::chat::state::ChatActionsHost::close_thread(self, cx);
+        }
+        self.nav_request(crate::ui::home::data::NavRequest::CloseDm(ch), cx, |_, _, _| {});
+        cx.notify();
     }
 }
 

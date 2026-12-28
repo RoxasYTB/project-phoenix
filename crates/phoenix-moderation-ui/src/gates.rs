@@ -14,6 +14,7 @@ fn noop() -> Handler {
 pub struct NsfwGate {
     on_nope: Handler,
     on_continue: Handler,
+    spoiler: Option<(SharedString, Option<SharedString>)>,
 }
 
 impl Default for NsfwGate {
@@ -24,7 +25,11 @@ impl Default for NsfwGate {
 
 impl NsfwGate {
     pub fn new() -> Self {
-        Self { on_nope: noop(), on_continue: noop() }
+        Self { on_nope: noop(), on_continue: noop(), spoiler: None }
+    }
+
+    pub fn spoiler(title: SharedString, topic: Option<SharedString>) -> Self {
+        Self { spoiler: Some((title, topic)), ..Self::new() }
     }
 
     pub fn on_nope(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -41,10 +46,19 @@ impl NsfwGate {
 impl RenderOnce for NsfwGate {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (nope, go) = (self.on_nope, self.on_continue);
+        let spoiler = self.spoiler.is_some();
+        let (title, topic) = self.spoiler.unwrap_or_else(|| (t!("join_flow.nsfw_title"), None));
+        let (desc, nope_label, go_label) = if spoiler {
+            (t!("spoiler_gate.desc"), t!("spoiler_gate.back"), t!("spoiler_gate.continue"))
+        } else {
+            (t!("join_flow.nsfw_desc"), t!("join_flow.nsfw_nope"), t!("join_flow.nsfw_continue"))
+        };
+        let accent = if spoiler { c(Palette::BLURPLE) } else { c(Palette::RED) };
         div()
-            .id("nsfw-age-gate")
+            .id(if spoiler { "spoiler-channel-gate" } else { "nsfw-age-gate" })
             .absolute()
             .inset_0()
+            .occlude()
             .bg(c(Palette::BG_PRIMARY))
             .flex()
             .flex_col()
@@ -62,11 +76,11 @@ impl RenderOnce for NsfwGate {
                         div()
                             .size(z(56.))
                             .rounded_full()
-                            .bg(ca(0xDA373C26))
+                            .bg(accent.opacity(0.15))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(svg().path(icons::path("warning")).size(z(28.)).text_color(c(Palette::RED))),
+                            .child(svg().path(icons::path(if spoiler { "settings/eye" } else { "warning" })).size(z(28.)).text_color(accent)),
                     )
                     .child(
                         div()
@@ -74,14 +88,15 @@ impl RenderOnce for NsfwGate {
                             .font_weight(FontWeight::BOLD)
                             .text_color(c(Palette::TEXT_HEADER))
                             .text_center()
-                            .child(t!("join_flow.nsfw_title")),
+                            .child(title),
                     )
+                    .children(topic.map(|t| div().text_size(z(14.)).text_color(c(Palette::TEXT_MUTED)).text_center().line_clamp(3).child(t)))
                     .child(
                         div()
                             .text_size(z(14.))
                             .text_color(c(Palette::TEXT_MUTED))
                             .text_center()
-                            .child(t!("join_flow.nsfw_desc")),
+                            .child(desc),
                     )
                     .child(
                         div()
@@ -104,7 +119,7 @@ impl RenderOnce for NsfwGate {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(c(Palette::BG_MOD_HOVER)))
                                     .on_click(move |e, w, cx| nope(e, w, cx))
-                                    .child(t!("join_flow.nsfw_nope")),
+                                    .child(nope_label),
                             )
                             .child(
                                 div()
@@ -112,7 +127,7 @@ impl RenderOnce for NsfwGate {
                                     .h(z(38.))
                                     .px(z(20.))
                                     .rounded(z(4.))
-                                    .bg(c(Palette::RED))
+                                    .bg(accent)
                                     .text_color(gpui::white())
                                     .text_size(z(14.))
                                     .font_weight(FontWeight::MEDIUM)
@@ -121,7 +136,7 @@ impl RenderOnce for NsfwGate {
                                     .cursor_pointer()
                                     .hover(|s| s.opacity(0.88))
                                     .on_click(move |e, w, cx| go(e, w, cx))
-                                    .child(t!("join_flow.nsfw_continue")),
+                                    .child(go_label),
                             ),
                     ),
             )

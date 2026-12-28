@@ -19,6 +19,8 @@ pub fn messages(channel: Id, guild: Id, other_channel: Id, next_id: &mut u64, ts
         unscanned: 0,
         description: None,
         voice: None,
+        clip: false,
+        thumbnail: false,
     };
     let now = ts;
 

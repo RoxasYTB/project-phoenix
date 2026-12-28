@@ -135,8 +135,20 @@ fn prompt_hero<H: AnnounceHost>(channel: Id, cx: &mut Context<H>) {
     .detach();
 }
 
-pub fn enter_inserts_newline<H: AnnounceHost>(app: &H) -> bool {
-    is_active(app)
+pub fn enter_inserts_newline<H: AnnounceHost>(app: &H, cx: &gpui::App) -> bool {
+    if is_active(app) {
+        return true;
+    }
+    let s = app.composer().read(cx);
+    has_open_code_block(&s.value(), s.cursor())
+}
+
+pub fn has_open_code_block(text: &str, cursor: usize) -> bool {
+    let mut end = cursor.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].matches("```").count() % 2 == 1
 }
 
 pub fn prepare_submit<H: AnnounceHost>(
@@ -676,4 +688,22 @@ pub fn render<H: AnnounceHost>(
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_open_code_block;
+
+    #[test]
+    fn enter_stays_in_an_open_code_block() {
+        assert!(has_open_code_block("```rust", 7));
+        assert!(has_open_code_block("```rust\nfn a() {}", 18));
+        assert!(!has_open_code_block("```rust\nfn a() {}\n```", 22));
+        assert!(!has_open_code_block("plain text", 10));
+        assert!(!has_open_code_block("```a``` and ```b```", 19));
+        assert!(has_open_code_block("```a``` and ```b", 16));
+        assert!(!has_open_code_block("```rust", 0));
+        assert!(has_open_code_block("```é", 4));
+        assert!(has_open_code_block("```é", 99));
+    }
 }

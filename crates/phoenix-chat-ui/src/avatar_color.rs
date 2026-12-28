@@ -71,6 +71,46 @@ pub fn dominant_png(bytes: &[u8]) -> Option<u32> {
 
 thread_local! {
     static PALETTES: RefCell<HashMap<String, Option<Vec<[u8; 3]>>>> = RefCell::new(HashMap::new());
+    static TINTS: RefCell<HashMap<String, Option<[u8; 3]>>> = RefCell::new(HashMap::new());
+}
+
+pub fn sampled_pixels(bytes: &[u8]) -> Option<Vec<[u8; 3]>> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    Some(
+        img.pixels()
+            .step_by(10)
+            .filter(|p| p[3] >= 125 && !(p[0] > 250 && p[1] > 250 && p[2] > 250))
+            .map(|p| [p[0], p[1], p[2]])
+            .collect(),
+    )
+}
+
+pub fn tint_of(bytes: &[u8]) -> Option<[u8; 3]> {
+    palette(&sampled_pixels(bytes)?, 2).first().copied()
+}
+
+pub fn tint(url: &str, cx: &mut App) -> Option<[u8; 3]> {
+    let known = TINTS.with(|c| c.borrow().get(url).copied());
+    if let Some(t) = known {
+        return t;
+    }
+    TINTS.with(|c| c.borrow_mut().insert(url.to_owned(), None));
+    let http = cx.http_client();
+    let url = url.to_owned();
+    cx.spawn(async move |cx| {
+        let Ok(mut resp) = http.get(&url, Default::default(), true).await else { return };
+        let mut bytes = Vec::new();
+        if resp.body_mut().read_to_end(&mut bytes).await.is_err() {
+            return;
+        }
+        let Some(t) = cx.background_spawn(async move { tint_of(&bytes) }).await else { return };
+        cx.update(|cx| {
+            TINTS.with(|c| c.borrow_mut().insert(url, Some(t)));
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+    None
 }
 
 pub fn icon_palette(url: &str) -> Option<Vec<[u8; 3]>> {
@@ -108,14 +148,7 @@ pub fn ensure_palette(url: &str, cx: &mut App) {
 }
 
 pub fn palette_of(bytes: &[u8]) -> Option<Vec<[u8; 3]>> {
-    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
-    let px: Vec<[u8; 3]> = img
-        .pixels()
-        .step_by(10)
-        .filter(|p| p[3] >= 125 && !(p[0] > 250 && p[1] > 250 && p[2] > 250))
-        .map(|p| [p[0], p[1], p[2]])
-        .collect();
-    let q = palette(&px, 5);
+    let q = palette(&sampled_pixels(bytes)?, 5);
     let first = q.first().copied().unwrap_or([0, 0, 0]);
     let mut out: Vec<[u8; 3]> = q.into_iter().take(2).collect();
     out.extend(shades(first, 3));

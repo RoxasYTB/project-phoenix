@@ -15,11 +15,17 @@ pub fn prepare<H: Host>(window: &mut Window, cx: &mut Context<H>) {
             s.subs.push(sub);
         });
     }
+    for (g, k, init) in with(|s| std::mem::take(&mut s.reseed)) {
+        let Some(e) = with(|s| s.inputs.get(&(g, k.clone())).cloned()) else { continue };
+        e.update(cx, |s, cx| s.set_value(init.clone(), window, cx));
+        with(|s| s.seeded.insert((g, k), init));
+    }
     let want = with(|s| std::mem::take(&mut s.want));
     if want.is_empty() {
         return;
     }
     for (g, k, init) in want {
+        with(|s| s.seeded.insert((g, k.clone()), init.clone()));
         let e = cx.new(|cx| {
             let st = InputState::new(window, cx).masked(k == "delete-mfa-code");
             if k == "tag" { st.placeholder(tag::PLACEHOLDER) } else { st }

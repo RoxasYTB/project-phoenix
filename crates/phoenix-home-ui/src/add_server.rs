@@ -341,7 +341,7 @@ pub fn render_step<H: AddServerHost>(app: &H, window: &mut Window, cx: &mut Cont
                 .mt(z(24.))
                 .pt(z(8.))
                 .pb(z(8.))
-                .pl(z(16.))
+                .pl(z(24.))
                 .pr(z(8.))
                 .h(z(330.))
                 .overflow_y_scroll()
@@ -387,7 +387,8 @@ pub fn render_step<H: AddServerHost>(app: &H, window: &mut Window, cx: &mut Cont
                 .child(list)
                 .child(
                     div()
-                        .p(z(16.))
+                        .py(z(16.))
+                        .px(z(24.))
                         .bg(c(Palette::BG_SECONDARY))
                         .flex()
                         .flex_col()
@@ -396,6 +397,7 @@ pub fn render_step<H: AddServerHost>(app: &H, window: &mut Window, cx: &mut Cont
                             div()
                                 .mb(z(8.))
                                 .text_size(z(18.))
+                                .line_height(z(24.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c(Palette::TEXT_HEADER))
                                 .child(phoenix_i18n::t!("add_server.have_invite")),
@@ -404,7 +406,7 @@ pub fn render_step<H: AddServerHost>(app: &H, window: &mut Window, cx: &mut Cont
                             div()
                                 .id("add-server-go-join")
                                 .w_full()
-                                .h(z(38.))
+                                .h(z(39.))
                                 .rounded(z(4.))
                                 .bg(c(Palette::BG_MOD_HOVER))
                                 .text_color(c(Palette::TEXT_HEADER))
@@ -559,13 +561,14 @@ pub fn render_step<H: AddServerHost>(app: &H, window: &mut Window, cx: &mut Cont
 
 fn sample_chip(text: &'static str) -> gpui::Div {
     div()
-        .px(z(6.))
+        .px(z(4.))
         .py(z(4.))
         .rounded(z(4.))
         .bg(c(Palette::BG_SECONDARY))
         .border_1()
         .border_color(ca(0xFFFFFF14))
-        .text_size(z(13.))
+        .text_size(z(14.))
+        .line_height(z(18.))
         .text_color(c(Palette::TEXT_NORMAL))
         .child(text)
 }
@@ -574,18 +577,43 @@ fn render_join_step<H: AddServerHost>(app: &H, cx: &mut Context<H>) -> gpui::Div
     let preview = app.nav().invite_preview.clone();
     let busy = app.nav().busy;
     let is_err = matches!(preview, Some(Err(_)));
-    let mut body = div()
+    let join_header = div()
+        .pt(z(24.))
         .px(z(16.))
-        .pb(z(16.))
         .flex()
         .flex_col()
-        .child(header(phoenix_i18n::t!("invite.join_title"), phoenix_i18n::t!("invite.join_sub"), 0.))
+        .items_center()
         .child(
             div()
-                .mt(z(16.))
-                .mb(z(8.))
-                .text_size(z(12.))
+                .px(z(20.))
+                .text_size(z(24.))
+                .line_height(z(32.))
                 .font_weight(FontWeight::BOLD)
+                .text_color(c(tok(idx::TEXT_STRONG)))
+                .text_center()
+                .child(phoenix_i18n::t!("invite.join_title")),
+        )
+        .child(
+            div()
+                .mt(z(8.))
+                .text_size(z(14.))
+                .line_height(z(18.))
+                .text_color(c(tok(idx::TEXT_DEFAULT)))
+                .text_center()
+                .child(phoenix_i18n::t!("invite.join_sub")),
+        );
+    let mut body = div()
+        .pt(z(8.))
+        .pr(z(16.))
+        .pl(z(24.))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .mb(z(8.))
+                .text_size(z(16.))
+                .line_height(z(20.))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(c(if is_err { Palette::RED } else { Palette::TEXT_MUTED }))
                 .child(phoenix_i18n::t!("invite.link")),
         )
@@ -612,16 +640,17 @@ fn render_join_step<H: AddServerHost>(app: &H, cx: &mut Context<H>) -> gpui::Div
                 div()
                     .mt(z(16.))
                     .text_size(z(12.))
+                    .line_height(z(18.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(c(Palette::TEXT_MUTED))
                     .child(phoenix_i18n::t!("add_server.examples_title")),
             )
             .child(
                 div()
-                    .mt(z(8.))
+                    .py(z(12.))
                     .flex()
                     .flex_wrap()
-                    .gap(z(6.))
+                    .gap(z(8.))
                     .child(sample_chip("hTKzmak"))
                     .child(sample_chip("https://discord.gg/hTKzmak"))
                     .child(sample_chip("https://discord.gg/wumpus-friends")),
@@ -630,7 +659,7 @@ fn render_join_step<H: AddServerHost>(app: &H, cx: &mut Context<H>) -> gpui::Div
     body = body.child(
         div()
             .id("join-open-discover")
-            .mt(z(16.))
+            .mb(z(16.))
             .p(z(12.))
             .rounded(z(8.))
             .bg(c(Palette::BG_SECONDARY))
@@ -661,10 +690,10 @@ fn render_join_step<H: AddServerHost>(app: &H, cx: &mut Context<H>) -> gpui::Div
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(z(2.))
                     .child(
                         div()
-                            .text_size(z(15.))
+                            .text_size(z(16.))
+                            .line_height(z(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(Palette::TEXT_HEADER))
                             .child(phoenix_i18n::t!("add_server.no_invite_title")),
@@ -672,15 +701,17 @@ fn render_join_step<H: AddServerHost>(app: &H, cx: &mut Context<H>) -> gpui::Div
                     .child(
                         div()
                             .text_size(z(12.))
+                            .line_height(z(16.))
                             .text_color(c(Palette::TEXT_MUTED))
                             .child(phoenix_i18n::t!("add_server.no_invite_sub")),
                     ),
             )
             .child(svg().path(phoenix_theme::icons::path("chevron-right")).size(z(18.)).text_color(c(Palette::INTERACTIVE))),
     );
-    div().flex().flex_col().child(body).child(
+    div().flex().flex_col().child(join_header).child(body).child(
         div()
-            .p(z(16.))
+            .py(z(16.))
+            .px(z(24.))
             .bg(c(Palette::BG_SECONDARY))
             .flex()
             .items_center()

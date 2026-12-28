@@ -14,6 +14,14 @@ pub fn set(m: Vec<Message>) {
     LIST.with(|l| *l.borrow_mut() = m);
 }
 
+pub fn remember(m: Message) {
+    LIST.with(|l| {
+        let mut l = l.borrow_mut();
+        l.retain(|x| x.id != m.id);
+        l.push(m);
+    });
+}
+
 pub fn forget(msg: Id) {
     LIST.with(|l| l.borrow_mut().retain(|m| m.id != msg));
 }

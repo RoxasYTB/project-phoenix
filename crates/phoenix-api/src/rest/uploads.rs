@@ -399,10 +399,12 @@ impl RestClient {
 
     pub async fn send_message_with_uploaded(&self, channel: ChannelId, msg: &mut CreateMessage, files: &[FileUpload], slots: &[CloudUpload]) -> Result<Message> {
         fill_nonce(msg);
+        let extra = super::message_context(msg);
         msg.attachments = message_attachments(files, slots).as_array().cloned().unwrap_or_default();
         let body = Body::Ordered(serde_json::to_value(&*msg)?, serde_json::to_vec(&*msg)?);
         let _queue = self.inner.send_queue.lock().await;
-        self.call(Method::POST, &format!("/channels/{channel}/messages"), body).await
+        let (_, bytes) = self.raw_with(Method::POST, &format!("/channels/{channel}/messages"), body, 0, &extra).await?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     #[doc(hidden)]
@@ -416,10 +418,12 @@ impl RestClient {
     ) -> Result<Message> {
         let slots = self.upload_files(channel, &files, progress, chunk).await?;
         fill_nonce(msg);
+        let extra = super::message_context(msg);
         msg.attachments = message_attachments(&files, &slots).as_array().cloned().unwrap_or_default();
         let body = Body::Ordered(serde_json::to_value(&*msg)?, serde_json::to_vec(&*msg)?);
         let _queue = self.inner.send_queue.lock().await;
-        self.call(Method::POST, &format!("/channels/{channel}/messages"), body).await
+        let (_, bytes) = self.raw_with(Method::POST, &format!("/channels/{channel}/messages"), body, 0, &extra).await?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 }
 
@@ -634,6 +638,7 @@ mod tests {
         let (head, body) = &reqs[2];
         assert!(head.starts_with("POST /channels/7/messages "), "{head}");
         assert!(head.to_ascii_lowercase().contains("content-type: application/json"));
+        assert!(head.contains("eyJsb2NhdGlvbiI6ImNoYXRfaW5wdXQifQ=="), "{head}");
         let v: Value = serde_json::from_slice(body).unwrap();
         assert_eq!(v["content"], "hi");
         assert!(v["nonce"].is_string());

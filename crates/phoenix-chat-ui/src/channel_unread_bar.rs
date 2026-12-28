@@ -1,5 +1,6 @@
 use std::{
     cell::RefCell,
+    collections::HashMap,
     time::{Duration, Instant},
 };
 
@@ -46,6 +47,11 @@ const LEGACY_IN_DELAY: Duration = Duration::from_millis(100);
 const LEGACY_GONE_AFTER: Duration = Duration::from_millis(200);
 const LEGACY_DEBOUNCE: Duration = Duration::from_millis(200);
 const STORE_THROTTLE: Duration = Duration::from_millis(200);
+
+fn panel_clearance() -> f32 {
+    phoenix_theme::m::PANELS_OVERLAP + phoenix_theme::space::xs()
+}
+const SCROLL_THROTTLE: Duration = Duration::from_millis(100);
 const JUMP_PAD: f32 = 32.;
 const JUMP_PAD_NEAR: f32 = 8.;
 
@@ -134,8 +140,46 @@ impl Slot {
     }
 }
 
+type Seen = (Place, bool, bool);
+
+#[derive(Default)]
+struct ScrollSample {
+    guild: Option<Id>,
+    top: gpui::ListOffset,
+    at: Option<Instant>,
+    places: HashMap<(Id, bool), Seen>,
+}
+
+impl ScrollSample {
+    fn apply(&mut self, guild: Id, top: gpui::ListOffset, rows: &mut [Row], now: Instant) -> Option<Instant> {
+        let fresh = |rows: &[Row]| -> HashMap<(Id, bool), Seen> { rows.iter().map(|r| ((r.id, r.thread), (r.place, r.top_seen, r.bottom_seen))).collect() };
+        if self.guild != Some(guild) {
+            *self = ScrollSample { guild: Some(guild), top, at: Some(now), places: fresh(rows) };
+            return None;
+        }
+        if top == self.top {
+            self.places = fresh(rows);
+            return None;
+        }
+        let ready = self.at.map_or(now, |at| at + SCROLL_THROTTLE);
+        if now >= ready {
+            self.top = top;
+            self.at = Some(now);
+            self.places = fresh(rows);
+            return None;
+        }
+        for r in rows.iter_mut() {
+            if let Some(&(place, top_seen, bottom_seen)) = self.places.get(&(r.id, r.thread)) {
+                (r.place, r.top_seen, r.bottom_seen) = (place, top_seen, bottom_seen);
+            }
+        }
+        Some(ready)
+    }
+}
+
 thread_local! {
     static SLOTS: RefCell<(Option<Id>, Slot, Slot)> = RefCell::new((None, Slot::default(), Slot::default()));
+    static SCROLL: RefCell<ScrollSample> = RefCell::new(ScrollSample::default());
 }
 
 fn vocal(kind: ChannelKind) -> bool {
@@ -225,13 +269,18 @@ fn rows<H: UnreadBarHost>(app: &H, hide_muted: bool) -> Vec<Row> {
     out
 }
 
-fn bars<H: UnreadBarHost>(app: &H) -> Option<(Bar, Bar)> {
+fn bars<H: UnreadBarHost>(app: &H, now: Instant, wake: &mut Option<Instant>) -> Option<(Bar, Bar)> {
     let g = app
         .selected_guild()
         .and_then(|g| app.guilds().iter().find(|x| x.id == g))?;
-    app.sidebar_lists().sidebar_list.item_is_above_viewport(0)?;
+    let list = &app.sidebar_lists().sidebar_list;
+    list.item_is_above_viewport(0)?;
     let hide_muted = app.hides_muted(g.id);
-    let rows = rows(app, hide_muted);
+    let mut rows = rows(app, hide_muted);
+    if g.community {
+        let top = list.logical_scroll_top();
+        *wake = SCROLL.with_borrow_mut(|s| s.apply(g.id, top, &mut rows, now));
+    }
     if !rows.iter().any(|r| r.place == Place::Visible) {
         return None;
     }
@@ -371,7 +420,8 @@ pub fn render<H: UnreadBarHost>(app: &H, cx: &mut Context<H>) -> Vec<gpui::AnyEl
     let now = Instant::now();
     let animate =
         phoenix_media::emoji::window_focused() && !phoenix_base::prefs::reduced_motion();
-    let want = bars(app);
+    let mut sampled = None;
+    let want = bars(app, now, &mut sampled);
     let guild = app.selected_guild();
     let legacy = guild
         .and_then(|g| app.guilds().iter().find(|x| x.id == g))
@@ -382,9 +432,9 @@ pub fn render<H: UnreadBarHost>(app: &H, cx: &mut Context<H>) -> Vec<gpui::AnyEl
             *top = Slot { legacy, ..Slot::default() };
             *bottom = Slot { legacy, ..Slot::default() };
         }
-        let mut wake = None;
+        let mut wake = sampled;
         if let Some((t, b)) = want {
-            wake = [top.update(t, now, animate), bottom.update(b, now, animate)]
+            wake = [top.update(t, now, animate), bottom.update(b, now, animate), sampled]
                 .into_iter()
                 .flatten()
                 .min();
@@ -587,7 +637,7 @@ fn store_el<H: UnreadBarHost>(app: &H, s: Shown, view: gpui::EntityId) -> gpui::
         .flex()
         .justify_center()
         .when(s.top, |d| d.top(z(8.)).pb(z(36.)))
-        .when(!s.top, |d| d.bottom(z(-6.)).pt(z(16.)))
+        .when(!s.top, |d| d.bottom(z(panel_clearance() - 6.)).pt(z(16.)))
         .child(pill.present_transition(
             if s.top { "channels-unread-top-slide" } else { "channels-unread-bottom-slide" },
             transition,
@@ -648,7 +698,7 @@ fn legacy_el<H: UnreadBarHost>(app: &H, s: Shown, view: gpui::EntityId) -> gpui:
         .overflow_hidden()
         .p(z(8.))
         .when(s.top, |d| d.top_0())
-        .when(!s.top, |d| d.bottom(z(-2.)))
+        .when(!s.top, |d| d.bottom(z(panel_clearance() - 2.)))
         .child(pill.present_transition(
             if s.top { "channels-new-top-slide" } else { "channels-new-bottom-slide" },
             transition,
@@ -853,6 +903,26 @@ mod tests {
         s.update(None, t0 + LEGACY_DEBOUNCE * 3, true);
         assert_eq!(s.delay(), Duration::ZERO);
         assert!(s.gone(t0 + LEGACY_DEBOUNCE * 3 + LEGACY_GONE_AFTER));
+    }
+
+    #[test]
+    fn community_scroll_positions_reach_the_store_every_100_ms() {
+        let off = |px_: f32| gpui::ListOffset { item_ix: 0, offset_in_item: px(px_) };
+        let t0 = Instant::now();
+        let mut s = ScrollSample::default();
+        let mut rows = vec![row(1, Place::Visible, true, 0)];
+        assert_eq!(s.apply(Id(100), off(0.), &mut rows, t0), None);
+        let mut rows = vec![row(1, Place::Above, true, 0)];
+        assert_eq!(s.apply(Id(100), off(40.), &mut rows, t0 + Duration::from_millis(16)), Some(t0 + SCROLL_THROTTLE));
+        assert_eq!(rows[0].place, Place::Visible);
+        let mut rows = vec![row(1, Place::Above, true, 0)];
+        assert_eq!(s.apply(Id(100), off(80.), &mut rows, t0 + SCROLL_THROTTLE), None);
+        assert_eq!(rows[0].place, Place::Above);
+        let mut rows = vec![row(1, Place::Above, true, 0)];
+        assert_eq!(s.apply(Id(100), off(80.), &mut rows, t0 + SCROLL_THROTTLE + Duration::from_millis(16)), None);
+        let mut rows = vec![row(1, Place::Visible, true, 0)];
+        assert_eq!(s.apply(Id(101), off(120.), &mut rows, t0 + SCROLL_THROTTLE + Duration::from_millis(32)), None);
+        assert_eq!(rows[0].place, Place::Visible);
     }
 
     #[test]

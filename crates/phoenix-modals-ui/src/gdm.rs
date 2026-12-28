@@ -461,12 +461,53 @@ fn swatch<H: GdmHost>(id: (&'static str, usize), color: u32, size: (f32, f32), s
         }))
 }
 
+fn custom_button<H: GdmHost>(current: u32, off_palette: bool, cx: &mut Context<H>) -> gpui::Div {
+    let dark = off_palette && luminance(current) > 0.5;
+    let fg = if dark { gpui::black() } else { gpui::white() };
+    let face = div()
+        .id("folder-custom")
+        .w_full()
+        .h(z(50.))
+        .rounded(z(8.))
+        .relative()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(off_palette, |d| d.bg(c(current)))
+        .when(!off_palette, |d| d.border_1().border_color(c(tok(idx::OPACITY_WHITE_8))))
+        .when(off_palette, |d| d.child(gpui::svg().path(phoenix_theme::icons::path("check")).size(z(26.)).text_color(fg)))
+        .child(div().absolute().top(z(4.)).right(z(4.)).child(gpui::svg().path(phoenix_theme::icons::path("pen")).size(z(14.)).text_color(fg)))
+        .tooltip(phoenix_ui_kit::tooltip::tip(phoenix_i18n::t!("color.custom")))
+        .on_click(cx.listener(move |_, _, window, cx| {
+            crate::color_popout::toggle(
+                "folder",
+                current,
+                false,
+                |v, cx| {
+                    slot::with(|f: &mut Folder| f.color = Some(v));
+                    cx.refresh_windows();
+                },
+                window,
+                cx,
+            );
+            cx.notify();
+        }));
+    div().relative().flex_1().mt(z(10.)).mr(z(10.)).min_w(z(60.)).max_w(z(70.)).child(face).children(crate::color_popout::render("folder", (70., 50.)))
+}
+
 pub fn render_folder<H: GdmHost>(f: &Folder, cx: &mut Context<H>) -> AnyElement {
     let current = f.color.unwrap_or(FOLDER_DEFAULT);
-    let custom = current != FOLDER_DEFAULT;
-    let off_palette = custom && !FOLDER_COLORS.contains(&current);
+    let off_palette = current != FOLDER_DEFAULT && !FOLDER_COLORS.contains(&current);
     let big = |n: usize, color: u32, sel: bool, cx: &mut Context<H>| {
-        div().relative().flex_1().mt(z(10.)).mr(z(10.)).min_w(z(60.)).max_w(z(70.)).child(swatch(("folder-big", n), color, (70., 50.), sel, cx).w_full())
+        div()
+            .relative()
+            .flex_1()
+            .mt(z(10.))
+            .mr(z(10.))
+            .min_w(z(60.))
+            .max_w(z(70.))
+            .child(swatch(("folder-big", n), color, (70., 50.), sel, cx).w_full().tooltip(phoenix_ui_kit::tooltip::tip(phoenix_i18n::t!("color.default"))))
     };
     let mut rows = div().w_full().flex_none().flex().flex_col();
     for (r, chunk) in FOLDER_COLORS.chunks(10).enumerate() {
@@ -482,20 +523,7 @@ pub fn render_folder<H: GdmHost>(f: &Folder, cx: &mut Context<H>) -> AnyElement 
         .mt(z(-10.))
         .mr(z(-10.))
         .child(big(0, FOLDER_DEFAULT, current == FOLDER_DEFAULT, cx))
-        .child(if custom {
-            big(1, current, off_palette, cx).child(
-                div().absolute().top(z(4.)).right(z(4.)).child(
-                    gpui::svg()
-                        .path(phoenix_theme::icons::path("pen"))
-                        .size(z(14.))
-                        .text_color(if luminance(current) > 0.5 { gpui::black() } else { gpui::white() }),
-                ),
-            )
-        } else {
-            div().flex_1().mt(z(10.)).mr(z(10.)).min_w(z(60.)).max_w(z(70.)).child(
-                div().w_full().h(z(50.)).rounded(z(8.)).border_1().border_color(c(tok(idx::OPACITY_WHITE_8))),
-            )
-        })
+        .child(custom_button(current, off_palette, cx))
         .child(rows);
     let body = div()
         .flex()

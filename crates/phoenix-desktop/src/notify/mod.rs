@@ -226,7 +226,7 @@ pub fn build(cache: &Cache, m: &api::Message) -> Option<Toast> {
     Some(Toast {
         tag: chan.id,
         title: content::title(&look, &author, &chan, m),
-        body: content::body(&look, &chan, m)?,
+        body: if ch.flags & content::SPOILER_CHANNEL != 0 { content::spoiler_body(m) } else { content::body(&look, &chan, m)? },
         icon: Some(content::avatar_url(guild, &m.author, member_avatar.as_deref())),
         round: true,
         target: Target::Channel(chan.id),

@@ -3,6 +3,7 @@ use phoenix_host::AppHost;
 use phoenix_model::Id;
 use phoenix_theme::{generated::idx, z};
 use phoenix_ui_kit::icon::{Icon, icon};
+use phoenix_ui_kit::tag::Tag as _;
 use phoenix_ui_kit::tooltip::Tipped as _;
 
 use crate::call::Collapse;
@@ -35,6 +36,7 @@ pub fn bottom_controls<H: AppHost>(app: &H, level: Collapse, fullscreen: bool, s
         .flex()
         .items_center()
         .gap(z(24.))
+        .node("toolbar", || "call-bar".into())
         .child(
             div()
                 .flex_1()
@@ -143,6 +145,7 @@ pub fn bottom_controls<H: AppHost>(app: &H, level: Collapse, fullscreen: bool, s
                         .bg(t(idx::CONTROL_CRITICAL_PRIMARY_BACKGROUND_DEFAULT))
                         .hover(|s| s.bg(t(idx::CONTROL_CRITICAL_PRIMARY_BACKGROUND_HOVER)))
                         .cursor_pointer()
+                        .node("button", || "call-disconnect".into())
                         .occlude()
                         .tip(hangup_label)
                         .child(if hangup_disconnects {

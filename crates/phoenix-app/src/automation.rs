@@ -61,12 +61,32 @@ impl AutomationHost for PhoenixApp {
         Some((ix, format!("{who}: {}", clip(&m.content, 200))))
     }
 
+    fn channel_name(&self, id: u64) -> Option<String> {
+        self.channels.get(&crate::model::Id(id)).map(|c| c.name.to_string())
+    }
+
     fn settings_bounds(&self) -> Option<Bounds<Pixels>> {
         self.settings.as_ref().map(|s| s.scroll.bounds())
     }
 
+    fn main_covered(&self) -> bool {
+        self.settings.is_some()
+            || self.switcher.is_some()
+            || crate::ui::boost_layer::is_open()
+            || crate::actions::with_modal(|m| m.is_some())
+            || crate::ui::modals::add_account::is_open()
+            || self.people.modal.is_some()
+            || self.chat.confirm_delete.is_some()
+            || self.chat.confirm_pin.is_some()
+            || self.chat.confirm_suppress.is_some()
+    }
+
     fn channel_allows_writes(&self) -> bool {
         self.sel.channel.is_some_and(|c| c.0 == SANDBOX || c.0 == VOICE)
+    }
+
+    fn enter_is_read_only(_this: &Entity<Self>, window: &Window, cx: &App) -> bool {
+        crate::ui::search::is_focused(window, cx)
     }
 
     fn attach_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
@@ -102,6 +122,16 @@ impl AutomationHost for PhoenixApp {
         let view = match page {
             "store" => crate::ui::home::data::HomeView::Nitro,
             "shop" => crate::ui::home::data::HomeView::Shop,
+            "quest-home" => crate::ui::home::data::HomeView::Quests,
+            "discovery" | "discovery/applications" => {
+                self.settings = None;
+                self.select_guild(None, cx);
+                self.sel.channel = None;
+                let tab = if page == "discovery" { crate::ui::discovery::Tab::Servers } else { crate::ui::discovery::Tab::Apps };
+                crate::ui::discovery::open(tab);
+                cx.notify();
+                return Ok(());
+            }
             _ => return Err(format!("unknown home page {page}")),
         };
         self.settings = None;
@@ -159,7 +189,9 @@ impl AutomationHost for PhoenixApp {
             "guild": guild.map(|g| json!({ "id": g.id.0.to_string(), "name": g.name.to_string() })),
             "channel": channel.map(|c| json!({ "id": c.id.0.to_string(), "name": c.name.to_string() })),
             "messages": a.message_count(),
-            "modal": crate::actions::with_modal(|m| m.is_some()) || a.chat.confirm_delete.is_some() || a.chat.confirm_pin.is_some(),
+            "modal": crate::actions::with_modal(|m| m.is_some()) || a.chat.confirm_delete.is_some() || a.chat.confirm_pin.is_some() || a.chat.confirm_suppress.is_some(),
+            "covered": a.main_covered(),
+            "settings_page": a.settings.as_ref().map(|s| s.page.label().to_string()),
             "menus": {
                 "message": a.chat.menu.is_some(),
                 "nav": crate::ui::nav_menus::is_open(),

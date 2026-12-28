@@ -8,7 +8,7 @@ use crate::account_view as acct;
 use crate::blocks::query;
 use crate::nested::{self, NestedHost};
 use crate::state::Nested;
-use crate::view::{divider, field_row, filtered, secondary};
+use crate::view::{divider, field_row, filtered};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountEdit {
@@ -55,7 +55,7 @@ pub fn render<H: MyAccountHost>(app: &H, cx: &mut Context<H>) -> Div {
     };
     let trailing = |val: AnyElement, btn: Stateful<Div>| div().flex().items_center().gap(z(20.)).child(val).child(btn).into_any_element();
     let edit = |id: &'static str, label: SharedString, kind: AccountEdit| {
-        secondary(id, label).on_click(cx.listener(move |a: &mut H, _, w, cx| a.edit_account(kind, w, cx)))
+        controls::button(id, label, BtnKind::Secondary).on_click(cx.listener(move |a: &mut H, _, w, cx| a.edit_account(kind, w, cx)))
     };
     let edit_em = edit("edit-em", if info.email.is_some() { t!("common.edit") } else { t!("common.add") }, AccountEdit::Email);
     let edit_ph = edit("edit-ph", if info.phone.is_some() { t!("common.edit") } else { t!("common.add") }, AccountEdit::Phone);

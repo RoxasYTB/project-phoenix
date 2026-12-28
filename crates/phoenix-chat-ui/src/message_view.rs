@@ -1,4 +1,4 @@
-use gpui::{AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledText, Window, div, prelude::FluentBuilder};
+use gpui::{AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder};
 use phoenix_host::AppHost;
 use phoenix_i18n::t;
 use phoenix_model::{Attachment, AttachmentKind, Embed, Id, Message, ThreadRef, User};
@@ -13,7 +13,7 @@ use crate::header::ChatHeaderHost;
 use crate::invite_embed::InviteHost;
 use crate::history::ChannelMessages;
 use crate::message_bits::{edited_marker, time_tooltip};
-use crate::row::{compact_header_measured, compact_header_overflow, compact_header_probe, dated_divider, day_divider, flash_overlay, indent_rich_cached, msg_avatar, msg_left, new_member_badge, role_icon, row_wrapper, server_tag_chip};
+use crate::row::{compact_header_measured, compact_header_overflow, compact_header_probe, dated_divider, day_divider, flash_overlay, indent_rich_cached, msg_avatar, msg_left, new_member_badge, role_icon, row_wrapper, server_tag_chip, silent_badge};
 use crate::state::ChatState;
 use crate::{safety_notice, selection, tk};
 
@@ -28,6 +28,7 @@ pub enum BlockedRow {
 }
 
 pub trait ChatViewHost: ChatHeaderHost + ComponentsHost + InviteHost + AppHost<Chat = ChatState> {
+    fn mv_suppress_embeds(&mut self, channel: Id, id: Id, shift: bool, cx: &mut Context<Self>);
     fn mv_messages(&self, ch: Id) -> Option<&ChannelMessages>;
     fn mv_blocked_row(&self, entity: &Entity<Self>, entry: &ChannelMessages, i: usize) -> BlockedRow;
     fn mv_wave_block(&self, entity: &Entity<Self>, ch: Id, entry: &ChannelMessages) -> Option<AnyElement>;
@@ -53,7 +54,7 @@ pub trait ChatViewHost: ChatHeaderHost + ComponentsHost + InviteHost + AppHost<C
     fn mv_ephemeral_footer(entity: &Entity<Self>, msg: &Message) -> AnyElement;
     fn mv_edit_box(&self, entity: &Entity<Self>, msg: &Message, cx: &App) -> Option<Div>;
     fn mv_upload_card(&self, entity: &Entity<Self>, msg: &Message) -> Option<AnyElement>;
-    fn mv_reply_preview(&self, id: Id, text: &str) -> (SharedString, Vec<std::ops::Range<usize>>);
+    fn mv_reply_preview(&self, id: Id, text: &str) -> (SharedString, Vec<phoenix_text::richtext::PreviewSpan>);
     fn mv_reply_placeholder(&self, referenced: Option<&Message>, voice: bool, preview_empty: bool) -> (Option<&'static str>, Option<AnyElement>);
     fn mv_command_header(&self, entity: &Entity<Self>, msg: &Message, compact: bool, cx: &App) -> Option<AnyElement>;
     fn mv_bot_tag(user: Option<&User>) -> Div;
@@ -162,7 +163,7 @@ pub fn message<H: ChatViewHost>(
     let ts = msg.timestamp;
     let edited_at = if msg.edited_at > 0 { msg.edited_at } else { ts };
 
-    let mut content = div().flex().flex_col().min_w_0().text_size(fz(16.)).text_color(c(Palette::TEXT_NORMAL));
+    let mut content = Content::new();
     let last_text = r.blocks.iter().rposition(|b| matches!(b, RBlock::Text(_)));
     let n_blocks = r.blocks.len();
     let compact_avatars = compact && app.synced().flag("avatars");
@@ -182,7 +183,7 @@ pub fn message<H: ChatViewHost>(
         0.
     };
     if compact && !matches!(r.blocks.first(), Some(RBlock::Text(_))) {
-        content = content.child(div().flex_none().h(fz(22.)));
+        content = content.push(div().flex_none().h(fz(22.)));
     }
     let show_embed = |e: &&phoenix_model::Embed| {
         let sy = app.synced();
@@ -193,7 +194,14 @@ pub fn message<H: ChatViewHost>(
     let gif_only = msg.embeds.iter().all(|e| show_embed(&e)) && H::mv_hides_simple_embed_content(&msg.content, &msg.embeds);
     let mut text = div().flex().flex_col().min_w_0().tag(move || format!("message-content-{}", id.0));
     let has_text = !gif_only && !r.blocks.is_empty();
-    for (bi, b) in r.blocks.iter().enumerate().filter(|_| !gif_only) {
+    let single_plain = match r.blocks.as_slice() {
+        [RBlock::Text(t)] if !gif_only && !compact && !msg.edited && crate::rich_body::is_plain::<H>(t) => Some(t),
+        _ => None,
+    };
+    if let Some(t) = single_plain {
+        text = text.line_height(gpui::relative(1.375)).children(crate::rich_body::plain_parts::<H>(id, 0, t));
+    }
+    for (bi, b) in r.blocks.iter().enumerate().filter(|_| !gif_only && single_plain.is_none()) {
         let edited_here = (msg.edited && last_text == Some(bi) && bi + 1 == n_blocks).then_some(edited_at);
         match b {
             RBlock::Text(t) if compact && bi == 0 => {
@@ -203,11 +211,11 @@ pub fn message<H: ChatViewHost>(
         }
     }
     if has_text {
-        content = content.child(text);
+        content = content.text(text);
     }
     let edited_after_embeds = msg.edited && last_text.is_none();
     if msg.edited && !edited_after_embeds && !last_text.is_some_and(|l| l + 1 == n_blocks) {
-        content = content.child(edited_marker(edited_at));
+        content = content.push(edited_marker(edited_at));
     }
     let has_media = !msg.attachments.is_empty() || !msg.embeds.is_empty();
     if has_media {
@@ -218,20 +226,21 @@ pub fn message<H: ChatViewHost>(
             time: r.time_full.clone(),
         }));
     }
-    content = content.children(crate::invite_embed::render(app, entity, msg.author, &msg.content, cx));
+    content = content.extend(crate::invite_embed::render(app, entity, msg.author, &msg.content, cx));
     let before_accessories = content;
     let mut content = div().flex().flex_col().min_w_0().tag(move || format!("message-accessories-{}", id.0));
     if !msg.attachments.is_empty() {
         phoenix_base::prefs::set_harm_context(app.mv_harm_context(msg));
         H::mv_set_media_owner((msg.author == app.me().id).then_some(msg));
-        let visual: Vec<&Attachment> = msg.attachments.iter().filter(|a| H::mv_is_visual(a)).collect();
+        let shown = || msg.attachments.iter().enumerate().filter(|(_, a)| !a.thumbnail);
+        let visual: Vec<&Attachment> = shown().map(|(_, a)| a).filter(|a| H::mv_is_visual(a)).collect();
         if visual.len() >= 2 && phoenix_base::prefs::inline_attachments() {
             content = content.child(H::mv_mosaic(&visual, cx));
-            for (i, a) in msg.attachments.iter().enumerate().filter(|(_, a)| !H::mv_is_visual(a)) {
+            for (i, a) in shown().filter(|(_, a)| !H::mv_is_visual(a)) {
                 content = content.child(div().mt(z(4.)).child(crate::embed::message_attachment(a, entity, msg.id, i, cx)));
             }
         } else {
-            for (i, a) in msg.attachments.iter().enumerate() {
+            for (i, a) in shown() {
                 content = content.child(crate::embed::message_attachment(a, entity, msg.id, i, cx));
             }
         }
@@ -244,40 +253,45 @@ pub fn message<H: ChatViewHost>(
     if !msg.embeds.is_empty() {
         phoenix_base::prefs::set_harm_context(app.mv_harm_context(msg));
     }
+    let can_suppress = msg.type_id == 0 || msg.type_id == 19;
+    let can_suppress = can_suppress
+        && msg.send_state == phoenix_model::SendState::Sent
+        && (msg.author == app.me().id || app.has_permission(app.channel(msg.channel).and_then(|c| c.guild), phoenix_backend::perms::MANAGE_MESSAGES));
     for (ei, e) in msg.embeds.iter().filter(show_embed).enumerate() {
         let spoiler = spoilered.then(|| SharedString::from(format!("embed-{}-{ei}", id.0)));
-        content = content.child(crate::embed::embed_for_msg(app, entity, e, Some((id.0, selection::EMBED_BASE + ei * selection::EMBED_STRIDE)), spoiler, cx));
+        let el = crate::embed::embed_for_msg(app, entity, e, Some((id.0, selection::EMBED_BASE + ei * selection::EMBED_STRIDE)), spoiler, cx);
+        content = content.child(if can_suppress { suppress_wrap(entity, msg.channel, id, ei, el) } else { el });
     }
     let has_accessories = !msg.attachments.is_empty() || msg.embeds.iter().any(|e| show_embed(&e));
-    let mut content = if has_accessories { before_accessories.child(content) } else { before_accessories };
+    let mut content = if has_accessories { before_accessories.push(content) } else { before_accessories };
     phoenix_base::prefs::set_harm_context(phoenix_base::prefs::HarmContext::Own);
     if has_media {
         phoenix_media::set_current_author(None);
     }
     if let Some(f) = &msg.forward {
-        content = div().flex().flex_col().min_w_0().text_size(fz(16.)).text_color(c(Palette::TEXT_NORMAL)).child(crate::forward::wrap(app, f, content));
+        content = Content::new().push(crate::forward::wrap(app, f, content.finish()));
     }
     phoenix_base::prefs::set_harm_context(app.mv_harm_context(msg));
-    content = content.children(crate::components_view::render(app, entity, msg, cx));
+    content = content.extend(crate::components_view::render(app, entity, msg, cx));
     phoenix_base::prefs::set_harm_context(phoenix_base::prefs::HarmContext::Own);
-    content = content.children(crate::poll_view::render_poll(app, entity, msg));
+    content = content.extend(crate::poll_view::render_poll(app, entity, msg));
     if edited_after_embeds {
-        content = content.child(div().mt(z(4.)).h(z(20.)).flex().items_center().child(edited_marker(edited_at)));
+        content = content.push(div().mt(z(4.)).h(z(20.)).flex().items_center().child(edited_marker(edited_at)));
     }
     if !msg.reactions.is_empty() && app.synced().flag("reactions") {
         let after_accessory = !msg.attachments.is_empty() || msg.embeds.iter().any(|e| show_embed(&e)) || msg.forward.is_some();
-        content = content.child(app.mv_reactions(entity, msg, after_accessory));
+        content = content.push(app.mv_reactions(entity, msg, after_accessory));
     }
     if let Some(t) = &msg.thread {
-        content = content.child(app.mv_thread_chip(entity, t));
+        content = content.push(app.mv_thread_chip(entity, t));
     }
-    content = content.children(app.mv_command_status(entity, msg));
+    content = content.extend(app.mv_command_status(entity, msg));
     if msg.flags & phoenix_model::FLAG_EPHEMERAL != 0 {
-        content = content.child(H::mv_ephemeral_footer(entity, msg));
+        content = content.push(H::mv_ephemeral_footer(entity, msg));
     }
     let content = match app.mv_edit_box(entity, msg, cx) {
         Some(b) => b,
-        None => content,
+        None => content.finish(),
     };
     let content = if msg.send_state == phoenix_model::SendState::Sending && msg.interaction.is_none() { content.opacity(0.5) } else { content };
     let content = match app.mv_upload_card(entity, msg) {
@@ -332,6 +346,7 @@ pub fn message<H: ChatViewHost>(
                     false,
                 )
                 .id(("reply-author", msg.id.0))
+                .node("username", move || format!("message-reply-author-{}", msg.id.0))
                 .when_some(ru.as_deref().map(|u| u.id), |d, uid| {
                     d.cursor_pointer()
                         .hover(|s| s.underline())
@@ -363,6 +378,7 @@ pub fn message<H: ChatViewHost>(
     let a11y_name = name.clone();
     let author_name = (compact || r.group_start).then(|| {
         let role_dot = app.author_role_dot(msg.author);
+        let open_author = H::mv_open_author(entity, msg);
         phoenix_text::fonts::styled_name(div(), author, false)
             .flex_none()
             .when(role_dot.is_some(), |d| d.flex().items_center())
@@ -371,45 +387,40 @@ pub fn message<H: ChatViewHost>(
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
             .id(("msg-author", id.0))
+            .relative()
             .tag(move || format!("message-username-{}", id.0))
             .cursor_pointer()
             .hover(|s| s.underline())
-            .on_click(H::mv_open_author(entity, msg))
+            .on_click(move |ev, w, cx| {
+                if !selection::has_selection() {
+                    open_author(ev, w, cx);
+                }
+            })
             .on_mouse_down(gpui::MouseButton::Right, H::mv_open_author_menu(entity, msg))
+            .when(author_role_gradient.is_some(), |d| d.child(crate::message_ext::anchor_probe(id, crate::message_ext::NAME_ANCHOR)))
             .children(role_dot.map(|(col, gradient)| {
                 let hovered = H::mv_hovered(H::avatar_hover_key(2, msg.id.0));
                 div().flex_none().mr(z(4.)).child(phoenix_ui_kit::role_dot::role_dot(("msg-role-dot", id.0), col, gradient, hovered, fz(20.)))
             }))
-            .child({
+            .map(|d| {
                 let hovered = H::mv_hovered(H::avatar_hover_key(2, msg.id.0));
                 let motion = if hovered { Motion::Loop } else { Motion::Still };
-                let name_len = name.len();
                 selection::note(id.0, selection::AUTHOR_BLOCK, name.clone(), &[]);
                 selection::note_header(id.0, author.and_then(|u| u.tag.as_ref()).map(|t| t.0.as_ref()), if compact { &r.time_short } else { &r.time_full }, compact);
                 if author_role_gradient.is_none() {
-                    let run = gpui::TextRun {
-                        len: name_len,
-                        font: gpui::Font {
-                            family: phoenix_text::fonts::name_style(author)
-                                .and_then(|s| phoenix_text::fonts::family_for_id(s.0))
-                                .map_or_else(|| H::mv_ui_font().into(), Into::into),
-                            weight: FontWeight::MEDIUM,
-                            ..Default::default()
-                        },
-                        color,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    };
-                    let runs = selection::highlight(id.0, selection::AUTHOR_BLOCK, 0, name_len, vec![run]);
-                    let st = StyledText::new(name).with_runs(runs);
-                    let probe = selection::probe(st.layout().clone(), id.0, selection::AUTHOR_BLOCK, 0, name_len);
-                    div().relative().child(st).child(probe).into_any_element()
+                    let len = name.len();
+                    let st = selection::inherited_text(id.0, selection::AUTHOR_BLOCK, 0, name);
+                    let probe = selection::probe_with(st.layout().clone(), id.0, selection::AUTHOR_BLOCK, 0, len, move |b| {
+                        crate::message_ext::note_author_anchor(id, crate::message_ext::NAME_ANCHOR, b)
+                    });
+                    d.child(st).child(probe)
                 } else {
-                    div()
-                        .when(selection::covers(id.0, selection::AUTHOR_BLOCK, &(0..name_len)), |d| d.bg(selection::selection_bg()))
-                        .child(H::mv_role_name(name, author, 16., app.selected_guild().is_some(), author_role_gradient, hovered, motion))
-                        .into_any_element()
+                    d.child(
+                        div()
+                            .relative()
+                            .child(selection::ghost(id.0, selection::AUTHOR_BLOCK, name.clone()))
+                            .child(H::mv_role_name(name, author, 16., app.selected_guild().is_some(), author_role_gradient, hovered, motion)),
+                    )
                 }
             })
     });
@@ -481,6 +492,7 @@ pub fn message<H: ChatViewHost>(
             .when(app.chat().flash == Some(id), |d| d.child(flash_overlay(id)))
         });
 
+    let silent = msg.flags & phoenix_model::SUPPRESS_NOTIFICATIONS != 0;
     let body = if compact {
         base.pl(fz(80.))
             .py(fz(2.))
@@ -502,7 +514,7 @@ pub fn message<H: ChatViewHost>(
                             .text_size(fz(11.))
                             .text_color(tk(idx::TEXT_MUTED))
                             .tooltip(time_tooltip(ts))
-                            .child(selection::selectable(
+                            .children(selection::selectable_parts(
                                 id.0,
                                 selection::COMPACT_TIME_BLOCK,
                                 1,
@@ -515,14 +527,16 @@ pub fn message<H: ChatViewHost>(
                         d.child(
                             div()
                                 .id(("msg-avatar-compact", id.0))
-                                .tag(move || format!("message-avatar-{}", id.0))
+                                .relative()
                                 .flex_none()
                                 .ml(fz(1.6))
                                 .mr(fz(4.))
                                 .cursor_pointer()
                                 .rounded_full()
+                                .tag(move || format!("message-avatar-{}", id.0))
                                 .on_click(H::mv_open_author(entity, msg))
             .on_mouse_down(gpui::MouseButton::Right, H::mv_open_author_menu(entity, msg))
+                                .child(crate::message_ext::anchor_probe(id, crate::message_ext::AVATAR_ANCHOR))
                                 .child(avatar(author, 16. * phoenix_theme::font_scale())),
                         )
                     })
@@ -534,6 +548,7 @@ pub fn message<H: ChatViewHost>(
                     .when(app.mv_is_new_member(msg.author), |d| d.child(new_member_badge(msg.id)))
                     .when(is_bot, |d| d.child(H::mv_bot_tag(author)))
                     .when(app.mv_is_op(msg.channel, msg.author), |d| d.child(H::mv_op_tag()))
+                    .when(silent, |d| d.child(silent_badge(id)))
                     .child(compact_header_probe(id)),
             )
             .child(content)
@@ -551,9 +566,9 @@ pub fn message<H: ChatViewHost>(
                             z(if msg.reply_to.is_some() { 18. * phoenix_theme::font_scale() + 4. + pad } else { pad })
                         })
                         .id(("msg-avatar", id.0))
-                        .tag(move || format!("message-avatar-{}", id.0))
                         .cursor_pointer()
                         .rounded_full()
+                        .tag(move || format!("message-avatar-{}", id.0))
                         .hover(|s| {
                             s.shadow(vec![gpui::BoxShadow {
                                 color: gpui::hsla(0., 0., 0., 0.16),
@@ -566,6 +581,7 @@ pub fn message<H: ChatViewHost>(
                         .active(|s| s.mt(z(1.)))
                         .on_click(H::mv_open_author(entity, msg))
             .on_mouse_down(gpui::MouseButton::Right, H::mv_open_author_menu(entity, msg))
+                        .child(crate::message_ext::anchor_probe(id, crate::message_ext::AVATAR_ANCHOR))
                         .child(avatar_hover(author, msg_avatar(), H::mv_plays(H::avatar_hover_key(2, id.0))))
                         .when_some(author.and_then(|u| u.decoration.clone()), |d, deco| {
                             let s = msg_avatar() * 1.2;
@@ -607,7 +623,7 @@ pub fn message<H: ChatViewHost>(
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(tk(idx::CHAT_TEXT_MUTED))
                                 .tooltip(time_tooltip(ts))
-                                .child(selection::selectable(
+                                .children(selection::selectable_parts(
                                     id.0,
                                     selection::TIME_BLOCK,
                                     selection::TIME_PREFIX,
@@ -615,7 +631,8 @@ pub fn message<H: ChatViewHost>(
                                     gpui::Font { family: H::mv_ui_font().into(), weight: FontWeight::MEDIUM, ..Default::default() },
                                     tk(idx::CHAT_TEXT_MUTED),
                                 )),
-                        ),
+                        )
+                        .when(silent, |d| d.child(silent_badge(id))),
                 )
             })
             .when(!r.group_start, |d| {
@@ -644,11 +661,58 @@ pub fn message<H: ChatViewHost>(
     .when(show_toolbar, |d| d.child(app.mv_toolbar(entity, msg, app.chat().shift_held)));
     let new_marker = app.chat().unread_marker.is_some_and(|(_, m)| m == id);
     let gap = if !r.group_start { 0. } else if compact { 4. } else { 17. * phoenix_theme::font_scale() };
+    if gap == 0. && !new_marker && r.day_divider.is_none() {
+        return body.w_full().into_any_element();
+    }
     row_wrapper()
         .when_some(r.day_divider.clone(), |d, label| d.child(dated_divider(label, new_marker)))
         .when(new_marker && r.day_divider.is_none(), |d| d.child(H::mv_new_divider(r.group_start)))
-        .child(div().pt(z(gap)).child(body))
+        .child(body.mt(z(gap)))
         .into_any_element()
+}
+
+struct Content {
+    div: Div,
+    text: Option<Div>,
+    shared: bool,
+}
+
+impl Content {
+    fn new() -> Self {
+        Self { div: div().flex().flex_col().min_w_0().text_size(fz(16.)).text_color(c(Palette::TEXT_NORMAL)), text: None, shared: false }
+    }
+
+    fn text(self, text: Div) -> Self {
+        Self { text: Some(text), ..self }
+    }
+
+    fn push(self, el: impl IntoElement) -> Self {
+        let div = match self.text {
+            Some(t) => self.div.child(t),
+            None => self.div,
+        };
+        Self { div: div.child(el), text: None, shared: true }
+    }
+
+    fn extend(self, els: impl IntoIterator<Item = AnyElement>) -> Self {
+        let mut els = els.into_iter().peekable();
+        if els.peek().is_none() {
+            return self;
+        }
+        let div = match self.text {
+            Some(t) => self.div.child(t),
+            None => self.div,
+        };
+        Self { div: div.children(els), text: None, shared: true }
+    }
+
+    fn finish(self) -> Div {
+        match self.text {
+            Some(t) if !self.shared => t.text_size(fz(16.)).text_color(c(Palette::TEXT_NORMAL)),
+            Some(t) => self.div.child(t),
+            None => self.div,
+        }
+    }
 }
 
 fn system_row<H: ChatViewHost>(app: &H, entity: &Entity<H>, msg: &Message, sys: AnyElement) -> AnyElement {
@@ -689,4 +753,39 @@ pub fn harm_context<H: AppHost + phoenix_home_ui::slices::UiSlices>(app: &H, msg
     } else {
         C::NonFriendDm
     }
+}
+
+fn suppress_wrap<H: ChatViewHost>(entity: &Entity<H>, channel: Id, id: Id, index: usize, el: AnyElement) -> AnyElement {
+    let group = SharedString::from(format!("embed-suppress-{}-{index}", id.0));
+    let e = entity.clone();
+    div()
+        .relative()
+        .self_start()
+        .max_w_full()
+        .group(group.clone())
+        .child(el)
+        .child(
+            div()
+                .id(("embed-suppress", (id.0 as usize).wrapping_mul(64).wrapping_add(index)))
+                .absolute()
+                .top(z(4.))
+                .right(z(-28.))
+                .size(z(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(z(4.))
+                .cursor_pointer()
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .hover(|s| s.bg(c(Palette::SURFACE_HIGHER)))
+                .tooltip(phoenix_ui_kit::tooltip::tip(t!("msg.suppress_button")))
+                .on_click(move |ev: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let shift = ev.modifiers().shift;
+                    e.update(cx, |a, cx| a.mv_suppress_embeds(channel, id, shift, cx));
+                })
+                .child(gpui::svg().path(phoenix_theme::icons::path("close")).size(z(16.)).text_color(c(Palette::INTERACTIVE))),
+        )
+        .into_any_element()
 }

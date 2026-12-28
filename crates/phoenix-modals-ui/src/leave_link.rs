@@ -5,6 +5,7 @@ use phoenix_i18n::t;
 use phoenix_text::richtext::ui_font;
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{BtnKind, button, checkbox_option_el};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::card::{card, close_action};
 
@@ -96,13 +97,14 @@ pub fn render<H: LeaveLinkHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
         .flex_1()
         .flex()
         .gap(z(8.))
-        .child(button("leave-link-back", t!("link.back"), BtnKind::Secondary).flex_1().on_click({
+        .child(button("leave-link-back", t!("link.back"), BtnKind::Secondary).flex_1().node("button", || "modal-secondary-btn".into()).on_click({
             let close = close_action(cx);
             move |_, w, cx| close(w, cx)
         }))
         .child(
             button("leave-link-go", if s.protocol { t!("link.open") } else { t!("link.visit") }, BtnKind::Primary)
                 .flex_1()
+                .node("button", || "modal-primary-btn".into())
                 .on_click(cx.listener(|a, _, _, cx| a.confirm_leave_link(cx))),
         );
     let subtitle = if s.protocol { t!("link.leaving_app") } else { t!("link.leaving_site") };

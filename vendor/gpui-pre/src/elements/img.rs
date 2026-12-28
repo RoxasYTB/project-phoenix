@@ -2,14 +2,13 @@ use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
-    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_gif_image,
-    decode_static_image, decode_webp_image, px,
+    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_raster_image, px,
 };
 use anyhow::Result;
 
 use futures::Future;
 use gpui_util::ResultExt;
-use image::{ImageError, ImageFormat};
+use image::ImageError;
 use scheduler::Instant;
 use std::{
     fs,
@@ -677,7 +676,7 @@ impl Asset for ImageDecoder {
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let renderer = cx.svg_renderer();
-        async move { source.to_image_data(renderer).map_err(Into::into) }
+        async move { source.to_releasable_image_data(renderer).map_err(Into::into) }
     }
 }
 
@@ -736,13 +735,11 @@ impl Asset for ImageAssetLoader {
             };
 
             if let Ok(format) = image::guess_format(&bytes) {
-                let data = match format {
-                    ImageFormat::Gif => decode_gif_image(&bytes)?,
-                    ImageFormat::WebP => decode_webp_image(&bytes)?,
-                    _ => decode_static_image(&bytes, format)?,
-                };
-
-                Ok(Arc::new(RenderImage::new(data)))
+                let data = decode_raster_image(&bytes, format)?;
+                let bytes = bytes.into_boxed_slice();
+                Ok(Arc::new(RenderImage::new(data).with_redecode(move || {
+                    decode_raster_image(&bytes, format).ok()
+                })))
             } else {
                 svg_renderer
                     .render_single_frame(&bytes, 1.0)
@@ -841,6 +838,60 @@ mod tests {
                 });
             },
         )
+    }
+
+    #[gpui::test]
+    fn painted_images_free_their_pixels_and_decode_them_again_for_a_lost_tile(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+        let frames = || -> SmallVec<[Frame; 1]> {
+            SmallVec::from_iter((0..2u8).map(|i| {
+                Frame::from_parts(
+                    ImageBuffer::from_pixel(4, 4, Rgba([i, 2, 3, 255])),
+                    0,
+                    0,
+                    image::Delay::from_numer_denom_ms(10_000, 1),
+                )
+            }))
+        };
+        let decodes = Arc::new(AtomicUsize::new(0));
+        let counter = decodes.clone();
+        let image = Arc::new(RenderImage::new(frames()).with_redecode(move || {
+            counter.fetch_add(1, SeqCst);
+            Some(frames())
+        }));
+        let window = cx.add_empty_window();
+        let draw = |next_frame_index: usize, window: &mut crate::VisualTestContext| {
+            let image = image.clone();
+            window.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), move |_, _| {
+                div()
+                    .child(img(ImageSource::Render(image)).id(TEST_IMG_ID).size(px(4.)))
+                    .child(seed_frame_index(next_frame_index))
+                    .into_any_element()
+            });
+        };
+
+        draw(1, window);
+        assert_eq!(image.resident_byte_len(), 128);
+        draw(0, window);
+        assert_eq!(image.resident_byte_len(), 0);
+        assert!(window.update(|window, _| window.has_image_atlas_entry(&image)));
+        draw(1, window);
+        draw(0, window);
+        assert_eq!(decodes.load(SeqCst), 0);
+
+        window
+            .update(|window, _| window.drop_image(image.clone()))
+            .unwrap();
+        draw(1, window);
+        assert_eq!(decodes.load(SeqCst), 1);
+        assert_eq!(image.resident_byte_len(), 128);
+        draw(0, window);
+        assert_eq!(image.resident_byte_len(), 0);
+        assert!(window.update(|window, _| window.has_image_atlas_entry(&image)));
+        assert_eq!(decodes.load(SeqCst), 1);
     }
 
     #[gpui::test]

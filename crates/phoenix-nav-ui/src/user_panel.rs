@@ -1,7 +1,7 @@
 use gpui::{Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_host::AppHost;
-use phoenix_theme::{generated::idx, m, z};
-use phoenix_ui_kit::{a11y, hover};
+use phoenix_theme::{generated::idx, m, space, z};
+use phoenix_ui_kit::{a11y, hover, tag::Tag as _};
 
 use crate::channel_list::t;
 use phoenix_backend::types::presence::{Activity, ActivityKind};
@@ -41,6 +41,7 @@ pub fn render<H: AppHost>(host: &H, cx: &mut Context<H>) -> impl IntoElement {
             .font_weight(FontWeight::MEDIUM)
             .text_color(t(idx::INTERACTIVE_TEXT_DEFAULT))
             .text_ellipsis()
+            .node("status", || "user-panel-status".into())
             .child(host.status_text(status, 14. * zoom / 1.375))
             .into_any_element(),
     };
@@ -57,22 +58,23 @@ pub fn render<H: AppHost>(host: &H, cx: &mut Context<H>) -> impl IntoElement {
         .overflow_hidden()
         .h(z(m::USER_PANEL_H))
         .flex_none()
-        .px(z(14.))
+        .px(z(space::xs() + 4.))
         .flex()
         .items_center()
-        .gap(z(10.))
+        .gap(z(space::xs()))
         .when_some(host.account_nameplate(m::USER_PANEL_H), |d, l| d.child(l))
         .child(
             a11y::named(div().id("me"), gpui::Role::Button, || phoenix_i18n::t!("a11y.manage_profile"))
                 .flex_1()
                 .min_w_0()
-                .ml(z(-6.))
+                .ml(z(4. - space::xs()))
                 .py(z(5.))
-                .px(z(6.))
+                .px(z(space::xs() - 4.))
                 .flex()
                 .items_center()
                 .gap(z(8.))
                 .rounded(z(4.))
+                .node("button", || "user-panel-profile".into())
                 .cursor_pointer()
                 .group("user-panel-avatar")
                 .hover(|s| s.bg(t(idx::BACKGROUND_MOD_NORMAL)))
@@ -86,6 +88,8 @@ pub fn render<H: AppHost>(host: &H, cx: &mut Context<H>) -> impl IntoElement {
                     }
                 }))
                 .overflow_hidden()
+                .relative()
+                .map(|d| phoenix_ui_kit::focus_ring::ring_inset(d, phoenix_ui_kit::focus_ring::ACCOUNT_KEY, 4., 4., 4.))
                 .child(host.self_avatar(32., deco))
                 .child(
                     div()
@@ -103,6 +107,7 @@ pub fn render<H: AppHost>(host: &H, cx: &mut Context<H>) -> impl IntoElement {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(t(idx::TEXT_STRONG))
                                 .text_ellipsis()
+                                .node("username", || "user-panel-name".into())
                                 .child(host.styled_user_name(me, 14.)),
                         )
                         .child(host.hover_roll(roll, 13. * zoom, sub, login_row)),

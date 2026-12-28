@@ -171,6 +171,7 @@ impl ReportMenu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReportTarget {
     Message { channel: Snowflake, message: Snowflake },
+    FirstDm { channel: Snowflake, message: Snowflake },
     User { user: Snowflake, guild: Option<Snowflake> },
     Guild { guild: Snowflake },
 }
@@ -179,6 +180,7 @@ impl ReportTarget {
     pub fn menu_name(self) -> &'static str {
         match self {
             Self::Message { .. } => "message",
+            Self::FirstDm { .. } => "first_dm",
             Self::User { .. } => "user",
             Self::Guild { .. } => "guild",
         }
@@ -209,7 +211,7 @@ pub fn report_body(menu: &ReportMenu, target: ReportTarget, steps: &[ReportStep]
         "name": target.menu_name(),
     });
     match target {
-        ReportTarget::Message { channel, message } => {
+        ReportTarget::Message { channel, message } | ReportTarget::FirstDm { channel, message } => {
             v["channel_id"] = json!(channel);
             v["message_id"] = json!(message);
         }
@@ -329,6 +331,8 @@ mod tests {
         let mut m = menu();
         m.language = Some("fr".into());
         let one = [ReportStep { node: 7, ..Default::default() }];
+        let dm = report_body(&m, ReportTarget::FirstDm { channel: Snowflake(5), message: Snowflake(6) }, &one);
+        assert_eq!((dm["name"].as_str(), dm["channel_id"].as_str(), dm["message_id"].as_str()), (Some("first_dm"), Some("5"), Some("6")));
         let v = report_body(&m, ReportTarget::User { user: Snowflake(7), guild: Some(Snowflake(9)) }, &one);
         assert_eq!(v["user_id"], "7");
         assert_eq!(v["guild_id"], "9");

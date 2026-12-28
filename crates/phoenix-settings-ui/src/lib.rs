@@ -10,7 +10,7 @@ pub mod connections;
 pub mod devices;
 pub mod dropdown;
 pub mod editor;
-pub mod emoticons;
+pub use phoenix_text::emoticons;
 pub mod games;
 pub mod gift;
 pub mod host;

@@ -1,10 +1,7 @@
 use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, Pixels, Point, Size,
     Style, Window, size,
-    util::{
-        ceil_to_device_pixel, round_half_toward_zero, round_stroke_to_device_pixel,
-        round_to_device_pixel,
-    },
+    util::{round_half_toward_zero, round_stroke_to_device_pixel, round_to_device_pixel},
 };
 use collections::{FxHashMap, FxHashSet};
 use std::{fmt::Debug, ops::Range};
@@ -30,12 +27,12 @@ struct NodeContext {
 }
 pub struct TaffyLayoutEngine {
     taffy: TaffyTree<NodeContext>,
-    absolute_layout_bounds: FxHashMap<LayoutId, Bounds<Pixels>>,
-    /// Unrounded absolute border-box top-left per-node coordinate in device pixels.
-    absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
+    // PHOENIX PATCH (dense layout bounds): the snapped bounds, the unrounded absolute
+    // border-box top-left in device pixels and the snap base of each node, in one table
+    // indexed by the node's slot instead of three hash maps.
+    node_bounds: NodeBoundsTable,
     root_origins: FxHashMap<LayoutId, Point<f32>>,
     root_sizes: FxHashMap<LayoutId, Size<f32>>,
-    snap_bases: FxHashMap<LayoutId, Point<f32>>,
     computed_layouts: FxHashSet<LayoutId>,
     layout_bounds_scratch_space: Vec<LayoutId>,
 }
@@ -48,11 +45,9 @@ impl TaffyLayoutEngine {
         taffy.disable_rounding();
         TaffyLayoutEngine {
             taffy,
-            absolute_layout_bounds: FxHashMap::default(),
-            absolute_outer_origins: FxHashMap::default(),
+            node_bounds: NodeBoundsTable::default(),
             root_origins: FxHashMap::default(),
             root_sizes: FxHashMap::default(),
-            snap_bases: FxHashMap::default(),
             computed_layouts: FxHashSet::default(),
             layout_bounds_scratch_space: Vec::new(),
         }
@@ -60,11 +55,9 @@ impl TaffyLayoutEngine {
 
     pub fn clear(&mut self) {
         self.taffy.clear();
-        self.absolute_layout_bounds.clear();
-        self.absolute_outer_origins.clear();
+        self.node_bounds.clear();
         self.root_origins.clear();
         self.root_sizes.clear();
-        self.snap_bases.clear();
         self.computed_layouts.clear();
     }
 
@@ -81,16 +74,14 @@ impl TaffyLayoutEngine {
     /// `id` in device pixels.
     pub fn unsnapped_origin(&mut self, id: LayoutId, scale_factor: f32) -> Point<f32> {
         self.layout_bounds(id, scale_factor);
-        self.absolute_outer_origins.get(&id).copied().unwrap_or_default()
+        self.node_bounds.get(id).map(|node| node.origin).unwrap_or_default()
     }
 
     fn forget_bounds(&mut self, id: LayoutId) {
         let stack = &mut self.layout_bounds_scratch_space;
         stack.push(id);
         while let Some(id) = stack.pop() {
-            self.absolute_layout_bounds.remove(&id);
-            self.absolute_outer_origins.remove(&id);
-            self.snap_bases.remove(&id);
+            self.node_bounds.remove(id);
             stack.extend(
                 self.taffy
                     .children(id.into())
@@ -403,8 +394,8 @@ impl TaffyLayoutEngine {
     }
 
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
-        if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
-            return layout;
+        if let Some(node) = self.node_bounds.get(id) {
+            return node.bounds;
         }
 
         let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
@@ -416,21 +407,17 @@ impl TaffyLayoutEngine {
             Some(parent_id) => {
                 let parent_id = LayoutId::from(parent_id);
                 self.layout_bounds(parent_id, scale_factor);
-                let parent_origin = *self
-                    .absolute_outer_origins
-                    .get(&parent_id)
+                let parent = self
+                    .node_bounds
+                    .get(parent_id)
                     .expect("parent absolute outer origin should be cached");
-                let base = self.snap_bases.get(&parent_id).copied().unwrap_or_default();
-                (parent_origin + Point::from(layout_location), base)
+                (parent.origin + Point::from(layout_location), parent.snap_base)
             }
             None => {
                 let seed = self.root_origins.get(&id).copied().unwrap_or_default();
                 (seed + Point::from(layout_location), seed.map(round_half_toward_zero))
             }
         };
-        self.absolute_outer_origins
-            .insert(id, absolute_outer_origin);
-        self.snap_bases.insert(id, snap_base);
 
         let absolute_far = absolute_outer_origin + Point::from(Size::from(layout_size));
         let snapped_bounds = Bounds::from_corners(
@@ -439,8 +426,66 @@ impl TaffyLayoutEngine {
         );
 
         let bounds = (snapped_bounds / scale_factor).map(Pixels);
-        self.absolute_layout_bounds.insert(id, bounds);
+        self.node_bounds.insert(
+            id,
+            NodeBounds {
+                bounds,
+                origin: absolute_outer_origin,
+                snap_base,
+            },
+        );
         bounds
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct NodeBounds {
+    bounds: Bounds<Pixels>,
+    origin: Point<f32>,
+    snap_base: Point<f32>,
+}
+
+#[derive(Default)]
+struct NodeBoundsTable {
+    slots: Vec<(u64, NodeBounds)>,
+}
+
+impl NodeBoundsTable {
+    const EMPTY: u64 = 0;
+
+    fn slot(id: LayoutId) -> (usize, u64) {
+        let key = u64::from(id.0);
+        ((key & 0xffff_ffff) as usize, key)
+    }
+
+    fn get(&self, id: LayoutId) -> Option<NodeBounds> {
+        let (index, key) = Self::slot(id);
+        match self.slots.get(index) {
+            Some((stored, node)) if *stored == key && key != Self::EMPTY => Some(*node),
+            _ => None,
+        }
+    }
+
+    fn insert(&mut self, id: LayoutId, node: NodeBounds) {
+        let (index, key) = Self::slot(id);
+        if index >= self.slots.len() {
+            self.slots
+                .resize(index + 1, (Self::EMPTY, NodeBounds::default()));
+        }
+        self.slots[index] = (key, node);
+    }
+
+    fn remove(&mut self, id: LayoutId) {
+        let (index, key) = Self::slot(id);
+        if let Some(slot) = self.slots.get_mut(index)
+            && slot.0 == key
+        {
+            slot.0 = Self::EMPTY;
+        }
+    }
+
+    fn clear(&mut self) {
+        self.slots.clear();
     }
 }
 
@@ -477,10 +522,12 @@ impl From<LayoutId> for NodeId {
 // PHOENIX PATCH (measured width, docs/gpui-patches.md): Chromium rounds a text box up to a
 // LayoutUnit, 1/64 of a device pixel. A whole device pixel per measured sibling took up to
 // 1 dp from the box of an ellipsized text and cut it one glyph early ("Dé…" for "Dév…").
+// PHOENIX PATCH (line height): the height rounds up to a LayoutUnit too, so lines of 22.5 dp
+// stack like the client's instead of growing to whole device pixels.
 fn snap_measured_size_to_device_pixels(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
     Size {
         width: ceil_to_device_layout_unit(size.width.0.max(0.0), scale_factor),
-        height: ceil_to_device_pixel(size.height.0.max(0.0), scale_factor),
+        height: ceil_to_device_layout_unit(size.height.0.max(0.0), scale_factor),
     }
 }
 
@@ -834,7 +881,7 @@ mod tests {
             1.5,
         );
         assert_eq!(snapped.width, 37.4375);
-        assert_eq!(snapped.height, 27.0);
+        assert_eq!(snapped.height, 26.859375);
         let exact = snap_measured_size_to_device_pixels(
             Size {
                 width: Pixels(191.0 + 2.0 / 96.0),
@@ -844,6 +891,22 @@ mod tests {
         );
         assert!((exact.width / 1.5 - (191.0 + 2.0 / 96.0)).abs() < 1e-3);
         assert_eq!(exact.height, 27.0);
+        let lines = snap_measured_size_to_device_pixels(
+            Size {
+                width: Pixels(10.0),
+                height: Pixels(18.0 * 12.0),
+            },
+            1.25,
+        );
+        assert_eq!(lines.height, 270.0);
+        let line = snap_measured_size_to_device_pixels(
+            Size {
+                width: Pixels(10.0),
+                height: Pixels(18.0),
+            },
+            1.25,
+        );
+        assert_eq!(line.height, 22.5);
     }
 
     #[test]

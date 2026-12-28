@@ -9,6 +9,8 @@ use crate::host::ModalsHost;
 
 pub type Pick<H> = Rc<dyn Fn(usize, &mut H, &mut Context<H>)>;
 
+thread_local!(static SHOWN_PAGE: std::cell::RefCell<std::collections::HashMap<&'static str, usize>> = std::cell::RefCell::new(std::collections::HashMap::new()));
+
 pub enum SideItem {
     Header(SharedString),
     ChannelHeader { icon: &'static str, name: SharedString, category: Option<SharedString> },
@@ -189,6 +191,9 @@ fn overlay_ex<H: ModalsHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let pick = guarded_pick(pick);
+    if SHOWN_PAGE.with_borrow_mut(|m| m.insert(id, selected) != Some(selected)) && !fixed {
+        phoenix_ui_kit::scrollbar::handle_n(id, 1).set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+    }
     phoenix_ui_kit::unsaved::end();
     let notice = notice.or_else(leaving_bar);
     let mut side = div().flex_1().min_w_0().overflow_hidden().flex().flex_col();

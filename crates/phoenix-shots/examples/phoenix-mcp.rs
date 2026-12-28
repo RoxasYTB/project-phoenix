@@ -33,6 +33,10 @@ mod imp {
         if let Ok(name) = std::env::var("PHX_AUTOMATION_NAME") {
             return Ok(vec![dir.join(format!("{name}.sock"))]);
         }
+        let shared = dir.join("demo.sock");
+        if shared.exists() || dir.join("demo.token").exists() {
+            return Ok(vec![shared]);
+        }
         let mut socks: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)?
             .flatten()
             .map(|e| e.path())
@@ -40,13 +44,7 @@ mod imp {
             .map(|p| (p.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), p))
             .collect();
         socks.sort();
-        let shared = dir.join("demo.sock");
-        let mut out: Vec<PathBuf> = socks.into_iter().rev().map(|(_, p)| p).collect();
-        if let Some(i) = out.iter().position(|p| *p == shared) {
-            let s = out.remove(i);
-            out.insert(0, s);
-        }
-        Ok(out)
+        Ok(socks.into_iter().rev().map(|(_, p)| p).collect())
     }
 
     fn default_session() -> String {
@@ -60,17 +58,24 @@ mod imp {
     impl Link {
         fn open() -> anyhow::Result<Self> {
             let mut last = anyhow::anyhow!("no Phoenix automation socket found, start Phoenix with PHX_AUTOMATION=1");
-            for sock in candidates()? {
-                match UnixStream::connect(&sock) {
-                    Ok(s) => {
-                        let token = std::fs::read_to_string(transport::token_path(&sock))?.trim().to_owned();
-                        let session = std::env::var("PHX_MCP_SESSION").unwrap_or_else(|_| default_session());
-                        return Ok(Self { reader: BufReader::new(s.try_clone()?), writer: s, token, session, next: 0 });
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                let socks = candidates()?;
+                for sock in &socks {
+                    match UnixStream::connect(sock) {
+                        Ok(s) => {
+                            let token = std::fs::read_to_string(transport::token_path(sock))?.trim().to_owned();
+                            let session = std::env::var("PHX_MCP_SESSION").unwrap_or_else(|_| default_session());
+                            return Ok(Self { reader: BufReader::new(s.try_clone()?), writer: s, token, session, next: 0 });
+                        }
+                        Err(e) => last = anyhow::anyhow!("{}: {e}", sock.display()),
                     }
-                    Err(e) => last = anyhow::anyhow!("{}: {e}", sock.display()),
                 }
+                if socks.len() != 1 || Instant::now() >= deadline {
+                    return Err(last);
+                }
+                std::thread::sleep(Duration::from_millis(500));
             }
-            Err(last)
         }
 
         fn call(&mut self, tool: &str, args: &Value) -> Result<Value, String> {

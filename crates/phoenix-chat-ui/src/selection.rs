@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, DispatchPhase, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, SharedString,
+    App, Bounds, DispatchPhase, HighlightStyle, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, SharedString,
     Styled, TextLayout, TextRun, Window, canvas,
 };
 
@@ -90,6 +90,12 @@ pub const ATTACH_BASE: usize = 5_000;
 pub const TIME_PREFIX: usize = " — ".len();
 pub const EMBED_BASE: usize = 10_000;
 pub const EMBED_STRIDE: usize = 1_000;
+pub const EMBED_PROVIDER: usize = 1;
+pub const EMBED_AUTHOR: usize = 2;
+pub const EMBED_TITLE: usize = 3;
+pub const EMBED_DESCRIPTION: usize = 10;
+pub const EMBED_FIELDS: usize = 200;
+pub const EMBED_FOOTER: usize = 900;
 
 pub fn begin_view(view: gpui::EntityId) {
     CELLS.with(|c| c.borrow_mut().retain(|c| c.view != view));
@@ -122,14 +128,6 @@ pub fn note(msg: u64, block: usize, text: SharedString, emoji: &[(Range<usize>, 
     TEXTS.with(|t| t.borrow_mut().insert((msg, block), Block { text, swaps, inline: false, glue_next: false }));
 }
 
-pub fn tag_copy_text(tag: &str) -> SharedString {
-    format!(" [{tag}], ").into()
-}
-
-pub fn time_copy_text(time: &str) -> SharedString {
-    format!(" — {time}").into()
-}
-
 fn put(t: &mut BTreeMap<(u64, usize), Block>, msg: u64, block: usize, text: Option<SharedString>, inline: bool, glue_next: bool) {
     match text {
         Some(text) => t.insert((msg, block), Block { text, swaps: Vec::new(), inline, glue_next }),
@@ -137,24 +135,45 @@ fn put(t: &mut BTreeMap<(u64, usize), Block>, msg: u64, block: usize, text: Opti
     };
 }
 
+fn put_framed(t: &mut BTreeMap<(u64, usize), Block>, msg: u64, block: usize, framed: Option<(&str, &str, &str)>, inline: bool, glue_next: bool) {
+    let Some((pre, mid, post)) = framed else {
+        t.remove(&(msg, block));
+        return;
+    };
+    let same = t.get(&(msg, block)).is_some_and(|b| {
+        b.inline == inline
+            && b.glue_next == glue_next
+            && b.swaps.is_empty()
+            && b.text.strip_prefix(pre).and_then(|r| r.strip_suffix(post)).is_some_and(|m| m == mid)
+    });
+    if !same {
+        put(t, msg, block, Some(format!("{pre}{mid}{post}").into()), inline, glue_next);
+    }
+}
+
 pub fn note_header(msg: u64, tag: Option<&str>, time: &SharedString, compact: bool) {
+    let time: &str = time;
     TEXTS.with(|t| {
         let t = &mut *t.borrow_mut();
-        put(t, msg, TAG_BLOCK, tag.map(tag_copy_text), true, false);
+        put_framed(t, msg, TAG_BLOCK, tag.map(|tag| (" [", tag, "], ")), true, false);
         if compact {
-            put(t, msg, COMPACT_TIME_BLOCK, Some(format!("[{time}] ").into()), false, true);
+            put_framed(t, msg, COMPACT_TIME_BLOCK, Some(("[", time, "] ")), false, true);
             put(t, msg, TIME_BLOCK, None, true, false);
             put(t, msg, COLON_BLOCK, Some(": ".into()), true, true);
         } else {
             put(t, msg, COMPACT_TIME_BLOCK, None, false, false);
-            put(t, msg, TIME_BLOCK, Some(time_copy_text(time)), true, false);
+            put_framed(t, msg, TIME_BLOCK, Some((" — ", time, "")), true, false);
             put(t, msg, COLON_BLOCK, None, true, false);
         }
     });
 }
 
 pub fn note_reply(msg: u64, tag: Option<&str>) {
-    TEXTS.with(|t| put(&mut t.borrow_mut(), msg, REPLY_BLOCK, tag.map(tag_copy_text), false, false));
+    TEXTS.with(|t| put_framed(&mut t.borrow_mut(), msg, REPLY_BLOCK, tag.map(|tag| (" [", tag, "], ")), false, false));
+}
+
+pub fn note_inline(msg: u64, block: usize, text: SharedString) {
+    TEXTS.with(|t| put(&mut t.borrow_mut(), msg, block, Some(text), true, false));
 }
 
 pub fn note_image(msg: u64, index: usize, alt: SharedString) {
@@ -163,10 +182,57 @@ pub fn note_image(msg: u64, index: usize, alt: SharedString) {
 
 pub fn selectable(msg: u64, block: usize, start: usize, text: SharedString, font: gpui::Font, color: Hsla) -> gpui::AnyElement {
     let len = text.len();
-    let run = TextRun { len, font, color, background_color: None, underline: None, strikethrough: None };
-    let st = gpui::StyledText::new(text).with_runs(highlight(msg, block, start, len, vec![run]));
+    let st = selectable_text(msg, block, start, text, font, color);
     let probe = probe(st.layout().clone(), msg, block, start, len);
     gpui::div().relative().child(st).child(probe).into_any_element()
+}
+
+pub fn selectable_parts(msg: u64, block: usize, start: usize, text: SharedString, font: gpui::Font, color: Hsla) -> [gpui::AnyElement; 2] {
+    let len = text.len();
+    let st = selectable_text(msg, block, start, text, font, color);
+    let probe = probe(st.layout().clone(), msg, block, start, len);
+    [st.into_any_element(), probe.into_any_element()]
+}
+
+pub fn inherited(msg: u64, block: usize, start: usize, text: SharedString) -> gpui::AnyElement {
+    let len = text.len();
+    let st = inherited_text(msg, block, start, text);
+    let probe = probe(st.layout().clone(), msg, block, start, len);
+    gpui::div().relative().child(st).child(probe).into_any_element()
+}
+
+pub fn inherited_text(msg: u64, block: usize, start: usize, text: SharedString) -> gpui::StyledText {
+    let len = text.len();
+    let bg = HighlightStyle { background_color: Some(selection_bg()), ..Default::default() };
+    gpui::StyledText::new(text).with_highlights(range_in(msg, block, start, len).map(|r| (r, bg)))
+}
+
+pub fn selectable_text(msg: u64, block: usize, start: usize, text: SharedString, font: gpui::Font, color: Hsla) -> gpui::StyledText {
+    let len = text.len();
+    let run = TextRun { len, font, color, background_color: None, underline: None, strikethrough: None };
+    gpui::StyledText::new(text).with_runs(highlight(msg, block, start, len, vec![run]))
+}
+
+pub fn probe_with(layout: TextLayout, msg: u64, block: usize, start: usize, len: usize, also: impl Fn(Bounds<Pixels>) + 'static) -> impl IntoElement {
+    canvas(
+        move |b, window, _| {
+            also(b);
+            let bounds = layout.bounds();
+            let view = window.current_view();
+            CELLS.with(|c| c.borrow_mut().push(Cell { msg, block, start, len, bounds, layout: layout.clone(), view }));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+pub fn ghost(msg: u64, block: usize, text: SharedString) -> gpui::AnyElement {
+    let len = text.len();
+    let bg = HighlightStyle { background_color: Some(selection_bg()), ..Default::default() };
+    let st = gpui::StyledText::new(text).with_highlights(range_in(msg, block, 0, len).map(|r| (r, bg)));
+    let probe = probe(st.layout().clone(), msg, block, 0, len);
+    gpui::div().absolute().top_0().left_0().text_color(gpui::transparent_black()).child(st).child(probe).into_any_element()
 }
 
 pub fn spanned(msg: u64, block: usize) -> bool {
@@ -267,6 +333,25 @@ pub fn probe(layout: TextLayout, msg: u64, block: usize, start: usize, len: usiz
             let bounds = layout.bounds();
             let view = window.current_view();
             CELLS.with(|c| c.borrow_mut().push(Cell { msg, block, start, len, bounds, layout: layout.clone(), view }));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_0()
+}
+
+pub fn probe_all(msg: u64, block: usize, parts: Vec<(TextLayout, usize, usize)>) -> impl IntoElement {
+    canvas(
+        move |_, window, _| {
+            let view = window.current_view();
+            CELLS.with(|c| {
+                let mut c = c.borrow_mut();
+                for (layout, start, len) in &parts {
+                    c.push(Cell { msg, block, start: *start, len: *len, bounds: layout.bounds(), layout: layout.clone(), view });
+                }
+            });
         },
         |_, _, _, _| {},
     )
@@ -574,6 +659,27 @@ mod tests {
     }
 
     #[test]
+    fn copies_every_embed_part_in_the_order_the_client_shows_them() {
+        begin_frame(Some(11), |_| false);
+        let e = EMBED_BASE;
+        note(5, e + EMBED_FOOTER, "Footer".into(), &[]);
+        note_inline(5, e + EMBED_FOOTER + 1, "\u{2022}".into());
+        note_inline(5, e + EMBED_FOOTER + 2, "08/12/2026".into());
+        note(5, e + EMBED_FIELDS + 1, "Value".into(), &[]);
+        note(5, e + EMBED_FIELDS, "Name".into(), &[]);
+        note(5, e + EMBED_DESCRIPTION, "Desc".into(), &[]);
+        note(5, e + EMBED_TITLE, "Title".into(), &[]);
+        note(5, e + EMBED_AUTHOR, "Author".into(), &[]);
+        note(5, e + EMBED_PROVIDER, "Provider".into(), &[]);
+        note(5, AUTHOR_BLOCK, "Bot".into(), &[]);
+        set_for_test(Some(11), p(5, AUTHOR_BLOCK, 0), p(5, e + EMBED_FOOTER + 2, 10));
+        assert_eq!(selected_text().as_deref(), Some("Bot\nProvider\nAuthor\nTitle\nDesc\nName\nValue\nFooter\u{2022}08/12/2026"));
+        set_for_test(Some(11), p(5, e + EMBED_AUTHOR, 2), p(5, e + EMBED_TITLE, 3));
+        assert_eq!(selected_text().as_deref(), Some("thor\nTit"));
+        assert_eq!(range_in(5, e + EMBED_AUTHOR, 0, 6), Some(2..6));
+    }
+
+    #[test]
     fn copies_headers_like_the_client() {
         begin_frame(Some(8), |_| false);
         note(1, AUTHOR_BLOCK, "./3ds".into(), &[]);
@@ -611,5 +717,24 @@ mod tests {
     #[test]
     fn html_flavour_escapes_and_breaks_lines() {
         assert_eq!(html_for("a <b>\n& c"), "<meta charset='utf-8'>a &lt;b&gt;<br>&amp; c");
+    }
+
+    #[test]
+    fn copies_full_embed_parts_with_unspaced_footer_separator() {
+        begin_frame(Some(10), |_| false);
+        note(50, AUTHOR_BLOCK, "Bob".into(), &[]);
+        note(50, BODY_BASE, "check this".into(), &[]);
+        note(50, EMBED_BASE + EMBED_PROVIDER, "GitHub".into(), &[]);
+        note(50, EMBED_BASE + EMBED_AUTHOR, "🎉 Octocat".into(), &[]);
+        note(50, EMBED_BASE + EMBED_TITLE, "Release".into(), &[]);
+        note(50, EMBED_BASE + EMBED_DESCRIPTION, "Details".into(), &[]);
+        note(50, EMBED_BASE + EMBED_FOOTER, "v1.0".into(), &[]);
+        note_inline(50, EMBED_BASE + EMBED_FOOTER + 1, "\u{2022}".into());
+        note_inline(50, EMBED_BASE + EMBED_FOOTER + 2, "Today at 14:00".into());
+        set_for_test(Some(10), p(50, AUTHOR_BLOCK, 0), p(50, EMBED_BASE + EMBED_FOOTER + 2, "Today at 14:00".len()));
+        assert_eq!(
+            selected_text().as_deref(),
+            Some("Bob\ncheck this\nGitHub\n🎉 Octocat\nRelease\nDetails\nv1.0\u{2022}Today at 14:00")
+        );
     }
 }

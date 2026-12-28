@@ -330,6 +330,27 @@ fn private_section<H: ModalsHost>(s: &State, cx: &mut Cx<H>) -> AnyElement {
     div().flex().gap(z(32.)).child(left).child(card).into_any_element()
 }
 
+fn acronym_icon(name: &str) -> AnyElement {
+    let acronym = phoenix_model::acronym(name);
+    let size = ACRONYM_SIZES.get(acronym.chars().count()).copied().unwrap_or(ACRONYM_SIZES[ACRONYM_SIZES.len() - 1]);
+    div()
+        .size(z(64.))
+        .flex_none()
+        .rounded(z(19.))
+        .bg(c(tok(idx::BACKGROUND_BASE_LOWER)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .text_size(z(size))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(c(tok(idx::TEXT_STRONG)))
+        .child(acronym)
+        .into_any_element()
+}
+
+const ACRONYM_SIZES: [f32; 7] = [20., 20., 18., 18., 16., 14., 12.];
+
 fn dot(color: Hsla) -> gpui::Div {
     div().size(z(8.)).flex_none().rounded_full().bg(color)
 }
@@ -361,7 +382,7 @@ fn card(s: &State, guild: u64, cta: Option<AnyElement>) -> AnyElement {
         .get("icon")
         .map(|p| gpui::img(p.clone()).size(z(64.)).rounded(z(19.)).object_fit(gpui::ObjectFit::Cover).into_any_element())
         .or_else(|| icon_url(guild, g, 128).map(|u| gpui::img(u).size(z(64.)).rounded(z(19.)).into_any_element()))
-        .unwrap_or_else(|| div().size(z(64.)).rounded(z(19.)).bg(c(tok(idx::BACKGROUND_BASE_LOWER))).into_any_element());
+        .unwrap_or_else(|| acronym_icon(&name));
     let tag = kit::s(&p, "tag");
     let online = kit::n(&p, "online_count");
     let members = kit::n(&p, "member_count");

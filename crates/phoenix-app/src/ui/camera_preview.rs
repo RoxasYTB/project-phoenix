@@ -15,6 +15,10 @@ pub const PREVIEW_W: f32 = 430.;
 pub const PREVIEW_H: f32 = 242.;
 pub const WIDTH: f32 = 480.;
 
+thread_local! {
+    static SELECT_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub fn wants_preview(app: &PhoenixApp) -> bool {
     app.prefs.synced.flag(SETTING)
 }
@@ -30,15 +34,13 @@ pub fn set_camera(app: &mut PhoenixApp, on: bool, cx: &mut Context<PhoenixApp>) 
 }
 
 fn turn_on(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
+    SELECT_OPEN.with(|o| o.set(false));
     crate::actions::close_modal();
     drop(app.backend.voice_control(VoiceControl::SetCamera(true)));
     cx.notify();
 }
 
 pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
-    if let Some(f) = crate::voice::call::take_video_test_failure() {
-        crate::ui::voice_panel::media_failure_modal(&f, false);
-    }
     let running = crate::voice::call::video_test_running();
     let frame = running.then(crate::voice::call::video_test_frame).flatten();
     let image = crate::ui::call_view::mirrored_image(frame);
@@ -53,6 +55,30 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
         .justify_center()
         .children(image.map(|img| gpui::img(gpui::ImageSource::Render(img)).size_full().object_fit(gpui::ObjectFit::Contain)))
         .when(running, |d| d.child(gpui::canvas(|_, _, _| {}, |_, _, w, _| w.request_animation_frame()).size_0()));
+    let cams = phoenix_settings_ui::voice_video::cameras();
+    let picked = phoenix_voice_session::prefs::prefs().lock().camera_device.clone();
+    let cur = phoenix_settings_ui::voice_sounds::picked_camera(&cams, picked.as_deref()).unwrap_or(0);
+    let opts: Vec<gpui::SharedString> =
+        if cams.is_empty() { vec![crate::t!("voice.no_video")] } else { cams.iter().cloned().map(gpui::SharedString::from).collect() };
+    let entity = cx.entity();
+    let backend = app.backend.clone();
+    let select = phoenix_modals_ui::settings_form::dropdown(
+        "campreview-camera",
+        opts,
+        cur,
+        SELECT_OPEN.with(|o| o.get()),
+        std::rc::Rc::new(|_| SELECT_OPEN.with(|o| o.set(!o.get()))),
+        std::rc::Rc::new(move |i, _, cx| {
+            SELECT_OPEN.with(|o| o.set(false));
+            if let Some(name) = cams.get(i).cloned() {
+                phoenix_voice_session::prefs::update(|p| p.camera_device = Some(name.clone()), true);
+                drop(backend.voice_control(VoiceControl::SetCameraDevice(Some(name))));
+                crate::voice::call::restart_video_test();
+            }
+            entity.update(cx, |_, cx| cx.notify());
+        }),
+        cx,
+    );
     let checked = wants_preview(app);
     let footer = div()
         .flex()
@@ -67,7 +93,7 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
         WIDTH,
         crate::t!("voice.camera_preview.title"),
         None,
-        div().flex().justify_center().child(preview).into_any_element(),
+        div().flex().flex_col().gap(z(20.)).child(div().flex().justify_center().child(preview)).child(select).into_any_element(),
         Some(footer.into_any_element()),
         cx,
     )

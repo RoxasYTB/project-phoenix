@@ -13,13 +13,14 @@ use phoenix_backend::{
 use phoenix_host::AppHost;
 use phoenix_model::{Channel, ChannelKind, Id};
 use phoenix_theme::{c, generated::idx, icons, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 use phoenix_ui_kit::{
     controls::{BtnKind, SWITCH_ROW, button, checkbox_option, radio_option, switch},
     scrollbar,
 };
 
 use crate::{
-    card::{card, close_action},
+    card::{card_scrolling, close_action},
     create_channel::icon_for,
     host::ModalsHost,
     settings_form::{OnPick, dropdown},
@@ -128,8 +129,9 @@ fn with_state(f: impl FnOnce(&mut State)) {
 }
 
 fn row(id: impl Into<gpui::ElementId>, title: SharedString, desc: Option<SharedString>, on: bool) -> gpui::Stateful<gpui::Div> {
+    let id: gpui::ElementId = id.into();
     div()
-        .id(id.into())
+        .id(id.clone())
         .flex()
         .items_start()
         .gap(z(24.))
@@ -145,7 +147,7 @@ fn row(id: impl Into<gpui::ElementId>, title: SharedString, desc: Option<SharedS
                 .children(desc.map(|d| div().text_size(z(14.)).line_height(z(18.)).text_color(c(tok(idx::TEXT_MUTED))).child(d))),
         )
         .group(SWITCH_ROW)
-        .child(div().flex_none().child(switch("notify-switch", on)))
+        .child(div().flex_none().child(switch(id, on)))
 }
 
 fn label(s: SharedString) -> gpui::Div {
@@ -222,11 +224,14 @@ pub fn render<H: NotifyHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
         .child(picker(app, s, cx))
         .child(override_table(app, s, cx));
     let community_visible = sees_raid_alerts(app.backend().guild_permissions(s.guild));
+    let scroll = scrollbar::handle("gn-body");
+    let scrolls = scroll.bounds().size.height <= gpui::px(0.) || scroll.max_offset().y > gpui::px(0.);
     let body = div()
         .id("gn-body")
-        .max_h(z(560.))
+        .max_h(z(584.))
         .overflow_y_scroll()
-        .track_scroll(&scrollbar::handle("gn-body"))
+        .track_scroll(&scroll)
+        .when(scrolls, |d| d.py(z(12.)))
         .flex()
         .flex_col()
         .child(mute)
@@ -237,12 +242,12 @@ pub fn render<H: NotifyHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
         .child(suppress)
         .child(divider())
         .child(overrides);
-    let footer = button("gn-done", phoenix_i18n::t!("common.done"), BtnKind::Primary).flex_1().on_click({
+    let footer = button("gn-done", phoenix_i18n::t!("common.done"), BtnKind::Primary).flex_1().node("button", || "modal-primary-btn".into()).on_click({
         let close = close_action(cx);
         move |_, w, cx| close(w, cx)
     });
     let body = scrollbar::host(scrollbar::Bar::Auto).mr(z(-24.)).pr(z(24.)).child(body).children(scrollbar::bar_for("gn-body", scrollbar::Bar::Auto));
-    card(480., phoenix_i18n::t!("menu.notify_settings"), None, body.into_any_element(), Some(footer.into_any_element()), cx)
+    card_scrolling(480., 728., phoenix_i18n::t!("menu.notify_settings"), body.into_any_element(), Some(footer.into_any_element()), close_action(cx), scrolls)
 }
 
 fn mute_window<H: NotifyHost>(s: &State, cx: &mut Context<H>) -> AnyElement {

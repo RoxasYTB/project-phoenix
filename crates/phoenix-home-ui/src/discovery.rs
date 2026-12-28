@@ -454,6 +454,8 @@ mod tests {
         assert!(!directory_path_allowed("/application-directory-static/applications/abc"));
         assert!(!directory_path_allowed("/users/@me/settings-proto/1"));
         assert!(!directory_path_allowed("/guilds/1/members/@me"));
+        assert!(directory_path_allowed("/users/7/sessions/abc123/activities/0/metadata"));
+        assert!(!directory_path_allowed("/users/@me/sessions/abc/activities/0/metadata"));
         assert_eq!(app_search_path("word game", 2, "fr"), "/application-directory-static/search?query=word%20game&page=2&page_size=24&locale=fr&source=0");
         assert_eq!(CATEGORIES.len(), 7);
         assert_eq!(category_text(Category::Id(1)).section, Some("discovery.cat_popular.gaming"));

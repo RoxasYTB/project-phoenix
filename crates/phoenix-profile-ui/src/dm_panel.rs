@@ -74,6 +74,49 @@ pub fn timer_text(secs: i64) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
+pub fn party_text(a: &Activity) -> Option<SharedString> {
+    if a.kind != ActivityKind::Playing {
+        return None;
+    }
+    let (n, max) = a.party_size?;
+    Some(if max == 0 { phoenix_i18n::t!("activity.party_n", n = n) } else { phoenix_i18n::t!("activity.party_of", n = n, max = max) })
+}
+
+pub fn progress(a: &Activity, now_ms: i64) -> Option<(i64, i64, f32)> {
+    let (start, end) = (a.start?, a.end?);
+    let duration = (end - start).max(0);
+    let elapsed = (now_ms - start).clamp(0, duration);
+    let frac = if duration > 0 { elapsed as f32 / duration as f32 } else { 0. };
+    Some((elapsed / 1000, duration / 1000, frac))
+}
+
+pub fn spotify_track_url(a: &Activity) -> Option<String> {
+    let id = a.sync_id.as_ref().filter(|_| a.is_spotify())?;
+    Some(format!("https://open.spotify.com/track/{id}"))
+}
+
+pub fn spotify_can_play(a: &Activity) -> bool {
+    a.is_spotify() && a.flags & (16 | 32) != 0
+}
+
+pub fn watch_url(a: &Activity) -> Option<SharedString> {
+    a.url.clone().filter(|_| a.kind == ActivityKind::Streaming)
+}
+
+pub fn button_metadata_path(user: Id, a: &Activity) -> Option<String> {
+    let session = a.session_id.as_ref()?;
+    let app = a.application_id.as_deref().unwrap_or("0");
+    Some(format!("/users/{}/sessions/{session}/activities/{app}/metadata", user.0))
+}
+
+pub fn button_url(metadata: &serde_json::Value, index: usize) -> Option<String> {
+    let u = metadata.get("button_urls")?.as_array()?.get(index)?.as_str()?;
+    let (scheme, rest) = u.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let valid = !scheme.is_empty() && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'-' || b == b'.') && !host.is_empty();
+    valid.then(|| u.to_owned())
+}
+
 pub fn timer_icon(a: &Activity) -> &'static str {
     if a.is_embedded() {
         return "apps";
@@ -112,51 +155,40 @@ pub fn overlay_card(id: impl Into<gpui::ElementId>) -> gpui::Stateful<Div> {
 }
 
 pub fn stack<H: AppHost>(cards: Vec<AnyElement>, uid: Id, e: Entity<H>) -> Option<Div> {
+    use phoenix_ui_kit::hover;
     let many = cards.len() > 1;
     let first = cards.into_iter().next()?;
-    let group = "dm-panel-activity-stack";
-    let back = many.then(|| {
-        let e = e.clone();
-        div()
-            .id(("dm-panel-activity-more", uid.0))
-            .group("dm-panel-activity-more")
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(z(-PEEK))
-            .h(z(PEEK))
-            .px(z(8.))
-            .overflow_hidden()
-            .cursor_pointer()
-            .group_hover(group, |s| s.h(z(PEEK + 2. * LIFT)).bottom(z(-PEEK - LIFT)))
-            .on_click(move |_, _, cx| e.update(cx, |a, cx| a.open_profile_modal_at(uid, ACTIVITY_TAB, cx)))
-            .child(
-                div()
-                    .absolute()
-                    .left(z(8.))
-                    .right(z(8.))
-                    .bottom_0()
-                    .h(z(2. * (PEEK + 2. * LIFT)))
-                    .rounded(z(8.))
-                    .bg(c(tok(idx::USER_PROFILE_OVERLAY_BACKGROUND)))
-                    .when(profile_theme::is_light(), |d| d.border_1().border_color(c(tok(idx::BORDER_MUTED))))
-                    .group_hover("dm-panel-activity-more", |s| s.bg(c(tok(idx::USER_PROFILE_OVERLAY_BACKGROUND_HOVER)))),
-            )
-    });
-    Some(
-        div().relative().when(many, |d| d.pb(z(PEEK))).child(
+    if !many {
+        return Some(div().relative().child(first));
+    }
+    let hkey = hover::key(("dm-panel-activity-stack", uid.0));
+    let ms = phoenix_base::prefs::motion(200).as_millis() as u64;
+    let back = div()
+        .id(("dm-panel-activity-more", uid.0))
+        .group("dm-panel-activity-more")
+        .absolute()
+        .left_0()
+        .right_0()
+        .px(z(8.))
+        .overflow_hidden()
+        .cursor_pointer()
+        .on_click(move |_, _, cx| e.update(cx, |a, cx| a.open_profile_modal_at(uid, ACTIVITY_TAB, cx)))
+        .child(
             div()
-                .group(group)
-                .relative()
-                .children(back)
-                .child(
-                    div()
-                        .relative()
-                        .when(many, |d| d.rounded(z(8.)).shadow(crate::toolbar::shadow_low()).group_hover(group, |s| s.top(z(-LIFT))))
-                        .child(first),
-                ),
-        ),
-    )
+                .absolute()
+                .left(z(8.))
+                .right(z(8.))
+                .bottom_0()
+                .h(z(2. * (PEEK + 2. * LIFT)))
+                .rounded(z(8.))
+                .bg(c(tok(idx::USER_PROFILE_OVERLAY_BACKGROUND)))
+                .when(profile_theme::is_light(), |d| d.border_1().border_color(c(tok(idx::BORDER_MUTED))))
+                .group_hover("dm-panel-activity-more", |s| s.bg(c(tok(idx::USER_PROFILE_OVERLAY_BACKGROUND_HOVER)))),
+        );
+    let back = hover::eased_fade(hkey, ms, hover::EASE_IN_OUT, back, |d, t| d.h(z(PEEK + 2. * LIFT * t)).bottom(z(-PEEK - LIFT * t)));
+    let front = div().relative().rounded(z(8.)).shadow(crate::toolbar::shadow_low()).child(first);
+    let front = hover::eased_fade(hkey, ms, hover::EASE_IN_OUT, front, |d, t| d.top(z(-LIFT * t)));
+    Some(div().relative().pb(z(PEEK)).child(hover::track(div().id(("dm-panel-activity-stack", uid.0)).relative(), hkey).child(back).child(div().id("dm-panel-activity-front").child(front))))
 }
 
 pub fn game_request_text(name: &str, game: &str) -> (SharedString, Vec<std::ops::Range<usize>>) {
@@ -221,6 +253,7 @@ mod tests {
             party: None,
             platform: None,
             flags: 0,
+            ..Default::default()
         }
     }
 
@@ -260,5 +293,45 @@ mod tests {
         ];
         let live = live_activities(&acts);
         assert_eq!(live.iter().map(|a| a.name.as_ref()).collect::<Vec<_>>(), ["Game", "Spotify"]);
+    }
+
+    #[test]
+    fn party_size_follows_the_client_format() {
+        let mut a = act(ActivityKind::Playing, "Game", None);
+        assert_eq!(party_text(&a), None);
+        a.party_size = Some((2, 4));
+        assert_eq!(party_text(&a).as_deref(), Some("(2 of 4)"));
+        a.party_size = Some((3, 0));
+        assert_eq!(party_text(&a).as_deref(), Some("(3)"));
+        a.kind = ActivityKind::Listening;
+        assert_eq!(party_text(&a), None);
+    }
+
+    #[test]
+    fn progress_needs_both_timestamps_and_clamps() {
+        let mut a = act(ActivityKind::Listening, "Spotify", None);
+        a.start = Some(10_000);
+        assert_eq!(progress(&a, 20_000), None);
+        a.end = Some(110_000);
+        assert_eq!(progress(&a, 60_000), Some((50, 100, 0.5)));
+        assert_eq!(progress(&a, 500_000), Some((100, 100, 1.)));
+        assert_eq!(progress(&a, 0), Some((0, 100, 0.)));
+    }
+
+    #[test]
+    fn spotify_and_custom_button_links() {
+        let mut a = act(ActivityKind::Listening, "Spotify", None);
+        a.sync_id = Some("abc".into());
+        assert_eq!(spotify_track_url(&a).as_deref(), Some("https://open.spotify.com/track/abc"));
+        assert!(!spotify_can_play(&a));
+        a.flags = 32;
+        assert!(spotify_can_play(&a));
+        assert_eq!(button_metadata_path(Id(7), &a), None);
+        a.session_id = Some("s1".into());
+        assert_eq!(button_metadata_path(Id(7), &a).as_deref(), Some("/users/7/sessions/s1/activities/0/metadata"));
+        let meta = serde_json::json!({"button_urls": ["https://example.com/a", "nope"]});
+        assert_eq!(button_url(&meta, 0).as_deref(), Some("https://example.com/a"));
+        assert_eq!(button_url(&meta, 1), None);
+        assert_eq!(button_url(&meta, 2), None);
     }
 }

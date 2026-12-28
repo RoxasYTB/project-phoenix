@@ -73,6 +73,7 @@ impl Cache {
 
     fn bump(&self) {
         self.inner.version.fetch_add(1, Ordering::AcqRel);
+        crate::live_revision::bump();
     }
 
     pub fn current_user(&self) -> Option<Arc<User>> {
@@ -323,10 +324,12 @@ impl Cache {
                 s.users.insert(u.id, u);
             }
             GatewayEvent::PresenceUpdate(p) if p.user.username.is_some() => {
-                let mut u = s.users.get(&p.user.id).map(|u| (**u).clone()).unwrap_or_else(|| User { id: p.user.id, ..Default::default() });
-                if p.user.merge_into(&mut u) {
-                    s.users.insert(u.id, Arc::new(u));
+                let old = s.users.get(&p.user.id);
+                let mut u = old.map(|u| (**u).clone()).unwrap_or_else(|| User { id: p.user.id, ..Default::default() });
+                if !p.user.merge_into(&mut u) || old.is_some_and(|o| **o == u) {
+                    return false;
                 }
+                s.users.insert(u.id, Arc::new(u));
             }
             GatewayEvent::GuildCreate(g) => insert_guild(&mut s, (**g).clone()),
             GatewayEvent::GuildUpdate(g) => {
@@ -388,11 +391,16 @@ impl Cache {
                         if let MemberListItem::Member(m) = it
                             && let Some(uid) = m.member.user_id()
                         {
-                            if let Some(u) = &m.member.user {
+                            if let Some(u) = &m.member.user
+                                && s.users.get(&u.id).is_none_or(|o| **o != *u)
+                            {
                                 s.users.insert(u.id, Arc::new(u.clone()));
+                                changed = true;
                             }
-                            s.members.insert((l.guild_id, uid), Arc::new(m.member.clone()));
-                            changed = true;
+                            if s.members.get(&(l.guild_id, uid)).is_none_or(|o| **o != m.member) {
+                                s.members.insert((l.guild_id, uid), Arc::new(m.member.clone()));
+                                changed = true;
+                            }
                         }
                     }
                 }
@@ -500,10 +508,8 @@ impl Cache {
                     }
                     s.members.insert((g, m.author.id), Arc::new(member));
                 }
-                if let Some(c) = s.channels.get(&m.channel_id).cloned() {
-                    let mut c = (*c).clone();
-                    c.last_message_id = Some(m.id);
-                    s.channels.insert(c.id, Arc::new(c));
+                if let Some(c) = s.channels.get_mut(&m.channel_id) {
+                    Arc::make_mut(c).last_message_id = Some(m.id);
                 }
                 let q = s.messages.entry(m.channel_id).or_default();
                 if let Some(n) = &m.nonce
@@ -746,5 +752,35 @@ fn modify_message(s: &mut State, ch: ChannelId, id: MessageId, f: impl FnOnce(&m
             true
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gateway::parse_dispatch;
+
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn repeated_presence_and_member_list_payloads_do_not_change_the_cache() {
+        let cache = Cache::default();
+        cache.apply(&parse_dispatch("READY", &fixture("ready_user.json")));
+        let p = r#"{"user":{"id":"900","username":"ann","global_name":"Ann","avatar":null},"status":"online","activities":[]}"#;
+        assert!(cache.apply(&parse_dispatch("PRESENCE_UPDATE", p)));
+        let v = cache.version();
+        assert!(!cache.apply(&parse_dispatch("PRESENCE_UPDATE", p)));
+        assert_eq!(cache.version(), v);
+        let renamed = r#"{"user":{"id":"900","username":"ann","global_name":"Annie","avatar":null},"status":"online","activities":[]}"#;
+        assert!(cache.apply(&parse_dispatch("PRESENCE_UPDATE", renamed)));
+        assert_eq!(cache.user(Snowflake(900)).unwrap().global_name.as_deref(), Some("Annie"));
+        let list = r#"{"guild_id":"300000000000000001","id":"everyone","groups":[{"id":"online","count":1}],"ops":[{"op":"SYNC","range":[0,99],"items":[{"group":{"id":"online","count":1}},{"member":{"user":{"id":"901","username":"bo"},"roles":["5"],"presence":{"status":"online"}}}]}]}"#;
+        assert!(cache.apply(&parse_dispatch("GUILD_MEMBER_LIST_UPDATE", list)));
+        let v = cache.version();
+        assert!(!cache.apply(&parse_dispatch("GUILD_MEMBER_LIST_UPDATE", list)));
+        assert!(cache.member(Snowflake(300000000000000001), Snowflake(901)).is_some());
+        assert_eq!(cache.version(), v);
     }
 }

@@ -496,6 +496,14 @@ mod tests {
     }
 
     #[test]
+    fn splash_tint_runs_from_16_percent_to_opaque() {
+        let (top, bottom) = crate::flow::splash_tint_stops([255, 0, 0]);
+        let (t, b): (gpui::Rgba, gpui::Rgba) = (top.into(), bottom.into());
+        assert!((t.a - 0.16).abs() < 1e-4 && (t.r - 1.).abs() < 1e-3 && t.g.abs() < 1e-3);
+        assert!((b.a - 1.).abs() < 1e-4 && (b.r - 1.).abs() < 1e-3);
+    }
+
+    #[test]
     fn splash_url_matches_the_client_cdn_path() {
         assert_eq!(super::splash_url(Id(7), "abc", 1920., 1.5).as_ref(), "https://cdn.discordapp.com/splashes/7/abc.jpg?size=4096");
         assert_eq!(super::splash_url(Id(7), "abc", 1000., 1.).as_ref(), "https://cdn.discordapp.com/splashes/7/abc.jpg?size=1024");

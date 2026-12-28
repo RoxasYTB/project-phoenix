@@ -4,16 +4,17 @@ use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
     div, prelude::*,
 };
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::{
     app::{PhoenixApp, SidebarRow},
     assets::Icon,
     model::{ChannelKind, Id},
-    theme::{Palette, c, generated::idx, m, z},
+    theme::{Palette, c, m, z},
 };
 pub use phoenix_nav_ui::channel_list::*;
-pub use phoenix_nav_ui::sidebar_view::{panels, sync_prompt};
-pub use phoenix_nav_ui::sidebar_list::{build_rows, render, thread_unread, voice_sort_key, voice_user_name};
+pub use phoenix_nav_ui::sidebar_view::{panels, panels_body, panels_frame, sync_prompt};
+pub use phoenix_nav_ui::sidebar_list::{build_rows, refresh_rows, render, thread_unread, voice_sort_key, voice_user_name};
 
 pub use phoenix_nav_ui::channel_row_parts::{channel_row_parts, is_rules_channel};
 
@@ -31,24 +32,20 @@ impl phoenix_nav_ui::channel_row_parts::ChannelRowHost for PhoenixApp {
     }
 
     fn dm_lead(&self, id: Id, u: Option<&crate::model::User>, p: crate::model::Presence, selected: bool, typing: bool) -> AnyElement {
-        let g = SharedString::from(format!("chrow{}", id.0));
+        let _ = selected;
         let deco = crate::ui::avatar_deco::source(u, None);
         if typing {
-            return crate::ui::avatar_typing(u, 32., p, deco).into_any_element();
+            return crate::ui::avatar_typing(u, 32., p, deco).node("avatar", move || format!("dm-row-avatar-{}", id.0)).into_any_element();
         }
-        crate::ui::avatar_with_status_deco(
+        phoenix_ui_kit::avatar::avatar_with_status_tagged(
             u,
             32.,
             p,
             c(Palette::BG_TERTIARY),
-            move |d| {
-                if selected {
-                    d.bg(t(idx::INTERACTIVE_BACKGROUND_SELECTED))
-                } else {
-                    d.group_hover(g, |s| s.bg(t(idx::INTERACTIVE_BACKGROUND_HOVER)))
-                }
-            },
             deco,
+            false,
+            None,
+            phoenix_ui_kit::tag::id_for(|| format!("dm-row-avatar-{}", id.0)).map(|a| (a, format!("dm-row-status-{}", id.0))),
         )
         .into_any_element()
     }
@@ -58,11 +55,11 @@ impl phoenix_nav_ui::channel_row_parts::ChannelRowHost for PhoenixApp {
     }
 
     fn dm_sub(&self, user: Id, selected: bool) -> Option<AnyElement> {
-        crate::ui::members::dm_sub_text(self, user, selected).map(|s| s.into_any_element())
+        crate::ui::members::dm_sub_text(self, user, selected).map(|s| s.node("status", move || format!("dm-row-sub-{}", user.0)).into_any_element())
     }
 
     fn wave_button(&self, entity: &Entity<Self>, id: Id) -> Option<AnyElement> {
-        crate::ui::wave::row_visible(self, id).map(|name| crate::ui::wave::row_button(entity, id, name).into_any_element())
+        crate::ui::wave::row_visible(self, id).map(|(name, plated)| crate::ui::wave::row_button(entity, id, name, plated).into_any_element())
     }
 
     fn close_dm(&mut self, id: Id, cx: &mut Context<Self>) {
@@ -160,6 +157,7 @@ pub fn self_audio_controls(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> im
                 ),
                 false,
             )
+                .node("button", || "user-panel-settings".into())
                 .tip(crate::t!("settings.user_settings"))
                 .map(|d| crate::ui::a11y::named(d, gpui::Role::Button, || crate::t!("a11y.user_settings")))
                 .on_click(cx.listener(|a, _, _, cx| crate::ui::settings::open(a, cx))),

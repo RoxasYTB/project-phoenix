@@ -64,15 +64,7 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
     if phoenix_api::offline::active() {
         return None;
     }
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-    let bytes = rt.block_on(async {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build().ok()?;
-        let r = client.get(url).send().await.ok()?;
-        if !r.status().is_success() {
-            return None;
-        }
-        Some(r.bytes().await.ok()?.to_vec())
-    })?;
+    let bytes = phoenix_base::net::get(url, Some(Duration::from_secs(15)))?;
     if let Ok(mut guard) = cache.lock() {
         if guard.len() >= 32 {
             guard.clear();

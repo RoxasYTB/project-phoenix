@@ -44,6 +44,8 @@ pub enum Target {
     RoleMention { guild: Id, role: u64 },
     ProfileRole(Id),
     SearchResult { channel: Id, msg: Id, author: Id, pinned: bool, kind: u8, link: Option<SharedString> },
+    MemberActivity,
+    FeedCard { user: Id, app: Option<Id> },
 }
 
 thread_local! {
@@ -83,7 +85,7 @@ pub fn place(target: &Target, pos: Point<Pixels>, items: Vec<MenuItem>) -> Optio
     });
     let corner = match target {
         Target::DmMore | Target::Role { .. } => gpui::Anchor::TopLeft,
-        Target::WishlistAdd | Target::WishlistMore(_) | Target::SecurityKey { .. } => gpui::Anchor::TopRight,
+        Target::WishlistAdd | Target::WishlistMore(_) | Target::SecurityKey { .. } | Target::MemberActivity => gpui::Anchor::TopRight,
         Target::AnnouncementSend { .. } => gpui::Anchor::BottomRight,
         Target::SettingsMore => gpui::Anchor::BottomCenter,
         _ => return Some(context_menu::render(pos, items, dismiss)),

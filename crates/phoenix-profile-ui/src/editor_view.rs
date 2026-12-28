@@ -138,6 +138,7 @@ pub fn styles_panel<H: EditorHost>(app: &H, e: &EditorState, modal: Option<Modal
         .child(
             div().py(z(4.)).child(
                 div()
+                    .tag(|| "pe-scope".into())
                     .id("pe-scope")
                     .flex()
                     .items_center()
@@ -161,7 +162,7 @@ pub fn styles_panel<H: EditorHost>(app: &H, e: &EditorState, modal: Option<Modal
                     .child(
                         gpui::svg()
                             .path(icons::path("chevron"))
-                            .size(z(16.))
+                            .size(z(18.))
                             .text_color(c(tok(idx::ICON_STRONG)))
                             .when(e.switcher_open, |s| s.with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI)))),
                     )
@@ -311,9 +312,10 @@ pub fn styles_panel<H: EditorHost>(app: &H, e: &EditorState, modal: Option<Modal
             .border_l_1()
             .border_color(c(tok(idx::BORDER_NORMAL)))
             .child(div().absolute().top_0().bottom_0().right_0().w(px(1.)).bg(c(tok(idx::BORDER_SUBTLE)))),
-        None => div().w(z(242.)).pt(z(32.)).bg(c(tok(idx::BACKGROUND_BASE_LOWEST))).border_l_1().border_r_1().border_color(c(tok(idx::BORDER_SUBTLE))),
+        None => div().w(z(242.)).pt(z(32.)).bg(c(tok(idx::MODAL_BACKGROUND))).border_l_1().border_r_1().border_color(c(tok(idx::BORDER_SUBTLE))),
     };
     panel
+        .tag(|| "pe-styles-panel".into())
         .relative()
         .h_full()
         .flex_none()
@@ -366,7 +368,9 @@ pub fn styles_panel<H: EditorHost>(app: &H, e: &EditorState, modal: Option<Modal
 
 pub fn switcher<H: EditorHost>(app: &H, e: &EditorState, cx: &mut Context<H>) -> Div {
     let row = |id: SharedString, icon: AnyElement, name: SharedString, sub: Option<SharedString>, sel: bool| {
+        let key = id.to_string();
         div()
+            .tag(move || key)
             .id(id)
             .flex()
             .items_center()
@@ -420,16 +424,17 @@ pub fn switcher<H: EditorHost>(app: &H, e: &EditorState, cx: &mut Context<H>) ->
         .border_1()
         .border_color(c(tok(idx::BORDER_SUBTLE)))
         .shadow(vec![gpui::BoxShadow { color: c(tok(idx::OPACITY_BLACK_16)), offset: gpui::point(z(0.), z(2.)), blur_radius: z(8.), spread_radius: z(0.), inset: false }])
-        .child(div().id("pe-scope-list").max_h(z(212.)).overflow_y_scroll().flex().flex_col().child(main).children(guilds))
+        .child(div().tag(|| "pe-scope-list".into()).id("pe-scope-list").max_h(z(212.)).overflow_y_scroll().flex().flex_col().child(main).children(guilds))
 }
 
 pub fn card<H: EditorHost>(app: &H, e: &EditorState, bio_focused: bool, cx: &mut Context<H>) -> Div {
     let me = app.me();
     let banner_col = e.theme.map(|t| t.0).or(e.profile.as_ref().and_then(|p| p.accent)).unwrap_or(0x5865F2);
+    let banner_box = div().w_full().h(z(140.)).flex_none().overflow_hidden().bg(hex(banner_col));
     let banner: AnyElement = match (&e.banner, crate::edit_menus::shown_banner(e)) {
-        (Some(p), _) => img(p.clone()).w_full().h(z(140.)).into_any_element(),
-        (None, Some(url)) => img(url).w_full().h(z(140.)).into_any_element(),
-        _ => div().w_full().h(z(140.)).bg(hex(banner_col)).into_any_element(),
+        (Some(p), _) => banner_box.child(img(p.clone()).size_full().object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+        (None, Some(url)) => banner_box.child(img(url).size_full().object_fit(gpui::ObjectFit::Cover)).into_any_element(),
+        _ => banner_box.into_any_element(),
     };
     let ring = match e.theme {
         Some(t) => hex(mix(t.0, 0, 0.6)),
@@ -531,12 +536,8 @@ pub fn card<H: EditorHost>(app: &H, e: &EditorState, bio_focused: bool, cx: &mut
                 .flex()
                 .gap(z(8.))
                 .child(
-                    controls::button_icon("pe-msg", "chat", t!("pe.send_message"), BtnKind::Primary)
+                    controls::button_icon_sm("pe-msg", "chat", t!("pe.send_message"), BtnKind::Primary)
                         .h(z(31.))
-                        .min_w(z(0.))
-                        .px(z(11.))
-                        .text_size(z(14.))
-                        .line_height(z(18.))
                         .opacity(0.5)
                         .when_some(e.theme, |b, t| b.bg(hex(gradient_button_color(t.0)))),
                 )
@@ -604,7 +605,7 @@ pub fn card<H: EditorHost>(app: &H, e: &EditorState, bio_focused: bool, cx: &mut
                 .relative()
                 .h(z(220.))
                 .flex_none()
-                .child(div().id("pe-banner").group("pe-banner").relative().child(banner).child(
+                .child(div().id("pe-banner").group("pe-banner").relative().w_full().h(z(140.)).overflow_hidden().child(banner).child(
                     div().absolute().top(z(8.)).right(z(8.)).opacity(0.).group_hover("pe-banner", |s| s.opacity(1.)).child(overlay_button("banner", "pen").on_click(cx.listener(|a, ev: &gpui::ClickEvent, w, cx| {
                         cx.stop_propagation();
                         a.open_editor_menu(true, ev.position(), w);
@@ -693,6 +694,7 @@ pub fn tabs<H: EditorHost>(app: &H, e: &EditorState, cx: &mut Context<H>) -> Div
     let bar = div().flex().gap(z(30.)).border_b_1().border_color(c(tok(idx::BORDER_SUBTLE))).children(labels.iter().enumerate().map(|(i, k)| {
         let sel = e.tab == i;
         div()
+            .tag(|| format!("pe-tab-{i}"))
             .id(SharedString::from(format!("pe-tab-{i}")))
             .pb(z(16.))
             .border_b_2()
@@ -727,12 +729,16 @@ pub fn tabs<H: EditorHost>(app: &H, e: &EditorState, cx: &mut Context<H>) -> Div
             .items_center()
             .justify_between()
             .child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::SEMIBOLD).text_color(dim).child(t!("pe.widgets")))
-            .child(controls::button_icon("pe-add-widget", "plus", t!("pe.add_widget"), BtnKind::Secondary).h(z(31.)).min_w(z(0.)).px(z(11.)).text_size(z(14.)).line_height(z(18.)).on_click(cx.listener(|a, _, _, cx| {
-                widget_add::open(a, cx);
-                cx.notify();
-            }))),
+            .child(
+                controls::button_icon_sm_bg("pe-add-widget", "plus", t!("pe.add_widget"), BtnKind::Secondary, gpui::hsla(0., 0., 1., 0.08))
+                    .h(z(31.))
+                    .on_click(cx.listener(|a, _, _, cx| {
+                        widget_add::open(a, cx);
+                        cx.notify();
+                    })),
+            ),
         1 => {
-            let current = app.editor_current_activity(e.scope, voice::Colors { header: strong, strong, subtle: dim, card: wcol.card, themed, popout: false, header_size: 12. }, cx);
+            let current = app.editor_current_activity(e.scope, voice::Colors { header: strong, strong, subtle: dim, card: wcol.card, themed, popout: false, menu: true, header_size: 12. }, cx);
             let recent = (!e.recent.is_empty()).then(|| {
                 profile_activity::render(
                     &e.recent,
@@ -758,7 +764,7 @@ pub fn tabs<H: EditorHost>(app: &H, e: &EditorState, cx: &mut Context<H>) -> Div
         .flex_col()
         .pt(z(20.))
         .child(div().pl(z(32.)).pr(z(16.)).child(bar))
-        .child(div().pt(z(17.)).pl(z(32.)).pr(z(16.)).flex().flex_col().gap(z(12.)).child(panel).children(board))
+        .child(div().pt(z(15.)).pl(z(32.)).pr(z(16.)).flex().flex_col().gap(z(12.)).child(panel).children(board))
 }
 
 fn editor_unsaved_bar<H: EditorHost>(e: &EditorState, cx: &mut Context<H>) -> Div {
@@ -787,8 +793,9 @@ pub fn render<H: EditorHost>(app: &H, window: &mut Window, cx: &mut Context<H>) 
         .right(z(8.))
         .size(z(31.))
         .rounded(z(8.))
-        .bg(c(tok(idx::CONTROL_SECONDARY_BACKGROUND_DEFAULT)))
-        .hover(|s| s.bg(c(tok(idx::CONTROL_SECONDARY_BACKGROUND_HOVER))))
+        .bg(gpui::hsla(0., 0., 1., 0.08))
+        .tag(|| "pe-close".into())
+        .hover(|s| s.bg(gpui::hsla(0., 0., 1., 0.16)))
         .flex()
         .items_center()
         .justify_center()

@@ -402,14 +402,7 @@ pub fn check_now(include_beta: bool, on_change: Arc<dyn Fn() + Send + Sync>) {
     }
     set_status(UpdateStatus::Checking, &*on_change);
     std::thread::spawn(move || {
-        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(rt) => rt,
-            Err(e) => {
-                set_status(UpdateStatus::Error(e.to_string()), &*on_change);
-                return;
-            }
-        };
-        let res = rt.block_on(async move {
+        let res = phoenix_base::net::block_on(async move {
             let client = http_client()?;
             let resp = client
                 .get(RELEASES_API_URL)
@@ -486,16 +479,9 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
     };
     set_status(UpdateStatus::Downloading { release: release.clone(), downloaded: 0, total: asset.size }, &*on_change);
     std::thread::spawn(move || {
-        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(rt) => rt,
-            Err(e) => {
-                set_status(UpdateStatus::Error(e.to_string()), &*on_change);
-                return;
-            }
-        };
         let on_c = on_change.clone();
         let rel = release.clone();
-        let res: Result<PathBuf, String> = rt.block_on(async move {
+        let res: Result<PathBuf, String> = phoenix_base::net::block_on(async move {
             let dir = updates_dir()?;
             let part_path = dir.join(format!("{}.part", asset.name));
             let final_path = dir.join(&asset.name);
@@ -563,9 +549,25 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
     });
 }
 
-pub fn restart_app(path: &Path) {
-    let _ = std::process::Command::new(path).spawn();
-    std::process::exit(0);
+pub const RESTART_ENV: &str = "PHOENIX_RESTART_FROM";
+
+pub fn wait_for_restarted_instance() -> bool {
+    let Some(pid) = std::env::var(RESTART_ENV).ok().and_then(|v| v.parse::<u32>().ok()).filter(|p| *p != std::process::id()) else {
+        return false;
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while process_alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
+}
+
+fn process_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().as_deref().and_then(stat_state).is_some_and(|c| c != 'Z' && c != 'X')
+}
+
+fn stat_state(stat: &str) -> Option<char> {
+    stat.rsplit_once(')').and_then(|(_, rest)| rest.trim_start().chars().next())
 }
 
 
@@ -637,14 +639,12 @@ pub fn spawn_changelog<T: 'static>(cx: &mut gpui::Context<T>) {
     *CHANGELOG.write() = Some(Changelog::Loading);
     let (tx, rx) = futures::channel::oneshot::channel::<Changelog>();
     std::thread::spawn(move || {
-        let res = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string()).and_then(|rt| {
-            rt.block_on(async {
-                let resp = http_client()?.get(RELEASES_API_URL).header("Accept", "application/vnd.github+json").send().await.map_err(|e| e.to_string())?;
-                if !resp.status().is_success() {
-                    return Err(format!("HTTP {}", resp.status().as_u16()));
-                }
-                resp.text().await.map_err(|e| e.to_string())
-            })
+        let res = phoenix_base::net::block_on(async {
+            let resp = http_client()?.get(RELEASES_API_URL).header("Accept", "application/vnd.github+json").send().await.map_err(|e| e.to_string())?;
+            if !resp.status().is_success() {
+                return Err(format!("HTTP {}", resp.status().as_u16()));
+            }
+            resp.text().await.map_err(|e| e.to_string())
         });
         let _ = tx.send(match res {
             Ok(body) => Changelog::Loaded(parse_changelog(&body)),
@@ -678,6 +678,17 @@ pub fn spawn_install<T: 'static>(release: ReleaseInfo, cx: &mut gpui::Context<T>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_restart_waits_only_for_a_live_previous_instance() {
+        assert_eq!(super::stat_state("4242 (discord (phx)) Z 1 4242"), Some('Z'));
+        assert_eq!(super::stat_state("7 (phoenix) S 1 7"), Some('S'));
+        assert_eq!(super::stat_state("garbage"), None);
+        if cfg!(target_os = "linux") {
+            assert!(super::process_alive(std::process::id()));
+        }
+        assert!(!super::process_alive(u32::MAX));
+    }
+
     use super::*;
 
     #[test]

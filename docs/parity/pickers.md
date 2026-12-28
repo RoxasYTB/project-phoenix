@@ -12,7 +12,7 @@ Source: dumps `vanilla-picker-emoji`, `vanilla-picker-gif`, `vanilla-picker-stic
 | search focused | live GIF picker 2026-11-25 (`wrapper_UcGqzv container_0PLWhS md_`) | border | focused on open: 0.8px border + 1.6px outline, brand (--input-border-active), radius 8, 464.4×40 | search_box: 2px --input-border-active | ✅ (was 1px --border-focus, grey) |
 | diversity | diversitySelector_eHzdRB (#2511) | size | 38 | grid.rs tone_button | ✅ |
 | emoji cell | emojiItemMedium_6OcK5D | size / img | 48 / 40 | grid.rs render_row | ✅ |
-| rail | wrapper_6AvvhR (#2697) | width | 48 | grid.rs rail | ✅ |
+| rail | wrapper_6AvvhR (#2697) | width | 48 | grid.rs rail | ✅ measured 2026-12-08: measured against reference dump vanilla-picker-emoji.json (x, y, w, h of 1 elements, 1 dumps) |
 | rail Nitro row | row_3MXiRB (#2701) | border-bottom / pb / mb | 1px --border-subtle / 8 / 8 | grid.rs render_body | ✅ (non-Nitro only) |
 | rail pill | .small__o8_Xq .item.selected | height | 24px, on default categories too | grid.rs rail_pill | ✅ |
 | frequently used | categorySection (#2525), 42 items | source | settings-proto/2 emoji frecency | grid.rs build + rest/frecency.rs | ✅ order: see below |
@@ -52,7 +52,8 @@ Source: `web.b63d846b329d6470.js` module `283047` (the generic `Frecency` class)
 - Checked on the real account (2026-11-25): the 42 emojis computed from the live proto match the
   client's "Fréquemment utilisés" section item for item (✅ ❤ then customs, wilted_rose…).
 
-| inspector | inspector_1bDrGE (#2687) | height / graphic | 48 / 28 | grid.rs inspector | ✅ |
+| inspector | inspector_1bDrGE (#2687) | height / graphic | 48 / 28 | grid.rs inspector | ✅ measured 2026-12-08: measured against reference dump vanilla-picker-emoji.json (1 elements within 1 px, same colour and font, 1 dumps) |
+| inspector guild emoji | `titleSecondary_1bDrGE`, `graphicSecondary_1bDrGE` | from line / server icon | « de **<server>** » body-xs 12/16, 32 px guild icon on the right; name column 341 wide | grid.rs inspector, emoji_view.rs; demo guild 100 has the a_Kanna emojis and they lead the demo frecency | ✅ measured 2026-12-08: measured against reference dump vanilla-picker-emoji.json (1 elements within 1 px, same colour and font, 1 dumps) |
 | GIF tiles | result_H8nOze | size / gaps | 231x110, 11 / 12 | gif.rs | ✅ |
 | GIF favorites tile | img gif_H8nOze under categoryFadeBlurple | image | newest favorite GIF | gif.rs (favorite_gifs) | ✅ |
 | GIF trending tile | img under categoryFade | image | first trending GIF | gif.rs | ✅ cause: `/gifs/trending` returns the preview as a raw `static.klipy.com` URL (not proxied), blocked by the image host allowlist until 24dd2a3; checked 2026-11-24 with `PHX_DEBUG_GIF` on real data |
@@ -85,6 +86,7 @@ shows the quick switcher, not this modal.
 | nav | __navigation--previous / --next | box | 18x18 at 20,20, 1px --primary-800, radius 2; no "next" on the current month (future days disabled) | calendar | ✅ (chevron glyph instead of the 6x12 background arrow) |
 | day names | __day-name | text | 13px medium uppercase, --primary-100 60%, 40 wide, 10px under; Monday first (Sunday first in English) | calendar | ✅ |
 | day cells | __day | box | 40x40, 1px --border-subtle left/top, last column/row closed in --primary-800, corner radius 3 | calendar | ✅ |
+| schedule calendar weeks | react-datepicker `fixedHeight` | rows | always six weeks, the trailing days of the next month as `__day--outside-month` (`vanilla-schedule-modal.json` of 2026-12-10: December 2026 from Monday 30 November to Sunday 10 January, `__month` 280×240) | scheduled.rs `month_grid` | ⚠ not measured yet |
 | day states | __day--outside-month / --disabled / --today / --selected / :hover | colour | 500 at 30%; disabled on --primary-630; today bold; selected 3px --brand-500 bar; hover --brand-500 + white | calendar | ✅ |
 | Escape | — | behaviour | closes the calendar / type list before the modal | search.rs on_key | ✅ |
 
@@ -182,7 +184,7 @@ Client JS: `web.b63d846b329d6470.js` module 5990 (eligible tokens), 902008 (guil
 | Star colors | same | color | `--icon-strong`, hover/focus and selected `--yellow-300`, StarOutline / Star icon | gif_favorite.rs | ✅ |
 | Star click | `showPulse` 500 ms: `ripple_cT9zhv` .45s (scale .4→1.4→1.6, opacity 1→0, 2px yellow ring) + `bounce_cT9zhv` .4s linear (.6 / 1.2 / 1) | animation | only when the GIF becomes a favorite | gif_favorite.rs | ✅ |
 | Tooltip | intl `nIH0v8` / `5/NS74` | text | "Ajouter aux favoris" / "Retirer des favoris" | gif.favorite / gif.unfavorite | ✅ |
-| Star in picker | CSS `.favButton_H8nOze` | position | top/right 4px, shown on tile hover (slide -10px → 0 not reproduced) | gif.rs `in_picker` | ✅ (slide ❌) |
+| Star in picker | CSS `.favButton_H8nOze` | position | top/right 4px, shown on tile hover (slide -10px → 0 not reproduced) | gif.rs `in_picker` | ✅ (⚠ close enough: the star shows at once without the 10 px slide) |
 
 ## Newly added emoji highlight (2026-11-30)
 - ✅ Unseen newly added emojis in « Émojis populaires » are wrapped in `.newlyAddedHighlight_6OcK5D` (border 1px #2d7d46, radius 4px 4px 0 when aligned right, 4px 4px 0 0 for one item) with `.newlyAddedBadge_6OcK5D` under it (bg #2d7d46, radius 0 0 4px 4px, height `--custom-emoji-picker-constants-newly-added-emoji-badge-height` 16px, width emoji 40 + 2×4 + 2 = 50px, star 12px with 2px gap, body-xs/semibold `y2b7CA`). Section margin-bottom 20px (`.topEmojiSectionContainer_6OcK5D`). Source: client CSS cache + web.b63d846b329d6470.js.

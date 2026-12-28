@@ -349,6 +349,7 @@ mod tests {
             party: None,
             platform: None,
             flags: 0,
+            ..Default::default()
         }
     }
 

@@ -67,12 +67,42 @@ fn emoji_token(o: &OnboardingOption) -> Option<String> {
     }
 }
 
+const NEW_BORDER_DELAY: f32 = 500.;
+const NEW_BORDER_FADE: f32 = 300.;
+
+fn new_border_fade(ms: f32) -> f32 {
+    ((ms - NEW_BORDER_DELAY) / NEW_BORDER_FADE).clamp(0., 1.)
+}
+
+fn new_border(o: &OnboardingOption) -> AnyElement {
+    use gpui::AnimationExt;
+    let from = t(idx::BRAND_500);
+    let to = gpui::Hsla { a: if phoenix_theme::is_light() { 0.25 } else { 0.5 }, ..t(idx::BORDER_SUBTLE) };
+    let total = NEW_BORDER_DELAY + NEW_BORDER_FADE;
+    div()
+        .absolute()
+        .top(z(-1.))
+        .bottom(z(-1.))
+        .left(z(-1.))
+        .right(z(-1.))
+        .rounded(z(12.))
+        .border_1()
+        .border_color(from)
+        .with_animation(
+            gpui::ElementId::NamedInteger("onboarding-new-border".into(), o.id.0),
+            gpui::Animation::new(std::time::Duration::from_millis(total as u64)),
+            move |d, p| d.border_color(phoenix_ui_kit::hover::mix(from, to, new_border_fade(p * total))),
+        )
+        .into_any_element()
+}
+
 fn option(p: &OnboardingPrompt, o: &OnboardingOption) -> gpui::Div {
+    let new = phoenix_backend::reducers::parse::shows_new_badge(p, o, false);
     div()
         .relative()
         .rounded(z(12.))
         .border_1()
-        .border_color(t(idx::BORDER_SUBTLE))
+        .border_color(if new { gpui::transparent_black() } else { t(idx::BORDER_SUBTLE) })
         .bg(t(idx::BACKGROUND_MOD_SUBTLE))
         .hover(|s| s.bg(t(idx::BACKGROUND_MOD_NORMAL)))
         .cursor_pointer()
@@ -99,8 +129,8 @@ fn option(p: &OnboardingPrompt, o: &OnboardingOption) -> gpui::Div {
                     d.child(div().mt(z(4.)).text_size(z(12.)).line_height(z(16.)).text_color(t(idx::TEXT_DEFAULT)).child(o.description.clone()))
                 }),
         )
-        .when(phoenix_backend::reducers::parse::shows_new_badge(p, o, false), |d| {
-            d.child(div().absolute().top(z(-10.)).right(z(-10.)).flex().child(phoenix_nav_ui::channel_list::text_badge(phoenix_i18n::t!("dm.quests_new"), idx::BADGE_PRIMARY_BACKGROUND, idx::BADGE_PRIMARY_TEXT)))
+        .when(new, |d| {
+            d.child(new_border(o)).child(div().absolute().top(z(-10.)).right(z(-10.)).flex().child(phoenix_nav_ui::channel_list::text_badge(phoenix_i18n::t!("dm.quests_new"), idx::BADGE_PRIMARY_BACKGROUND, idx::BADGE_PRIMARY_TEXT)))
         })
 }
 
@@ -538,4 +568,18 @@ pub fn render<H: GuideHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
             )
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::new_border_fade;
+
+    #[test]
+    fn new_option_border_waits_then_fades_in_300_ms() {
+        assert_eq!(new_border_fade(0.), 0.);
+        assert_eq!(new_border_fade(500.), 0.);
+        assert!((new_border_fade(650.) - 0.5).abs() < 1e-6);
+        assert_eq!(new_border_fade(800.), 1.);
+        assert_eq!(new_border_fade(2000.), 1.);
+    }
 }

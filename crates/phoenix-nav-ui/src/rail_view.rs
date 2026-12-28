@@ -44,7 +44,7 @@ pub fn render<H: RailHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
     let dms = unread_dm_items(app, &entity);
     let dm_n = dms.len();
     let base = 2 + fav_n + dm_n;
-    col = col.children(dms).child(separator());
+    col = col.children(dms).child(separator_tagged("rail-separator-top"));
     let mut slots: Vec<Option<Jump>> = vec![None; 1 + dm_n];
     let cull = !cx.has_active_drag() && !a11y::on();
     let window_y = rail_window(&scroll);
@@ -97,7 +97,7 @@ pub fn render<H: RailHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement {
     }
     let e = entity.clone();
     col = col
-        .child(separator())
+        .child(separator_tagged("rail-separator-bottom"))
         .child(
             action(&entity, "add-server", Icon::PlusCircle, phoenix_i18n::t!("rail.add_server"))
                 .on_click(move |_, w, cx| e.update(cx, |a, cx| a.open_join_server(w, cx))),
@@ -137,35 +137,32 @@ pub fn track_hover<H: RailHost>(el: gpui::Stateful<gpui::Div>, key: u64, entity:
             changed
         });
         if changed {
-            e.update(cx, |a, cx| {
-                if *over {
-                    a.hover_guild(Id(key), cx);
-                }
-                cx.notify()
-            });
+            e.update(cx, |_, cx| cx.notify());
         }
     })
 }
 
-pub fn activity_row<H: RailHost>(app: &H, icon_name: &'static str, users: &[Id]) -> Option<gpui::Div> {
-    if users.is_empty() {
-        return None;
-    }
-    let (shown, more) = tooltip_avatar_slice(users.len());
+fn facepile_row<H: RailHost>(app: &H, icon_name: &'static str, users: &[Id], max: usize) -> gpui::Div {
+    let (shown, more) = tooltip_avatar_slice_max(users.len(), max);
     let tok = |i| c(tok(i));
-    use idx;
-    Some(
-        div()
-            .mt(z(8.))
-            .flex()
-            .items_center()
-            .child(svg().path(phoenix_theme::icons::path(icon_name)).size(z(20.)).mr(z(8.)).flex_none().text_color(tok(idx::INTERACTIVE_TEXT_DEFAULT)))
-            .children(users.iter().take(shown).enumerate().map(|(k, u)| {
-                let last = k + 1 == shown && more == 0;
-                div().flex_none().size(z(24.)).when(!last, |d| d.mr(z(-6.))).child(phoenix_ui_kit::avatar::avatar(app.user(*u), 24.))
-            }))
-            .when(more > 0, |d| {
-                d.child(
+    div()
+        .mt(z(8.))
+        .flex()
+        .items_center()
+        .child(svg().path(phoenix_theme::icons::path(icon_name)).size(z(20.)).mr(z(8.)).flex_none().text_color(tok(idx::INTERACTIVE_TEXT_DEFAULT)))
+        .children(users.iter().take(shown).enumerate().map(|(k, u)| {
+            let last = k + 1 == shown && more == 0;
+            div()
+                .flex_none()
+                .relative()
+                .size(z(24.))
+                .when(!last, |d| d.mr(z(-6.)))
+                .when(k > 0, |d| d.child(facepile_cut()))
+                .child(phoenix_ui_kit::avatar::avatar(app.user(*u), 24.))
+        }))
+        .when(more > 0, |d| {
+            d.child(
+                div().flex_none().relative().when(shown > 0, |d| d.child(facepile_cut())).child(
                     div()
                         .flex_none()
                         .h(z(24.))
@@ -181,17 +178,54 @@ pub fn activity_row<H: RailHost>(app: &H, icon_name: &'static str, users: &[Id])
                         .line_height(z(12.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(format!("+{more}")),
-                )
-            }),
+                ),
+            )
+        })
+}
+
+fn facepile_cut() -> gpui::Div {
+    div().absolute().left(z(-2.)).top(z(-1.)).size(z(26.)).rounded_full().bg(c(tok(idx::BACKGROUND_SURFACE_HIGH)))
+}
+
+pub fn activity_row<H: RailHost>(app: &H, icon_name: &'static str, users: &[Id]) -> Option<gpui::Div> {
+    (!users.is_empty()).then(|| facepile_row(app, icon_name, users, TOOLTIP_MAX_USERS))
+}
+
+pub fn stage_facepile_row<H: RailHost>(app: &H, speakers: &[Id], listeners: usize) -> Option<gpui::Div> {
+    if speakers.is_empty() {
+        return None;
+    }
+    let tok = |i| c(tok(i));
+    Some(
+        facepile_row(app, "stage", speakers, TOOLTIP_MAX_SPEAKERS).child(
+            div()
+                .flex_none()
+                .h(z(24.))
+                .ml(z(8.))
+                .px(z(8.))
+                .rounded(z(12.))
+                .flex()
+                .items_center()
+                .bg(tok(idx::BACKGROUND_BASE_LOWEST))
+                .child(svg().path(phoenix_theme::icons::path("headphones")).size(z(16.)).flex_none().text_color(tok(idx::INTERACTIVE_TEXT_DEFAULT)))
+                .child(
+                    div()
+                        .ml(z(4.))
+                        .text_size(z(12.))
+                        .line_height(z(16.))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(tok(idx::TEXT_DEFAULT))
+                        .child(listeners.to_string()),
+                ),
+        ),
     )
 }
 
-pub fn voice_row<H: RailHost>(app: &H, users: &[Id]) -> Option<gpui::Div> {
-    activity_row(app, "speaker", users)
+pub fn guild_tooltip_extra<H: RailHost>(app: &H, g: &Guild) -> Option<gpui::Div> {
+    tooltip_rows(app, &app.guild_tooltip(g.id))
 }
 
-pub fn guild_tooltip_extra<H: RailHost>(app: &H, g: &Guild) -> Option<gpui::Div> {
-    let state = app.guild_tooltip(g.id);
+pub fn tooltip_rows<H: RailHost>(app: &H, state: &GuildTooltipState) -> Option<gpui::Div> {
     if state.is_empty() {
         return None;
     }
@@ -200,6 +234,7 @@ pub fn guild_tooltip_extra<H: RailHost>(app: &H, g: &Guild) -> Option<gpui::Div>
         div()
             .flex()
             .flex_col()
+            .children(stage_facepile_row(app, &state.stage, state.listeners))
             .children(activity_row(app, "speaker", &state.voice))
             .children(activity_row(app, "voice/screen", &state.stream))
             .children(activity_row(app, "apps", &state.activity))
@@ -211,7 +246,7 @@ pub fn guild_tooltip_extra<H: RailHost>(app: &H, g: &Guild) -> Option<gpui::Div>
                         .line_height(z(16.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(tok(idx::TEXT_MUTED)))
-                        .child(phoenix_i18n::t!("rail.muted")),
+                        .child(state.muted_until.and_then(phoenix_i18n::stamps::muted_until).unwrap_or_else(|| phoenix_i18n::t!("rail.muted"))),
                 )
             }),
     )
@@ -225,19 +260,30 @@ pub fn guild_tooltip_name<H: RailHost>(app: &H, g: &Guild) -> AnyElement {
     let kind = crate::guild_badge::kind(&features);
     let badge = match kind {
         crate::guild_badge::Kind::Staff => None,
+        crate::guild_badge::Kind::Discoverable => Some(crate::guild_badge::discovery(18.)),
         _ => crate::guild_badge::element(kind, crate::guild_badge::premium(g.boosts, g.boost_tier), 18.),
     };
     div()
         .flex()
         .items_start()
-        .children(badge.map(|b| div().flex_none().mt(z(2.)).mr(z(8.)).child(b)))
+        .children(badge.map(|b| div().flex_none().h(z(24.667)).pt(z(2.)).mr(z(8.)).child(b)))
         .child(div().min_w_0().line_clamp(2).text_ellipsis().child(g.name.clone()))
         .into_any_element()
 }
 
 pub fn row<H: RailHost>(id: impl Into<ElementId>, key: u64, entity: &Entity<H>) -> gpui::Stateful<gpui::Div> {
+    let e = entity.clone();
     let row = track_hover(
-        div().id(id).w_full().h(z(ICON)).flex_none().flex().justify_center().relative().cursor_pointer(),
+        div()
+            .id(id)
+            .w_full()
+            .h(z(ICON))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .relative()
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| e.update(cx, |a, cx| a.press_rail_row(Id(key), cx))),
         key,
         entity,
     );
@@ -252,11 +298,32 @@ pub fn unread_dm_items<H: RailHost>(app: &H, entity: &Entity<H>) -> Vec<AnyEleme
             let id = ch.id;
             let key = id.0;
             let hover = hovered(key);
-            let u = ch.voice_users.first().and_then(|u| app.user(*u));
+            let extra = app.nav().extras.get(&id);
+            let is_group = extra.is_some_and(|e| e.recipients > 1 || e.group_icon.is_some());
+            let u = (!is_group).then(|| ch.voice_users.first().and_then(|u| app.user(*u))).flatten();
             let name = u.map(|u| u.display_name.clone()).unwrap_or_else(|| ch.name.clone());
+            let kind = if is_group { phoenix_ui_kit::a11y::Kind::GroupDm } else { phoenix_ui_kit::a11y::Kind::Dm };
+            let members = extra.map_or(0, |e| (e.recipients + 1) as u32);
+            let icon_el: AnyElement = if is_group {
+                match extra.and_then(|e| e.group_icon.clone()) {
+                    Some(ImageRef::Url(url)) => gpui::img(url).size(z(ICON)).rounded_full().flex_none().into_any_element(),
+                    _ => div()
+                        .size(z(ICON))
+                        .flex_none()
+                        .rounded_full()
+                        .bg(c(phoenix_theme::DEFAULT_AVATAR[(id.0 % 5) as usize]))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(Icon::Members, 22., gpui::white()))
+                        .into_any_element(),
+                }
+            } else {
+                phoenix_ui_kit::avatar::avatar(u, ICON)
+            };
             let e = entity.clone();
             a11y::named(row(("rail-dm", id.0), key, entity).tag(move || format!("guildsnav___{}", id.0)), gpui::Role::TreeItem, || {
-                phoenix_ui_kit::a11y::channel(phoenix_ui_kit::a11y::Kind::Dm, &name, &phoenix_ui_kit::a11y::ChannelInfo { mentions: ch.mentions, unread: ch.unread, ..Default::default() })
+                phoenix_ui_kit::a11y::channel(kind, &name, &phoenix_ui_kit::a11y::ChannelInfo { mentions: ch.mentions, unread: ch.unread, members, ..Default::default() })
             })
                 .on_click(move |_, _, cx| {
                     e.update(cx, |a, cx| {
@@ -265,7 +332,7 @@ pub fn unread_dm_items<H: RailHost>(app: &H, entity: &Entity<H>) -> Vec<AnyEleme
                     })
                 })
                 .child(pill(key, app.selected_guild().is_none() && app.selected_channel() == Some(id), hover, ch.mentions > 0))
-                .child(masked(ICON, false, phoenix_ui_kit::avatar::avatar(u, ICON), voice_badge(app.dm_media(id)), count(ch.mentions)))
+                .child(masked(ICON, false, icon_el, voice_badge(app.dm_media(id)), count(ch.mentions)))
                 .when(hover, |d| d.child(right_tooltip(name, ICON)))
                 .into_any_element()
         })
@@ -290,6 +357,7 @@ pub fn home<H: RailHost>(app: &H, entity: &Entity<H>) -> AnyElement {
                 .items_center()
                 .justify_center()
                 .rounded(z(ICON_RADIUS))
+                .node("button", || "rail-home-icon".into())
                 .relative()
                 .child(hover::fade_to(
                     hover::key(("rail-tile", HOME_KEY)),
@@ -318,6 +386,7 @@ pub fn favorites<H: RailHost>(app: &H, entity: &Entity<H>) -> Option<AnyElement>
     let e = entity.clone();
     Some(
         row("favorites", FAVORITES_KEY, entity)
+            .tag(|| "guildsnav___favorites".into())
             .on_click(move |_, _, cx| e.update(cx, |a, cx| a.open_favorites(cx)))
             .on_mouse_down(gpui::MouseButton::Right, |ev, w, _| H::open_rail_menu(RailMenu::Favorites, ev.position, w))
             .child(pill(FAVORITES_KEY, selected, hover, unread))
@@ -330,6 +399,7 @@ pub fn favorites<H: RailHost>(app: &H, entity: &Entity<H>) -> Option<AnyElement>
                     .items_center()
                     .justify_center()
                     .rounded(z(ICON_RADIUS))
+                    .node("button", || "rail-favorites-icon".into())
                     .relative()
                     .child(hover::fade_to(
                         hover::key(("rail-tile", FAVORITES_KEY)),
@@ -344,7 +414,7 @@ pub fn favorites<H: RailHost>(app: &H, entity: &Entity<H>) -> Option<AnyElement>
                 None,
                 count(mentions),
             ))
-            .when(hover, |d| d.child(right_tooltip_with(phoenix_i18n::t!("fav.title"), voice_row(app, &app.favorites_voice_users()), ICON)))
+            .when(hover, |d| d.child(right_tooltip_with(phoenix_i18n::t!("fav.title"), tooltip_rows(app, &app.favorites_tooltip()), ICON)))
             .into_any_element(),
     )
 }
@@ -390,7 +460,8 @@ pub fn guild<H: RailHost>(app: &H, entity: &Entity<H>, g: &Guild, folder: Option
         .rounded(z(ICON_RADIUS))
         .when(!has_icon, |d| d.bg(c(if active { Palette::BLURPLE } else { Palette::GUILD_ICON_BG })))
         .text_color(if active && !has_icon { gpui::white() } else { c(Palette::TEXT_NORMAL) })
-        .child(guild_inner(g, ICON, [ICON_RADIUS; 4]));
+        .node("button", move || format!("rail-guild-icon-{}", id.0))
+        .child(guild_inner(g, ICON, [ICON_RADIUS; 4], hover));
     drop_target(row(("guild", id.0), id.0, entity).tag(move || format!("guildsnav___{}", id.0)), RailNode::Guild(id), folder, last, entity)
         .map(|d| a11y::named(d, gpui::Role::TreeItem, || crate::a11y::guild(&g.name, g.mentions, g.unread, app.guild_media(g.id))))
         .when(a11y::on(), |d| d.aria_selected(selected).aria_level(if folder.is_some() { 2 } else { 1 }))
@@ -434,6 +505,7 @@ pub fn folder<H: RailHost>(
                 div()
                     .size(z(ICON))
                     .rounded(z(ICON_RADIUS))
+                    .node("button", move || format!("rail-folder-icon-{id}"))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -471,7 +543,7 @@ pub fn folder<H: RailHost>(
                     .items_center()
                     .justify_center()
                     .text_color(c(Palette::TEXT_NORMAL))
-                    .child(guild_inner(g, cell, r)),
+                    .child(guild_inner(g, cell, r, false)),
             );
         }
         div()
@@ -479,6 +551,7 @@ pub fn folder<H: RailHost>(
             .rounded(z(FOLDER_RADIUS))
             .p(z(PREVIEW_PAD))
             .bg(c(color).opacity(0.4))
+            .node("button", move || format!("rail-folder-icon-{id}"))
             .child(grid)
             .into_any_element()
     };
@@ -544,6 +617,7 @@ pub fn action<H: RailHost>(entity: &Entity<H>, id: &'static str, i: Icon, label:
             div()
                 .size(z(ICON))
                 .rounded(z(ICON_RADIUS))
+                .node("button", move || format!("rail-{id}-icon"))
                 .relative()
                 .child(hover::fade_to(
                     hover::key(("rail-tile", key)),

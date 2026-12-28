@@ -54,6 +54,10 @@ pub fn glyph(path: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Svg
     svg().path(path.into()).size(z(size)).flex_none().text_color(color)
 }
 
+fn call_node(id: &str) -> String {
+    if id.starts_with("call-") { id.to_owned() } else { format!("call-{id}") }
+}
+
 pub fn call_key(id: &'static str) -> u64 {
     phoenix_ui_kit::hover::key(("call-btn", id))
 }
@@ -79,6 +83,7 @@ pub fn participants_pill(open: bool) -> gpui::Stateful<gpui::Div> {
         .bg(t(idx::PRIMARY_630))
         .hover(|s| s.bg(t(idx::PRIMARY_700)))
         .shadow(phoenix_ui_kit::shadow::popout_shadow())
+        .node(if open { "button-on" } else { "button" }, || "call-participants".into())
         .cursor_pointer()
         .tip(if open {
             phoenix_i18n::t!("call.hide_members")
@@ -177,7 +182,7 @@ pub fn center_button_full<H: 'static>(
         .group_hover(group.clone(), |s| s.bg(hover))
         .when(caret, |d| d.rounded_l(z(8.)))
         .when(!caret, |d| d.rounded(z(8.)))
-        .node(if active { "button-on" } else { "button" }, || format!("call-{id}"))
+        .node(if active { "button-on" } else { "button" }, || call_node(id))
         .cursor_pointer()
         .occlude()
         .tip(tip)
@@ -205,6 +210,7 @@ pub fn center_button_full<H: 'static>(
                 .cursor_pointer()
                 .child(named(if active { "chevron-up" } else { "chevron" }, 16., caret_color))
                 .id(SharedString::from(format!("{id}-caret")))
+                .node("button", || format!("{}-caret", call_node(id)))
                 .occlude()
                 .when_some(caret_tip, |d, tip| d.tip(tip))
                 .when_some(on_caret, |d, f| d.on_click(cx.listener(move |a, ev: &gpui::ClickEvent, _, cx| f(a, ev.position(), cx)))),
@@ -234,7 +240,7 @@ pub fn tray_icon(id: &'static str, icon: gpui::Svg, tip: SharedString) -> gpui::
         .flex()
         .items_center()
         .justify_center()
-        .node("button", || format!("call-tray-{id}"))
+        .node("button", || format!("call-tray-{}", id.strip_prefix("call-").unwrap_or(id)))
         .cursor_pointer()
         .occlude()
         .tip(tip)

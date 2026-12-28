@@ -7,11 +7,20 @@ struct Tip(SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        let mut pointer = div().flex().flex_col().items_center();
-        for i in 0..5 {
-            pointer = pointer.child(div().w(px(1. + 2. * i as f32)).h(z(1.)).bg(c(tok(idx::BACKGROUND_SURFACE_HIGH))));
-        }
+        let arrow = |color| {
+            (0..5).fold(div().flex().flex_col().items_center(), |d, i| d.child(div().w(px(1. + 2. * i as f32)).h(z(1.)).bg(color)))
+        };
+        let pointer = arrow(c(tok(idx::BORDER_SUBTLE)));
+        let fill = div()
+            .absolute()
+            .top(z(5.5))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(arrow(c(tok(idx::BACKGROUND_SURFACE_HIGH))));
         phoenix_text::fonts::ui_root(div())
+            .relative()
             .flex()
             .flex_col()
             .items_center()
@@ -39,6 +48,7 @@ impl Render for Tip {
                     .text_color(c(tok(idx::TEXT_DEFAULT)))
                     .child(self.0.clone()),
             )
+            .child(fill)
     }
 }
 

@@ -32,11 +32,7 @@ pub fn promo<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
                     .child(gpui::StyledText::new(plain).with_highlights(hl)),
             )
     };
-    let store = |k: &'static str| {
-        controls::button_sm(eid(format!("gift-store-{k}")), tr(k), BtnKind::Secondary)
-            .bg(gpui::white())
-            .text_color(gpui::black())
-    };
+    let store = |k: &'static str| controls::button_sm(eid(format!("gift-store-{k}")), tr(k), BtnKind::OverlayPrimary);
     let card = div()
         .flex()
         .items_center()

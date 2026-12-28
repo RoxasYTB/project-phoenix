@@ -13,7 +13,7 @@ use crate::host::ChatHost;
 use crate::message_bits::discovery_notice_text;
 use phoenix_backend::backend::Backend as _;
 use crate::intro::IntroHost;
-use crate::row::{HDR_ICON, HEADER_W, NOTICE_CLOSED, discovery_arrow, discovery_label_probe, header_search_w, width_probe};
+use crate::row::{HDR_ICON, HEADER_W, NOTICE_CLOSED, NOTICES_HIDDEN, discovery_arrow, discovery_label_probe, header_search_w, width_probe};
 use crate::tk;
 
 pub trait ChatHeaderHost: IntroHost + ChatHost + FriendsHost + phoenix_backend::state::Slices {
@@ -27,6 +27,7 @@ pub trait ChatHeaderHost: IntroHost + ChatHost + FriendsHost + phoenix_backend::
     fn hdr_topic_preview(&self, topic: &SharedString) -> SharedString;
     fn hdr_pins_open(&self) -> bool;
     fn hdr_toggle_members(&mut self);
+    fn hdr_members_shown(&self) -> bool;
     fn hdr_select_channel(&mut self, ch: Id, cx: &mut Context<Self>) {
         self.select_channel(ch, cx)
     }
@@ -60,23 +61,22 @@ pub fn discovery_notice<H: ChatHeaderHost>(app: &H, cx: &mut Context<H>) -> Opti
     let ch = app.selected_channel().and_then(|c| app.channel(c))?;
     let locked = app.hdr_locked(ch.id);
     let thread = app.hdr_nav_thread_parent(ch.id).is_some();
-    if ch.guild.is_none() || locked || thread || !guild_discoverable(app) || NOTICE_CLOSED.lock().ok()?.contains(&gid.0) {
+    if ch.guild.is_none() || locked || thread || !guild_discoverable(app) || *NOTICES_HIDDEN || NOTICE_CLOSED.lock().ok()?.contains(&gid.0) {
         return None;
     }
+    let hair = z(phoenix_ui_kit::viewport::hairline_css());
     Some(
         div()
             .flex_none()
             .mt(z(-1.))
-            .pt(z(4.))
-            .pb(z(4.))
+            .py(z(4.))
             .pl(z(16.))
             .pr(z(8.))
             .flex()
             .items_center()
             .gap(z(8.))
             .bg(tk(idx::BACKGROUND_FEEDBACK_MOD_INFO))
-            .border_t_1()
-            .border_b_1()
+            .border_b(hair)
             .border_color(tk(idx::INLINENOTICE_BORDER_INFO))
             .relative()
             .child(discovery_arrow())
@@ -216,7 +216,6 @@ pub fn header<H: ChatHeaderHost>(app: &H, cx: &mut Context<H>, in_voice_panel: b
         .and_then(|c| app.hdr_nav_thread_parent(c.id).or_else(|| app.backend().thread_info(c.id).and_then(|i| i.parent)))
         .and_then(|p| app.channel(p));
     let thread_info = thread_parent.and(ch).and_then(|c| app.backend().thread_info(c.id));
-    let parent_is_forum = thread_parent.is_some_and(|p| p.kind == ChannelKind::Forum);
     let kind = thread_parent.or(ch).map(|c| c.kind).unwrap_or(ChannelKind::Text);
     let locked = ch.is_some_and(|c| app.hdr_locked(c.id));
     let discoverable = !is_dm && !locked && thread_parent.is_none() && guild_discoverable(app);
@@ -289,7 +288,7 @@ pub fn header<H: ChatHeaderHost>(app: &H, cx: &mut Context<H>, in_voice_panel: b
                                 .child(phoenix_ui_kit::emoji_text::label(name.clone(), 16.)),
                         )
                         .child(
-                            div().hidden().group_hover("gdm-name", |s| s.flex()).child(
+                            div().id("gdm-name-pen").hidden().group_hover("gdm-name", |s| s.flex()).child(
                                 gpui::svg().path(phoenix_theme::icons::path("pen")).size(z(16.)).flex_none().text_color(tk(idx::TEXT_DEFAULT)),
                             ),
                         )
@@ -465,7 +464,7 @@ pub fn header<H: ChatHeaderHost>(app: &H, cx: &mut Context<H>, in_voice_panel: b
                         })
                 })
                 .when(!is_dm, |d| {
-                    d.when(!parent_is_forum && !is_forum, |d| d.child(hdr_button::<H>("threads", Icon::Threads, ic, HDR_ICON).on_click(cx.listener(|a, _, _, cx| a.hdr_toggle_threads(cx)))))
+                    d.when(thread_parent.is_none() && !is_forum, |d| d.child(hdr_button::<H>("threads", Icon::Threads, ic, HDR_ICON).on_click(cx.listener(|a, _, _, cx| a.hdr_toggle_threads(cx)))))
                         .map(|d| {
                             let slashed = ch.is_some_and(|c| {
                                 thread_info.as_ref().is_some_and(|i| !i.joined || i.member_muted || i.notify_level() != 2)
@@ -494,7 +493,7 @@ pub fn header<H: ChatHeaderHost>(app: &H, cx: &mut Context<H>, in_voice_panel: b
                             )
                         })
                         .when(!thread_info.as_ref().is_some_and(|i| i.archived), |d| {
-                            d.child(hdr_button::<H>("members", Icon::Members, if app.view().show_members { on } else { ic }, HDR_ICON).on_click(
+                            d.child(hdr_button::<H>("members", Icon::Members, if app.hdr_members_shown() { on } else { ic }, HDR_ICON).on_click(
                                 cx.listener(|a, _, _, cx| {
                                     a.hdr_toggle_members();
                                     cx.notify();
@@ -509,37 +508,41 @@ pub fn header<H: ChatHeaderHost>(app: &H, cx: &mut Context<H>, in_voice_panel: b
                 })
                 .child(
                     div()
-                        .id("hdr-search")
-                        .debug_selector(|| "hdr-search".to_owned()).tag(|| "hdr-search".to_owned())
-                        .cursor(gpui::CursorStyle::IBeam)
-                        .on_click(cx.listener(|a, _, w, cx| a.hdr_open_search(w, cx)))
                         .ml(z(4.))
                         .flex_none()
-                        .w(z(header_search_w(pad_start)))
-                        .h(z(if phoenix_theme::density() == phoenix_theme::Density::Compact { 28. } else { 32. }))
-                        .rounded(z(8.))
-                        .bg(tk(idx::INPUT_BACKGROUND_DEFAULT))
-                        .border_1()
-                        .border_color(tk(idx::INPUT_BORDER_DEFAULT))
-                        .flex()
-                        .items_center()
+                        .tag(|| "hdr-search".to_owned())
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .pl(z(8.))
-                                .pr(z(6.))
-                                .pb(z(1.))
-                                .text_size(z(14.))
-                                .line_height(z(18.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(tk(idx::INPUT_PLACEHOLDER_TEXT_DEFAULT))
-                                .whitespace_nowrap()
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .child(phoenix_ui_kit::bidi::label(search_ph)),
-                        )
-                        .child(div().size(z(24.)).p(z(4.)).flex().items_center().child(icon(Icon::Search, 16. * phoenix_theme::zoom(), tk(idx::ICON_MUTED)))),
+                                .id("hdr-search")
+                                .debug_selector(|| "hdr-search".to_owned())
+                                .cursor(gpui::CursorStyle::IBeam)
+                                .on_click(cx.listener(|a, _, w, cx| a.hdr_open_search(w, cx)))
+                                .w(z(header_search_w(pad_start)))
+                                .h(z(if phoenix_theme::density() == phoenix_theme::Density::Compact { 28. } else { 32. }))
+                                .rounded(z(8.))
+                                .bg(tk(idx::INPUT_BACKGROUND_DEFAULT))
+                                .border_1()
+                                .border_color(tk(idx::INPUT_BORDER_DEFAULT))
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .pl(z(8.))
+                                        .pr(z(6.))
+                                        .pb(z(1.))
+                                        .text_size(z(14.))
+                                        .line_height(z(18.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(tk(idx::INPUT_PLACEHOLDER_TEXT_DEFAULT))
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .child(phoenix_ui_kit::bidi::label(search_ph)),
+                                )
+                                .child(div().size(z(24.)).p(z(4.)).flex().items_center().child(icon(Icon::Search, 16. * phoenix_theme::zoom(), tk(idx::ICON_MUTED)))),
+                        ),
                 ),
         )
 }

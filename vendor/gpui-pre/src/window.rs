@@ -735,6 +735,25 @@ type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
 pub(crate) type AnyMouseListener =
     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
 
+/// PHOENIX PATCH (hitbox mouse listeners): an element's mouse listener, already boxed when
+/// it was registered, stored with its hitbox instead of being boxed a second time in paint.
+pub(crate) type HitboxMouseListener =
+    Box<dyn Fn(&dyn Any, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+
+pub(crate) enum MouseListener {
+    Any(AnyMouseListener),
+    Hitbox(Hitbox, HitboxMouseListener),
+}
+
+impl MouseListener {
+    fn call(&mut self, event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App) {
+        match self {
+            MouseListener::Any(listener) => listener(event, phase, window, cx),
+            MouseListener::Hitbox(hitbox, listener) => listener(event, phase, hitbox, window, cx),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct CursorStyleRequest {
     pub(crate) hitbox_id: Option<HitboxId>,
@@ -1013,6 +1032,38 @@ impl ElementIdStack {
     }
 }
 
+/// PHOENIX PATCH (shared global ids): the global ids built in the last two frames, by path
+/// hash. An element drawn again at the same path gets the same shared id instead of a new
+/// copy of its whole path on every frame.
+#[derive(Default)]
+pub(crate) struct GlobalIdCache {
+    current: FxHashMap<u64, GlobalElementId>,
+    previous: FxHashMap<u64, GlobalElementId>,
+}
+
+impl GlobalIdCache {
+    pub(crate) fn get(&mut self, stack: &ElementIdStack) -> GlobalElementId {
+        let hash = stack.hash();
+        if let Some(id) = self.current.get(&hash) {
+            if **id == *stack.ids {
+                return id.clone();
+            }
+            return stack.global_id();
+        }
+        let id = match self.previous.remove(&hash) {
+            Some(id) if *id == *stack.ids => id,
+            _ => stack.global_id(),
+        };
+        self.current.insert(hash, id.clone());
+        id
+    }
+
+    fn end_frame(&mut self) {
+        mem::swap(&mut self.current, &mut self.previous);
+        self.current.clear();
+    }
+}
+
 impl std::ops::Deref for ElementIdStack {
     type Target = [ElementId];
 
@@ -1046,7 +1097,7 @@ pub(crate) struct Frame {
     accessed_element_states: Vec<(GlobalElementId, TypeId)>,
     // PHOENIX PATCH: image assets painted in this frame, replayed with cached views.
     pub(crate) used_image_assets: Vec<(TypeId, u64)>,
-    pub(crate) mouse_listeners: Vec<Option<AnyMouseListener>>,
+    pub(crate) mouse_listeners: Vec<Option<MouseListener>>,
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
@@ -1250,6 +1301,7 @@ pub struct Window {
     layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
+    pub(crate) global_ids: GlobalIdCache,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
@@ -1307,6 +1359,7 @@ pub struct Window {
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
+    pub(crate) draw_count: u64,
     pub(crate) activation_observers: SingleSubscriberSet<AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
@@ -2397,6 +2450,7 @@ impl Window {
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
             element_id_stack: ElementIdStack::default(),
+            global_ids: GlobalIdCache::default(),
             text_style_stack: Vec::new(),
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
@@ -2449,6 +2503,7 @@ impl Window {
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
+            draw_count: 0,
             activation_observers: SingleSubscriberSet::new(),
             focus: None,
             focus_enabled: true,
@@ -3511,7 +3566,7 @@ impl Window {
         f: impl FnOnce(&GlobalElementId, &mut Self) -> R,
     ) -> R {
         self.with_id(element_id, |this| {
-            let global_id = this.element_id_stack.global_id();
+            let global_id = this.global_ids.get(&this.element_id_stack);
 
             f(&global_id, this)
         })
@@ -3561,6 +3616,13 @@ impl Window {
     #[inline]
     pub fn pixel_snap(&self, value: Pixels) -> Pixels {
         px(round_to_device_pixel(value.0, self.scale_factor()) / self.scale_factor())
+    }
+
+    /// Snaps a line height the way Chromium sizes a line box: down to a LayoutUnit, 1/64 of
+    /// a device pixel, instead of a whole device pixel.
+    #[inline]
+    pub fn snap_line_height(&self, value: Pixels) -> Pixels {
+        crate::elements::floor_to_layout_unit(value, self.scale_factor())
     }
 
     /// f64 variant of [`Self::pixel_snap`].
@@ -3812,6 +3874,7 @@ impl Window {
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
         crate::frame_trace::frame();
+        self.draw_count += 1;
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]
@@ -3822,6 +3885,7 @@ impl Window {
         // Set up the per-App arena for element allocation during this draw.
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+        self.global_ids.end_frame();
 
         if self.platform_window.prepare_frame() {
             self.refresh();
@@ -5745,12 +5809,19 @@ impl Window {
             frame_index,
         };
 
-        let mut build = || {
+        let pixels = std::cell::OnceCell::new();
+        let (pixels_ref, image) = (&pixels, &data);
+        let mut build = move || {
+            let frames = pixels_ref.get_or_init(|| image.upload_pixels());
             Ok(Some((
-                data.size(frame_index),
+                image.size(frame_index),
                 Cow::Borrowed(
-                    data.as_bytes(frame_index)
-                        .expect("It's the caller's job to pass a valid frame index"),
+                    frames
+                        .get(frame_index)
+                        .expect("It's the caller's job to pass a valid frame index")
+                        .buffer()
+                        .as_raw()
+                        .as_slice(),
                 ),
             )))
         };
@@ -5759,6 +5830,10 @@ impl Window {
             None => self.sprite_atlas.get_or_insert_with(params.into(), &mut build)?,
         }
         .expect("Callback above only returns Some");
+        if pixels.get().is_some() {
+            data.note_uploaded(frame_index);
+        }
+        drop(pixels);
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
@@ -6338,13 +6413,22 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
-        self.next_frame.mouse_listeners.push(Some(Box::new(
-            move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
-                if let Some(event) = event.downcast_ref() {
-                    listener(event, phase, window, cx)
-                }
-            },
-        )));
+        self.next_frame
+            .mouse_listeners
+            .push(Some(MouseListener::Any(Box::new(
+                move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
+                    if let Some(event) = event.downcast_ref() {
+                        listener(event, phase, window, cx)
+                    }
+                },
+            ))));
+    }
+
+    pub(crate) fn on_hitbox_mouse_event(&mut self, hitbox: Hitbox, listener: HitboxMouseListener) {
+        self.invalidator.debug_assert_paint();
+        self.next_frame
+            .mouse_listeners
+            .push(Some(MouseListener::Hitbox(hitbox, listener)));
     }
 
     /// Register a key event listener on this node for the next frame. The type of event
@@ -6860,7 +6944,7 @@ impl Window {
         // special purposes, such as detecting events outside of a given Bounds.
         for listener in &mut mouse_listeners {
             let listener = listener.as_mut().unwrap();
-            listener(event, DispatchPhase::Capture, self, cx);
+            listener.call(event, DispatchPhase::Capture, self, cx);
             if !cx.propagate_event {
                 break;
             }
@@ -6870,7 +6954,7 @@ impl Window {
         if cx.propagate_event {
             for listener in mouse_listeners.iter_mut().rev() {
                 let listener = listener.as_mut().unwrap();
-                listener(event, DispatchPhase::Bubble, self, cx);
+                listener.call(event, DispatchPhase::Bubble, self, cx);
                 if !cx.propagate_event {
                     break;
                 }

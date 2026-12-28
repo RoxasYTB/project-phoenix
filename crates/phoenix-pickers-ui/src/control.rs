@@ -98,20 +98,22 @@ pub fn reload_frecency<H: PickerHost>(app: &mut H, cx: &mut Context<H>) {
         return;
     }
     let p = cx.global_mut::<Pickers>();
-    if p.frecency.is_none() || p.frecency_loading {
+    if p.frecency_loading {
         return;
     }
     p.frecency_loading = true;
     let fut = app.backend().expression_frecency();
     cx.spawn(async move |this, cx| {
         let res = fut.await;
-        let _ = this.update(cx, |_, cx| {
+        let _ = this.update(cx, |app: &mut H, cx| {
             let label = phoenix_i18n::t!("picker.favorites").to_string();
             let p = cx.global_mut::<Pickers>();
             p.frecency_loading = false;
             if let Ok(f) = res {
+                let tone = p.prefs.tone;
                 let favs = f.favorite_gifs.clone();
-                p.frecency = Some(f);
+                app.picker_frecency_loaded(&f, tone);
+                cx.global_mut::<Pickers>().frecency = Some(f);
                 let g = cx.global_mut::<GifState>();
                 if g.shown.as_deref() == Some(label.as_str()) {
                     g.results = favs;
@@ -272,7 +274,7 @@ pub fn gif_body<H: PickerHost>(cx: &mut Context<H>) -> AnyElement {
         picker: p.open.as_ref().map(|o| o.input.entity_id()),
         col_w: gif::col_width(PICKER_W),
         on_event: Rc::new(on_gif_event::<H>),
-        favorite: Box::new(|_, gif, group, cx| H::picker_gif_favorite(gif, group, cx)),
+        favorite: Box::new(|i, gif, group, cx| H::picker_gif_favorite(i, gif, group, cx)),
     };
     gif::render_body(props, cx)
 }

@@ -101,6 +101,7 @@ fn main() -> anyhow::Result<()> {
                     party: None,
                     platform: None,
                     flags: 0,
+                    ..Default::default()
                 }],
             );
             if let Some(u) = app.users.get_mut(&Id(5)) {

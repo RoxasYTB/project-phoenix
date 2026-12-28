@@ -9,6 +9,9 @@ pub const CUBE_PERIOD: f32 = 1.8;
 pub const CUBE: f32 = 10.;
 pub const BOX: f32 = 32.;
 pub const DOT_PERIOD: f32 = 1.4;
+pub const ELLIPSIS_W: f32 = 28.;
+const ELLIPSIS_DOT: f32 = 6.;
+const ELLIPSIS_STEP: f32 = 8.;
 
 const SQUARE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>"#;
 
@@ -35,6 +38,42 @@ pub fn dot_opacity(t: f32, delay: f32) -> f32 {
     let p = ((t - delay) / DOT_PERIOD).rem_euclid(1.);
     let ease = crate::hover::cubic_bezier(0.42, 0., 0.58, 1.);
     if p < 0.5 { 1. - 0.4 * ease(p * 2.) } else { 0.6 + 0.4 * ease(p * 2. - 1.) }
+}
+
+pub fn ellipsis_dot(t: f32, delay: f32) -> (f32, f32) {
+    if t < delay {
+        return (0.3, 1.);
+    }
+    let p = ((t - delay) / DOT_PERIOD).rem_euclid(1.);
+    let ease = crate::hover::cubic_bezier(0.42, 0., 0.58, 1.);
+    let k = if p < 0.5 { ease(p * 2.) } else { 1. - ease(p * 2. - 1.) };
+    (1. - 0.7 * k, 1. - 0.2 * k)
+}
+
+pub fn pulsing_ellipsis(since: Instant, color: Hsla) -> AnyElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let animated = phoenix_media::emoji::window_focused();
+            let t = since.elapsed().as_secs_f32();
+            let x0 = bounds.origin.x + (bounds.size.width - z(3. * ELLIPSIS_STEP)) / 2.;
+            let cy = bounds.origin.y + bounds.size.height / 2.;
+            for i in 0..3 {
+                let (o, s) = if animated { ellipsis_dot(t, 0.2 * i as f32) } else { (0.3, 1.) };
+                let d = z(ELLIPSIS_DOT * s);
+                let cx = x0 + z(ELLIPSIS_STEP * i as f32 + ELLIPSIS_DOT / 2.);
+                let b = Bounds::new(point(cx - d / 2., cy - d / 2.), size(d, d));
+                window.paint_quad(gpui::fill(b, color.opacity(o)).corner_radii(z(ELLIPSIS_DOT / 2. * s)));
+            }
+            if animated {
+                window.request_animation_frame();
+            }
+        },
+    )
+    .flex_none()
+    .w(z(ELLIPSIS_W))
+    .h(z(ELLIPSIS_DOT))
+    .into_any_element()
 }
 
 fn paint_cube(origin: gpui::Point<Pixels>, (tx, ty, rot, scale): (f32, f32, f32, f32), color: Hsla, window: &mut Window, cx: &mut gpui::App) {
@@ -113,6 +152,17 @@ mod tests {
         assert!((h.0 - 22.).abs() < 1e-3 && (h.1 - 22.).abs() < 1e-3);
         let mid = cube_at(CUBE_PERIOD / 8.);
         assert!((mid.0 - 11.).abs() < 1e-2);
+    }
+
+    #[test]
+    fn ellipsis_dots_fade_and_shrink_at_half_period() {
+        assert_eq!(ellipsis_dot(0.1, 0.4), (0.3, 1.));
+        let (o, s) = ellipsis_dot(0.4, 0.4);
+        assert!((o - 1.).abs() < 1e-4 && (s - 1.).abs() < 1e-4);
+        let (o, s) = ellipsis_dot(DOT_PERIOD / 2., 0.);
+        assert!((o - 0.3).abs() < 1e-3 && (s - 0.8).abs() < 1e-3);
+        let (o, s) = ellipsis_dot(DOT_PERIOD, 0.);
+        assert!((o - 1.).abs() < 1e-3 && (s - 1.).abs() < 1e-3);
     }
 
     #[test]

@@ -120,10 +120,11 @@
       ]
      }
     }
-   ]
+   ],
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; /store at scroll 0, same capture as vanilla-nitro-home"
   },
   "search-add-date.json": {
-   "scene": "guild-chat",
+   "scene": "dm",
    "steps": [
     {
      "tool": "click",
@@ -234,7 +235,11 @@
      }
     }
    ],
-   "view": "Search options popout"
+   "view": "Search options popout",
+   "drop": [
+    "composer"
+   ],
+   "note": "reference composer holds a two-line draft (79 px), composer not compared"
   },
   "threads-popout-live.json": {
    "scene": "guild-chat",
@@ -268,7 +273,7 @@
     {
      "phoenix": "account-popout",
      "dump": {
-      "cls": "accountPopout_g6VwXp"
+      "cls": "outer_P1YEjQ"
      }
     }
    ],
@@ -281,11 +286,92 @@
      "tool": "click",
      "id": "user-panel",
      "wait": 0.8
+    },
+    {
+     "tool": "hover",
+     "id": "acct-status",
+     "wait": 0.8
     }
    ],
-   "pairs": [],
-   "view": "Account popout > status submenu",
-   "note": "ui_tree does not expose this surface yet; pairs will be added when uitree-detail lands"
+   "pairs": [
+    {
+     "phoenix": "status-submenu",
+     "dump": {
+      "cls": "statusPickerModalMenu_nitlyF"
+     }
+    },
+    {
+     "phoenix": "status-item-online",
+     "dump": {
+      "cls": "item_M3qk4j",
+      "within": [
+       471,
+       472
+      ]
+     }
+    },
+    {
+     "phoenix": "status-item-idle",
+     "dump": {
+      "cls": "item_M3qk4j",
+      "within": [
+       523,
+       524
+      ]
+     }
+    },
+    {
+     "phoenix": "status-item-dnd",
+     "dump": {
+      "cls": "item_M3qk4j",
+      "within": [
+       559,
+       560
+      ]
+     }
+    },
+    {
+     "phoenix": "status-item-invisible",
+     "dump": {
+      "cls": "item_M3qk4j",
+      "within": [
+       627,
+       628
+      ]
+     }
+    },
+    {
+     "phoenix": "status-caret-1",
+     "dump": {
+      "cls": "caret_M3qk4j",
+      "within": [
+       531,
+       532
+      ]
+     }
+    },
+    {
+     "phoenix": "status-caret-2",
+     "dump": {
+      "cls": "caret_M3qk4j",
+      "within": [
+       583,
+       584
+      ]
+     }
+    },
+    {
+     "phoenix": "status-caret-3",
+     "dump": {
+      "cls": "caret_M3qk4j",
+      "within": [
+       643,
+       644
+      ]
+     }
+    }
+   ],
+   "view": "Account popout > status submenu"
   },
   "vanilla-announcement.json": {
    "scene": "guild-chat",
@@ -387,10 +473,191 @@
     {
      "tool": "click",
      "id": "sidebar#12",
+     "reveal": {
+      "inside": "sidebar",
+      "x": 240,
+      "y": 400
+     },
      "wait": 1.2
     }
    ],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       530,
+       540
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       20,
+       30
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       115,
+       125
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       210,
+       215
+      ]
+     }
+    },
+    {
+     "phoenix": "call-bar",
+     "dump": {
+      "cls": "bottomControls_rTsZa_"
+     }
+    },
+    {
+     "phoenix": "call-mic",
+     "dump": {
+      "aria": "Rendre muet",
+      "within": [
+       640,
+       650
+      ],
+      "x_within": [
+       625,
+       640
+      ]
+     }
+    },
+    {
+     "phoenix": "call-mic-caret",
+     "dump": {
+      "aria": "Plus d'options de micro"
+     }
+    },
+    {
+     "phoenix": "call-camera",
+     "dump": {
+      "aria": "Allumer la caméra"
+     }
+    },
+    {
+     "phoenix": "call-camera-caret",
+     "dump": {
+      "aria": "Plus d'options de caméra"
+     }
+    },
+    {
+     "phoenix": "call-screen",
+     "dump": {
+      "cls": "centerButton_K9Xq13",
+      "x_within": [
+       780,
+       790
+      ]
+     }
+    },
+    {
+     "phoenix": "call-activity",
+     "dump": {
+      "aria": "Commencer une activité"
+     }
+    },
+    {
+     "phoenix": "call-more",
+     "dump": {
+      "aria": "Plus d'options",
+      "tag": "button",
+      "x_within": [
+       945,
+       950
+      ]
+     }
+    },
+    {
+     "phoenix": "call-disconnect",
+     "dump": {
+      "cls": "disconnect_K9Xq13"
+     }
+    },
+    {
+     "phoenix": "call-tray-invite",
+     "dump": {
+      "cls": "leftTrayIcon_hbKzX7"
+     }
+    },
+    {
+     "phoenix": "call-tray-fullscreen",
+     "dump": {
+      "aria": "Plein écran"
+     }
+    },
+    {
+     "phoenix": "call-participants",
+     "dump": {
+      "cls": "participantsButton_1uD6uZ"
+     }
+    }
+   ],
    "view": "Voice call view",
    "drop": [
     "members",
@@ -433,19 +700,483 @@
   "vanilla-dm-profile-panel.json": {
    "scene": "dm",
    "steps": [],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       25,
+       45
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       70,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "dm-nav-friends",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       85,
+       105
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-nitro",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       125,
+       145
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-shop",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       165,
+       185
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-quests",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       205,
+       225
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-header",
+     "dump": {
+      "cls": "privateChannelsHeaderContainer_"
+     }
+    },
+    {
+     "phoenix": "dm-new",
+     "dump": {
+      "aria": "Créer un MP"
+     }
+    }
+   ],
    "view": "DM with profile panel"
   },
   "vanilla-dm-start.json": {
    "scene": "dm",
    "steps": [],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       25,
+       45
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       70,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "dm-nav-friends",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       85,
+       105
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-nitro",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       125,
+       145
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-shop",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       165,
+       185
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-quests",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       205,
+       225
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-header",
+     "dump": {
+      "cls": "privateChannelsHeaderContainer_"
+     }
+    },
+    {
+     "phoenix": "dm-new",
+     "dump": {
+      "aria": "Créer un MP"
+     }
+    },
+    {
+     "phoenix": "composer-upload",
+     "dump": {
+      "cls": "attachButton_7TM4SO"
+     }
+    },
+    {
+     "phoenix": "composer-input",
+     "dump": {
+      "cls": "textArea_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-gift",
+     "dump": {
+      "aria": "Envoyer un cadeau"
+     }
+    },
+    {
+     "phoenix": "composer-gif",
+     "dump": {
+      "aria": "Ouvrir l'onglet des GIF"
+     }
+    },
+    {
+     "phoenix": "composer-sticker",
+     "dump": {
+      "cls": "stickerButton_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-emoji",
+     "dump": {
+      "aria": "Ajouter un émoji"
+     }
+    },
+    {
+     "phoenix": "composer-apps",
+     "dump": {
+      "aria": "Applications",
+      "within": [
+       610,
+       700
+      ]
+     }
+    }
+   ],
    "view": "Start of DM"
   },
   "vanilla-dm.json": {
    "scene": "dm",
    "steps": [],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       25,
+       45
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       70,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "dm-nav-friends",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       85,
+       105
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-nitro",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       125,
+       145
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-shop",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       165,
+       185
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-quests",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       205,
+       225
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-header",
+     "dump": {
+      "cls": "privateChannelsHeaderContainer_"
+     }
+    },
+    {
+     "phoenix": "dm-new",
+     "dump": {
+      "aria": "Créer un MP"
+     }
+    },
+    {
+     "phoenix": "composer-upload",
+     "dump": {
+      "cls": "attachButton_7TM4SO"
+     }
+    },
+    {
+     "phoenix": "composer-input",
+     "dump": {
+      "cls": "textArea_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-gift",
+     "dump": {
+      "aria": "Envoyer un cadeau"
+     }
+    },
+    {
+     "phoenix": "composer-gif",
+     "dump": {
+      "aria": "Ouvrir l'onglet des GIF"
+     }
+    },
+    {
+     "phoenix": "composer-sticker",
+     "dump": {
+      "cls": "stickerButton_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-emoji",
+     "dump": {
+      "aria": "Ajouter un émoji"
+     }
+    },
+    {
+     "phoenix": "composer-apps",
+     "dump": {
+      "aria": "Applications",
+      "within": [
+       610,
+       700
+      ]
+     }
+    }
+   ],
    "view": "DM"
   },
   "vanilla-events-modal.json": {
@@ -457,10 +1188,21 @@
   },
   "vanilla-forum-new-post.json": {
    "scene": "guild-chat",
-   "steps": [],
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/channels/100/1007",
+     "wait": 1.5
+    },
+    {
+     "tool": "sleep",
+     "id": "channel-header",
+     "wait": 0.3
+    }
+   ],
    "pairs": [],
    "view": "Forum channel",
-   "note": "demo guild has no forum channel; base chat only",
+   "note": "demo forum #help (1007)",
    "drop": [
     "composer"
    ]
@@ -477,52 +1219,1127 @@
   },
   "vanilla-forum.json": {
    "scene": "guild-chat",
-   "steps": [],
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/channels/100/1007",
+     "wait": 1.5
+    },
+    {
+     "tool": "sleep",
+     "id": "channel-header",
+     "wait": 0.3
+    }
+   ],
    "pairs": [],
    "view": "Forum channel",
-   "note": "demo guild has no forum channel; base chat only",
+   "note": "demo forum #help (1007)",
    "drop": [
     "composer"
    ]
   },
   "vanilla-friends-addfriend.json": {
    "scene": "home",
-   "steps": [],
-   "pairs": [],
+   "steps": [
+    {
+     "tool": "click",
+     "id": "friends-tab-add",
+     "wait": 0.8
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "friends-header",
+     "dump": {
+      "cls": "container_ybUK7Z",
+      "within": [
+       30,
+       40
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-title",
+     "dump": {
+      "tag": "h1",
+      "text": "Amis"
+     }
+    },
+    {
+     "phoenix": "friends-tab-online",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       525,
+       540
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-all",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       620,
+       630
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-add",
+     "dump": {
+      "cls": "addFriend_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-new-group-dm",
+     "dump": {
+      "aria": "Nouveau groupe privé"
+     }
+    },
+    {
+     "phoenix": "friends-column",
+     "dump": {
+      "cls": "peopleColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-active-now",
+     "dump": {
+      "cls": "nowPlayingColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "add-friend-header",
+     "dump": {
+      "cls": "header_zRLjtn"
+     }
+    },
+    {
+     "phoenix": "add-friend-title",
+     "dump": {
+      "tag": "h2",
+      "text": "Ajouter"
+     }
+    },
+    {
+     "phoenix": "add-friend-form",
+     "dump": {
+      "cls": "addFriendInputWrapper_jF-DiS"
+     }
+    },
+    {
+     "phoenix": "add-friend-input",
+     "dump": {
+      "cls": "inputWrapper_b-mzk1"
+     }
+    },
+    {
+     "phoenix": "add-friend-send",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       200,
+       210
+      ]
+     }
+    },
+    {
+     "phoenix": "button-send-fr",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       200,
+       210
+      ]
+     }
+    },
+    {
+     "phoenix": "add-friend-note",
+     "dump": {
+      "cls": "friendNoteTextArea_jF-DiS"
+     }
+    },
+    {
+     "phoenix": "add-friend-discovery",
+     "dump": {
+      "cls": "container_OlkxSE"
+     }
+    }
+   ],
    "view": "Friends: add friend",
-   "note": "friends tabs not exposed by ui_tree yet; sidebar and user panel only"
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; Friends › Add Friend, field empty"
   },
   "vanilla-friends-all.json": {
    "scene": "home",
-   "steps": [],
-   "pairs": [],
+   "steps": [
+    {
+     "tool": "click",
+     "id": "friends-tab-all",
+     "wait": 0.8
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       25,
+       45
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       70,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "dm-nav-friends",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       85,
+       105
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-nitro",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       125,
+       145
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-shop",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       165,
+       185
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-quests",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       205,
+       225
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-header",
+     "dump": {
+      "cls": "privateChannelsHeaderContainer_"
+     }
+    },
+    {
+     "phoenix": "dm-new",
+     "dump": {
+      "aria": "Créer un MP"
+     }
+    },
+    {
+     "phoenix": "friends-header",
+     "dump": {
+      "cls": "container_ybUK7Z",
+      "within": [
+       30,
+       40
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-title",
+     "dump": {
+      "tag": "h1",
+      "text": "Amis"
+     }
+    },
+    {
+     "phoenix": "friends-tab-online",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       525,
+       540
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-all",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       620,
+       630
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-pending",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       690,
+       700
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-add",
+     "dump": {
+      "cls": "addFriend_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-new-group-dm",
+     "dump": {
+      "aria": "Nouveau groupe privé"
+     }
+    },
+    {
+     "phoenix": "friends-column",
+     "dump": {
+      "cls": "peopleColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-active-now",
+     "dump": {
+      "cls": "nowPlayingColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-search",
+     "dump": {
+      "cls": "wrapper_UcGqzv",
+      "within": [
+       90,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-list",
+     "dump": {
+      "cls": "peopleList_wVFOQW"
+     }
+    },
+    {
+     "phoenix": "friends-section-title-1",
+     "dump": {
+      "cls": "title_lBh9qJ"
+     }
+    },
+    {
+     "phoenix": {
+      "glob": "friend-row-*"
+     },
+     "dump": {
+      "cls": "peopleListItem_y75PxA",
+      "within": [
+       190,
+       200
+      ]
+     },
+     "name": "friend-row-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-avatar-*"
+     },
+     "dump": {
+      "cls": "avatar_jPuNMC",
+      "within": [
+       200,
+       210
+      ]
+     },
+     "name": "friend-avatar-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-name-*"
+     },
+     "dump": {
+      "cls": "username_jPuNMC",
+      "within": [
+       200,
+       210
+      ]
+     },
+     "name": "friend-name-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-status-*"
+     },
+     "dump": {
+      "cls": "subtext_jPuNMC",
+      "within": [
+       220,
+       230
+      ]
+     },
+     "name": "friend-status-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-msg-*"
+     },
+     "dump": {
+      "cls": "actionButton_5GqXgh",
+      "within": [
+       200,
+       210
+      ],
+      "x_within": [
+       800,
+       805
+      ]
+     },
+     "name": "friend-msg-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-more-*"
+     },
+     "dump": {
+      "cls": "actionButton_5GqXgh",
+      "within": [
+       200,
+       210
+      ],
+      "x_within": [
+       845,
+       850
+      ]
+     },
+     "name": "friend-more-first"
+    }
+   ],
    "view": "Friends: all",
-   "note": "friends tabs not exposed by ui_tree yet; sidebar and user panel only"
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; Friends › All"
   },
   "vanilla-friends-online.json": {
    "scene": "home",
-   "steps": [],
-   "pairs": [],
+   "steps": [
+    {
+     "tool": "click",
+     "id": "friends-tab-online",
+     "wait": 0.8
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       25,
+       45
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       70,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "dm-nav-friends",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       85,
+       105
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-nitro",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       125,
+       145
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-shop",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       165,
+       185
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-quests",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       205,
+       225
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-header",
+     "dump": {
+      "cls": "privateChannelsHeaderContainer_"
+     }
+    },
+    {
+     "phoenix": "dm-new",
+     "dump": {
+      "aria": "Créer un MP"
+     }
+    },
+    {
+     "phoenix": "friends-header",
+     "dump": {
+      "cls": "container_ybUK7Z",
+      "within": [
+       30,
+       40
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-title",
+     "dump": {
+      "tag": "h1",
+      "text": "Amis"
+     }
+    },
+    {
+     "phoenix": "friends-tab-online",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       525,
+       540
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-all",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       620,
+       630
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-pending",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       690,
+       700
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-add",
+     "dump": {
+      "cls": "addFriend_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-new-group-dm",
+     "dump": {
+      "aria": "Nouveau groupe privé"
+     }
+    },
+    {
+     "phoenix": "friends-column",
+     "dump": {
+      "cls": "peopleColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-active-now",
+     "dump": {
+      "cls": "nowPlayingColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-search",
+     "dump": {
+      "cls": "wrapper_UcGqzv",
+      "within": [
+       90,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-list",
+     "dump": {
+      "cls": "peopleList_wVFOQW"
+     }
+    },
+    {
+     "phoenix": "friends-section-title-1",
+     "dump": {
+      "cls": "title_lBh9qJ"
+     }
+    },
+    {
+     "phoenix": {
+      "glob": "friend-row-*"
+     },
+     "dump": {
+      "cls": "peopleListItem_y75PxA",
+      "within": [
+       190,
+       200
+      ]
+     },
+     "name": "friend-row-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-avatar-*"
+     },
+     "dump": {
+      "cls": "avatar_jPuNMC",
+      "within": [
+       200,
+       210
+      ]
+     },
+     "name": "friend-avatar-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-name-*"
+     },
+     "dump": {
+      "cls": "username_jPuNMC",
+      "within": [
+       200,
+       210
+      ]
+     },
+     "name": "friend-name-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-status-*"
+     },
+     "dump": {
+      "cls": "subtext_jPuNMC",
+      "within": [
+       220,
+       230
+      ]
+     },
+     "name": "friend-status-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-msg-*"
+     },
+     "dump": {
+      "cls": "actionButton_5GqXgh",
+      "within": [
+       200,
+       210
+      ],
+      "x_within": [
+       800,
+       805
+      ]
+     },
+     "name": "friend-msg-first"
+    },
+    {
+     "phoenix": {
+      "glob": "friend-more-*"
+     },
+     "dump": {
+      "cls": "actionButton_5GqXgh",
+      "within": [
+       200,
+       210
+      ],
+      "x_within": [
+       845,
+       850
+      ]
+     },
+     "name": "friend-more-first"
+    }
+   ],
    "view": "Friends: online",
-   "note": "friends tabs not exposed by ui_tree yet; sidebar and user panel only"
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; Friends › Online"
   },
   "vanilla-friends-pending.json": {
    "scene": "home",
-   "steps": [],
-   "pairs": [],
+   "steps": [
+    {
+     "tool": "click",
+     "id": "friends-tab-pending",
+     "wait": 0.8
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "friends-header",
+     "dump": {
+      "cls": "container_ybUK7Z",
+      "within": [
+       30,
+       40
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-title",
+     "dump": {
+      "tag": "h1",
+      "text": "Amis"
+     }
+    },
+    {
+     "phoenix": "friends-tab-online",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       525,
+       540
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-all",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       620,
+       630
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-pending",
+     "dump": {
+      "cls": "item_6zZYhF",
+      "within": [
+       40,
+       45
+      ],
+      "x_within": [
+       690,
+       700
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-tab-add",
+     "dump": {
+      "cls": "addFriend_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-new-group-dm",
+     "dump": {
+      "aria": "Nouveau groupe privé"
+     }
+    },
+    {
+     "phoenix": "friends-column",
+     "dump": {
+      "cls": "peopleColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-active-now",
+     "dump": {
+      "cls": "nowPlayingColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": "friends-search",
+     "dump": {
+      "cls": "wrapper_UcGqzv",
+      "within": [
+       90,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "friends-list",
+     "dump": {
+      "cls": "peopleList_wVFOQW"
+     }
+    },
+    {
+     "phoenix": "friends-section-title-1",
+     "dump": {
+      "cls": "title_lBh9qJ"
+     }
+    }
+   ],
    "view": "Friends: pending",
-   "note": "friends tabs not exposed by ui_tree yet; sidebar and user panel only"
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; Friends › Pending"
   },
   "vanilla-group-dm.json": {
    "scene": "dm",
-   "steps": [],
-   "pairs": [],
-   "view": "Group DM"
+   "env": {
+    "PHX_MOCK_GROUP_DM": "1"
+   },
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/channels/@me/950",
+     "wait": 1.5
+    },
+    {
+     "tool": "sleep",
+     "id": "hdr-gdm-members",
+     "wait": 0.3
+    }
+   ],
+   "drop": [
+    "hdr-dm-add",
+    "hdr-dm-profile",
+    "user-panel",
+    "sidebar"
+   ],
+   "pairs": [
+    {
+     "phoenix": "user-panel",
+     "dump": {
+      "cls": "panels_"
+     },
+     "ignore": [
+      "y",
+      "h"
+     ]
+    },
+    {
+     "phoenix": "sidebar",
+     "dump": {
+      "cls": "scroller_Bce46W"
+     },
+     "ignore": [
+      "h"
+     ]
+    },
+    {
+     "phoenix": "hdr-gdm-add",
+     "dump": {
+      "aria": "Inviter dans le groupe privé"
+     }
+    },
+    {
+     "phoenix": "hdr-gdm-members",
+     "dump": {
+      "aria": "Masquer la liste des membres"
+     }
+    },
+    {
+     "phoenix": "members",
+     "dump": {
+      "cls": "membersWrap_"
+     }
+    }
+   ],
+   "view": "Group DM (demo group DM 950 behind PHX_MOCK_GROUP_DM)",
+   "note": "the official client was in a voice call (105 px RTC panel above the user panel), so user-panel y/h and the DM list height are not compared; sidebar#n text pairs match demo names against real ones"
   },
   "vanilla-guild-chat-busy.json": {
    "scene": "guild-chat",
    "steps": [],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       25,
+       45
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       70,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "composer-upload",
+     "dump": {
+      "cls": "attachButton_7TM4SO"
+     }
+    },
+    {
+     "phoenix": "composer-input",
+     "dump": {
+      "cls": "textArea_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-gift",
+     "dump": {
+      "aria": "Envoyer un cadeau"
+     }
+    },
+    {
+     "phoenix": "composer-gif",
+     "dump": {
+      "aria": "Ouvrir l'onglet des GIF"
+     }
+    },
+    {
+     "phoenix": "composer-sticker",
+     "dump": {
+      "cls": "stickerButton_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-emoji",
+     "dump": {
+      "aria": "Ajouter un émoji"
+     }
+    },
+    {
+     "phoenix": "composer-apps",
+     "dump": {
+      "aria": "Applications",
+      "within": [
+       610,
+       700
+      ]
+     }
+    }
+   ],
    "view": "Guild chat: busy guild channel"
   },
   "vanilla-guild-menu.json": {
@@ -546,9 +2363,63 @@
      "wait": 0.8
     }
    ],
-   "pairs": [],
-   "view": "Guild notification settings modal",
-   "note": "ui_tree does not expose this surface yet; pairs will be added when uitree-detail lands"
+   "pairs": [
+    {
+     "phoenix": "button-gn-done",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       719,
+       721
+      ]
+     }
+    },
+    {
+     "phoenix": "modal-card",
+     "dump": {
+      "cls": "container_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-header",
+     "dump": {
+      "cls": "header_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-title",
+     "dump": {
+      "cls": "headerTitle_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-body",
+     "dump": {
+      "cls": "body_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-footer",
+     "dump": {
+      "cls": "actionBar_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-primary-btn",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "modal-close",
+     "dump": {
+      "tag": "button",
+      "aria": "Fermer"
+     }
+    }
+   ],
+   "view": "Guild notification settings modal"
   },
   "vanilla-guild-privacy-modal.json": {
    "scene": "guild-chat",
@@ -560,13 +2431,64 @@
     },
     {
      "tool": "click",
-     "id": "menu-item-menu-item-9",
+     "id": "menu-item-menu-item-10",
      "wait": 0.8
     }
    ],
-   "pairs": [],
-   "view": "Guild privacy modal",
-   "note": "ui_tree does not expose this surface yet; pairs will be added when uitree-detail lands"
+   "pairs": [
+    {
+     "phoenix": "button-priv-done",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "modal-card",
+     "dump": {
+      "cls": "container_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-header",
+     "dump": {
+      "cls": "header_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-title",
+     "dump": {
+      "cls": "headerTitle_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-body",
+     "dump": {
+      "cls": "body_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-footer",
+     "dump": {
+      "cls": "actionBar_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-primary-btn",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "modal-close",
+     "dump": {
+      "tag": "button",
+      "aria": "Fermer"
+     }
+    }
+   ],
+   "view": "Guild privacy modal"
   },
   "vanilla-guild-text-groups.json": {
    "scene": "settings",
@@ -584,13 +2506,298 @@
   "vanilla-guild-text.json": {
    "scene": "guild-chat",
    "steps": [],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       25,
+       45
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       70,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "composer-upload",
+     "dump": {
+      "cls": "attachButton_7TM4SO"
+     }
+    },
+    {
+     "phoenix": "composer-input",
+     "dump": {
+      "cls": "textArea_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-gift",
+     "dump": {
+      "aria": "Envoyer un cadeau"
+     }
+    },
+    {
+     "phoenix": "composer-gif",
+     "dump": {
+      "aria": "Ouvrir l'onglet des GIF"
+     }
+    },
+    {
+     "phoenix": "composer-sticker",
+     "dump": {
+      "cls": "stickerButton_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-emoji",
+     "dump": {
+      "aria": "Ajouter un émoji"
+     }
+    },
+    {
+     "phoenix": "composer-apps",
+     "dump": {
+      "aria": "Applications",
+      "within": [
+       610,
+       700
+      ]
+     }
+    },
+    {
+     "phoenix": "message-avatar-10000664",
+     "dump": {
+      "cls": "avatar_2i8Bfm"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "message-reply-10000666",
+     "dump": {
+      "cls": "repliedMessage_2i8Bfm"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "message-reaction-10000664-0",
+     "dump": {
+      "cls": "reaction_MmKct8"
+     },
+     "ignore": [
+      "y",
+      "w"
+     ]
+    },
+    {
+     "phoenix": "guilds",
+     "dump": {
+      "cls": "scroller_5dqHTG"
+     }
+    },
+    {
+     "phoenix": "channels___1001",
+     "dump": {
+      "cls": "containerDefault_yOdhm_"
+     },
+     "ignore": [
+      "y"
+     ]
+    }
+   ],
    "view": "Guild chat: guild text channel"
   },
   "vanilla-home-friends.json": {
    "scene": "dm",
    "steps": [],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       25,
+       45
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       70,
+       100
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "dm-nav-friends",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       85,
+       105
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-nitro",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       125,
+       145
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-shop",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       165,
+       185
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-nav-quests",
+     "dump": {
+      "cls": "link_zln_tS",
+      "within": [
+       205,
+       225
+      ]
+     }
+    },
+    {
+     "phoenix": "dm-header",
+     "dump": {
+      "cls": "privateChannelsHeaderContainer_"
+     }
+    },
+    {
+     "phoenix": "dm-new",
+     "dump": {
+      "aria": "Créer un MP"
+     }
+    }
+   ],
    "view": "DM (home)"
   },
   "vanilla-inbox-0.json": {
@@ -610,6 +2817,72 @@
      "dump": {
       "role": "dialog"
      }
+    },
+    {
+     "phoenix": "inbox-header",
+     "dump": {
+      "cls": "header_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-title",
+     "dump": {
+      "cls": "inboxTitle_LSviK"
+     }
+    },
+    {
+     "phoenix": "inbox-friend-requests",
+     "dump": {
+      "cls": "friendRequestsButton_QwUPp6"
+     }
+    },
+    {
+     "phoenix": "inbox-tabs",
+     "dump": {
+      "cls": "tabBar_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-unreads",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages non lus"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-mentions",
+     "dump": {
+      "role": "tab",
+      "aria": "Mentions"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-saved",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages marqués"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-reminders",
+     "dump": {
+      "role": "tab",
+      "aria": "Rappels"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-scheduled",
+     "dump": {
+      "role": "tab",
+      "aria": "Programmés"
+     }
+    },
+    {
+     "phoenix": "inbox-read-all",
+     "dump": {
+      "aria": "Tout marquer comme lu",
+      "tag": "button"
+     }
     }
    ],
    "view": "Inbox popout"
@@ -623,6 +2896,11 @@
       "ctrl-i"
      ],
      "wait": 0.8
+    },
+    {
+     "tool": "click",
+     "id": "inbox-tab-mentions",
+     "wait": 0.8
     }
    ],
    "pairs": [
@@ -630,6 +2908,65 @@
      "phoenix": "inbox-popout",
      "dump": {
       "role": "dialog"
+     }
+    },
+    {
+     "phoenix": "inbox-header",
+     "dump": {
+      "cls": "header_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-title",
+     "dump": {
+      "cls": "inboxTitle_LSviK"
+     }
+    },
+    {
+     "phoenix": "inbox-friend-requests",
+     "dump": {
+      "cls": "friendRequestsButton_QwUPp6"
+     }
+    },
+    {
+     "phoenix": "inbox-tabs",
+     "dump": {
+      "cls": "tabBar_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-unreads",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages non lus"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-mentions",
+     "dump": {
+      "role": "tab",
+      "aria": "Mentions"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-saved",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages marqués"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-reminders",
+     "dump": {
+      "role": "tab",
+      "aria": "Rappels"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-scheduled",
+     "dump": {
+      "role": "tab",
+      "aria": "Programmés"
      }
     }
    ],
@@ -644,6 +2981,11 @@
       "ctrl-i"
      ],
      "wait": 0.8
+    },
+    {
+     "tool": "click",
+     "id": "inbox-tab-saved",
+     "wait": 0.8
     }
    ],
    "pairs": [
@@ -651,6 +2993,65 @@
      "phoenix": "inbox-popout",
      "dump": {
       "role": "dialog"
+     }
+    },
+    {
+     "phoenix": "inbox-header",
+     "dump": {
+      "cls": "header_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-title",
+     "dump": {
+      "cls": "inboxTitle_LSviK"
+     }
+    },
+    {
+     "phoenix": "inbox-friend-requests",
+     "dump": {
+      "cls": "friendRequestsButton_QwUPp6"
+     }
+    },
+    {
+     "phoenix": "inbox-tabs",
+     "dump": {
+      "cls": "tabBar_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-unreads",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages non lus"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-mentions",
+     "dump": {
+      "role": "tab",
+      "aria": "Mentions"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-saved",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages marqués"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-reminders",
+     "dump": {
+      "role": "tab",
+      "aria": "Rappels"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-scheduled",
+     "dump": {
+      "role": "tab",
+      "aria": "Programmés"
      }
     }
    ],
@@ -665,6 +3066,11 @@
       "ctrl-i"
      ],
      "wait": 0.8
+    },
+    {
+     "tool": "click",
+     "id": "inbox-tab-reminders",
+     "wait": 0.8
     }
    ],
    "pairs": [
@@ -672,6 +3078,65 @@
      "phoenix": "inbox-popout",
      "dump": {
       "role": "dialog"
+     }
+    },
+    {
+     "phoenix": "inbox-header",
+     "dump": {
+      "cls": "header_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-title",
+     "dump": {
+      "cls": "inboxTitle_LSviK"
+     }
+    },
+    {
+     "phoenix": "inbox-friend-requests",
+     "dump": {
+      "cls": "friendRequestsButton_QwUPp6"
+     }
+    },
+    {
+     "phoenix": "inbox-tabs",
+     "dump": {
+      "cls": "tabBar_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-unreads",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages non lus"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-mentions",
+     "dump": {
+      "role": "tab",
+      "aria": "Mentions"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-saved",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages marqués"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-reminders",
+     "dump": {
+      "role": "tab",
+      "aria": "Rappels"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-scheduled",
+     "dump": {
+      "role": "tab",
+      "aria": "Programmés"
      }
     }
    ],
@@ -686,6 +3151,11 @@
       "ctrl-i"
      ],
      "wait": 0.8
+    },
+    {
+     "tool": "click",
+     "id": "inbox-tab-scheduled",
+     "wait": 0.8
     }
    ],
    "pairs": [
@@ -694,12 +3164,71 @@
      "dump": {
       "role": "dialog"
      }
+    },
+    {
+     "phoenix": "inbox-header",
+     "dump": {
+      "cls": "header_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-title",
+     "dump": {
+      "cls": "inboxTitle_LSviK"
+     }
+    },
+    {
+     "phoenix": "inbox-friend-requests",
+     "dump": {
+      "cls": "friendRequestsButton_QwUPp6"
+     }
+    },
+    {
+     "phoenix": "inbox-tabs",
+     "dump": {
+      "cls": "tabBar_LSviKk"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-unreads",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages non lus"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-mentions",
+     "dump": {
+      "role": "tab",
+      "aria": "Mentions"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-saved",
+     "dump": {
+      "role": "tab",
+      "aria": "Messages marqués"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-reminders",
+     "dump": {
+      "role": "tab",
+      "aria": "Rappels"
+     }
+    },
+    {
+     "phoenix": "inbox-tab-scheduled",
+     "dump": {
+      "role": "tab",
+      "aria": "Programmés"
+     }
     }
    ],
    "view": "Inbox popout"
   },
   "vanilla-jump-present.json": {
-   "scene": "guild-chat",
+   "scene": "dm",
    "steps": [],
    "pairs": [],
    "view": "Guild chat: jump to present bar",
@@ -722,7 +3251,123 @@
   "vanilla-members.json": {
    "scene": "guild-chat",
    "steps": [],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rail-guild-icon-100",
+     "dump": {
+      "cls": "blobContainer_IaPwK5"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "user-panel-avatar",
+     "dump": {
+      "cls": "avatar_g6VwXp"
+     }
+    },
+    {
+     "phoenix": "user-panel-status",
+     "dump": {
+      "cls": "subtext_yc3axZ"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic",
+     "dump": {
+      "aria": "Rendre muet"
+     }
+    },
+    {
+     "phoenix": "user-panel-mic-menu",
+     "dump": {
+      "aria": "Options d'entrée"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen",
+     "dump": {
+      "aria": "Mettre en sourdine"
+     }
+    },
+    {
+     "phoenix": "user-panel-deafen-menu",
+     "dump": {
+      "aria": "Options de sortie"
+     }
+    },
+    {
+     "phoenix": "user-panel-settings",
+     "dump": {
+      "aria": "Paramètres utilisateur"
+     }
+    },
+    {
+     "phoenix": "composer-upload",
+     "dump": {
+      "cls": "attachButton_7TM4SO"
+     }
+    },
+    {
+     "phoenix": "composer-input",
+     "dump": {
+      "cls": "textArea_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-gift",
+     "dump": {
+      "aria": "Envoyer un cadeau"
+     }
+    },
+    {
+     "phoenix": "composer-gif",
+     "dump": {
+      "aria": "Ouvrir l'onglet des GIF"
+     }
+    },
+    {
+     "phoenix": "composer-sticker",
+     "dump": {
+      "cls": "stickerButton_2x8-Qn"
+     }
+    },
+    {
+     "phoenix": "composer-emoji",
+     "dump": {
+      "aria": "Ajouter un émoji"
+     }
+    },
+    {
+     "phoenix": "composer-apps",
+     "dump": {
+      "aria": "Applications",
+      "within": [
+       610,
+       700
+      ]
+     }
+    },
+    {
+     "phoenix": "member-item-1",
+     "dump": {
+      "cls": "childContainer_J1Adu_"
+     },
+     "ignore": [
+      "y"
+     ]
+    },
+    {
+     "phoenix": "member-avatar-1",
+     "dump": {
+      "cls": "avatar_J1Adu_"
+     },
+     "ignore": [
+      "y"
+     ]
+    }
+   ],
    "view": "Guild chat: member list"
   },
   "vanilla-menu-category.json": {
@@ -773,7 +3418,27 @@
     }
    ],
    "view": "Channel menu > notification submenu",
-   "note": "Phoenix submenu id not exposed yet"
+   "note": "submenu rows paired with whole rows inside menu-sub",
+   "detail": [
+    {
+     "glob": "menu-item-*-d1",
+     "by": "text",
+     "scope": {
+      "phoenix": "menu-sub",
+      "dump": {
+       "cls": "submenu_M3qk4j"
+      }
+     },
+     "relative": true,
+     "dump": {
+      "climb": [
+       "menuitem",
+       "menuitemcheckbox",
+       "menuitemradio"
+      ]
+     }
+    }
+   ]
   },
   "vanilla-menu-channel.json": {
    "scene": "guild-chat",
@@ -828,7 +3493,8 @@
     {
      "tool": "right_click",
      "id": "private-channels___900",
-     "wait": 0.6
+     "wait": 0.6,
+     "dx": -2
     }
    ],
    "pairs": [
@@ -839,14 +3505,24 @@
      }
     }
    ],
-   "view": "DM context menu"
+   "view": "DM context menu",
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; context menu of the first DM row (the open DM); right click 2 px left of the row centre, at the dump pointer: the menu of the retaken dump opens at x 221 like the group DM menu (the .1012 copy opened at 232, hence the old 16 px offset)"
   },
   "vanilla-menu-emoji.json": {
    "scene": "dm",
    "steps": [
     {
+     "tool": "hover",
+     "id": "message-content-19000004",
+     "corner": "l",
+     "dx": 23.2,
+     "wait": 0.5
+    },
+    {
      "tool": "right_click",
-     "id": "chat",
+     "id": "message-content-19000004",
+     "corner": "l",
+     "dx": 23.2,
      "wait": 0.6
     }
    ],
@@ -859,14 +3535,19 @@
     }
    ],
    "view": "Emoji context menu",
-   "note": "target emoji not addressable in ui_tree; ui_tree does not expose this surface yet; pairs will be added when uitree-detail lands"
+   "note": "parity DM message 19000004 (one jumbo custom emoji); right click on the emoji at the dump pointer x 520"
   },
   "vanilla-menu-folder.json": {
    "scene": "guild-chat",
    "steps": [
     {
+     "tool": "click",
+     "id": "rail-folder-icon-2",
+     "wait": 0.6
+    },
+    {
      "tool": "right_click",
-     "id": "guildsnav___100",
+     "id": "guildsnav___folder-1",
      "wait": 0.6
     }
    ],
@@ -875,19 +3556,31 @@
      "phoenix": "menu",
      "dump": {
       "cls": "menu_M3qk4j"
-     }
+     },
+     "ignore": [
+      "y"
+     ]
     }
    ],
    "view": "Guild folder context menu",
-   "note": "demo has no guild folder; guild menu used as stand-in"
+   "note": "PHX_MOCK_FOLDERS gives the demo rail two folders; folder 2 is opened first so Close All Folders shows like in the dump, then folder 1 is right-clicked; the folder sits lower in the demo rail than in the dump, so the menu y follows the pointer and is not compared",
+   "env": {
+    "PHX_MOCK_FOLDERS": "1"
+   }
   },
   "vanilla-menu-group-dm.json": {
    "scene": "dm",
    "steps": [
     {
      "tool": "right_click",
-     "id": "private-channels___906",
-     "wait": 0.6
+     "id": "private-channels___950",
+     "reveal": {
+      "inside": "sidebar",
+      "x": 240,
+      "y": 400
+     },
+     "wait": 0.6,
+     "dx": -2
     }
    ],
    "pairs": [
@@ -895,11 +3588,17 @@
      "phoenix": "menu",
      "dump": {
       "cls": "menu_M3qk4j"
-     }
+     },
+     "ignore": [
+      "y"
+     ]
     }
    ],
    "view": "Group DM context menu",
-   "note": "demo DM 906 used as stand-in"
+   "note": "PHX_MOCK_GROUP_DM=own adds group DM 950 owned by the demo account (Invites shows like in the dump), scrolled into view; right click at x 246 like the dump; its row is not at the dump's height, so the menu y follows the pointer and is not compared; retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; context menu of a four-member group DM row",
+   "env": {
+    "PHX_MOCK_GROUP_DM": "own"
+   }
   },
   "vanilla-menu-guild-other.json": {
    "scene": "guild-chat",
@@ -907,7 +3606,8 @@
     {
      "tool": "right_click",
      "id": "guildsnav___101",
-     "wait": 0.6
+     "wait": 0.6,
+     "dx": 4
     }
    ],
    "pairs": [
@@ -918,26 +3618,21 @@
      }
     }
    ],
-   "view": "Other guild context menu"
-  },
-  "vanilla-menu-guild-other2.json": {
-   "scene": "guild-chat",
-   "steps": [
-    {
-     "tool": "right_click",
-     "id": "guildsnav___102",
-     "wait": 0.6
-    }
-   ],
-   "pairs": [
-    {
-     "phoenix": "menu",
-     "dump": {
-      "cls": "menu_M3qk4j"
-     }
-    }
-   ],
-   "view": "Other guild context menu"
+   "view": "Other guild context menu",
+   "note": "captured 2026-12-09 on a group DM route, so only the menu is compared; the 23/11 capture had the old Copy Server ID row; right click at x 40, the left edge of the dump menu (guildsnav center 36 + 4)",
+   "drop": [
+    "user-panel",
+    "sidebar",
+    "channel-header",
+    "hdr-search",
+    "hdr-pin",
+    "hdr-threads",
+    "hdr-bell",
+    "hdr-members",
+    "chat",
+    "composer",
+    "members"
+   ]
   },
   "vanilla-menu-guild.json": {
    "scene": "guild-chat",
@@ -945,7 +3640,8 @@
     {
      "tool": "right_click",
      "id": "guildsnav___100",
-     "wait": 0.6
+     "wait": 0.6,
+     "dx": 4
     }
    ],
    "pairs": [
@@ -956,14 +3652,30 @@
      }
     }
    ],
-   "view": "Guild context menu"
+   "view": "Guild context menu",
+   "note": "captured 2026-12-09 on a group DM route, so only the menu is compared; the 23/11 capture had the old Copy Server ID row; right click at x 40, the left edge of the dump menu (guildsnav center 36 + 4)",
+   "drop": [
+    "user-panel",
+    "sidebar",
+    "channel-header",
+    "hdr-search",
+    "hdr-pin",
+    "hdr-threads",
+    "hdr-bell",
+    "hdr-members",
+    "chat",
+    "composer",
+    "members"
+   ]
   },
   "vanilla-menu-image.json": {
-   "scene": "guild-chat",
+   "scene": "dm",
    "steps": [
     {
      "tool": "right_click",
-     "id": "message-accessories-10000206",
+     "glob": "message-attachment-19000005-*",
+     "corner": "l",
+     "dx": 267.2,
      "wait": 0.6
     }
    ],
@@ -976,7 +3688,7 @@
     }
    ],
    "view": "Image context menu",
-   "note": "demo message has a link embed, not an image"
+   "note": "parity DM image message 19000005 (text and one image, no reactions); right click at the dump pointer x 764"
   },
   "vanilla-menu-link.json": {
    "scene": "guild-chat",
@@ -985,14 +3697,14 @@
      "tool": "hover",
      "id": "message-content-19000002",
      "corner": "l",
-     "dx": 40,
+     "dx": 103.4,
      "wait": 0.5
     },
     {
      "tool": "right_click",
      "id": "message-content-19000002",
      "corner": "l",
-     "dx": 40,
+     "dx": 103.4,
      "wait": 0.6
     }
    ],
@@ -1011,8 +3723,14 @@
    "steps": [
     {
      "tool": "right_click",
-     "id": "members#2",
-     "wait": 0.6
+     "id": "members#10",
+     "dx": 4.12,
+     "wait": 0.6,
+     "reveal": {
+      "inside": "members",
+      "x": 1145,
+      "y": 400
+     }
     }
    ],
    "pairs": [
@@ -1024,7 +3742,7 @@
     }
    ],
    "view": "Member context menu",
-   "note": "different member/position in the dump; first demo member used"
+   "note": "own member row (member-item-1, members#10 on the parity demo); right click at x 1145.45, the right edge of the dump menu (members#2 center 1141.33 + 4.12 at 1.5x)"
   },
   "vanilla-menu-member-2.json": {
    "scene": "guild-chat",
@@ -1032,7 +3750,8 @@
     {
      "tool": "right_click",
      "id": "members#2",
-     "wait": 0.6
+     "wait": 0.6,
+     "dx": 4.12
     }
    ],
    "pairs": [
@@ -1044,7 +3763,10 @@
     }
    ],
    "view": "Member context menu",
-   "note": "different member/position in the dump; first demo member used"
+   "note": "different member/position in the dump; first demo member used; right click at x 1145.45, the right edge of the dump menu (members#2 center 1141.33 + 4.12 at 1.5x); the dump has Open in Mod View but no Timeout, Kick, Ban or Change Nickname, so the member was above the account: PHX_MOCK_PARITY_ABOVE gives wumpus (id 2) a role above every other one for this dump only",
+   "env": {
+    "PHX_MOCK_PARITY_ABOVE": "2"
+   }
   },
   "vanilla-menu-member-5.json": {
    "scene": "guild-chat",
@@ -1052,7 +3774,8 @@
     {
      "tool": "right_click",
      "id": "members#2",
-     "wait": 0.6
+     "wait": 0.6,
+     "dx": 4.12
     }
    ],
    "pairs": [
@@ -1064,7 +3787,7 @@
     }
    ],
    "view": "Member context menu",
-   "note": "different member/position in the dump; first demo member used"
+   "note": "different member/position in the dump; first demo member used; right click at x 1145.45, the right edge of the dump menu (members#2 center 1141.33 + 4.12 at 1.5x)"
   },
   "vanilla-menu-member-roles.json": {
    "scene": "guild-chat",
@@ -1072,11 +3795,13 @@
     {
      "tool": "right_click",
      "id": "members#2",
+     "dx": 4.12,
      "wait": 0.6
     },
     {
      "tool": "hover",
-     "id": "menu-item-menu-sub-19",
+     "glob": "menu-item-menu-sub-*",
+     "text": "Rôles",
      "wait": 0.8
     }
    ],
@@ -1095,7 +3820,27 @@
     }
    ],
    "view": "Member context menu",
-   "note": "PHX_MOCK_PARITY gives the demo guild the roles of the dump; Roles submenu opened by hover"
+   "detail": [
+    {
+     "glob": "menu-item-menu-check-*",
+     "by": "text",
+     "scope": {
+      "phoenix": "menu-sub",
+      "dump": {
+       "cls": "submenu_M3qk4j"
+      }
+     },
+     "relative": true,
+     "dump": {
+      "climb": [
+       "menuitem",
+       "menuitemcheckbox",
+       "menuitemradio"
+      ]
+     }
+    }
+   ],
+   "note": "PHX_MOCK_PARITY gives the demo guild the roles of the dump; Roles submenu opened by hover; right click at x 1145.45, the right edge of the dump menu (members#2 center 1141.33 + 4.12 at 1.5x) (the client opens it from a 0x0 rect at the pointer)"
   },
   "vanilla-menu-member.json": {
    "scene": "guild-chat",
@@ -1103,7 +3848,8 @@
     {
      "tool": "right_click",
      "id": "members#2",
-     "wait": 0.6
+     "wait": 0.6,
+     "dx": 4.12
     }
    ],
    "pairs": [
@@ -1114,14 +3860,27 @@
      }
     }
    ],
-   "view": "Member context menu"
+   "view": "Member context menu",
+   "note": "right click at x 1145.45, the right edge of the dump menu (members#2 center 1141.33 + 4.12 at 1.5x); PHX_MOCK_PARITY_STREAM adds a verified bot (not a friend) with a hoisted role above the account's, first in the member list, streaming in the first voice channel of guild 100",
+   "env": {
+    "PHX_MOCK_PARITY_STREAM": "1"
+   }
   },
   "vanilla-menu-message-addreaction.json": {
    "scene": "guild-chat",
    "steps": [
     {
+     "tool": "hover",
+     "id": "message-content-19000003",
+     "corner": "l",
+     "dx": -71.6,
+     "wait": 0.5
+    },
+    {
      "tool": "right_click",
-     "id": "message-content-10000210",
+     "id": "message-content-19000003",
+     "corner": "l",
+     "dx": -71.6,
      "wait": 0.6
     },
     {
@@ -1136,21 +3895,61 @@
      "dump": {
       "cls": "menu_M3qk4j"
      }
+    },
+    {
+     "phoenix": "menu-sub",
+     "dump": {
+      "cls": "submenu_M3qk4j"
+     }
     }
    ],
-   "view": "Message menu > add reaction submenu"
+   "view": "Message menu > add reaction submenu",
+   "note": "PHX_MOCK_PARITY_REACTIONS gives the demo the frequent reactions of the dump (12 names read by mock_names.py, the custom ones added to demo guild 100), so the submenu width follows the same labels",
+   "env": {
+    "PHX_MOCK_PARITY_REACTIONS": "1"
+   },
+   "detail": [
+    {
+     "glob": "menu-item-*-d1",
+     "by": "text",
+     "scope": {
+      "phoenix": "menu-sub",
+      "dump": {
+       "cls": "submenu_M3qk4j"
+      }
+     },
+     "relative": true,
+     "dump": {
+      "climb": [
+       "menuitem",
+       "menuitemcheckbox",
+       "menuitemradio"
+      ]
+     }
+    }
+   ]
   },
   "vanilla-menu-message-reminder.json": {
    "scene": "guild-chat",
    "steps": [
     {
+     "tool": "hover",
+     "id": "message-content-19000003",
+     "corner": "l",
+     "dx": 192.4,
+     "wait": 0.5
+    },
+    {
      "tool": "right_click",
-     "id": "message-content-10000210",
+     "id": "message-content-19000003",
+     "corner": "l",
+     "dx": 192.4,
      "wait": 0.6
     },
     {
      "tool": "hover",
-     "id": "menu-item-menu-sub-9",
+     "glob": "menu-item-menu-sub-*",
+     "text": "Créer un rappel",
      "wait": 0.8
     }
    ],
@@ -1160,16 +3959,51 @@
      "dump": {
       "cls": "menu_M3qk4j"
      }
+    },
+    {
+     "phoenix": "menu-sub",
+     "dump": {
+      "cls": "submenu_M3qk4j"
+     }
     }
    ],
-   "view": "Message menu > reminder submenu"
+   "view": "Message menu > reminder submenu",
+   "detail": [
+    {
+     "glob": "menu-item-*-d1",
+     "by": "text",
+     "scope": {
+      "phoenix": "menu-sub",
+      "dump": {
+       "cls": "submenu_M3qk4j"
+      }
+     },
+     "relative": true,
+     "dump": {
+      "climb": [
+       "menuitem",
+       "menuitemcheckbox",
+       "menuitemradio"
+      ]
+     }
+    }
+   ]
   },
   "vanilla-menu-message.json": {
    "scene": "guild-chat",
    "steps": [
     {
+     "tool": "hover",
+     "id": "message-content-19000003",
+     "corner": "l",
+     "dx": 192.4,
+     "wait": 0.5
+    },
+    {
      "tool": "right_click",
-     "id": "message-content-10000210",
+     "id": "message-content-19000003",
+     "corner": "l",
+     "dx": 192.4,
      "wait": 0.6
     }
    ],
@@ -1181,20 +4015,40 @@
      }
     }
    ],
-   "view": "Message context menu"
+   "view": "Message context menu",
+   "note": "parity app message 19000003 (bot author, interaction metadata, 20 reactions); right click at the dump pointer x 690"
   },
   "vanilla-menu-thread.json": {
    "scene": "guild-chat",
    "steps": [
     {
-     "tool": "click",
-     "id": "hdr-threads",
-     "wait": 0.8
+     "tool": "navigate",
+     "route": "/channels/100/9160000",
+     "wait": 1.5
+    },
+    {
+     "tool": "right_click",
+     "x": 833,
+     "y": 230,
+     "wait": 0.6
     }
    ],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "menu",
+     "dump": {
+      "cls": "menu_M3qk4j"
+     }
+    }
+   ],
    "view": "Thread context menu",
-   "note": "no thread row addressable in ui_tree; ui_tree does not expose this surface yet; pairs will be added when uitree-detail lands"
+   "note": "demo forum #gallery (9160000), first post pinned and locked on the parity demo, shown as a list forum like the dump (not a media grid); right click at the dump pointer (833, 230) on the first post card (forum-post-<thread> in ui_tree); a forum channel has no message list, composer, pins or threads button in the client (absent from the dump) nor in Phoenix, so those scene pairs are dropped",
+   "drop": [
+    "chat",
+    "composer",
+    "hdr-pin",
+    "hdr-threads"
+   ]
   },
   "vanilla-message-requests.json": {
    "scene": "home",
@@ -1244,6 +4098,20 @@
     {
      "phoenix": "nitro-card-1",
      "dump": {
+      "cls": "card_KD8RnX",
+      "within": [
+       380,
+       400
+      ],
+      "x_within": [
+       440,
+       460
+      ]
+     }
+    },
+    {
+     "phoenix": "nitro-card-inner-1",
+     "dump": {
       "cls": "card_ualTdV",
       "within": [
        380,
@@ -1257,6 +4125,20 @@
     },
     {
      "phoenix": "nitro-card-2",
+     "dump": {
+      "cls": "card_KD8RnX",
+      "within": [
+       380,
+       400
+      ],
+      "x_within": [
+       790,
+       820
+      ]
+     }
+    },
+    {
+     "phoenix": "nitro-card-inner-2",
      "dump": {
       "cls": "card_ualTdV",
       "within": [
@@ -1272,6 +4154,20 @@
     {
      "phoenix": "nitro-card-3",
      "dump": {
+      "cls": "card_KD8RnX",
+      "within": [
+       380,
+       400
+      ],
+      "x_within": [
+       1140,
+       1170
+      ]
+     }
+    },
+    {
+     "phoenix": "nitro-card-inner-3",
+     "dump": {
       "cls": "card_ualTdV",
       "within": [
        380,
@@ -1283,7 +4179,8 @@
       ]
      }
     }
-   ]
+   ],
+   "note": "Each Nitro card is compared twice: nitro-card-N is the 12 px transparent wrapper card_KD8RnX, nitro-card-inner-N the 16 px surface card_ualTdV inside it.; retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; /store at scroll 0"
   },
   "vanilla-picker-emoji.json": {
    "scene": "guild-chat",
@@ -1296,9 +4193,86 @@
      "wait": 0.8
     }
    ],
-   "pairs": [],
-   "view": "Expression picker: emoji",
-   "note": "ui_tree does not expose this surface yet; pairs will be added when uitree-detail lands"
+   "pairs": [
+    {
+     "phoenix": "expression-picker",
+     "dump": {
+      "cls": "contentWrapper_58b0l2"
+     }
+    },
+    {
+     "phoenix": "picker-tabs",
+     "dump": {
+      "cls": "nav_58b0l2"
+     }
+    },
+    {
+     "phoenix": "picker-tab-gif",
+     "dump": {
+      "role": "tab",
+      "text": "GIF"
+     }
+    },
+    {
+     "phoenix": "picker-tab-sticker",
+     "dump": {
+      "role": "tab",
+      "cls": "navButton_58b0l2",
+      "x_within": [
+       540,
+       560
+      ]
+     }
+    },
+    {
+     "phoenix": "picker-tab-emoji",
+     "dump": {
+      "role": "tab",
+      "text": "Émoji"
+     }
+    },
+    {
+     "phoenix": "picker-search",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       185,
+       215
+      ]
+     }
+    },
+    {
+     "phoenix": "picker-category-rail",
+     "dump": {
+      "cls": "categoryList_-sZhZn"
+     }
+    },
+    {
+     "phoenix": "picker-category-item-1",
+     "dump": {
+      "aria": "Voir les émojis Nitro"
+     }
+    },
+    {
+     "phoenix": "picker-category-item-2",
+     "dump": {
+      "aria": "recent"
+     }
+    },
+    {
+     "phoenix": "picker-inspector",
+     "dump": {
+      "cls": "inspector_-sZhZn"
+     }
+    },
+    {
+     "phoenix": "picker-inspector-name",
+     "dump": {
+      "cls": "titlePrimary_"
+     }
+    }
+   ],
+   "view": "Expression picker: emoji"
   },
   "vanilla-picker-gif.json": {
    "scene": "guild-chat",
@@ -1317,6 +4291,47 @@
      "dump": {
       "cls": "contentWrapper_58b0l2"
      }
+    },
+    {
+     "phoenix": "picker-tabs",
+     "dump": {
+      "cls": "nav_58b0l2"
+     }
+    },
+    {
+     "phoenix": "picker-tab-gif",
+     "dump": {
+      "role": "tab",
+      "text": "GIF"
+     }
+    },
+    {
+     "phoenix": "picker-tab-sticker",
+     "dump": {
+      "role": "tab",
+      "cls": "navButton_58b0l2",
+      "x_within": [
+       540,
+       560
+      ]
+     }
+    },
+    {
+     "phoenix": "picker-tab-emoji",
+     "dump": {
+      "role": "tab",
+      "text": "Émoji"
+     }
+    },
+    {
+     "phoenix": "picker-search",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       185,
+       215
+      ]
+     }
     }
    ],
    "view": "Expression picker: gif"
@@ -1332,9 +4347,56 @@
      "wait": 0.8
     }
    ],
-   "pairs": [],
-   "view": "Expression picker: sticker",
-   "note": "ui_tree does not expose this surface yet; pairs will be added when uitree-detail lands"
+   "pairs": [
+    {
+     "phoenix": "expression-picker",
+     "dump": {
+      "cls": "contentWrapper_58b0l2"
+     }
+    },
+    {
+     "phoenix": "picker-tabs",
+     "dump": {
+      "cls": "nav_58b0l2"
+     }
+    },
+    {
+     "phoenix": "picker-tab-gif",
+     "dump": {
+      "role": "tab",
+      "text": "GIF"
+     }
+    },
+    {
+     "phoenix": "picker-tab-sticker",
+     "dump": {
+      "role": "tab",
+      "cls": "navButton_58b0l2",
+      "x_within": [
+       540,
+       560
+      ]
+     }
+    },
+    {
+     "phoenix": "picker-tab-emoji",
+     "dump": {
+      "role": "tab",
+      "text": "Émoji"
+     }
+    },
+    {
+     "phoenix": "picker-search",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       185,
+       215
+      ]
+     }
+    }
+   ],
+   "view": "Expression picker: sticker"
   },
   "vanilla-pins.json": {
    "scene": "guild-chat",
@@ -1361,7 +4423,9 @@
     {
      "tool": "click",
      "id": "members#2",
-     "wait": 0.8
+     "wait": 0.8,
+     "corner": "l",
+     "dx": 14
     },
     {
      "tool": "click",
@@ -1382,7 +4446,8 @@
      }
     }
    ],
-   "view": "Full profile modal (board)"
+   "view": "Full profile modal (board)",
+   "note": "click on members#2 at its left edge + 14 px (inside member-item, before the avatar): its center lands on the server tag chip the parity demo gives that member, which opens the tag popout instead of the profile"
   },
   "vanilla-profile-modal-tab1.json": {
    "scene": "guild-chat",
@@ -1390,7 +4455,9 @@
     {
      "tool": "click",
      "id": "members#2",
-     "wait": 0.8
+     "wait": 0.8,
+     "corner": "l",
+     "dx": 14
     },
     {
      "tool": "click",
@@ -1400,13 +4467,71 @@
    ],
    "pairs": [
     {
+     "phoenix": "profile-modal-close",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       40,
+       41
+      ],
+      "x_within": [
+       1082,
+       1083
+      ]
+     }
+    },
+    {
+     "phoenix": "profile-heading-member-since",
+     "dump": {
+      "tag": "h2",
+      "text": "Membre depuis"
+     }
+    },
+    {
      "phoenix": "profile-modal",
      "dump": {
       "cls": "root_ZhNJfE"
      }
+    },
+    {
+     "phoenix": "profile-banner",
+     "dump": {
+      "cls": "banner_vNEdYY"
+     }
+    },
+    {
+     "phoenix": "profile-avatar",
+     "dump": {
+      "cls": "avatar_WRLIGC"
+     }
+    },
+    {
+     "phoenix": "profile-tab-3",
+     "dump": {
+      "aria": "Tableau"
+     }
+    },
+    {
+     "phoenix": "profile-tab-0",
+     "dump": {
+      "aria": "Activité"
+     }
+    },
+    {
+     "phoenix": "profile-tab-4",
+     "dump": {
+      "aria": "Liste de souhaits"
+     }
+    },
+    {
+     "phoenix": "profile-username",
+     "dump": {
+      "cls": "userTagUsername_C2XpHA"
+     }
     }
    ],
-   "view": "Full profile modal (tab1)"
+   "view": "Full profile modal (tab1)",
+   "note": "click on members#2 at its left edge + 14 px (inside member-item, before the avatar): its center lands on the server tag chip the parity demo gives that member, which opens the tag popout instead of the profile"
   },
   "vanilla-profile-modal-tab2.json": {
    "scene": "guild-chat",
@@ -1414,7 +4539,9 @@
     {
      "tool": "click",
      "id": "members#2",
-     "wait": 0.8
+     "wait": 0.8,
+     "corner": "l",
+     "dx": 14
     },
     {
      "tool": "click",
@@ -1435,7 +4562,8 @@
      }
     }
    ],
-   "view": "Full profile modal (tab2)"
+   "view": "Full profile modal (tab2)",
+   "note": "click on members#2 at its left edge + 14 px (inside member-item, before the avatar): its center lands on the server tag chip the parity demo gives that member, which opens the tag popout instead of the profile"
   },
   "vanilla-profile-modal-tab3.json": {
    "scene": "guild-chat",
@@ -1443,7 +4571,9 @@
     {
      "tool": "click",
      "id": "members#2",
-     "wait": 0.8
+     "wait": 0.8,
+     "corner": "l",
+     "dx": 14
     },
     {
      "tool": "click",
@@ -1464,7 +4594,8 @@
      }
     }
    ],
-   "view": "Full profile modal (tab3)"
+   "view": "Full profile modal (tab3)",
+   "note": "click on members#2 at its left edge + 14 px (inside member-item, before the avatar): its center lands on the server tag chip the parity demo gives that member, which opens the tag popout instead of the profile"
   },
   "vanilla-profile-modal-tab4.json": {
    "scene": "guild-chat",
@@ -1472,7 +4603,9 @@
     {
      "tool": "click",
      "id": "members#2",
-     "wait": 0.8
+     "wait": 0.8,
+     "corner": "l",
+     "dx": 14
     },
     {
      "tool": "click",
@@ -1493,7 +4626,8 @@
      }
     }
    ],
-   "view": "Full profile modal (tab4)"
+   "view": "Full profile modal (tab4)",
+   "note": "click on members#2 at its left edge + 14 px (inside member-item, before the avatar): its center lands on the server tag chip the parity demo gives that member, which opens the tag popout instead of the profile"
   },
   "vanilla-profile-picker-decoration.json": {
    "scene": "settings",
@@ -1522,7 +4656,7 @@
     }
    ],
    "view": "Profiles > decoration picker",
-   "note": "reference dump was taken over Voix & Vidéo; only the picker dialog is paired"
+   "note": "only the picker dialog is paired; retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; picker opened from the decoration tile, over the profile editor as in the Phoenix steps (the 23 Nov copy was taken over Voix & Vidéo)"
   },
   "vanilla-profile-picker-effect.json": {
    "scene": "settings",
@@ -1551,7 +4685,7 @@
     }
    ],
    "view": "Profiles > effect picker",
-   "note": "reference dump was taken over Voix & Vidéo; only the picker dialog is paired"
+   "note": "only the picker dialog is paired; retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; picker opened from the profile effect tile, over the profile editor as in the Phoenix steps (the 23 Nov copy was taken over Voix & Vidéo)"
   },
   "vanilla-profile-picker-frame.json": {
    "scene": "settings",
@@ -1580,7 +4714,7 @@
     }
    ],
    "view": "Profiles > frame picker",
-   "note": "reference dump was taken over Voix & Vidéo; only the picker dialog is paired"
+   "note": "only the picker dialog is paired; retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; picker opened from the frame tile, over the profile editor as in the Phoenix steps (the 23 Nov copy was taken over Voix & Vidéo)"
   },
   "vanilla-profile-picker-nameplate.json": {
    "scene": "settings",
@@ -1609,7 +4743,7 @@
     }
    ],
    "view": "Profiles > nameplate picker",
-   "note": "reference dump was taken over Voix & Vidéo; only the picker dialog is paired"
+   "note": "only the picker dialog is paired; retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; picker opened from the nameplate tile, over the profile editor as in the Phoenix steps (the 23 Nov copy was taken over Voix & Vidéo)"
   },
   "vanilla-profile-popout.json": {
    "scene": "guild-chat",
@@ -1617,7 +4751,9 @@
     {
      "tool": "click",
      "id": "members#2",
-     "wait": 0.8
+     "wait": 0.8,
+     "corner": "l",
+     "dx": 14
     }
    ],
    "pairs": [
@@ -1625,6 +4761,46 @@
      "phoenix": "user-popout",
      "dump": {
       "role": "dialog"
+     }
+    },
+    {
+     "phoenix": "profile-popout",
+     "dump": {
+      "cls": "outer_P1YEjQ"
+     }
+    },
+    {
+     "phoenix": "profile-banner",
+     "dump": {
+      "cls": "banner_vNEdYY"
+     }
+    },
+    {
+     "phoenix": "profile-avatar",
+     "dump": {
+      "cls": "avatar_WRLIGC"
+     }
+    },
+    {
+     "phoenix": "profile-username",
+     "dump": {
+      "cls": "userTagUsername_C2XpHA"
+     }
+    },
+    {
+     "phoenix": "profile-bio",
+     "dump": {
+      "cls": "bio_qjJ3Wv"
+     }
+    },
+    {
+     "phoenix": "profile-message-input",
+     "dump": {
+      "cls": "channelTextArea_2x8-Qn",
+      "within": [
+       550,
+       680
+      ]
      }
     }
    ],
@@ -1647,7 +4823,8 @@
       "cls": "avatar_WRLIGC"
      }
     }
-   ]
+   ],
+   "note": "click on members#2 at its left edge + 14 px (inside member-item, before the avatar): its center lands on the server tag chip the parity demo gives that member, which opens the tag popout instead of the profile"
   },
   "vanilla-quickswitcher.json": {
    "scene": "guild-chat",
@@ -1688,6 +4865,62 @@
       "within": [
        60,
        100
+      ]
+     }
+    },
+    {
+     "phoenix": "search-group-1",
+     "dump": {
+      "cls": "groupHeader_lm2_KW"
+     }
+    },
+    {
+     "phoenix": "search-row-0",
+     "dump": {
+      "cls": "itemContainer_lm2_KW",
+      "within": [
+       118,
+       126
+      ]
+     }
+    },
+    {
+     "phoenix": "search-row-1",
+     "dump": {
+      "cls": "itemContainer_lm2_KW",
+      "within": [
+       166,
+       174
+      ]
+     }
+    },
+    {
+     "phoenix": "search-row-2",
+     "dump": {
+      "cls": "itemContainer_lm2_KW",
+      "within": [
+       214,
+       222
+      ]
+     }
+    },
+    {
+     "phoenix": "search-row-3",
+     "dump": {
+      "cls": "itemContainer_lm2_KW",
+      "within": [
+       262,
+       270
+      ]
+     }
+    },
+    {
+     "phoenix": "search-row-4",
+     "dump": {
+      "cls": "itemContainer_lm2_KW",
+      "within": [
+       310,
+       318
       ]
      }
     }
@@ -1798,7 +5031,9 @@
       "settings-nav-nav-Boost de serveur"
      ]
     }
-   ]
+   ],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-02-Donnesetconfid.json": {
    "scene": "settings",
@@ -1817,7 +5052,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-03-Permissionsdem.json": {
    "scene": "settings",
@@ -1836,7 +5073,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-04-Notifications.json": {
    "scene": "settings",
@@ -1855,7 +5094,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-05-Nitro.json": {
    "scene": "settings",
@@ -1874,7 +5115,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "reference dump taken 2026-12-10 on the official client, read only, 1280x700 at dpr 1.5, no voice call; retaken after the seasonal gift offer ended (no gift card above the hero), previous copy kept as vanilla-settings-05-Nitro.1012.json"
   },
   "vanilla-settings-05b-Nitro-loaded.json": {
    "scene": "settings",
@@ -1892,7 +5135,8 @@
      "delta_y": 3000,
      "wait": 0.6
     }
-   ]
+   ],
+   "pairs": []
   },
   "vanilla-settings-06-Facturation.json": {
    "scene": "settings",
@@ -1912,7 +5156,8 @@
     }
    ],
    "note": "the dump's active nav item is Nitro, not Billing (capture taken before the tab switched); measured against Nitro. Billing is covered by 06c. Opened by route settings:<page>, since clicking the Billing tab closed the settings",
-   "rows": []
+   "rows": [],
+   "pairs": []
   },
   "vanilla-settings-06c-Facturation-real.json": {
    "scene": "settings",
@@ -1930,7 +5175,96 @@
      "delta_y": 3000,
      "wait": 0.6
     }
-   ]
+   ],
+   "pairs": [
+    {
+     "phoenix": "heading-modes-de-paiement",
+     "dump": {
+      "tag": "h2",
+      "text": "Modes de paiement",
+      "climb": "stack_"
+     }
+    },
+    {
+     "phoenix": "billing-history",
+     "dump": {
+      "cls": "paymentPane_VuWkDZ"
+     }
+    },
+    {
+     "phoenix": "billing-history-head",
+     "dump": {
+      "cls": "paymentRow_VuWkDZ"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-0",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-1",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-2",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-3",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-4",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-5",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-6",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-7",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-8",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-receipt-9",
+     "dump": {
+      "cls": "payment_dlyOyM"
+     }
+    },
+    {
+     "phoenix": "billing-pager",
+     "dump": {
+      "cls": "pageActions_icKWdt"
+     }
+    }
+   ],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-07-VoixVido.json": {
    "scene": "settings",
@@ -1950,7 +5284,8 @@
     }
    ],
    "note": "Account sub-navigation is collapsed in the dump; Phoenix only expands the sub-navigation of the current page, so opening Voice & Video by route reproduces it",
-   "rows": []
+   "rows": [],
+   "pairs": []
   },
   "vanilla-settings-07b-VoixVido-440.json": {
    "scene": "settings",
@@ -1969,7 +5304,8 @@
      "wait": 0.6
     }
    ],
-   "note": "Account sub-navigation is collapsed in the dump; Phoenix only expands the sub-navigation of the current page, so opening Voice & Video by route reproduces it; content scrolled to 440 px in the dump, Phoenix content left at the top"
+   "note": "Account sub-navigation is collapsed in the dump; Phoenix only expands the sub-navigation of the current page, so opening Voice & Video by route reproduces it; content scrolled to 440 px in the dump, Phoenix content left at the top",
+   "pairs": []
   },
   "vanilla-settings-07c-VoixVido-1250.json": {
    "scene": "settings",
@@ -1988,7 +5324,8 @@
      "wait": 0.6
     }
    ],
-   "note": "Account sub-navigation is collapsed in the dump; Phoenix only expands the sub-navigation of the current page, so opening Voice & Video by route reproduces it; content scrolled to 1250 px in the dump, Phoenix content left at the top"
+   "note": "Account sub-navigation is collapsed in the dump; Phoenix only expands the sub-navigation of the current page, so opening Voice & Video by route reproduces it; content scrolled to 1250 px in the dump, Phoenix content left at the top",
+   "pairs": []
   },
   "vanilla-settings-07d-VoixVido-850.json": {
    "scene": "settings",
@@ -2007,7 +5344,8 @@
      "wait": 0.6
     }
    ],
-   "note": "Account sub-navigation is collapsed in the dump; Phoenix only expands the sub-navigation of the current page, so opening Voice & Video by route reproduces it; content scrolled to 850 px in the dump, Phoenix content left at the top"
+   "note": "Account sub-navigation is collapsed in the dump; Phoenix only expands the sub-navigation of the current page, so opening Voice & Video by route reproduces it; content scrolled to 850 px in the dump, Phoenix content left at the top",
+   "pairs": []
   },
   "vanilla-settings-08-Apparence.json": {
    "scene": "settings",
@@ -2026,7 +5364,65 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "pairs": [
+    {
+     "phoenix": "heading-thème",
+     "dump": {
+      "tag": "h2",
+      "text": "Thème"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-light",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Clair"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-ash",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Cendres"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-dark",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Sombre"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-onyx",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Onyx"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-sync",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Synchroniser avec l'ordinateur"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-ring",
+     "dump": {
+      "cls": "selectionCircle_IhyaN_"
+     }
+    },
+    {
+     "phoenix": "heading-thèmes-par-défaut",
+     "dump": {
+      "tag": "h2",
+      "text": "Thèmes par défaut"
+     }
+    }
+   ],
+   "rows": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-08b-Apparence.json": {
    "scene": "settings",
@@ -2043,6 +5439,63 @@
      "y": 417,
      "delta_y": 3000,
      "wait": 0.6
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "heading-thème",
+     "dump": {
+      "tag": "h2",
+      "text": "Thème"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-light",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Clair"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-ash",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Cendres"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-dark",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Sombre"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-onyx",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Onyx"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-sync",
+     "dump": {
+      "cls": "themeSelection_IhyaN_",
+      "aria": "Synchroniser avec l'ordinateur"
+     }
+    },
+    {
+     "phoenix": "theme-swatch-ring",
+     "dump": {
+      "cls": "selectionCircle_IhyaN_"
+     }
+    },
+    {
+     "phoenix": "heading-thèmes-par-défaut",
+     "dump": {
+      "tag": "h2",
+      "text": "Thèmes par défaut"
+     }
     }
    ]
   },
@@ -2063,7 +5516,18 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "pairs": [
+    {
+     "phoenix": "setting-row-styles-de-pseudonymes",
+     "dump": {
+      "cls": "label_VhFsFg",
+      "text": "Styles de pseudonymes",
+      "climb": "baseSettingWrapper_4Z2WJy"
+     }
+    }
+   ],
+   "rows": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-10-Systme.json": {
    "scene": "settings",
@@ -2082,7 +5546,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-11-Langueetheure.json": {
    "scene": "settings",
@@ -2101,7 +5567,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-12-Jeuxenregistrs.json": {
    "scene": "settings",
@@ -2120,7 +5588,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-13-Confidentialit.json": {
    "scene": "settings",
@@ -2139,7 +5609,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-14-Applicationsco.json": {
    "scene": "settings",
@@ -2158,7 +5630,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-14b-Connexions-top.json": {
    "scene": "settings",
@@ -2176,7 +5650,8 @@
      "delta_y": 3000,
      "wait": 0.6
     }
-   ]
+   ],
+   "pairs": []
   },
   "vanilla-settings-15-Dveloppeur.json": {
    "scene": "settings",
@@ -2195,7 +5670,9 @@
      "wait": 0.6
     }
    ],
-   "rows": []
+   "rows": [],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-16-1.json": {
    "scene": "settings",
@@ -2213,7 +5690,9 @@
      "delta_y": 3000,
      "wait": 0.6
     }
-   ]
+   ],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-16-2.json": {
    "scene": "settings",
@@ -2231,7 +5710,9 @@
      "delta_y": 3000,
      "wait": 0.6
     }
-   ]
+   ],
+   "pairs": [],
+   "note": "retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix"
   },
   "vanilla-settings-16-3.json": {
    "scene": "settings",
@@ -2249,7 +5730,9 @@
      "delta_y": 3000,
      "wait": 0.6
     }
-   ]
+   ],
+   "pairs": [],
+   "note": "reference dump taken 2026-12-10 on the official client, read only, 1280x700 at dpr 1.5, no voice call; retaken after the seasonal gift offer ended, page at scroll 0 with « Utiliser des codes » selected, previous copy kept as vanilla-settings-16-3.1012.json"
   },
   "vanilla-settings-profile-editor-activity.json": {
    "scene": "settings",
@@ -2265,11 +5748,69 @@
      "y": 417,
      "delta_y": 3000,
      "wait": 0.6
+    },
+    {
+     "tool": "click",
+     "id": "pe-tab-1",
+     "wait": 0.6
     }
    ],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "pe-tab-0",
+     "dump": {
+      "cls": "tabBarItem_y4ZEM5",
+      "within": [
+       99,
+       101
+      ],
+      "x_within": [
+       770,
+       771
+      ]
+     }
+    },
+    {
+     "phoenix": "pe-tab-1",
+     "dump": {
+      "cls": "tabBarItem_y4ZEM5",
+      "within": [
+       99,
+       101
+      ],
+      "x_within": [
+       848,
+       849
+      ]
+     }
+    },
+    {
+     "phoenix": "pe-tab-2",
+     "dump": {
+      "cls": "tabBarItem_y4ZEM5",
+      "within": [
+       99,
+       101
+      ],
+      "x_within": [
+       926,
+       927
+      ]
+     }
+    }
+   ],
+   "detail": [
+    {
+     "glob": "button-pe-msg",
+     "by": "text",
+     "dump": {
+      "tag": "span",
+      "climb": "button_"
+     }
+    }
+   ],
    "view": "User Settings > Profiles editor",
-   "note": "profile editor; switcher/activity/scroll sub-states not reproduced yet"
+   "note": "profile editor, Activity tab selected in the preview; retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; Activité tab selected"
   },
   "vanilla-settings-profile-editor-scrolled.json": {
    "scene": "settings",
@@ -2287,7 +5828,60 @@
      "wait": 0.6
     }
    ],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "button-pe-add-widget",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       147,
+       149
+      ]
+     }
+    },
+    {
+     "phoenix": "pe-tab-0",
+     "dump": {
+      "cls": "tabBarItem_y4ZEM5",
+      "within": [
+       99,
+       101
+      ],
+      "x_within": [
+       770,
+       771
+      ]
+     }
+    },
+    {
+     "phoenix": "pe-tab-1",
+     "dump": {
+      "cls": "tabBarItem_y4ZEM5",
+      "within": [
+       99,
+       101
+      ],
+      "x_within": [
+       848,
+       849
+      ]
+     }
+    },
+    {
+     "phoenix": "pe-tab-2",
+     "dump": {
+      "cls": "tabBarItem_y4ZEM5",
+      "within": [
+       99,
+       101
+      ],
+      "x_within": [
+       926,
+       927
+      ]
+     }
+    }
+   ],
    "view": "User Settings > Profiles editor",
    "note": "profile editor; switcher/activity/scroll sub-states not reproduced yet"
   },
@@ -2305,11 +5899,60 @@
      "y": 417,
      "delta_y": 3000,
      "wait": 0.6
+    },
+    {
+     "tool": "click",
+     "id": "pe-scope",
+     "wait": 0.6
     }
    ],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "pe-scope",
+     "dump": {
+      "cls": "selectButton_VrghH6",
+      "within": [
+       39,
+       41
+      ]
+     }
+    },
+    {
+     "phoenix": "pe-scope-list",
+     "dump": {
+      "cls": "scrollerBase",
+      "within": [
+       84,
+       86
+      ]
+     }
+    },
+    {
+     "phoenix": "pe-scope-main",
+     "dump": {
+      "cls": "listBoxItem_b5PEJH",
+      "within": [
+       84,
+       86
+      ]
+     },
+     "ignore": [
+      "w"
+     ]
+    },
+    {
+     "phoenix": "button-pe-add-widget",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       147,
+       149
+      ]
+     }
+    }
+   ],
    "view": "User Settings > Profiles editor",
-   "note": "profile editor; switcher/activity/scroll sub-states not reproduced yet"
+   "note": "profile switcher popout open on the main profile; the reference list overflows (many servers) so its rows leave a stable scrollbar gutter, row width is not compared; retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; « Profil principal » select open"
   },
   "vanilla-settings-profile-editor.json": {
    "scene": "settings",
@@ -2439,10 +6082,44 @@
        174
       ]
      }
+    },
+    {
+     "phoenix": "pe-styles-panel",
+     "dump": {
+      "cls": "panel_BfN7RR",
+      "within": [
+       0,
+       1
+      ]
+     }
+    },
+    {
+     "phoenix": "pe-close",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       40,
+       41
+      ],
+      "x_within": [
+       1193,
+       1194
+      ]
+     }
+    },
+    {
+     "phoenix": "button-pe-add-widget",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       147,
+       149
+      ]
+     }
     }
    ],
    "view": "User Settings > Profiles editor",
-   "note": "profile editor; switcher/activity/scroll sub-states not reproduced yet"
+   "note": "profile editor; switcher/activity/scroll sub-states not reproduced yet; retaken 2026-12-10 on the official client from a DM route (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; editor opened from « Modifier les profils », Tableau tab, left column at scroll 0"
   },
   "vanilla-shop-hover.json": {
    "scene": "home",
@@ -2454,7 +6131,7 @@
     },
     {
      "tool": "sleep",
-     "id": "shop-hero-0",
+     "id": "shop-header",
      "wait": 2
     }
    ],
@@ -2538,7 +6215,7 @@
     },
     {
      "tool": "sleep",
-     "id": "shop-hero-0",
+     "id": "shop-header",
      "wait": 2
     }
    ],
@@ -2610,7 +6287,8 @@
       "cls": "col2_XBXDcd"
      }
     }
-   ]
+   ],
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; /shop at scroll 0, pointer on the title bar"
   },
   "vanilla-status-popout.json": {
    "scene": "dm",
@@ -2625,18 +6303,29 @@
     {
      "phoenix": "account-popout",
      "dump": {
-      "cls": "accountPopout_g6VwXp"
-     }
+      "cls": "outer_P1YEjQ"
+     },
+     "name": "account-popout"
     }
    ],
-   "view": "Status popout"
+   "view": "Status popout",
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; account popout open from the user panel avatar over a DM (the 23 Nov copy had no popout open, only the button wrapper); account-popout is paired with the visible card outer_P1YEjQ (r8, same 304×584 box as its transparent accountPopout_g6VwXp wrapper, which has no radius)"
   },
   "vanilla-thread-channel.json": {
    "scene": "guild-chat",
-   "steps": [],
+   "env": {
+    "PHX_MOCK_THREAD": "1"
+   },
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/channels/100/9170000",
+     "wait": 1.5
+    }
+   ],
    "pairs": [],
    "view": "Thread channel",
-   "note": "demo has no open thread channel; base chat only"
+   "note": "PHX_MOCK_THREAD adds demo thread 9170000 under channel 1006 (#general) of guild 100 (like the dump's thread under a text channel), opened as a channel"
   },
   "vanilla-threads-lrer.json": {
    "scene": "guild-chat",
@@ -2680,14 +6369,30 @@
    "scene": "dm",
    "steps": [
     {
+     "tool": "click",
+     "id": "rail-folder-icon-1",
+     "wait": 0.6
+    },
+    {
      "tool": "hover",
      "id": "guildsnav___100",
      "wait": 0.8
     }
    ],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rail-tooltip",
+     "dump": {
+      "cls": "tooltip_ZDdyhE"
+     },
+     "name": "guild tooltip box"
+    }
+   ],
    "view": "Guild tooltip",
-   "note": "tooltips not exposed by ui_tree"
+   "note": "retaken 2026-12-10 on the official client (read only, no voice call, 1280x700 at dpr 1.5), previous copy kept with the .1012 suffix; pointer on the first guild of the rail (a read guild in a folder, Aperture Sciences with a voice row of 2 avatars and the Discovery badge); PHX_MOCK_FOLDERS=first puts demo guilds 100 to 103 in a folder at the top of the rail, opened first, so guild 100 sits where Aperture Sciences sits in the dump and the tooltip, centred on it, gets the same y",
+   "env": {
+    "PHX_MOCK_FOLDERS": "first"
+   }
   },
   "vanilla-tooltip-header.json": {
    "scene": "guild-chat",
@@ -2715,10 +6420,102 @@
     {
      "tool": "click",
      "id": "sidebar#12",
+     "reveal": {
+      "inside": "sidebar",
+      "x": 240,
+      "y": 400
+     },
      "wait": 1.2
     }
    ],
-   "pairs": [],
+   "pairs": [
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       530,
+       540
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       20,
+       30
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       115,
+       125
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       210,
+       215
+      ]
+     }
+    }
+   ],
    "view": "Voice channel text chat",
    "drop": [
     "members"
@@ -2845,15 +6642,33 @@
    ],
    "pairs": [
     {
+     "phoenix": "profile-banner",
+     "dump": {
+      "cls": "banner_vNEdYY"
+     }
+    },
+    {
+     "phoenix": "profile-avatar",
+     "dump": {
+      "cls": "avatar_WRLIGC"
+     }
+    },
+    {
+     "phoenix": "profile-username",
+     "dump": {
+      "cls": "userTagUsername_C2XpHA"
+     }
+    },
+    {
      "phoenix": "account-popout",
      "dump": {
-      "cls": "accountPopout_g6VwXp"
+      "cls": "outer_P1YEjQ"
      }
     },
     {
      "phoenix": "acct-edit",
      "dump": {
-      "cls": "menuItemContent_nitlyF",
+      "cls": "menuItemInner_nitlyF",
       "within": [
        429,
        430
@@ -2863,7 +6678,7 @@
     {
      "phoenix": "acct-status",
      "dump": {
-      "cls": "menuItemContent_nitlyF",
+      "cls": "menuItemInner_nitlyF",
       "within": [
        478,
        479
@@ -2873,7 +6688,7 @@
     {
      "phoenix": "acct-badges",
      "dump": {
-      "cls": "menuItemContent_nitlyF",
+      "cls": "menuItemInner_nitlyF",
       "within": [
        527,
        528
@@ -2907,7 +6722,7 @@
     {
      "phoenix": "acct-edit",
      "dump": {
-      "cls": "menuItemContent_nitlyF",
+      "cls": "menuItemInner_nitlyF",
       "within": [
        429,
        430
@@ -2917,7 +6732,7 @@
     {
      "phoenix": "acct-status",
      "dump": {
-      "cls": "menuItemContent_nitlyF",
+      "cls": "menuItemInner_nitlyF",
       "within": [
        478,
        479
@@ -2927,7 +6742,7 @@
     {
      "phoenix": "acct-badges",
      "dump": {
-      "cls": "menuItemContent_nitlyF",
+      "cls": "menuItemInner_nitlyF",
       "within": [
        527,
        528
@@ -2957,9 +6772,3594 @@
      "dump": {
       "cls": "container_dvN-MP"
      }
+    },
+    {
+     "phoenix": "button-cstatus-save",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "modal-header",
+     "dump": {
+      "cls": "header_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-title",
+     "dump": {
+      "cls": "headerTitle_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-body",
+     "dump": {
+      "cls": "body_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-footer",
+     "dump": {
+      "cls": "actionBar_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-primary-btn",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "modal-close",
+     "dump": {
+      "tag": "button",
+      "aria": "Fermer"
+     }
     }
    ],
    "view": "Custom status modal (container_dvN-MP 480 x 535)"
+  },
+  "vanilla-login.json": {
+   "isolate": true,
+   "env": {
+    "PHX_LOGGED_OUT": "1"
+   },
+   "steps": [
+    {
+     "tool": "sleep",
+     "id": "qr-panel",
+     "wait": 1
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "login-logo",
+     "dump": {
+      "cls": "logoWithText__"
+     }
+    },
+    {
+     "phoenix": "login-card",
+     "dump": {
+      "cls": "authBoxExpanded_"
+     }
+    },
+    {
+     "phoenix": "login-form",
+     "dump": {
+      "cls": "mainLoginContainer_"
+     }
+    },
+    {
+     "phoenix": "login-title",
+     "dump": {
+      "tag": "h1"
+     }
+    },
+    {
+     "phoenix": "login-subtitle",
+     "dump": {
+      "cls": "body-md/normal_",
+      "within": [
+       210,
+       230
+      ],
+      "x_within": [
+       300,
+       400
+      ]
+     }
+    },
+    {
+     "phoenix": "login-email-label",
+     "dump": {
+      "tag": "label",
+      "within": [
+       250,
+       260
+      ]
+     }
+    },
+    {
+     "phoenix": "login-email",
+     "dump": {
+      "tag": "div",
+      "cls": "input_b-mzk1"
+     }
+    },
+    {
+     "phoenix": "login-password-label",
+     "dump": {
+      "tag": "label",
+      "within": [
+       340,
+       360
+      ]
+     }
+    },
+    {
+     "phoenix": "login-password",
+     "dump": {
+      "cls": "container_0PLWhS"
+     }
+    },
+    {
+     "phoenix": "login-reveal",
+     "dump": {
+      "aria": "Voir le mot de passe"
+     }
+    },
+    {
+     "phoenix": "login-forgot",
+     "dump": {
+      "cls": "textButton_",
+      "within": [
+       415,
+       425
+      ]
+     }
+    },
+    {
+     "phoenix": "login-btn",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "login-need-account",
+     "dump": {
+      "cls": "needAccount_"
+     }
+    },
+    {
+     "phoenix": "login-register",
+     "dump": {
+      "cls": "textButton_",
+      "within": [
+       500,
+       515
+      ]
+     }
+    },
+    {
+     "phoenix": "qr-panel",
+     "dump": {
+      "cls": "qrLoginInner_"
+     }
+    },
+    {
+     "phoenix": "qr-box",
+     "dump": {
+      "cls": "qrCode_"
+     }
+    },
+    {
+     "phoenix": "qr-title",
+     "dump": {
+      "tag": "h2"
+     }
+    },
+    {
+     "phoenix": "qr-body",
+     "dump": {
+      "cls": "body-md/normal_",
+      "within": [
+       440,
+       450
+      ]
+     }
+    },
+    {
+     "phoenix": "qr-passkey",
+     "dump": {
+      "cls": "textButton_",
+      "x_within": [
+       760,
+       800
+      ]
+     }
+    }
+   ],
+   "view": "Login, idle",
+   "note": "isolated logged-out Chromium on https://discord.com (fresh profile, 1280x700, dpr 1.5, fr), no form submitted; Phoenix: automation_host with PHX_LOGGED_OUT=1"
+  },
+  "vanilla-login-focus.json": {
+   "isolate": true,
+   "env": {
+    "PHX_LOGGED_OUT": "1"
+   },
+   "steps": [
+    {
+     "tool": "click",
+     "id": "login-email",
+     "wait": 0.4
+    },
+    {
+     "tool": "hover",
+     "id": "login-reveal",
+     "wait": 0.6
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "login-logo",
+     "dump": {
+      "cls": "logoWithText__"
+     }
+    },
+    {
+     "phoenix": "login-card",
+     "dump": {
+      "cls": "authBoxExpanded_"
+     }
+    },
+    {
+     "phoenix": "login-form",
+     "dump": {
+      "cls": "mainLoginContainer_"
+     }
+    },
+    {
+     "phoenix": "login-title",
+     "dump": {
+      "tag": "h1"
+     }
+    },
+    {
+     "phoenix": "login-subtitle",
+     "dump": {
+      "cls": "body-md/normal_",
+      "within": [
+       210,
+       230
+      ],
+      "x_within": [
+       300,
+       400
+      ]
+     }
+    },
+    {
+     "phoenix": "login-email-label",
+     "dump": {
+      "tag": "label",
+      "within": [
+       250,
+       260
+      ]
+     }
+    },
+    {
+     "phoenix": "login-email",
+     "dump": {
+      "tag": "div",
+      "cls": "input_b-mzk1"
+     }
+    },
+    {
+     "phoenix": "login-password-label",
+     "dump": {
+      "tag": "label",
+      "within": [
+       340,
+       360
+      ]
+     }
+    },
+    {
+     "phoenix": "login-password",
+     "dump": {
+      "cls": "container_0PLWhS"
+     }
+    },
+    {
+     "phoenix": "login-reveal",
+     "dump": {
+      "aria": "Voir le mot de passe"
+     }
+    },
+    {
+     "phoenix": "login-forgot",
+     "dump": {
+      "cls": "textButton_",
+      "within": [
+       415,
+       425
+      ]
+     }
+    },
+    {
+     "phoenix": "login-btn",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "login-need-account",
+     "dump": {
+      "cls": "needAccount_"
+     }
+    },
+    {
+     "phoenix": "login-register",
+     "dump": {
+      "cls": "textButton_",
+      "within": [
+       500,
+       515
+      ]
+     }
+    },
+    {
+     "phoenix": "qr-panel",
+     "dump": {
+      "cls": "qrLoginInner_"
+     }
+    },
+    {
+     "phoenix": "qr-box",
+     "dump": {
+      "cls": "qrCode_"
+     }
+    },
+    {
+     "phoenix": "qr-title",
+     "dump": {
+      "tag": "h2"
+     }
+    },
+    {
+     "phoenix": "qr-body",
+     "dump": {
+      "cls": "body-md/normal_",
+      "within": [
+       440,
+       450
+      ]
+     }
+    },
+    {
+     "phoenix": "qr-passkey",
+     "dump": {
+      "cls": "textButton_",
+      "x_within": [
+       760,
+       800
+      ]
+     }
+    }
+   ],
+   "view": "Login, e-mail focused, eye hovered",
+   "note": "isolated logged-out Chromium on https://discord.com (fresh profile, 1280x700, dpr 1.5, fr), no form submitted; Phoenix: automation_host with PHX_LOGGED_OUT=1"
+  },
+  "vanilla-register.json": {
+   "isolate": true,
+   "env": {
+    "PHX_LOGGED_OUT": "1"
+   },
+   "steps": [
+    {
+     "tool": "click",
+     "id": "login-register",
+     "wait": 1
+    },
+    {
+     "tool": "sleep",
+     "id": "register-card",
+     "wait": 0.5
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "register-card",
+     "dump": {
+      "cls": "authBox_"
+     }
+    },
+    {
+     "phoenix": "register-title",
+     "dump": {
+      "tag": "h1"
+     }
+    },
+    {
+     "phoenix": "register-email",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       75,
+       85
+      ]
+     }
+    },
+    {
+     "phoenix": "register-display-name",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       160,
+       175
+      ]
+     }
+    },
+    {
+     "phoenix": "register-username",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       250,
+       260
+      ]
+     }
+    },
+    {
+     "phoenix": "register-password",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       340,
+       350
+      ]
+     }
+    },
+    {
+     "phoenix": "register-reveal",
+     "dump": {
+      "aria": "Voir le mot de passe"
+     }
+    },
+    {
+     "phoenix": "register-dob-day",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       430,
+       440
+      ]
+     }
+    },
+    {
+     "phoenix": "register-dob-month",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       560,
+       570
+      ]
+     }
+    },
+    {
+     "phoenix": "register-dob-year",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       720,
+       730
+      ]
+     }
+    },
+    {
+     "phoenix": "register-promo",
+     "dump": {
+      "cls": "checkboxOption_",
+      "within": [
+       490,
+       500
+      ]
+     }
+    },
+    {
+     "phoenix": "register-consent",
+     "dump": {
+      "cls": "checkboxOption_",
+      "within": [
+       555,
+       570
+      ]
+     }
+    },
+    {
+     "phoenix": "button-register-submit",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "register-login",
+     "dump": {
+      "cls": "textButton_",
+      "within": [
+       675,
+       690
+      ]
+     }
+    }
+   ],
+   "view": "Register, empty",
+   "note": "isolated logged-out Chromium on https://discord.com (fresh profile, 1280x700, dpr 1.5, fr), no form submitted; Phoenix: automation_host with PHX_LOGGED_OUT=1"
+  },
+  "vanilla-register-dob-open.json": {
+   "isolate": true,
+   "env": {
+    "PHX_LOGGED_OUT": "1"
+   },
+   "steps": [
+    {
+     "tool": "click",
+     "id": "login-register",
+     "wait": 1
+    },
+    {
+     "tool": "sleep",
+     "id": "register-card",
+     "wait": 0.5
+    },
+    {
+     "tool": "click",
+     "id": "register-dob-month",
+     "wait": 0.6
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "register-card",
+     "dump": {
+      "cls": "authBox_"
+     }
+    },
+    {
+     "phoenix": "register-title",
+     "dump": {
+      "tag": "h1"
+     }
+    },
+    {
+     "phoenix": "register-email",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       75,
+       85
+      ]
+     }
+    },
+    {
+     "phoenix": "register-display-name",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       160,
+       175
+      ]
+     }
+    },
+    {
+     "phoenix": "register-username",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       250,
+       260
+      ]
+     }
+    },
+    {
+     "phoenix": "register-password",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       340,
+       350
+      ]
+     }
+    },
+    {
+     "phoenix": "register-reveal",
+     "dump": {
+      "aria": "Voir le mot de passe"
+     }
+    },
+    {
+     "phoenix": "register-dob-day",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       430,
+       440
+      ]
+     }
+    },
+    {
+     "phoenix": "register-dob-month",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       560,
+       570
+      ]
+     }
+    },
+    {
+     "phoenix": "register-dob-year",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       720,
+       730
+      ]
+     }
+    },
+    {
+     "phoenix": "register-promo",
+     "dump": {
+      "cls": "checkboxOption_",
+      "within": [
+       490,
+       500
+      ]
+     }
+    },
+    {
+     "phoenix": "register-consent",
+     "dump": {
+      "cls": "checkboxOption_",
+      "within": [
+       555,
+       570
+      ]
+     }
+    },
+    {
+     "phoenix": "button-register-submit",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "register-login",
+     "dump": {
+      "cls": "textButton_",
+      "within": [
+       675,
+       690
+      ]
+     }
+    },
+    {
+     "phoenix": "register-dob-month-popout",
+     "dump": {
+      "cls": "selectDropdown_"
+     }
+    },
+    {
+     "phoenix": "register-dob-month-1",
+     "dump": {
+      "role": "option",
+      "within": [
+       180,
+       190
+      ]
+     }
+    },
+    {
+     "phoenix": "register-dob-month-2",
+     "dump": {
+      "role": "option",
+      "within": [
+       220,
+       230
+      ]
+     }
+    }
+   ],
+   "view": "Register, month list open",
+   "note": "isolated logged-out Chromium on https://discord.com (fresh profile, 1280x700, dpr 1.5, fr), no form submitted; Phoenix: automation_host with PHX_LOGGED_OUT=1"
+  },
+  "vanilla-register-consent-hover.json": {
+   "isolate": true,
+   "env": {
+    "PHX_LOGGED_OUT": "1"
+   },
+   "steps": [
+    {
+     "tool": "click",
+     "id": "login-register",
+     "wait": 1
+    },
+    {
+     "tool": "sleep",
+     "id": "register-card",
+     "wait": 0.5
+    },
+    {
+     "tool": "hover",
+     "id": "button-register-submit",
+     "wait": 1.2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "register-card",
+     "dump": {
+      "cls": "authBox_"
+     }
+    },
+    {
+     "phoenix": "register-title",
+     "dump": {
+      "tag": "h1"
+     }
+    },
+    {
+     "phoenix": "register-email",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       75,
+       85
+      ]
+     }
+    },
+    {
+     "phoenix": "register-display-name",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       160,
+       175
+      ]
+     }
+    },
+    {
+     "phoenix": "register-username",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       250,
+       260
+      ]
+     }
+    },
+    {
+     "phoenix": "register-password",
+     "dump": {
+      "cls": "container_0PLWhS",
+      "within": [
+       340,
+       350
+      ]
+     }
+    },
+    {
+     "phoenix": "register-reveal",
+     "dump": {
+      "aria": "Voir le mot de passe"
+     }
+    },
+    {
+     "phoenix": "register-dob-day",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       430,
+       440
+      ]
+     }
+    },
+    {
+     "phoenix": "register-dob-month",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       560,
+       570
+      ]
+     }
+    },
+    {
+     "phoenix": "register-dob-year",
+     "dump": {
+      "cls": "selectField_",
+      "x_within": [
+       720,
+       730
+      ]
+     }
+    },
+    {
+     "phoenix": "register-promo",
+     "dump": {
+      "cls": "checkboxOption_",
+      "within": [
+       490,
+       500
+      ]
+     }
+    },
+    {
+     "phoenix": "register-consent",
+     "dump": {
+      "cls": "checkboxOption_",
+      "within": [
+       555,
+       570
+      ]
+     }
+    },
+    {
+     "phoenix": "button-register-submit",
+     "dump": {
+      "tag": "button",
+      "cls": "primary_F7qvhY"
+     }
+    },
+    {
+     "phoenix": "register-login",
+     "dump": {
+      "cls": "textButton_",
+      "within": [
+       675,
+       690
+      ]
+     }
+    }
+   ],
+   "view": "Register, disabled submit hovered",
+   "note": "isolated logged-out Chromium on https://discord.com (fresh profile, 1280x700, dpr 1.5, fr), no form submitted; Phoenix: automation_host with PHX_LOGGED_OUT=1; the tooltip is not a ui_tree node yet, so it is not compared"
+  },
+  "vanilla-guild-heights-under-panel.json": {
+   "scene": "guild-chat",
+   "steps": [],
+   "pairs": [
+    {
+     "phoenix": "guilds",
+     "dump": {
+      "cls": "scroller_5dqHTG"
+     }
+    },
+    {
+     "phoenix": "rail-home-icon",
+     "dump": {
+      "cls": "wrapper_hqZPsU",
+      "within": [
+       30,
+       34
+      ]
+     }
+    },
+    {
+     "phoenix": "rail-separator-top",
+     "dump": {
+      "cls": "guildSeparator_3WHVfy",
+      "within": [
+       120,
+       135
+      ]
+     }
+    }
+   ],
+   "view": "Guild channel list and chat heights under the user panel",
+   "note": "reference dump taken 2026-12-09 on the official client, guild text channel at density-default while the account was in a group DM call (Voice Connected panel 101 px, 2026-09-a11y-chassis-target-size bucket 1), so the demo joins the parity call with the same bucket",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1"
+   }
+  },
+  "vanilla-quests-home.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/quest-home",
+     "wait": 2
+    },
+    {
+     "tool": "sleep",
+     "id": "quests-header",
+     "wait": 1
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "quests-header",
+     "dump": {
+      "cls": "headerBar_tSk_LE"
+     }
+    },
+    {
+     "phoenix": "quests-tab-all",
+     "dump": {
+      "cls": "tabWrapper_fgRQ5j",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       455,
+       465
+      ]
+     }
+    },
+    {
+     "phoenix": "quests-tab-claimed",
+     "dump": {
+      "cls": "tabWrapper_fgRQ5j",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       605,
+       615
+      ]
+     }
+    },
+    {
+     "phoenix": "quests-balance",
+     "dump": {
+      "cls": "container_0XT54_"
+     }
+    },
+    {
+     "phoenix": "quests-hero",
+     "dump": {
+      "cls": "wrapper_AOdYmi"
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Quest Home, first tab",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1"
+   }
+  },
+  "vanilla-quests-home-hover.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/quest-home",
+     "wait": 2
+    },
+    {
+     "tool": "sleep",
+     "id": "quests-header",
+     "wait": 1
+    },
+    {
+     "tool": "hover",
+     "id": "quests-tab-claimed",
+     "wait": 1
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "quests-header",
+     "dump": {
+      "cls": "headerBar_tSk_LE"
+     }
+    },
+    {
+     "phoenix": "quests-tab-all",
+     "dump": {
+      "cls": "tabWrapper_fgRQ5j",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       455,
+       465
+      ]
+     }
+    },
+    {
+     "phoenix": "quests-tab-claimed",
+     "dump": {
+      "cls": "tabWrapper_fgRQ5j",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       605,
+       615
+      ]
+     }
+    },
+    {
+     "phoenix": "quests-balance",
+     "dump": {
+      "cls": "container_0XT54_"
+     }
+    },
+    {
+     "phoenix": "quests-hero",
+     "dump": {
+      "cls": "wrapper_AOdYmi"
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Quest Home, second tab hovered",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1"
+   }
+  },
+  "vanilla-quests-claimed.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/quest-home",
+     "wait": 2
+    },
+    {
+     "tool": "sleep",
+     "id": "quests-header",
+     "wait": 1
+    },
+    {
+     "tool": "click",
+     "id": "quests-tab-claimed",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "quests-header",
+     "dump": {
+      "cls": "headerBar_tSk_LE"
+     }
+    },
+    {
+     "phoenix": "quests-tab-all",
+     "dump": {
+      "cls": "tabWrapper_fgRQ5j",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       455,
+       465
+      ]
+     }
+    },
+    {
+     "phoenix": "quests-tab-claimed",
+     "dump": {
+      "cls": "tabWrapper_fgRQ5j",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       605,
+       615
+      ]
+     }
+    },
+    {
+     "phoenix": "quests-balance",
+     "dump": {
+      "cls": "container_0XT54_"
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Quest Home, claimed quests tab",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1"
+   }
+  },
+  "vanilla-discovery-home.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/discovery",
+     "wait": 2
+    },
+    {
+     "tool": "sleep",
+     "id": "discovery-header",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "discovery-header",
+     "dump": {
+      "cls": "headerBar_Y0eJLL"
+     }
+    },
+    {
+     "phoenix": "discovery-tab-0",
+     "dump": {
+      "cls": "tab_uP9HND",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       430,
+       440
+      ]
+     }
+    },
+    {
+     "phoenix": "discovery-tab-1",
+     "dump": {
+      "cls": "tab_uP9HND",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       500,
+       510
+      ]
+     }
+    },
+    {
+     "phoenix": "discovery-hero",
+     "dump": {
+      "cls": "container_-6JdM0"
+     }
+    },
+    {
+     "phoenix": "discovery-hero-title",
+     "dump": {
+      "cls": "title_-6JdM0"
+     }
+    },
+    {
+     "phoenix": "discovery-section-title",
+     "dump": {
+      "cls": "sectionTitle_vA5YGD"
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Discover servers home",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1"
+   }
+  },
+  "vanilla-discovery-category.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/discovery",
+     "wait": 2
+    },
+    {
+     "tool": "sleep",
+     "id": "discovery-header",
+     "wait": 1
+    },
+    {
+     "tool": "click",
+     "id": "discovery-tab-1",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "discovery-header",
+     "dump": {
+      "cls": "headerBar_Y0eJLL"
+     }
+    },
+    {
+     "phoenix": "discovery-tab-0",
+     "dump": {
+      "cls": "tab_uP9HND",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       430,
+       440
+      ]
+     }
+    },
+    {
+     "phoenix": "discovery-tab-1",
+     "dump": {
+      "cls": "tab_uP9HND",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       500,
+       510
+      ]
+     }
+    },
+    {
+     "phoenix": "discovery-hero",
+     "dump": {
+      "cls": "container_-6JdM0"
+     }
+    },
+    {
+     "phoenix": "discovery-hero-title",
+     "dump": {
+      "cls": "title_-6JdM0"
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Discover servers, Gaming category",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1"
+   }
+  },
+  "vanilla-app-directory.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/discovery/applications",
+     "wait": 2
+    },
+    {
+     "tool": "sleep",
+     "id": "discovery-header",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "discovery-header",
+     "dump": {
+      "cls": "headerBar_Y0eJLL"
+     }
+    },
+    {
+     "phoenix": "discovery-tab-0",
+     "dump": {
+      "cls": "tab_uP9HND",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       430,
+       440
+      ]
+     }
+    },
+    {
+     "phoenix": "discovery-hero",
+     "dump": {
+      "cls": "container_-6JdM0"
+     }
+    }
+   ],
+   "view": "App directory home",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared."
+  },
+  "vanilla-app-profile.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/discovery/applications",
+     "wait": 2
+    },
+    {
+     "tool": "sleep",
+     "id": "discovery-header",
+     "wait": 2
+    },
+    {
+     "tool": "click",
+     "glob": "discovery-app-*",
+     "wait": 3
+    },
+    {
+     "tool": "sleep",
+     "id": "app-profile-header",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "app-profile-header",
+     "dump": {
+      "cls": "headerBar_Y0eJLL"
+     }
+    },
+    {
+     "phoenix": "app-profile-banner",
+     "dump": {
+      "cls": "bannerContainer_TZewe0"
+     }
+    },
+    {
+     "phoenix": "app-profile-avatar",
+     "dump": {
+      "cls": "avatar_PLU3Jy"
+     }
+    },
+    {
+     "phoenix": "app-profile-sidebar",
+     "dump": {
+      "cls": "sidebar_ZUH3EY"
+     }
+    }
+   ],
+   "view": "App directory, first featured app page",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared."
+  },
+  "vanilla-shop-promotion.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/shop",
+     "wait": 3
+    },
+    {
+     "tool": "sleep",
+     "id": "shop-header",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "shop-header",
+     "dump": {
+      "cls": "headerBar_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-wishlist",
+     "dump": {
+      "cls": "wishlistButton_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-balance",
+     "dump": {
+      "cls": "container_0XT54_"
+     }
+    },
+    {
+     "phoenix": "shop-tab-0",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       455,
+       465
+      ]
+     }
+    },
+    {
+     "phoenix": "shop-tab-browse",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       585,
+       595
+      ]
+     }
+    },
+    {
+     "phoenix": "shop-hero-0",
+     "dump": {
+      "cls": "heroBlock_XBXDcd"
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Shop home during the 12 Days promotion",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1",
+    "PHX_MOCK_PARITY_SHOP_PROMO": "1"
+   }
+  },
+  "vanilla-shop-narrow.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/shop",
+     "wait": 3
+    },
+    {
+     "tool": "sleep",
+     "id": "shop-header",
+     "wait": 2
+    },
+    {
+     "tool": "click",
+     "id": "shop-tab-more",
+     "wait": 1
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "shop-header",
+     "dump": {
+      "cls": "headerBar_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-wishlist",
+     "dump": {
+      "cls": "wishlistButton_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-balance",
+     "dump": {
+      "cls": "container_0XT54_"
+     }
+    },
+    {
+     "phoenix": "shop-tab-0",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       455,
+       465
+      ]
+     }
+    },
+    {
+     "phoenix": "shop-tab-browse",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       585,
+       595
+      ]
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Shop header with the More menu open, Game Shops expanded",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1",
+    "PHX_MOCK_PARITY_SHOP_PROMO": "1"
+   }
+  },
+  "vanilla-game-shop.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/shop",
+     "wait": 3
+    },
+    {
+     "tool": "sleep",
+     "id": "shop-header",
+     "wait": 2
+    },
+    {
+     "tool": "click",
+     "id": "shop-tab-more",
+     "wait": 1
+    },
+    {
+     "tool": "hover",
+     "glob": "menu-item-*",
+     "text": "Boutiques de jeux",
+     "wait": 1
+    },
+    {
+     "tool": "click",
+     "glob": "menu-item-*",
+     "text": "Marvel Rivals",
+     "wait": 3
+    },
+    {
+     "tool": "sleep",
+     "id": "game-shop-header",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "game-shop-header",
+     "dump": {
+      "cls": "headerContainer_yKeh5i"
+     }
+    },
+    {
+     "phoenix": "game-shop-home",
+     "dump": {
+      "cls": "shopHomeButton_yKeh5i"
+     }
+    },
+    {
+     "phoenix": "game-shop-dropdown",
+     "dump": {
+      "cls": "trigger_GZw1kc"
+     }
+    },
+    {
+     "phoenix": "game-shop-page-0",
+     "dump": {
+      "cls": "titleWrapper_yKeh5i",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       630,
+       640
+      ]
+     }
+    },
+    {
+     "phoenix": "game-shop-page-1",
+     "dump": {
+      "cls": "titleWrapper_yKeh5i",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       690,
+       700
+      ]
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    },
+    {
+     "phoenix": "game-shop-background",
+     "dump": {
+      "cls": "backgroundImageHero_TgTH47"
+     }
+    },
+    {
+     "phoenix": "game-shop-card-0",
+     "dump": {
+      "cls": "cardFullWidth_RGwqSL"
+     }
+    },
+    {
+     "phoenix": "game-shop-card-0-details",
+     "dump": {
+      "cls": "details_RGwqSL",
+      "within": [
+       440,
+       445
+      ]
+     }
+    },
+    {
+     "phoenix": "game-shop-card-0-label",
+     "dump": {
+      "cls": "container_5H91PZ",
+      "within": [
+       434,
+       438
+      ]
+     }
+    },
+    {
+     "phoenix": "game-shop-card-0-name",
+     "dump": {
+      "cls": "itemName_RGwqSL"
+     }
+    },
+    {
+     "phoenix": "game-shop-card-0-wishlist",
+     "dump": {
+      "cls": "wishlistButton_M2FQyv",
+      "within": [
+       114,
+       118
+      ]
+     }
+    },
+    {
+     "phoenix": "game-shop-card-0-buttons",
+     "dump": {
+      "cls": "stack_TWWX0S",
+      "within": [
+       520,
+       525
+      ]
+     },
+     "ignore": [
+      "w"
+     ]
+    },
+    {
+     "phoenix": "game-shop-card-1",
+     "dump": {
+      "cls": "cardSmall_RGwqSL",
+      "within": [
+       540,
+       548
+      ],
+      "x_within": [
+       395,
+       405
+      ]
+     }
+    },
+    {
+     "phoenix": "game-shop-card-1-wishlist",
+     "dump": {
+      "cls": "wishlistButton_M2FQyv",
+      "within": [
+       552,
+       556
+      ],
+      "x_within": [
+       610,
+       620
+      ]
+     }
+    },
+    {
+     "phoenix": "game-shop-wishlist",
+     "dump": {
+      "cls": "iconButton_yKeh5i",
+      "x_within": [
+       1090,
+       1096
+      ]
+     }
+    },
+    {
+     "phoenix": "game-shop-info",
+     "dump": {
+      "cls": "iconButton_yKeh5i",
+      "x_within": [
+       1233,
+       1239
+      ]
+     }
+    }
+   ],
+   "view": "Game shop (Marvel Rivals) opened from the More menu",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero). 2026-12-10: the demo storefront is the account's storefront read on 02/12 (same SKUs, older prices), so the full-width card with its details, label, name, wishlist and hover buttons, and the first small card with its wishlist, are compared too (button widths follow the price text and are not compared on the full-width card; the small card details, label and buttons sit below the 700 px viewport in both the dump and Phoenix, and ui_tree only lists on-screen nodes); the account is in bucket 1 of 2026-10-slayer-storefront-single-sku-wide-header (full-width card and hero background in the dump), which mock_names.py writes into the demo experiments. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1",
+    "PHX_MOCK_PARITY_SHOP_PROMO": "1"
+   }
+  },
+  "vanilla-shop-orbs.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/shop",
+     "wait": 3
+    },
+    {
+     "tool": "sleep",
+     "id": "shop-header",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "shop-header",
+     "dump": {
+      "cls": "headerBar_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-wishlist",
+     "dump": {
+      "cls": "wishlistButton_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-balance",
+     "dump": {
+      "cls": "container_0XT54_"
+     }
+    },
+    {
+     "phoenix": "shop-tab-0",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       455,
+       465
+      ]
+     }
+    },
+    {
+     "phoenix": "shop-tab-browse",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       585,
+       595
+      ]
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Shop Orbs tab",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1",
+    "PHX_MOCK_PARITY_SHOP_PROMO": "1"
+   }
+  },
+  "vanilla-shop-catalog.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/shop",
+     "wait": 3
+    },
+    {
+     "tool": "sleep",
+     "id": "shop-header",
+     "wait": 2
+    },
+    {
+     "tool": "click",
+     "id": "shop-tab-browse",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "shop-header",
+     "dump": {
+      "cls": "headerBar_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-wishlist",
+     "dump": {
+      "cls": "wishlistButton_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-balance",
+     "dump": {
+      "cls": "container_0XT54_"
+     }
+    },
+    {
+     "phoenix": "shop-tab-0",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       455,
+       465
+      ]
+     }
+    },
+    {
+     "phoenix": "shop-tab-browse",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       585,
+       595
+      ]
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Shop Browse catalog with filters",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1",
+    "PHX_MOCK_PARITY_SHOP_PROMO": "1"
+   }
+  },
+  "vanilla-shop-collection.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/shop",
+     "wait": 3
+    },
+    {
+     "tool": "sleep",
+     "id": "shop-header",
+     "wait": 2
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "shop-header",
+     "dump": {
+      "cls": "headerBar_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-wishlist",
+     "dump": {
+      "cls": "wishlistButton_ViLURN"
+     }
+    },
+    {
+     "phoenix": "shop-balance",
+     "dump": {
+      "cls": "container_0XT54_"
+     }
+    },
+    {
+     "phoenix": "shop-tab-0",
+     "dump": {
+      "cls": "navigationMenuItemContainer_C10mff",
+      "within": [
+       30,
+       40
+      ],
+      "x_within": [
+       455,
+       465
+      ]
+     }
+    },
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    }
+   ],
+   "view": "Shop collection page (12 Days of Discord)",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1",
+    "PHX_MOCK_PARITY_SHOP_PROMO": "1"
+   }
+  },
+  "vanilla-nitro-whats-new.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "navigate",
+     "route": "/store",
+     "wait": 2
+    },
+    {
+     "tool": "sleep",
+     "id": "nitro-nav",
+     "wait": 1
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "rtc-panel",
+     "dump": {
+      "cls": "container_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-status",
+     "dump": {
+      "cls": "rtcConnectionStatus_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-ping",
+     "dump": {
+      "cls": "clickablePing_4LJE6I"
+     }
+    },
+    {
+     "phoenix": "voice-status-title",
+     "dump": {
+      "cls": "text_Ybsmt1",
+      "within": [
+       535,
+       545
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-channel-link",
+     "dump": {
+      "cls": "channel_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-noise",
+     "dump": {
+      "aria": "Suppression du bruit optimisée par Krisp"
+     }
+    },
+    {
+     "phoenix": "voice-disconnect",
+     "dump": {
+      "aria": "Déconnecter",
+      "within": [
+       540,
+       550
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-actions",
+     "dump": {
+      "cls": "actionButtons_9U6LUN"
+     }
+    },
+    {
+     "phoenix": "voice-camera",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       18,
+       24
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-screen",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       100,
+       110
+      ]
+     }
+    },
+    {
+     "phoenix": "voice-activity",
+     "dump": {
+      "cls": "button_9U6LUN",
+      "x_within": [
+       186,
+       196
+      ]
+     }
+    },
+    {
+     "phoenix": "nitro-card-1",
+     "dump": {
+      "cls": "card_KD8RnX",
+      "within": [
+       385,
+       395
+      ],
+      "x_within": [
+       400,
+       410
+      ]
+     }
+    },
+    {
+     "phoenix": "nitro-card-inner-1",
+     "dump": {
+      "cls": "card_ualTdV",
+      "within": [
+       385,
+       395
+      ],
+      "x_within": [
+       400,
+       410
+      ]
+     }
+    },
+    {
+     "phoenix": "nitro-card-2",
+     "dump": {
+      "cls": "card_KD8RnX",
+      "within": [
+       385,
+       395
+      ],
+      "x_within": [
+       830,
+       840
+      ]
+     }
+    },
+    {
+     "phoenix": "nitro-card-inner-2",
+     "dump": {
+      "cls": "card_ualTdV",
+      "within": [
+       385,
+       395
+      ],
+      "x_within": [
+       830,
+       840
+      ]
+     }
+    }
+   ],
+   "view": "Nitro home scrolled to What is new",
+   "note": "reference dump taken 2026-12-09 on the official client; Pairs added 2026-12-09: page structure only (header, tabs, toolbar, hero); the demo has other content than the account, so cards and texts are not compared. The page was scrolled to the What is new cards; unscroll puts it back at the top, so the sticky nav bar is not compared here (vanilla-nitro-home measures it). The account was in a group DM call when these dumps were taken (Voice Connected panel, 101 px); PHX_MOCK_PARITY_CALL connects the demo to an unnamed three-recipient group DM (950) so the user panel and the voice panel are compared like in the dump. Each Nitro card is compared twice: nitro-card-N is the 12 px transparent wrapper card_KD8RnX, nitro-card-inner-N the 16 px surface card_ualTdV inside it. The account has the 2026-09-a11y-chassis-target-size experiment (bucket 1, enlarged voice panel: padding-top 6, gap 10, label 24); PHX_MOCK_PARITY_TARGET_SIZE gives the demo the same bucket.",
+   "unscroll": {
+    "container": "mainPageScroller_IRnLy8",
+    "content": "container_IRnLy8",
+    "offset": 0
+   },
+   "env": {
+    "PHX_MOCK_PARITY_CALL": "1",
+    "PHX_MOCK_PARITY_TARGET_SIZE": "1"
+   }
+  },
+  "vanilla-friends-online-activity.json": {
+   "scene": "home",
+   "steps": [
+    {
+     "tool": "click",
+     "id": "friends-tab-online",
+     "wait": 0.8
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "friends-active-now",
+     "dump": {
+      "cls": "nowPlayingColumn_zrUwGA"
+     }
+    },
+    {
+     "phoenix": {
+      "glob": "active-now-card-*"
+     },
+     "dump": {
+      "cls": "itemCard_-7KzVR",
+      "within": [
+       130,
+       135
+      ]
+     },
+     "name": "first Active Now card",
+     "ignore": [
+      "h"
+     ]
+    },
+    {
+     "phoenix": {
+      "glob": "active-now-head-*"
+     },
+     "dump": {
+      "cls": "headerFull_o3hXTo",
+      "within": [
+       130,
+       135
+      ]
+     },
+     "name": "first Active Now card header"
+    }
+   ],
+   "view": "Friends > Online with the Active Now column (voice card, game and app activities)",
+   "note": "reference dump taken 2026-12-10 on the official client, read only, 1280x700 at dpr 1.5, no voice call; the column shows a friend in a guild voice channel (voice card with avatars), plus VLC, GTA V and Visual Studio Code activity cards; the first card and its header are paired (the header is a fixed 36 px grid plus 16 px padding, so it measures whatever the demo activity is; the card height follows its sections, which follow the demo activities, so only its x, y and w are compared)"
+  },
+  "vanilla-members-nameplate.json": {
+   "scene": "guild-chat",
+   "steps": [],
+   "pairs": [
+    {
+     "phoenix": "members",
+     "dump": {
+      "cls": "membersWrap_"
+     }
+    }
+   ],
+   "view": "Member list rows with nameplates and avatar decorations",
+   "note": "reference dump taken 2026-12-10 on the official client, read only, 1280x700 at dpr 1.5, density default, no voice call; two rows (y 485 and 529) carry a nameplate (container_AFi54G behind childContainer_J1Adu_ nameplated_J1Adu_) and an avatar decoration (avatarDecorationContainer_XpIUHy, measured on its foreignObject); PHX_MOCK_PARITY_COLLECTIBLES gives the same collectibles to demo members 2 and 5 (parity file key collectibles, from scripts/parity/mock_names.py) and each row is compared relative to its own member row",
+   "detail": [
+    {
+     "glob": "member-nameplate-[0-9]*",
+     "by": "order",
+     "scope": {
+      "phoenix": "member-item-2",
+      "dump": {
+       "cls": "childContainer_J1Adu_",
+       "within": [
+        485,
+        486
+       ]
+      }
+     },
+     "relative": true,
+     "dump": {
+      "cls": "container_AFi54G"
+     }
+    },
+    {
+     "glob": "member-nameplate-img-*",
+     "by": "order",
+     "scope": {
+      "phoenix": "member-item-2",
+      "dump": {
+       "cls": "childContainer_J1Adu_",
+       "within": [
+        485,
+        486
+       ]
+      }
+     },
+     "relative": true,
+     "dump": {
+      "cls": "img_AFi54G"
+     }
+    },
+    {
+     "glob": "deco-member-avatar-*",
+     "by": "order",
+     "scope": {
+      "phoenix": "member-item-2",
+      "dump": {
+       "cls": "childContainer_J1Adu_",
+       "within": [
+        485,
+        486
+       ]
+      }
+     },
+     "relative": true,
+     "dump": {
+      "cls": "avatarDecorationContainer_XpIUHy",
+      "foreign": true
+     }
+    },
+    {
+     "glob": "member-nameplate-[0-9]*",
+     "by": "order",
+     "scope": {
+      "phoenix": "member-item-5",
+      "dump": {
+       "cls": "childContainer_J1Adu_",
+       "within": [
+        529,
+        530
+       ]
+      }
+     },
+     "relative": true,
+     "dump": {
+      "cls": "container_AFi54G"
+     }
+    },
+    {
+     "glob": "member-nameplate-img-*",
+     "by": "order",
+     "scope": {
+      "phoenix": "member-item-5",
+      "dump": {
+       "cls": "childContainer_J1Adu_",
+       "within": [
+        529,
+        530
+       ]
+      }
+     },
+     "relative": true,
+     "dump": {
+      "cls": "img_AFi54G"
+     }
+    },
+    {
+     "glob": "deco-member-avatar-*",
+     "by": "order",
+     "scope": {
+      "phoenix": "member-item-5",
+      "dump": {
+       "cls": "childContainer_J1Adu_",
+       "within": [
+        529,
+        530
+       ]
+      }
+     },
+     "relative": true,
+     "dump": {
+      "cls": "avatarDecorationContainer_XpIUHy",
+      "foreign": true
+     }
+    }
+   ],
+   "env": {
+    "PHX_MOCK_PARITY_COLLECTIBLES": "1"
+   }
+  },
+  "vanilla-profile-popout-decoration.json": {
+   "scene": "guild-chat",
+   "steps": [
+    {
+     "tool": "click",
+     "id": "members#2",
+     "wait": 0.8,
+     "corner": "l",
+     "dx": 14
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "user-popout",
+     "dump": {
+      "role": "dialog"
+     }
+    },
+    {
+     "phoenix": "profile-popout",
+     "dump": {
+      "cls": "outer_P1YEjQ"
+     }
+    },
+    {
+     "phoenix": "profile-banner",
+     "dump": {
+      "cls": "banner_vNEdYY"
+     }
+    },
+    {
+     "phoenix": "profile-avatar",
+     "dump": {
+      "cls": "avatar_WRLIGC"
+     }
+    }
+   ],
+   "view": "User profile popout of a member with an avatar decoration, a nameplate and a profile effect",
+   "note": "reference dump taken 2026-12-10 on the official client, read only, 1280x700 at dpr 1.5, no voice call; opened from the member list, the popout carries avatarDecoration_ over avatar_WRLIGC, a profileEffects_ZjcCyW layer (300x603) and a light custom theme; PHX_MOCK_PARITY_COLLECTIBLES gives demo member 2 the same decoration; the avatar is compared relative to the popout and the decoration (its foreignObject) relative to the avatar",
+   "env": {
+    "PHX_MOCK_PARITY_COLLECTIBLES": "1"
+   },
+   "detail": [
+    {
+     "glob": "avatar-*",
+     "by": "order",
+     "role": [
+      "avatar"
+     ],
+     "scope": {
+      "phoenix": "user-popout",
+      "dump": {
+       "role": "dialog"
+      }
+     },
+     "relative": true,
+     "dump": {
+      "cls": "avatar_WRLIGC"
+     }
+    },
+    {
+     "glob": "deco-avatar-*",
+     "by": "order",
+     "scope": {
+      "phoenix": "profile-avatar",
+      "dump": {
+       "cls": "avatar_WRLIGC"
+      }
+     },
+     "relative": true,
+     "dump": {
+      "cls": "avatarDecorationContainer_XpIUHy",
+      "foreign": true
+     }
+    }
+   ]
+  },
+  "vanilla-guild-channel-hover.json": {
+   "scene": "guild-chat",
+   "steps": [
+    {
+     "tool": "hover",
+     "id": "channels___1007",
+     "wait": 0.8
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "channels___1006",
+     "dump": {
+      "cls": "link_TNyK-N",
+      "within": [
+       504,
+       512
+      ]
+     },
+     "name": "selected channel link"
+    },
+    {
+     "phoenix": "channels___1007",
+     "dump": {
+      "cls": "link_TNyK-N",
+      "within": [
+       538,
+       546
+      ]
+     },
+     "name": "hovered channel link"
+    },
+    {
+     "phoenix": "channels___1008",
+     "dump": {
+      "cls": "link_TNyK-N",
+      "within": [
+       572,
+       580
+      ]
+     },
+     "name": "next channel link"
+    },
+    {
+     "phoenix": "channel-action-invite-1007",
+     "dump": {
+      "aria": "Inviter dans le salon",
+      "within": [
+       540,
+       548
+      ]
+     },
+     "name": "hovered row invite"
+    },
+    {
+     "phoenix": "channel-action-gear-1007",
+     "dump": {
+      "aria": "Modifier le salon",
+      "within": [
+       540,
+       548
+      ]
+     },
+     "name": "hovered row edit"
+    },
+    {
+     "phoenix": "g-events",
+     "dump": {
+      "cls": "basicChannelRowLink_TNyK-N",
+      "within": [
+       95,
+       96
+      ]
+     },
+     "name": "events row"
+    },
+    {
+     "phoenix": "g-browse",
+     "dump": {
+      "cls": "basicChannelRowLink_TNyK-N",
+      "within": [
+       129,
+       130
+      ]
+     },
+     "name": "channels and roles row"
+    },
+    {
+     "phoenix": "g-members",
+     "dump": {
+      "cls": "basicChannelRowLink_TNyK-N",
+      "within": [
+       163,
+       164
+      ]
+     },
+     "name": "members row"
+    },
+    {
+     "phoenix": "g-boosts",
+     "dump": {
+      "cls": "basicChannelRowLink_TNyK-N",
+      "within": [
+       197,
+       198
+      ]
+     },
+     "name": "server boosts row"
+    },
+    {
+     "phoenix": "guild-top-divider",
+     "dump": {
+      "cls": "sectionDivider_ysO7Gy"
+     },
+     "name": "guild top divider"
+    }
+   ],
+   "view": "Guild channel list with the pointer resting on an unselected, unmuted, read text channel",
+   "note": "reference dump taken 2026-12-10 on the official client, read only, 1280x700 at dpr 1.5, no voice call; hovered row is the unmuted text channel at y 544 (name box 116,544); computed icon colour oklab(0.584697 0.0022063 -0.0119632) at opacity 1, name oklab(0.895351 0.00118113 -0.00387758): the icon keeps its rest colour on hover; no muted channel was visible on this guild, so the muted half of the row is still open; Phoenix hovers #help (1007), the row right under the selected #general like the dump; ui_tree reports the base style of the row, not the gpui hover refinement, so only the boxes and radius of the hovered row compare, not its hover background or name colour; PHX_MOCK_PARITY_LAYOUT adds the uncategorised 🔑┆moderation channel and a fourth Information channel the dump guild has (third in the list, like 🖍️┆auto-rôles in the dump), so the channel rows sit at the dump y",
+   "env": {
+    "PHX_MOCK_PARITY_LAYOUT": "1"
+   }
+  },
+  "vanilla-schedule-modal.json": {
+   "scene": "dm",
+   "steps": [
+    {
+     "tool": "click",
+     "id": "composer-upload",
+     "wait": 0.6
+    },
+    {
+     "tool": "hover",
+     "glob": "menu-item-*",
+     "text": "Programmer un message",
+     "wait": 0.8
+    },
+    {
+     "tool": "click",
+     "glob": "menu-item-*",
+     "text": "Personnalisé...",
+     "wait": 0.8
+    },
+    {
+     "tool": "click",
+     "id": "sched-date",
+     "wait": 0.8
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "modal-programmer-un-message",
+     "dump": {
+      "cls": "container_dvN-MP"
+     }
+    },
+    {
+     "phoenix": "modal-close",
+     "dump": {
+      "aria": "Fermer",
+      "within": [
+       230,
+       240
+      ],
+      "x_within": [
+       820,
+       880
+      ]
+     }
+    },
+    {
+     "phoenix": "sched-date",
+     "dump": {
+      "cls": "container_tafmhI"
+     }
+    },
+    {
+     "phoenix": "sched-time",
+     "dump": {
+      "cls": "selectField_vWC4bk"
+     }
+    },
+    {
+     "phoenix": "button-sched-cancel",
+     "dump": {
+      "cls": "secondary_F7qvhY",
+      "within": [
+       400,
+       415
+      ]
+     }
+    },
+    {
+     "phoenix": "button-sched-set",
+     "dump": {
+      "cls": "primary_F7qvhY",
+      "within": [
+       400,
+       415
+      ]
+     }
+    },
+    {
+     "phoenix": "sched-calendar",
+     "dump": {
+      "cls": "calendarContainer_tafmhI"
+     }
+    },
+    {
+     "phoenix": "sched-month",
+     "dump": {
+      "cls": "react-datepicker__month",
+      "within": [
+       430,
+       440
+      ]
+     }
+    }
+   ],
+   "view": "Schedule message modal (Date / Heure) with the calendar open on the current month",
+   "note": "reference dump taken 2026-12-10 on the official client, read only, 1280x700 at dpr 1.5, no voice call; opened from the composer « + » › Programmer un message › Personnalisé... in a DM, then the Date field clicked; modal container_dvN-MP size-md (480x245 at 400,228), calendar calendarPicker_7yAVe6 (321x366 at 425,334) with react-datepicker__month 280x240; Phoenix opens it with composer-upload › « Programmer un message » › « Personnalisé... » then clicks sched-date; the calendar shows the month of the run, so it is only the same grid when measured in December 2026"
+  },
+  "vanilla-boost-modal.json": {
+   "scene": "guild-chat",
+   "steps": [
+    {
+     "tool": "click",
+     "id": "guild-header",
+     "wait": 0.6
+    },
+    {
+     "tool": "click",
+     "glob": "menu-item-*",
+     "text": "Boost de serveur",
+     "wait": 1.5
+    },
+    {
+     "tool": "sleep",
+     "id": "boost-layer",
+     "wait": 1
+    }
+   ],
+   "pairs": [
+    {
+     "phoenix": "boost-layer",
+     "dump": {
+      "cls": "root_oez3v3"
+     }
+    },
+    {
+     "phoenix": "boost-layer-close",
+     "dump": {
+      "cls": "closeButton_0jpYct"
+     }
+    },
+    {
+     "phoenix": "boost-count",
+     "dump": {
+      "cls": "guildBoostCount_mQ3T6n"
+     }
+    },
+    {
+     "phoenix": "boost-heading",
+     "dump": {
+      "cls": "heading_mQ3T6n"
+     }
+    },
+    {
+     "phoenix": "boost-unavailable",
+     "dump": {
+      "cls": "guildBoostUnavailableNotice_Jru8ph"
+     }
+    },
+    {
+     "phoenix": "button-boost-layer-cta",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       550,
+       560
+      ],
+      "x_within": [
+       460,
+       470
+      ]
+     }
+    },
+    {
+     "phoenix": "button-boost-layer-nitro",
+     "dump": {
+      "cls": "button_F7qvhY",
+      "within": [
+       550,
+       560
+      ],
+      "x_within": [
+       660,
+       670
+      ]
+     }
+    }
+   ],
+   "view": "Server Boost page opened from the server name menu",
+   "note": "reference dump taken 2026-12-10 on the official client, read only, 1280x700 at dpr 1.5, no voice call; server name menu › Boost de serveur (guild-header-popout-premium-subscribe) on a guild with no boost, page at scroll 0 with the pointer on the title bar; full window layer_Fd0FEH, close button closeButton_0jpYct 40x40 at 1216,24, boost count guildBoostCount_mQ3T6n; purchase is unavailable on the account (« Achat de boosts actuellement indisponible » pill); PHX_MOCK_PARITY_BOOST drops demo guild 100 to 0 boosts and makes the demo account a premium group member, Phoenix opens it with guild-header › « Boost de serveur »; the server name is not paired (the demo guild has another name, the column is as wide as the name)",
+   "env": {
+    "PHX_MOCK_PARITY_BOOST": "1"
+   }
   }
  },
  "scenes": {
@@ -3136,6 +10536,28 @@
       "cls": "channelTextArea_z_gUBg"
      }
     }
+   ],
+   "detail": [
+    {
+     "glob": "sidebar#*",
+     "role": [
+      "channel"
+     ],
+     "by": "text",
+     "scope": {
+      "phoenix": "sidebar",
+      "dump": {
+       "cls": "scroller_Bce46W"
+      }
+     },
+     "dump": {
+      "climb": "dm_zln_tS"
+     },
+     "ignore": [
+      "x",
+      "w"
+     ]
+    }
    ]
   },
   "home": {
@@ -3174,6 +10596,26 @@
      "dump": {
       "climb": "member_Iy0c7A"
      }
+    },
+    {
+     "glob": "sidebar#*",
+     "role": [
+      "channel"
+     ],
+     "by": "text",
+     "scope": {
+      "phoenix": "sidebar",
+      "dump": {
+       "cls": "scroller_Bce46W"
+      }
+     },
+     "dump": {
+      "climb": "dm_zln_tS"
+     },
+     "ignore": [
+      "x",
+      "w"
+     ]
     }
    ]
   },

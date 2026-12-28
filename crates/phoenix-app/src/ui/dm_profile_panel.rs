@@ -110,6 +110,49 @@ impl DmProfileHost for PhoenixApp {
     fn dm_banner_buttons(&self, user: Id, cx: &mut Context<Self>) -> Div {
         crate::ui::profile::banner_buttons(self, user, None, 8., cx)
     }
+
+    fn open_activity_link(&mut self, label: SharedString, url: String, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        crate::ui::modals::leave_link::click(self, &label, &url, window, cx)
+    }
+
+    fn popular_commands(&self, user: Id, cx: &mut Context<Self>) -> Vec<(SharedString, SharedString, SharedString)> {
+        let ids = self.people.profiles.get(&user).map(|p| p.popular_commands.clone()).unwrap_or_default();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        phoenix_chat_ui::slash_state::ensure_loaded(self, cx);
+        phoenix_chat_ui::slash_state::cached_commands(self, cx)
+            .into_iter()
+            .filter(|c| c.kind == 1 && !c.nsfw && c.id.parse::<u64>().is_ok_and(|id| ids.contains(&Id(id))) && !top_level_subcommands(&c.raw))
+            .map(|c| (c.id.into(), c.name.into(), c.description.into()))
+            .collect()
+    }
+
+    fn pick_popular_command(&mut self, id: SharedString, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let Some(cmd) = phoenix_chat_ui::slash_state::cached_commands(self, cx).into_iter().find(|c| c.id == id.as_ref()) else { return };
+        phoenix_chat_ui::slash_state::fill(self, &cmd, window, cx);
+        self.composer.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    fn open_wishlist_item(&mut self, owner: Id, sku: SharedString, cx: &mut Context<Self>) {
+        let Ok(id) = sku.parse::<u64>() else {
+            self.open_profile_modal_at(owner, phoenix_profile_ui::card::TAB_WISHLIST, cx);
+            return;
+        };
+        let fut = self.backend.storefront_skus(vec![id]);
+        cx.spawn(async move |this, cx| {
+            let found = fut.await.ok().and_then(|v| v.into_iter().find(|l| l.sku == id));
+            let _ = this.update(cx, |a, cx| match found {
+                Some(l) => a.open_shop_product(l, cx),
+                None => a.open_profile_modal_at(owner, phoenix_profile_ui::card::TAB_WISHLIST, cx),
+            });
+        })
+        .detach();
+    }
+}
+
+fn top_level_subcommands(raw: &serde_json::Value) -> bool {
+    raw.get("options").and_then(serde_json::Value::as_array).is_some_and(|o| o.iter().any(|o| matches!(o.get("type").and_then(serde_json::Value::as_u64), Some(1 | 2))))
 }
 
 impl DmPanelHost for PhoenixApp {

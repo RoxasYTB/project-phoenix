@@ -1771,11 +1771,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         let mirrored = self.arrows_mirrored(cx);
         self.select_all_cursors_to(
             move |s, sel| {
-                if mirrored {
-                    s.next_boundary(sel.cursor_offset())
-                } else {
-                    s.previous_boundary(sel.cursor_offset())
-                }
+                s.visual_target(sel.cursor_offset(), false).unwrap_or_else(|| {
+                    if mirrored {
+                        s.next_boundary(sel.cursor_offset())
+                    } else {
+                        s.previous_boundary(sel.cursor_offset())
+                    }
+                })
             },
             cx,
         );
@@ -1785,11 +1787,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         let mirrored = self.arrows_mirrored(cx);
         self.select_all_cursors_to(
             move |s, sel| {
-                if mirrored {
-                    s.previous_boundary(sel.cursor_offset())
-                } else {
-                    s.next_boundary(sel.cursor_offset())
-                }
+                s.visual_target(sel.cursor_offset(), true).unwrap_or_else(|| {
+                    if mirrored {
+                        s.previous_boundary(sel.cursor_offset())
+                    } else {
+                        s.next_boundary(sel.cursor_offset())
+                    }
+                })
             },
             cx,
         );

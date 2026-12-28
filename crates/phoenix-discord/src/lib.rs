@@ -27,6 +27,7 @@ pub mod preupload;
 pub mod self_presence;
 pub mod qos_store;
 pub mod network;
+pub mod science;
 pub mod subscriptions;
 pub use profile_edit::bodies as profile_edit_bodies;
 pub mod store;
@@ -138,13 +139,16 @@ struct Session {
     pending_acks: Mutex<HashSet<u64>>,
     subs: subscriptions::Subscriptions,
     last_typing: Mutex<Option<(u64, Instant)>>,
-    notify: Mutex<phoenix_backend::types::notify_prefs::NotifyPrefs>,
+    notify: Mutex<Arc<phoenix_backend::types::notify_prefs::NotifyPrefs>>,
     new_notifications: bool,
     presence: Mutex<self_presence::Local>,
+    science: Arc<science::ScienceSession>,
 }
 
+type SavedToken = tokio::task::JoinHandle<Result<Option<Secret>, String>>;
+
 struct Inner {
-    rt: tokio::runtime::Runtime,
+    rt: tokio::runtime::Handle,
     sink: Mutex<Option<EventSink>>,
     session: Mutex<Option<Arc<Session>>>,
     mfa_ticket: Mutex<Option<Secret>>,
@@ -155,6 +159,7 @@ struct Inner {
     pre_rest: Mutex<Option<RestClient>>,
     pre_session_pages: Mutex<Vec<Vec<api::Message>>>,
     store: Arc<dyn TokenStore>,
+    saved_token: Mutex<Option<SavedToken>>,
     props: ClientProperties,
 }
 
@@ -196,16 +201,15 @@ impl DiscordBackend {
     }
 
     pub fn with_store(store: Arc<dyn TokenStore>) -> Self {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("phoenix-net")
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
+        let rt = phoenix_api::net::handle();
         let _ = std::thread::Builder::new().name("phoenix-buildinfo".into()).spawn(|| {
             phoenix_api::BuildInfo::refresh_cache();
         });
-        snapshot::preload();
+        snapshot::preload_once();
+        let saved_token = {
+            let store = store.clone();
+            rt.spawn_blocking(move || store.load())
+        };
         Self {
             inner: Arc::new(Inner {
                 rt,
@@ -219,13 +223,14 @@ impl DiscordBackend {
                 pre_rest: Mutex::new(None),
                 pre_session_pages: Mutex::new(Vec::new()),
                 store,
+                saved_token: Mutex::new(Some(saved_token)),
                 props: ClientProperties::current(),
             }),
         }
     }
 
     pub fn http_client(&self) -> Arc<dyn gpui::http_client::HttpClient> {
-        Arc::new(http::CdnHttpClient::new(self.inner.rt.handle().clone(), self.inner.props.user_agent()))
+        Arc::new(http::CdnHttpClient::new(self.inner.rt.clone(), self.inner.props.user_agent()))
     }
 
     fn spawn<T, F>(&self, f: impl FnOnce(Arc<Inner>) -> F) -> BoxFuture<T>
@@ -279,20 +284,25 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
     phoenix_base::perf::mark("connect_start");
     let rest = RestClient::new(token.expose(), inner.props.clone());
     rest.set_referer_route(&current_route());
-    let early = rest.clone();
-    tokio::spawn(async move { early.fetch_experiments().await.ok() });
+    if !rest.has_discord_cookies() {
+        let _ = rest.bootstrap_cookies().await;
+    } else {
+        let early = rest.clone();
+        tokio::spawn(async move { early.fetch_experiments().await.ok() });
+    }
     let mut cfg = GatewayConfig::new(token.expose());
     cfg.properties = inner.props.clone();
     cfg.raw_dispatch = (!adding).then(snapshot::hook);
     cfg.derived_qos = qos_store::load(token.expose());
     let (foregrounded, rtc_connected) = activity();
     cfg.qos = phoenix_api::gateway::QosPayload::new(foregrounded, rtc_connected);
-    let core = if remember || adding { None } else { tokio::task::spawn_blocking(snapshot::take_core).await.ok().flatten() };
-    if let Some(c) = &core {
-        cfg.resume = c.resume.clone();
+    let hint = if remember || adding || !snapshot::may_resume() { None } else { tokio::task::spawn_blocking(snapshot::resume_hint).await.ok().flatten() };
+    let identify = hint.is_some().then(|| cfg.clone());
+    if let Some(h) = &hint {
+        cfg.resume = Some(h.clone());
         phoenix_base::perf::mark("gateway_resume_attempt");
     }
-    let (gateway, mut rx) = Gateway::spawn(cfg);
+    let (mut gateway, mut rx) = Gateway::spawn(cfg);
     if let Err(e) = rest.get_me().await {
         gateway.shutdown();
         return Err(match e {
@@ -304,10 +314,15 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
         });
     }
     phoenix_base::perf::span("rest_get_me", t0);
-    if let Some(snapshot::Core { cache, ready, adapter, .. }) = core {
-        let data = convert::build_ready(&cache, &ready, &adapter.prefs);
-        phoenix_base::perf::span("resume_session_built", t0);
-        return Ok(start_session(&inner, rest, gateway, cache, &ready, adapter, rx, data));
+    if let (Some(h), Some(identify)) = (hint, identify) {
+        let core = tokio::task::spawn_blocking(move || snapshot::take_core(&h)).await.ok().flatten();
+        if let Some(snapshot::Core { cache, ready, adapter, .. }) = core {
+            let data = convert::build_ready(&cache, &ready, &adapter.prefs);
+            phoenix_base::perf::span("resume_session_built", t0);
+            return Ok(start_session(&inner, rest, gateway, cache, &ready, adapter, rx, data));
+        }
+        gateway.shutdown();
+        (gateway, rx) = Gateway::spawn(identify);
     }
     let cache = Cache::default();
 
@@ -335,6 +350,7 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
             return Err(e);
         }
     };
+    let _ = tokio::task::spawn_blocking(snapshot::settle).await;
 
     if adding {
         replace_session(&inner).await;
@@ -347,6 +363,9 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
         avatar: ready.user.avatar.clone(),
     };
     let account_token = token.clone();
+    if remember {
+        inner.saved_token.lock().take();
+    }
     if remember && let Err(e) = store_op(&inner.store, move |s| s.save(&token)).await {
         tracing_warn(&format!("could not save token to the keyring: {e}"));
     }
@@ -373,6 +392,7 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
 async fn replace_session(inner: &Arc<Inner>) {
     let old = inner.session.lock().take();
     if let Some(old) = old {
+        old.science.shutdown();
         old.gateway.shutdown();
         let _ = tokio::task::spawn_blocking(|| {
             snapshot::clear();
@@ -395,6 +415,7 @@ fn start_session(
 ) -> ReadyData {
     phoenix_backend::session::set_session_id(&ready.session_id);
     let adapter = Arc::new(Mutex::new(adapter));
+    let science = science::ScienceSession::start(rest.clone(), ready);
     let session = Arc::new(Session {
         rest,
         gateway,
@@ -404,12 +425,13 @@ fn start_session(
         pending_acks: Mutex::new(HashSet::new()),
         subs: Default::default(),
         last_typing: Mutex::new(None),
-        notify: Mutex::new(phoenix_backend::types::notify_prefs::NotifyPrefs::from_ready_with_defaults(
+        notify: Mutex::new(Arc::new(phoenix_backend::types::notify_prefs::NotifyPrefs::from_ready_with_defaults(
             ready.user_guild_settings.as_ref(),
             ready.guilds.iter().map(|g| (g.id.0, phoenix_backend::types::notify_prefs::Level::from_default(g.properties.default_message_notifications))).collect(),
-        )),
+        ))),
         new_notifications: inbox::new_notifications(ready.notification_settings.as_ref()),
         presence: Mutex::new(self_presence::Local::from_base64(ready.user_settings_proto.as_deref())),
+        science,
     });
     pins::init(&session.cache);
     phoenix_api::rest::experiments::set_apex(ready.apex_experiments.as_ref());
@@ -498,6 +520,10 @@ fn resync_events(cache: &phoenix_api::Cache, ev: &GatewayEvent) -> Option<Vec<Ga
     }
 }
 
+fn ui_only(ev: &GatewayEvent) -> bool {
+    matches!(ev, GatewayEvent::PresenceUpdate(_) | GatewayEvent::GuildMemberListUpdate(_) | GatewayEvent::TypingStart(_) | GatewayEvent::HeartbeatAck { .. })
+}
+
 async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<GatewayEvent>) {
     let mut derived = std::collections::VecDeque::new();
     loop {
@@ -519,8 +545,10 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
             derived.extend(evs);
             continue;
         }
-        s.cache.apply(&ev);
-        msg_cache::on_gateway(&ev);
+        if !s.cache.apply(&ev) && !ui_only(&ev) {
+            phoenix_backend::live_revision::bump();
+        }
+        msg_cache::on_gateway(&ev, &s.cache);
         if matches!(
             ev,
             GatewayEvent::VoiceStateUpdate(_)
@@ -553,6 +581,7 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
             _ => {}
         }
         if let GatewayEvent::Ready(r) = &ev {
+            s.science.on_ready(r);
             *s.presence.lock() = self_presence::Local::from_base64(r.user_settings_proto.as_deref());
             self_presence::send(&s);
             pins::init(&s.cache);
@@ -591,12 +620,13 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
             inner.emit(AppEvent::Parity(e));
         }
         nav::on_gateway(&s.cache, &ev).into_iter().for_each(|e| inner.emit(e));
-        if let GatewayEvent::MessageCreate(m) = &ev
-            && *s.selected_channel.lock() == Some(m.channel_id)
-            && m.author.id != s.adapter.lock().me
-        {
-            s.adapter.lock().mark_read(m.channel_id.0, m.id.0);
-            schedule_ack(&s, m.channel_id, m.id);
+        if let GatewayEvent::MessageCreate(m) = &ev {
+            let selected = *s.selected_channel.lock();
+            let me = s.adapter.lock().me;
+            if should_auto_ack_incoming(activity().0, chat_at_bottom(), selected, m.channel_id, m.author.id, me) {
+                s.adapter.lock().mark_read(m.channel_id.0, m.id.0);
+                schedule_ack(&s, m.channel_id, m.id);
+            }
         }
         let events = s.adapter.lock().map(&s.cache, &ev);
         if let GatewayEvent::MessageCreate(m) = &ev {
@@ -621,18 +651,42 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
 
 static ACTIVITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
 static MEMBERS_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static CHAT_AT_BOTTOM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 fn idle_unsubscribe(s: &Session) {
     let me = s.adapter.lock().me;
     let mut keep: Vec<api::Snowflake> = s.cache.guilds().iter().map(|g| g.id).filter(|g| s.cache.voice_states(Some(*g)).iter().any(|v| v.user_id == me)).collect();
     let selected = *s.selected_channel.lock();
     keep.extend(selected.and_then(|c| s.cache.channel(c)).and_then(|c| c.guild_id));
-    s.subs.idle(&s.gateway, &keep);
+    let cleared = s.subs.idle(&s.gateway, &keep);
+    s.adapter.lock().forget_lists(&cleared);
 }
 
 fn activity() -> (bool, bool) {
     let v = ACTIVITY.load(std::sync::atomic::Ordering::Relaxed);
     (v & 1 != 0, v & 2 != 0)
+}
+
+fn chat_at_bottom() -> bool {
+    CHAT_AT_BOTTOM.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn should_auto_ack_incoming(
+    foregrounded: bool,
+    at_bottom: bool,
+    selected: Option<api::Snowflake>,
+    channel: api::Snowflake,
+    author: api::Snowflake,
+    me: api::Snowflake,
+) -> bool {
+    foregrounded && at_bottom && selected == Some(channel) && author != me
+}
+
+fn ack_target_message(last_read: Option<u64>, scheduled: api::Snowflake) -> Option<api::Snowflake> {
+    if last_read.is_some_and(|r| r < scheduled.0) {
+        return None;
+    }
+    Some(last_read.map(api::Snowflake).unwrap_or(scheduled))
 }
 
 pub static NO_ACKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -675,16 +729,17 @@ fn schedule_ack(s: &Arc<Session>, channel: api::Snowflake, msg: api::Snowflake) 
     tokio::spawn(async move {
         tokio::time::sleep(ack_delay(mentioned)).await;
         s.pending_acks.lock().remove(&channel.0);
-        if s.adapter.lock().prefs.reads.get(&channel.0).is_some_and(|r| r.last_read < msg.0) {
-            return;
+        let read_to = s.adapter.lock().prefs.reads.get(&channel.0).map(|r| r.last_read);
+        let Some(last) = ack_target_message(read_to, msg) else { return };
+        if s.rest.ack_message(channel, last).await.is_ok() {
+            let guild = s.cache.channel(channel).and_then(|c| c.guild_id).map(|g| g.0);
+            s.science.track_ack(channel.0, guild);
         }
-        let last = s.cache.channel(channel).and_then(|c| c.last_message_id).unwrap_or(msg);
-        let _ = s.rest.ack_message(channel, last).await;
     });
 }
 
 impl Backend for DiscordBackend {
-    fn notify_prefs(&self) -> Option<phoenix_backend::types::notify_prefs::NotifyPrefs> {
+    fn notify_prefs(&self) -> Option<Arc<phoenix_backend::types::notify_prefs::NotifyPrefs>> {
         Some(self.inner.session.lock().as_ref()?.notify.lock().clone())
     }
 
@@ -722,7 +777,12 @@ impl Backend for DiscordBackend {
 
     fn restore_session(&self) -> Option<BoxFuture<ReadyData>> {
         Some(self.spawn(move |inner| async move {
-            let tok = store_op(&inner.store, |s| s.load()).await.map_err(|e| {
+            let saved = inner.saved_token.lock().take();
+            let tok = match saved {
+                Some(h) => h.await.map_err(|e| e.to_string()).flatten(),
+                None => store_op(&inner.store, |s| s.load()).await,
+            };
+            let tok = tok.map_err(|e| {
                 tracing_warn(&format!("keyring unavailable: {e}"));
                 err("")
             })?;
@@ -786,14 +846,30 @@ impl Backend for DiscordBackend {
         self.inner.suspended_token.lock().take();
     }
 
+    fn request_stream(&self, channel: Id, target: Id, application_id: Option<String>, party: Option<String>, session: Option<String>) -> BoxFuture<()> {
+        self.with_session(move |_, s| async move {
+            let session = session.unwrap_or_else(phoenix_backend::session::session_id);
+            s.rest.request_stream(sf(channel), sf(target), application_id.as_deref(), party.as_deref(), &session).await.map(drop).map_err(api_err)
+        })
+    }
+
     fn request_suspended_review(&self, violation: u64, signal: Option<u8>, note: String) -> BoxFuture<()> {
         self.request_suspended_review_impl(violation, signal, note)
+    }
+
+    fn safety_hub(&self) -> BoxFuture<phoenix_backend::backend::SuspendedHub> {
+        self.safety_hub_impl()
+    }
+
+    fn request_review(&self, violation: u64, signal: Option<u8>, note: String) -> BoxFuture<()> {
+        self.request_review_impl(violation, signal, note)
     }
 
     fn shutdown(&self) {
         if let Some(s) = self.inner.session.lock().as_ref() {
             s.gateway.shutdown();
         }
+        snapshot::flush();
     }
 
     fn load_settings(&self) -> BoxFuture<phoenix_backend::types::synced::SyncedSettings> {
@@ -1131,6 +1207,7 @@ impl Backend for DiscordBackend {
 
     fn logout(&self) -> BoxFuture<()> {
         self.spawn(move |inner| async move {
+            inner.saved_token.lock().take();
             inner.mfa_ticket.lock().take();
             inner.mfa_instance.lock().take();
             inner.suspended_token.lock().take();
@@ -1213,6 +1290,9 @@ impl Backend for DiscordBackend {
             let ch = sf(channel);
             *s.selected_channel.lock() = Some(ch);
             let c = s.cache.channel(ch);
+            let channel_type = c.as_ref().map_or(0, |c| c.kind.value());
+            let guild_id = c.as_ref().and_then(|c| c.guild_id).map(|g| g.0);
+            s.science.track_channel_opened(ch.0, channel_type, guild_id);
             if let Some(g) = c.as_ref().and_then(|c| c.guild_id) {
                 if MEMBERS_SHOWN.load(std::sync::atomic::Ordering::Relaxed) {
                     s.subs.channel(&s.gateway, g, ch, vec![subscriptions::FIRST_RANGE], true);
@@ -1222,13 +1302,35 @@ impl Backend for DiscordBackend {
             }
             let shown = s.adapter.lock().show_list(&s.cache, ch);
             shown.into_iter().for_each(|e| inner.emit(e));
-            if let Some(last) = c.and_then(|c| c.last_message_id) {
+            if activity().0
+                && let Some(last) = c.and_then(|c| c.last_message_id)
+            {
                 let was_unread =
                     s.adapter.lock().prefs.reads.get(&ch.0).is_none_or(|r| r.last_read < last.0 || r.mentions > 0);
                 if was_unread {
                     schedule_ack(&s, ch, last);
                 }
                 s.adapter.lock().mark_read(ch.0, last.0);
+            }
+            Ok(())
+        })
+    }
+
+    fn mark_channel_read(&self, channel: Id) -> BoxFuture<()> {
+        self.with_session(move |inner, s| async move {
+            let ch = sf(channel);
+            if let Some(last) = s.cache.channel(ch).and_then(|c| c.last_message_id) {
+                let was_unread =
+                    s.adapter.lock().prefs.reads.get(&ch.0).is_none_or(|r| r.last_read < last.0 || r.mentions > 0);
+                if was_unread {
+                    schedule_ack(&s, ch, last);
+                }
+                let events = {
+                    let mut a = s.adapter.lock();
+                    a.mark_read(ch.0, last.0);
+                    a.read_events(&s.cache, ch)
+                };
+                events.into_iter().for_each(|e| inner.emit(e));
             }
             Ok(())
         })
@@ -1246,12 +1348,12 @@ impl Backend for DiscordBackend {
         self.prefetch_impl(channel)
     }
 
-    fn has_cached_messages(&self, channel: Id) -> bool {
-        msg_cache::has_page(channel.0)
+    fn page_is_fresh(&self, channel: Id) -> bool {
+        msg_cache::has_fresh(channel.0)
     }
 
-    fn recent_cached_channels(&self, n: usize) -> Vec<Id> {
-        msg_cache::recent_on_disk(n).into_iter().map(Id).collect()
+    fn fresh_page(&self, channel: Id) -> Option<Vec<Message>> {
+        msg_cache::fresh_page(channel.0).map(|msgs| msgs.iter().map(convert::message).collect())
     }
 
     fn restore_cached(&self) -> Option<BoxFuture<ReadyData>> {
@@ -1309,6 +1411,13 @@ impl Backend for DiscordBackend {
         })
     }
 
+    fn set_message_flags(&self, channel: Id, msg: Id, flags: u64) -> BoxFuture<Message> {
+        self.with_session(move |_, s| async move {
+            let m = s.rest.patch_message_flags(sf(channel), sf(msg), flags).await.map_err(api_err)?;
+            Ok(convert::message(&m))
+        })
+    }
+
     fn delete_message(&self, channel: Id, msg: Id) -> BoxFuture<()> {
         self.with_session(move |_, s| async move { s.rest.delete_message(sf(channel), sf(msg)).await.map_err(api_err) })
     }
@@ -1359,6 +1468,9 @@ impl Backend for DiscordBackend {
                 msg.components = phoenix_api::rest::uploads::announcement_components(&msg.content, &files, hero);
                 msg.content.clear();
                 msg.flags = Some(phoenix_api::rest::uploads::FLAG_IS_COMPONENTS_V2);
+            }
+            if phoenix_backend::silent::is_marked(nonce) {
+                msg.flags = Some(msg.flags.unwrap_or(0) | phoenix_model::SUPPRESS_NOTIFICATIONS);
             }
             let attachments = if files.is_empty() {
                 Vec::new()
@@ -1425,7 +1537,7 @@ impl Backend for DiscordBackend {
         use phoenix_voice::audio::voice_message as vm;
         self.with_session(move |_, s| async move {
             reset_typing(&s.last_typing, channel.0);
-            let mut msg = CreateMessage::text(String::new());
+            let mut msg = CreateMessage::text(String::new()).with_location("voice_message");
             msg.nonce = Some(nonce.to_string());
             msg.flags = Some(vm::FLAG_IS_VOICE_MESSAGE);
             if let Some((r, mention)) = reply {
@@ -1610,6 +1722,9 @@ impl Backend for DiscordBackend {
             let _ = s.gateway.set_activity(foregrounded, rtc_connected);
         }
     }
+    fn set_chat_at_bottom(&self, at_bottom: bool) {
+        CHAT_AT_BOTTOM.store(at_bottom, std::sync::atomic::Ordering::Relaxed);
+    }
     fn set_members_shown(&self, shown: bool) {
         if MEMBERS_SHOWN.swap(shown, std::sync::atomic::Ordering::Relaxed) == shown || !shown {
             return;
@@ -1716,6 +1831,9 @@ impl Backend for DiscordBackend {
             s.rest.request_json(reqwest::Method::GET, &path, None).await.map_err(api_err)
         })
     }
+    fn channel_summaries(&self, channel: Id) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move { s.rest.request_json(reqwest::Method::GET, &format!("/channels/{}/summaries", channel.0), None).await.map_err(api_err) })
+    }
     fn directory_get(&self, path: String) -> BoxFuture<serde_json::Value> {
         self.with_session(move |_, s| async move {
             if !phoenix_backend::rest::discovery::directory_path_allowed(&path) {
@@ -1757,6 +1875,9 @@ impl Backend for DiscordBackend {
     }
     fn storefront_promotions(&self) -> BoxFuture<serde_json::Value> {
         self.with_session(move |_, s| async move { s.rest.get_storefront_promotions().await.map_err(api_err) })
+    }
+    fn sequenced_offers(&self) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move { s.rest.get_sequenced_offers().await.map_err(api_err) })
     }
     fn game_shops(&self) -> BoxFuture<serde_json::Value> {
         self.with_session(move |_, s| async move {
@@ -1965,5 +2086,28 @@ mod ack_tests {
         assert!(!super::ack_allowed(channel));
         set_automation_opt_in(false);
         assert!(super::ack_allowed(channel));
+    }
+
+    #[test]
+    fn incoming_auto_ack_requires_foreground_bottom_and_other_author() {
+        let ch = super::api::Snowflake(100);
+        let other_ch = super::api::Snowflake(200);
+        let me = super::api::Snowflake(1);
+        let other = super::api::Snowflake(2);
+        assert!(super::should_auto_ack_incoming(true, true, Some(ch), ch, other, me));
+        assert!(!super::should_auto_ack_incoming(false, true, Some(ch), ch, other, me));
+        assert!(!super::should_auto_ack_incoming(true, false, Some(ch), ch, other, me));
+        assert!(!super::should_auto_ack_incoming(true, true, Some(other_ch), ch, other, me));
+        assert!(!super::should_auto_ack_incoming(true, true, None, ch, other, me));
+        assert!(!super::should_auto_ack_incoming(true, true, Some(ch), ch, me, me));
+    }
+
+    #[test]
+    fn pending_ack_clamps_to_last_read_and_skips_background_messages() {
+        let scheduled = super::api::Snowflake(50);
+        assert_eq!(super::ack_target_message(Some(50), scheduled), Some(super::api::Snowflake(50)));
+        assert_eq!(super::ack_target_message(Some(60), scheduled), Some(super::api::Snowflake(60)));
+        assert_eq!(super::ack_target_message(Some(49), scheduled), None);
+        assert_eq!(super::ack_target_message(None, scheduled), Some(scheduled));
     }
 }

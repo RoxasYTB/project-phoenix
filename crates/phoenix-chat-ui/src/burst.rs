@@ -314,21 +314,7 @@ pub fn http_get(url: &str) -> Option<Vec<u8>> {
     if phoenix_api::offline::active() {
         return None;
     }
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
-    rt.block_on(async {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .ok()?;
-        let r = client.get(url).send().await.ok()?;
-        if !r.status().is_success() {
-            return None;
-        }
-        Some(r.bytes().await.ok()?.to_vec())
-    })
+    phoenix_base::net::get(url, Some(Duration::from_secs(15)))
 }
 
 fn web_map() -> Option<&'static str> {
@@ -627,6 +613,10 @@ pub fn seen(key: &Key, token: &str, emoji_id: Option<Id>, accent: (u8, u8, u8), 
         e.accent = accent;
         e.count = count;
     });
+}
+
+pub fn any_replaying() -> bool {
+    phoenix_media::emoji::animate_emoji() && SEEN.with(|s| s.borrow().values().any(|e| !e.done))
 }
 
 pub fn tick<T: 'static>(cx: &mut Context<T>) {

@@ -13,6 +13,8 @@ pub fn render<H: FriendsHost>(app: &mut H, cx: &mut Context<H>) -> AnyElement {
     let source = if spam { app.nav().spam_requests.clone() } else { app.nav().message_requests.clone() };
     let present: Vec<Id> = source.into_iter().filter(|c| app.channel(*c).is_some()).collect();
     let ids = sorted(&present, |c| app.backend().channel_last_message(c));
+    load_previews(app, &ids, cx);
+    let panel = side_panel(app, &ids, cx);
     for ch in &ids {
         if let Some(u) = app.channel(*ch).and_then(|c| c.voice_users.first().copied()) {
             app.ensure_dm_profile(u, cx);
@@ -45,16 +47,42 @@ pub fn render<H: FriendsHost>(app: &mut H, cx: &mut Context<H>) -> AnyElement {
         }
         list.into_any_element()
     };
-    div()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .flex()
-        .flex_col()
-        .bg(c(Palette::BG_PRIMARY))
-        .child(header(app, spam, cx))
-        .child(body)
-        .into_any_element()
+    let page = div().flex_1().min_w_0().h_full().flex().flex_col().bg(c(Palette::BG_PRIMARY)).child(header(app, spam, cx)).child(body);
+    match panel {
+        Some(p) => div().flex_1().min_w_0().h_full().flex().flex_row().child(page).child(p).into_any_element(),
+        None => page.into_any_element(),
+    }
+}
+
+fn side_panel<H: FriendsHost>(app: &mut H, ids: &[Id], cx: &mut Context<H>) -> Option<AnyElement> {
+    let ch = app.nav().request_panel?;
+    if app.side_panel_channel() != Some(ch) {
+        app.nav_mut().request_panel = None;
+        return None;
+    }
+    if !ids.contains(&ch) {
+        app.nav_mut().request_panel = None;
+        app.close_side_panel(cx);
+        return None;
+    }
+    if app.side_panel_replied() {
+        let n = app.nav_mut();
+        n.request_panel = None;
+        n.message_requests.retain(|c| *c != ch);
+        n.spam_requests.retain(|c| *c != ch);
+        let entity = cx.entity();
+        cx.defer(move |cx| entity.update(cx, |a, cx| a.select_channel(ch, cx)));
+        return None;
+    }
+    app.request_side_panel(cx)
+}
+
+fn open_request<H: FriendsHost>(app: &mut H, ch: Id, window: &mut gpui::Window, cx: &mut Context<H>) {
+    let uid = app.channel(ch).and_then(|c| c.voice_users.first().copied());
+    let nick = uid.and_then(|id| app.nav().relationship(id)).and_then(|r| r.nickname.clone());
+    let name = nick.or_else(|| uid.and_then(|id| app.known_user(id)).map(|u| u.display_name.clone())).unwrap_or_default();
+    app.nav_mut().request_panel = Some(ch);
+    app.open_thread(phoenix_model::ThreadRef { id: ch, name, message_count: 0 }, window, cx);
 }
 
 fn header<H: FriendsHost>(app: &H, spam: bool, cx: &mut Context<H>) -> impl IntoElement {
@@ -174,7 +202,7 @@ fn row<H: FriendsHost>(app: &H, ch: Id, first: bool, spam: bool, cx: &mut Contex
                 cx.stop_propagation();
                 answer_message_request(a, ch, true, cx);
             })))
-            .child(button_sm(("req-report", ch.0), phoenix_i18n::t!("requests.report_spam"), BtnKind::Critical).opacity(0.5).cursor_default())
+            .children(report_spam_button(app, ch, cx))
     } else {
         div()
             .flex()
@@ -191,8 +219,15 @@ fn row<H: FriendsHost>(app: &H, ch: Id, first: bool, spam: bool, cx: &mut Contex
             })))
     };
     let deco = H::deco_source(u);
+    let group: SharedString = format!("req-row-{}", ch.0).into();
+    let second_line = div()
+        .relative()
+        .min_w_0()
+        .child(div().group_hover(group.clone(), |s| s.invisible()).child(mutual_line))
+        .child(div().absolute().top_0().left_0().right_0().invisible().group_hover(group.clone(), |s| s.visible()).child(preview_line(app, ch)));
     div()
         .id(("req", ch.0))
+        .group(group)
         .flex_none()
         .px(z(10.))
         .py(z(16.))
@@ -201,7 +236,8 @@ fn row<H: FriendsHost>(app: &H, ch: Id, first: bool, spam: bool, cx: &mut Contex
         .cursor_pointer()
         .when(!first, |d| d.border_t_1().border_color(c(tok(idx::BORDER_SUBTLE))))
         .hover(|s| s.bg(c(tok(idx::INTERACTIVE_BACKGROUND_HOVER))).rounded(z(8.)).border_color(gpui::transparent_black()))
-        .on_click(cx.listener(move |a, _, _, cx| a.select_channel(ch, cx)))
+        .when(app.nav().request_panel == Some(ch), |d| d.bg(c(tok(idx::INTERACTIVE_BACKGROUND_SELECTED))).rounded(z(8.)).border_color(gpui::transparent_black()))
+        .on_click(cx.listener(move |a, _, window, cx| open_request(a, ch, window, cx)))
         .child(
             div()
                 .relative()
@@ -246,10 +282,84 @@ fn row<H: FriendsHost>(app: &H, ch: Id, first: bool, spam: bool, cx: &mut Contex
                         )
                         .child(div().whitespace_nowrap().text_size(z(12.)).line_height(z(16.)).text_color(c(tok(idx::TEXT_MUTED))).child(stamp)),
                 )
-                .child(mutual_line),
+                .child(second_line),
         )
         .child(actions)
         .into_any_element()
+}
+
+fn load_previews<H: FriendsHost>(app: &mut H, ids: &[Id], cx: &mut Context<H>) {
+    let want: Vec<Id> = ids
+        .iter()
+        .copied()
+        .filter(|ch| {
+            let n = app.nav();
+            if n.request_previews_loading.contains(ch) || n.request_previews_failed.contains(ch) {
+                return false;
+            }
+            match n.request_previews.get(ch) {
+                None => true,
+                Some(Some(m)) => app.backend().channel_last_message(*ch).is_some_and(|last| last.0 > m.id.0),
+                Some(None) => false,
+            }
+        })
+        .collect();
+    for batch in want.chunks(25) {
+        let batch = batch.to_vec();
+        app.nav_mut().request_previews_loading.extend(batch.iter().copied());
+        app.nav_request(NavRequest::MessageRequestPreviews(batch.clone()), cx, move |a, res, cx| {
+            let n = a.nav_mut();
+            for ch in &batch {
+                n.request_previews_loading.remove(ch);
+            }
+            match res {
+                Ok(NavReply::Previews(p)) => n.request_previews.extend(p),
+                _ => n.request_previews_failed.extend(batch.iter().copied()),
+            }
+            cx.notify();
+        });
+    }
+}
+
+fn preview_line<H: FriendsHost>(app: &H, ch: Id) -> AnyElement {
+    let line = || div().pt(z(4.)).flex().items_center().gap(z(4.)).min_w_0().overflow_hidden().text_size(z(14.)).line_height(z(18.)).text_color(c(tok(idx::TEXT_MUTED)));
+    let n = app.nav();
+    let notice = |key: &'static str| line().child(div().whitespace_nowrap().overflow_hidden().text_ellipsis().child(phoenix_i18n::t!(key))).into_any_element();
+    if n.request_previews_failed.contains(&ch) {
+        return notice("requests.preview_error");
+    }
+    let Some(Some(m)) = n.request_previews.get(&ch) else { return line().into_any_element() };
+    if n.is_blocked(m.author) {
+        return notice("requests.preview_blocked");
+    }
+    if n.is_ignored(m.author) {
+        return notice("requests.preview_ignored");
+    }
+    let text = app.reply_preview_text(&m.content);
+    let wrapper = phoenix_model::Message { reply_ref: Some(Box::new(m.clone())), ..Default::default() };
+    let (key, trailing) = app.reply_placeholder(&wrapper, text.is_empty());
+    let text = key.map_or(text, |k| phoenix_i18n::t!(k));
+    line()
+        .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(app.emoji_text_label(text, 14.)))
+        .children(trailing)
+        .into_any_element()
+}
+
+fn report_spam_button<H: FriendsHost>(app: &H, ch: Id, cx: &mut Context<H>) -> Option<gpui::Stateful<gpui::Div>> {
+    let n = app.nav();
+    let button = button_sm(("req-report", ch.0), phoenix_i18n::t!("requests.report_spam"), BtnKind::Critical);
+    match n.request_previews.get(&ch) {
+        Some(Some(m)) => {
+            let msg = m.id;
+            Some(button.on_click(cx.listener(move |a, _, _, cx| {
+                cx.stop_propagation();
+                a.report_spam_request(ch, msg, cx);
+            })))
+        }
+        Some(None) => None,
+        None if n.request_previews_failed.contains(&ch) => None,
+        None => Some(button.opacity(0.5).cursor_default()),
+    }
 }
 
 pub fn answer_message_request<H: FriendsHost>(app: &mut H, ch: Id, accept: bool, cx: &mut Context<H>) {
@@ -258,6 +368,10 @@ pub fn answer_message_request<H: FriendsHost>(app: &mut H, ch: Id, accept: bool,
         if let Ok(NavReply::Done) = res {
             a.nav_mut().message_requests.retain(|c| *c != ch);
             a.nav_mut().spam_requests.retain(|c| *c != ch);
+            if a.nav().request_panel == Some(ch) {
+                a.nav_mut().request_panel = None;
+                a.close_side_panel(cx);
+            }
             if accept && single {
                 a.select_channel(ch, cx);
             }

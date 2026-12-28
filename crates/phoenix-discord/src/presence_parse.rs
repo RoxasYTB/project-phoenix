@@ -64,6 +64,11 @@ pub fn parse_activity(a: &Value) -> Option<Activity> {
         party: a.get("party").and_then(|p| s(p, "id")),
         platform: s(a, "platform"),
         flags: a.get("flags").and_then(Value::as_u64).unwrap_or(0),
+        end: a.get("timestamps").and_then(|t| t.get("end")).and_then(Value::as_i64),
+        party_size: a.get("party").and_then(|p| p.get("size")).and_then(Value::as_array).and_then(|v| Some((v.first()?.as_u64()?, v.get(1)?.as_u64()?))),
+        buttons: a.get("buttons").and_then(Value::as_array).map(|b| b.iter().filter_map(|x| x.as_str().or_else(|| x.get("label").and_then(Value::as_str))).map(|x| SharedString::from(x.to_owned())).collect()).unwrap_or_default(),
+        sync_id: s(a, "sync_id"),
+        session_id: s(a, "session_id"),
     };
     let empty = match kind {
         ActivityKind::Custom => act.state.is_none() && act.emoji.is_none(),
@@ -96,38 +101,41 @@ pub fn status_str(p: Presence) -> &'static str {
 pub fn list_rows<'a>(items: impl Iterator<Item = &'a Option<MemberListItem>>) -> (Vec<ListEntry>, Vec<(Id, Vec<Activity>)>) {
     let (mut rows, mut acts) = (Vec::new(), Vec::new());
     for it in items {
-        match it {
-            None => rows.push(ListEntry::Loading),
-            Some(MemberListItem::Group { id, count }) => {
-                rows.push(ListEntry::Group { id: id.clone().into(), count: *count })
-            }
-            Some(MemberListItem::Member(m)) => {
-                let Some(u) = &m.member.user else {
-                    rows.push(ListEntry::Loading);
-                    continue;
-                };
-                let p = m.presence.as_ref();
-                let a = p.and_then(|p| p.get("activities")).and_then(Value::as_array).map(|a| parse_activities(a)).unwrap_or_default();
-                let status = p.and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("offline");
-                let uid = Id(u.id.0);
-                rows.push(ListEntry::Member(Member {
-                    user: uid,
-                    roles: m.member.roles.iter().map(|r| Id(r.0)).collect(),
-                    presence: crate::convert::presence(status),
-                    activity: summary(&a),
-                    nick: None,
-                    avatar: None,
-                    decoration: None,
-                    nameplate: crate::convert::member_nameplate(&m.member),
-                    joined_at: m.member.joined_at.as_deref().and_then(iso_to_unix),
-                    rejoined: m.member.flags & 1 != 0,
-                    premium_since: m.member.premium_since.as_deref().and_then(iso_to_unix),
-                }, m.member.nick.clone().filter(|n| !n.is_empty()).map(Into::into)));
-                acts.push((uid, a));
-            }
-        }
+        let (row, act) = list_row(it.as_ref());
+        rows.push(row);
+        acts.extend(act);
     }
     (rows, acts)
+}
+
+pub fn list_row(item: Option<&MemberListItem>) -> (ListEntry, Option<(Id, Vec<Activity>)>) {
+    let m = match item {
+        None => return (ListEntry::Loading, None),
+        Some(MemberListItem::Group { id, count }) => return (ListEntry::Group { id: id.clone().into(), count: *count }, None),
+        Some(MemberListItem::Member(m)) => m,
+    };
+    let Some(u) = &m.member.user else { return (ListEntry::Loading, None) };
+    let p = m.presence.as_ref();
+    let a = p.and_then(|p| p.get("activities")).and_then(Value::as_array).map(|a| parse_activities(a)).unwrap_or_default();
+    let status = p.and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("offline");
+    let uid = Id(u.id.0);
+    let row = ListEntry::Member(
+        Member {
+            user: uid,
+            roles: m.member.roles.iter().map(|r| Id(r.0)).collect(),
+            presence: crate::convert::presence(status),
+            activity: summary(&a),
+            nick: None,
+            avatar: None,
+            decoration: None,
+            nameplate: crate::convert::member_nameplate(&m.member),
+            joined_at: m.member.joined_at.as_deref().and_then(iso_to_unix),
+            rejoined: m.member.flags & 1 != 0,
+            premium_since: m.member.premium_since.as_deref().and_then(iso_to_unix),
+        },
+        m.member.nick.clone().filter(|n| !n.is_empty()).map(Into::into),
+    );
+    (row, Some((uid, a)))
 }
 
 pub fn catalog_badge_id(legacy: &str) -> Option<u64> {
@@ -340,7 +348,20 @@ pub fn profile_from_api(p: &phoenix_api::rest::profile::UserProfile, note: Strin
         discriminator: Some(u.discriminator.as_str()).filter(|d| !d.is_empty() && *d != "0").map(|d| d.to_owned().into()),
         connections: parse_connections(p.extra.get("connected_accounts")),
         private: p.extra.get("private").and_then(Value::as_bool).unwrap_or(false),
+        popular_commands: popular_commands(&p.extra),
     }
+}
+
+pub fn popular_commands(extra: &serde_json::Map<String, Value>) -> Vec<Id> {
+    extra
+        .get("application")
+        .and_then(|a| a.get("popular_application_command_ids"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_u64()))
+        .map(Id)
+        .collect()
 }
 
 pub fn sku_of(v: Option<&Value>) -> Option<u64> {
@@ -501,5 +522,16 @@ mod tests {
     #[test]
     fn snowflake_epoch() {
         assert_eq!(snowflake_time(0), 1_420_070_400);
+    }
+
+    #[test]
+    fn reads_bot_popular_commands_and_activity_extras() {
+        let extra = json!({"application": {"id": "5", "popular_application_command_ids": ["11", "12", "x"]}});
+        assert_eq!(popular_commands(extra.as_object().unwrap()), vec![Id(11), Id(12)]);
+        let a = parse_activity(&json!({"type": 0, "name": "Game", "state": "Squad", "party": {"id": "p", "size": [2, 4]}, "timestamps": {"start": 1, "end": 9}, "buttons": ["Join"], "session_id": "abc"})).unwrap();
+        assert_eq!(a.party_size, Some((2, 4)));
+        assert_eq!(a.end, Some(9));
+        assert_eq!(a.buttons, vec![SharedString::from("Join")]);
+        assert_eq!(a.session_id.as_deref(), Some("abc"));
     }
 }

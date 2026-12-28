@@ -97,9 +97,19 @@ mod tests {
             mentions: 0,
             voice_users: vec![],
         };
-        s.apply(NavEvent::ThreadUpsert(t));
+        s.apply(NavEvent::ThreadUpsert(t.clone()));
         assert_eq!(s.thread_parent(Id(10)), Some(Id(2)));
         s.apply(NavEvent::ThreadDelete(Id(10)));
         assert!(s.threads[&Id(2)].is_empty());
+        s.apply(NavEvent::ThreadActive(t.clone()));
+        assert_eq!(s.other_threads[&Id(2)].len(), 1);
+        assert_eq!(s.thread_parent(Id(10)), Some(Id(2)));
+        assert!(s.find_thread(Id(10)).is_some());
+        s.apply(NavEvent::ThreadUpsert(t.clone()));
+        assert!(s.other_threads[&Id(2)].is_empty());
+        s.apply(NavEvent::ThreadActive(t));
+        assert!(s.other_threads[&Id(2)].is_empty(), "a joined thread never goes back to the popout list");
+        s.apply(NavEvent::ThreadDelete(Id(10)));
+        assert!(s.find_thread(Id(10)).is_none());
     }
 }

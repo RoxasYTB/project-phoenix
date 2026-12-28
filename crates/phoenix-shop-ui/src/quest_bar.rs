@@ -27,6 +27,7 @@ thread_local! {
     static EXPANDED: Cell<bool> = const { Cell::new(false) };
     static DECISION: RefCell<Option<Option<Quest>>> = const { RefCell::new(None) };
     static DECISION_REQUESTED: Cell<bool> = const { Cell::new(false) };
+    static SHOWN: Cell<Option<Option<bool>>> = const { Cell::new(None) };
     static BAR_BOTTOM: Cell<Option<f32>> = const { Cell::new(None) };
     static HOST_BOTTOM: Cell<Option<f32>> = const { Cell::new(None) };
     static HOVER_GEN: Cell<u64> = const { Cell::new(0) };
@@ -154,8 +155,14 @@ fn ensure_decision<H: QuestHost>(app: &H, cx: &mut Context<H>) {
         loop {
             let v = backend.quest_decision().await.unwrap_or(Value::Null);
             let next = std::time::Instant::now() + ttl(&v);
-            DECISION.with(|d| *d.borrow_mut() = Some(parse_decision(&v, Utc::now())));
-            if this.update(cx, |_, cx| cx.notify()).is_err() {
+            let now = Utc::now();
+            let decided = parse_decision(&v, now);
+            let shown = decided.as_ref().map(|q| eligible(q, now));
+            let moved = SHOWN.with(|s| s.replace(Some(shown))) != Some(shown);
+            let changed = moved || DECISION.with(|d| d.borrow().as_ref() != Some(&decided));
+            DECISION.with(|d| *d.borrow_mut() = Some(decided));
+            let alive = if changed { this.update(cx, |_, cx| cx.notify()).is_ok() } else { this.upgrade().is_some() };
+            if !alive {
                 return;
             }
             while std::time::Instant::now() < next {

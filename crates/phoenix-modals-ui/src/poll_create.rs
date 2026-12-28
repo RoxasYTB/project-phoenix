@@ -54,6 +54,7 @@ pub struct State {
     pub sending: bool,
     pub scheduled: Option<i64>,
     pub question_subscription: Option<gpui::Subscription>,
+    pub emoji_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
 }
 
 impl State {
@@ -68,6 +69,7 @@ impl State {
             sending: false,
             scheduled: None,
             question_subscription: None,
+            emoji_menu: None,
         }
     }
 }
@@ -85,6 +87,42 @@ pub fn prepare<H: 'static>(s: &mut State, window: &mut Window, cx: &mut Context<
         a.subscription = Some(cx.observe(&input, |_, _, cx| cx.notify()));
         a.input = Some(input);
     }
+}
+
+pub fn clear_emoji(index: usize) {
+    update(|s| {
+        s.emoji_menu = None;
+        if let Some(slot) = s.answers.get_mut(index) {
+            slot.emoji = None;
+        }
+    });
+}
+
+fn emoji_menu<H: PollHost>(at: (usize, gpui::Point<gpui::Pixels>), cx: &mut Context<H>) -> AnyElement {
+    use phoenix_ui_kit::context_menu::{self, MenuItem};
+    let (i, pos) = at;
+    let replace = cx.entity();
+    let remove = cx.entity();
+    let close = cx.entity();
+    context_menu::render_anchored_at(
+        pos,
+        gpui::Anchor::TopLeft,
+        vec![
+            MenuItem::action(phoenix_i18n::t!("poll.emoji_replace"), None, move |_, w, cx| {
+                update(|s| s.emoji_menu = None);
+                replace.update(cx, |a, cx| a.open_poll_emoji_picker(i, w, cx));
+            }),
+            MenuItem::danger(phoenix_i18n::t!("poll.emoji_remove"), None, move |_, _, cx| {
+                clear_emoji(i);
+                remove.update(cx, |_, cx| cx.notify());
+            }),
+        ],
+        std::rc::Rc::new(move |_, cx| {
+            update(|s| s.emoji_menu = None);
+            close.update(cx, |_, cx| cx.notify());
+        }),
+        40,
+    )
 }
 
 pub fn pick_emoji(index: usize, emoji: AnswerEmoji) {
@@ -155,6 +193,7 @@ pub fn render<H: PollHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
     let mut answers = div().mt(z(26.)).flex().flex_col().gap(z(4.)).child(label(phoenix_i18n::t!("poll.answers")).mb(z(4.)));
     for (i, slot) in s.answers.iter().enumerate() {
         let Some(a) = &slot.input else { continue };
+        let has_emoji = slot.emoji.is_some();
         let emoji_el = match &slot.emoji {
             Some(e) => phoenix_media::emoji::emoji_element(&e.token(), 18. * phoenix_theme::zoom()),
             None => gpui::svg().path(icons::path("emoji")).size(z(18.)).text_color(c(tok(idx::INTERACTIVE_ICON_DEFAULT))).into_any_element(),
@@ -175,8 +214,13 @@ pub fn render<H: PollHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
                         .justify_center()
                         .cursor_pointer()
                         .child(emoji_el)
-                        .on_click(cx.listener(move |a, _, w, cx| {
-                            a.open_poll_emoji_picker(i, w, cx);
+                        .on_click(cx.listener(move |a, ev: &gpui::ClickEvent, w, cx| {
+                            if has_emoji {
+                                update(|s| s.emoji_menu = Some((i, ev.position())));
+                                cx.notify();
+                            } else {
+                                a.open_poll_emoji_picker(i, w, cx);
+                            }
                         })),
                 )
                 .child(div().flex_1().min_w_0().child(Input::new(a).appearance(false).bordered(false)))
@@ -297,6 +341,7 @@ pub fn render<H: PollHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
                         .when(can_post, |b| b.on_click(cx.listener(|a, _, _, cx| a.submit_poll(cx)))),
                 ),
         );
+    let body = body.children(s.emoji_menu.map(|m| emoji_menu(m, cx)));
     card(480., phoenix_i18n::t!("poll.create_title"), None, body.into_any_element(), Some(footer.into_any_element()), cx)
 }
 

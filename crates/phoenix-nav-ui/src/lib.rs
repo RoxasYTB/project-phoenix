@@ -17,6 +17,7 @@ pub mod server_header;
 pub mod dm_list;
 pub mod sidebar_rows;
 pub mod channel_row;
+pub mod thread_more;
 pub mod channel_row_parts;
 pub mod switcher;
 pub mod switcher_rank;

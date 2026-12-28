@@ -196,6 +196,8 @@ pub fn as_attachment(m: &api::UnfurledMedia, name: Option<&str>, size: u64, spoi
         unscanned: phoenix_base::prefs::unscanned_from_version(m.scan_version()),
         description: None,
         voice: None,
+        clip: false,
+        thumbnail: false,
     }
 }
 

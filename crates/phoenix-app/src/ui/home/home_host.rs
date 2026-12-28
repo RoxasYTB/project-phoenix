@@ -79,6 +79,23 @@ impl FriendsHost for PhoenixApp {
         PhoenixApp::open_spam_requests(self, cx);
     }
 
+    fn side_panel_channel(&self) -> Option<Id> {
+        self.chat.thread.as_ref().map(|t| t.thread.id)
+    }
+
+    fn side_panel_replied(&self) -> bool {
+        let me = phoenix_backend::state::Slices::my_id(self);
+        self.chat.thread.as_ref().and_then(|t| self.messages.get(&t.thread.id)).is_some_and(|e| e.msgs.iter().any(|m| m.author == me))
+    }
+
+    fn request_side_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        crate::ui::chat::panels::thread_panel(self, phoenix_theme::z(phoenix_forum_ui::thread_resize::saved()), cx)
+    }
+
+    fn close_side_panel(&mut self, cx: &mut Context<Self>) {
+        crate::ui::chat::state::ChatActionsHost::close_thread(self, cx);
+    }
+
     fn ensure_dm_profile(&self, user: Id, cx: &mut Context<Self>) {
         crate::ui::dm_profile_panel::ensure_profile(self, user, cx);
     }

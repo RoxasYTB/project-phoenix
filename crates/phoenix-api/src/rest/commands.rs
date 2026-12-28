@@ -117,7 +117,7 @@ pub struct InteractionTarget {
 }
 
 fn nonce() -> u64 {
-    Snowflake::now().0
+    Snowflake::next_nonce().0
 }
 
 fn base(kind: u8, app: Snowflake, t: InteractionTarget, session: &str, data: Value) -> Value {

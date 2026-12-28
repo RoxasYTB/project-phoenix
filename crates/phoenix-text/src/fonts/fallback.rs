@@ -538,15 +538,18 @@ pub fn prepare() -> Option<Prepared> {
     }
     let reads = std::cell::RefCell::new(Vec::new());
     let (chain, blobs, have_web) = build(&reads);
+    let mut mapped = None;
     if let Some(d) = dir {
         let key = super::built::Key::current(stamp, reads.into_inner());
         let items: Vec<(Option<String>, &[u8])> = blobs.iter().map(|(src, b)| (src.clone(), b.as_slice())).collect();
-        if let Err(e) = super::built::save(&d, key, &chain, have_web, &items) {
-            tracing::warn!("font fallback cache not written: {e}");
+        match super::built::save(&d, key, &chain, have_web, &items) {
+            Ok(()) => mapped = super::built::load(&d, stamp).filter(|l| l.chain == chain && l.blobs.len() == blobs.len()).map(|l| l.blobs),
+            Err(e) => tracing::warn!("font fallback cache not written: {e}"),
         }
     }
     phoenix_base::perf::span("font_fallback_built", t0);
-    Some(Prepared { chain, blobs: blobs.into_iter().map(|(_, b)| b.into()).collect() })
+    let blobs = mapped.unwrap_or_else(|| blobs.into_iter().map(|(_, b)| b.into()).collect());
+    Some(Prepared { chain, blobs })
 }
 
 fn built_dir() -> Option<PathBuf> {
@@ -684,19 +687,14 @@ fn download_web_noto() {
         return;
     }
     std::thread::spawn(move || {
-        let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
-        rt.block_on(async {
-            let client = reqwest::Client::new();
-            let _ = std::fs::create_dir_all(&dir);
-            for (weight, asset) in assets {
-                let url = format!("https://discord.com/assets/{}", asset.trim_start_matches("/assets/"));
-                let Ok(r) = client.get(url).send().await else { continue };
-                let Ok(b) = r.bytes().await else { continue };
-                if let Some(ttf) = super::to_ttf(&b) {
-                    let _ = std::fs::write(dir.join(format!("Noto_Sans-{weight}.ttf")), ttf);
-                }
+        let _ = std::fs::create_dir_all(&dir);
+        for (weight, asset) in assets {
+            let url = format!("https://discord.com/assets/{}", asset.trim_start_matches("/assets/"));
+            let Some(b) = phoenix_base::net::get(&url, None) else { continue };
+            if let Some(ttf) = super::to_ttf(&b) {
+                let _ = std::fs::write(dir.join(format!("Noto_Sans-{weight}.ttf")), ttf);
             }
-        });
+        }
     });
 }
 

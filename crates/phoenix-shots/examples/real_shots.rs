@@ -220,11 +220,11 @@ impl Backend for ReadOnly {
     fn prefetch_messages(&self, channel: Id) {
         self.0.prefetch_messages(channel)
     }
-    fn has_cached_messages(&self, channel: Id) -> bool {
-        self.0.has_cached_messages(channel)
+    fn fresh_page(&self, channel: Id) -> Option<Vec<Message>> {
+        self.0.fresh_page(channel)
     }
-    fn recent_cached_channels(&self, n: usize) -> Vec<Id> {
-        self.0.recent_cached_channels(n)
+    fn page_is_fresh(&self, channel: Id) -> bool {
+        self.0.page_is_fresh(channel)
     }
     fn select_guild(&self, guild: Option<Id>) -> BoxFuture<()> {
         self.0.select_guild(guild)
@@ -415,7 +415,7 @@ impl Backend for ReadOnly {
     fn logout(&self) -> BoxFuture<()> {
         denied()
     }
-    fn notify_prefs(&self) -> Option<phoenix_app::notifications::NotifyPrefs> {
+    fn notify_prefs(&self) -> Option<std::sync::Arc<phoenix_app::notifications::NotifyPrefs>> {
         self.0.notify_prefs()
     }
     fn member_can_view(&self, c: Id, u: Id) -> bool {
@@ -569,6 +569,9 @@ impl Backend for ReadOnly {
     }
     fn storefront_promotions(&self) -> BoxFuture<serde_json::Value> {
         self.0.storefront_promotions()
+    }
+    fn sequenced_offers(&self) -> BoxFuture<serde_json::Value> {
+        self.0.sequenced_offers()
     }
     fn game_shops(&self) -> BoxFuture<serde_json::Value> {
         self.0.game_shops()
@@ -2831,7 +2834,31 @@ fn main() -> anyhow::Result<()> {
             );
         });
         let hold = std::env::var("PHX_VOICE_HOLD").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).min(120_000);
+        let steps: Vec<(u64, String)> = std::env::var("PHX_VOICE_STEPS")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|s| s.split_once('@').and_then(|(a, t)| Some((t.trim().parse().ok()?, a.trim().to_owned()))))
+            .collect();
         for t in 0..hold / 1000 {
+            for (_, action) in steps.iter().filter(|(at, _)| *at == t) {
+                println!("voice step t={t} {action}");
+                cx.update_window(win.into(), |_, _, cx| {
+                    v.update(cx, |app, cx| match action.as_str() {
+                        "mute" | "unmute" => {
+                            app.vc.mic_muted = action == "mute";
+                            drop(app.backend.voice_control(V::SetMute(app.vc.mic_muted || app.vc.deafened)));
+                        }
+                        "deaf" | "undeaf" => {
+                            app.vc.deafened = action == "deaf";
+                            drop(app.backend.voice_control(V::SetMute(app.vc.mic_muted || app.vc.deafened)));
+                            drop(app.backend.voice_control(V::SetDeaf(app.vc.deafened)));
+                        }
+                        "leave" => app.join_voice(None, cx),
+                        "join" => app.join_voice(Some(Id(VOICE_TEST_CHANNEL)), cx),
+                        _ => {}
+                    })
+                })?;
+            }
             pump(&mut cx, 1000);
             cx.update(|cx| {
                 let a = v.read(cx);
@@ -2839,10 +2866,16 @@ fn main() -> anyhow::Result<()> {
                 let others: Vec<Id> = a.channels.get(&Id(VOICE_TEST_CHANNEL)).map(|c| c.voice_users.iter().copied().filter(|u| *u != me).collect()).unwrap_or_default();
                 let speaking = others.iter().filter(|u| a.voice.is_speaking(**u)).count();
                 println!(
-                    "voice hold t={t} others={} speaking={speaking} received={} lost={}",
+                    "voice hold t={t} status={:?} others={} speaking={speaking} received={} lost={} sent={} server_rr_seq={:?} out_loss={:?} muted={} deafened={}",
+                    a.voice.status,
                     others.len(),
                     a.voice.stats.packets_received,
-                    a.voice.stats.packets_lost
+                    a.voice.stats.packets_lost,
+                    a.voice.stats.packets_sent,
+                    a.voice.stats.outbound_highest_seq,
+                    a.voice.stats.outbound_loss_pct,
+                    a.vc.mic_muted,
+                    a.vc.deafened
                 );
             });
         }

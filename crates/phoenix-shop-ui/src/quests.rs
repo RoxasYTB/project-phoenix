@@ -8,6 +8,7 @@ use phoenix_backend::backend::Backend as _;
 use phoenix_theme::{c, generated::idx, tok, z};
 
 use crate::host::QuestHost;
+use phoenix_ui_kit::tag::Tag as _;
 pub use phoenix_backend::rest::quests::{QUEST_HOME_BANNER_DESKTOP, QUEST_HOME_ENTRYPOINT_ONBOARDING, home_hero_path, dismissed};
 pub use phoenix_backend::rest::quests::{HERO_ART};
 
@@ -820,13 +821,15 @@ fn header_bar<H: QuestHost>(cx: &mut Context<H>) -> AnyElement {
             .flex()
             .items_center()
             .cursor_pointer()
+            .mr(z(8.))
             .child(text(16., 20., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), label))
+            .node("tab", move || id.into())
     };
     div()
         .flex_none()
         .h(z(49.))
-        .pl(z(20.))
-        .pr(z(14.))
+        .pl(z(16.))
+        .pr(z(12.))
         .border_b_1()
         .border_color(tk(idx::BORDER_SUBTLE))
         .bg(tk(idx::BACKGROUND_BASE_LOWER))
@@ -837,7 +840,7 @@ fn header_bar<H: QuestHost>(cx: &mut Context<H>) -> AnyElement {
         .child(
             div()
                 .id("quests-balance")
-                .pl(z(10.))
+                .pl(z(8.))
                 .cursor_pointer()
                 .on_click(cx.listener(|a, _, _, cx| open_orbs_shop(a, cx)))
                 .child(
@@ -848,11 +851,13 @@ fn header_bar<H: QuestHost>(cx: &mut Context<H>) -> AnyElement {
                         .bg(rgba(0x97979f1f))
                         .flex()
                         .items_center()
-                        .gap(z(8.))
+                        .gap(z(2.))
                         .child(orb_icon(20.))
-                        .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), balance.map(|b| b.to_string()).unwrap_or_default())),
+                        .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), balance.map(|b| b.to_string()).unwrap_or_default()))
+                        .node("button", || "quests-balance".into()),
                 ),
         )
+        .node("header", || "quests-header".into())
         .into_any_element()
 }
 
@@ -1125,7 +1130,7 @@ pub fn render<H: QuestHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
                 .child(small_btn("quests-sort", sort_label(sort), "chevron", Popout::Sort, false))
                 .child(small_btn("quests-filter", phoenix_i18n::t!("quests.filter"), "inbox/filter", Popout::Filter, false)),
         );
-    let mut content = div().w_full().max_w(z(1350.)).mx_auto().px(z(20.)).py(z(24.)).flex().flex_col().child(hero(inner, cx)).child(div().h(z(64.))).child(heading);
+    let mut content = div().w_full().max_w(z(1350.)).mx_auto().px(z(20.)).py(z(24.)).flex().flex_col().child(div().w_full().child(hero(inner, cx)).node("region", || "quests-hero".into())).child(div().h(z(64.))).child(heading);
     match quests {
         None => content = content.child(text(16., 20., FontWeight::MEDIUM, tk(idx::TEXT_MUTED), phoenix_i18n::t!("common.loading")).mt(z(24.))),
         Some(list) => {

@@ -2,7 +2,7 @@ use gpui::{AnyElement, FontWeight, ParentElement, SharedString, Styled, div, img
 use phoenix_backend::types::pickers::StickerData;
 use phoenix_media::sticker_url;
 use phoenix_theme::{c, generated::idx};
-use phoenix_ui_kit::icon::{Icon, icon};
+use phoenix_ui_kit::{icon::{Icon, icon}, tag::Tag as _};
 
 pub fn tk(i: usize) -> gpui::Hsla {
     c(phoenix_theme::tok(i))
@@ -10,6 +10,7 @@ pub fn tk(i: usize) -> gpui::Hsla {
 pub fn section_header(lead: Option<AnyElement>, title: SharedString) -> gpui::Div {
     let fg = tk(idx::TEXT_DEFAULT);
     div()
+        .w_full()
         .h(px(32.))
         .flex_none()
         .pl(px(8.))
@@ -18,6 +19,7 @@ pub fn section_header(lead: Option<AnyElement>, title: SharedString) -> gpui::Di
         .flex()
         .items_center()
         .text_color(fg)
+        .node_opt("heading", phoenix_ui_kit::tag::seq("picker-category-header"))
         .children(lead)
         .child(
             div()
@@ -107,12 +109,13 @@ pub fn search_box(input: &gpui::Entity<gpui_component::input::InputState>) -> gp
         .gap(px(4.))
         .rounded(px(8.))
         .bg(tk(idx::INPUT_BACKGROUND_DEFAULT))
-        .border_2()
+        .border_1()
         .border_color(tk(idx::INPUT_BORDER_ACTIVE))
         .flex()
         .items_center()
         .text_size(px(16.))
         .text_color(tk(idx::TEXT_DEFAULT))
+        .node("searchbox", || "picker-search".into())
         .child(div().size(px(30.)).flex_none().flex().items_center().justify_center().child(icon(Icon::Search, 16., tk(idx::TEXT_DEFAULT))))
         .child(div().flex_1().min_w_0().child(gpui_component::input::Input::new(input).appearance(false).bordered(false).px(px(0.)).text_size(px(16.)).line_height(px(20.))))
 }

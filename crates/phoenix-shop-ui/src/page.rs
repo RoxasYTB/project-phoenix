@@ -167,8 +167,15 @@ fn ensure_loaded<H: ShopHost>(app: &H, cx: &mut Context<H>) {
         let h = home.await.unwrap_or(Value::Null);
         let p = promos.await.unwrap_or(Value::Null);
         PROMO_TAB.with(|t| *t.borrow_mut() = promotion_tab(&p));
+        let o = if crate::daily::has_sequenced_offer(&p) {
+            let Ok((offers, exps)) = this.update(cx, |a, _| (a.backend().sequenced_offers(), a.backend().user_experiments())) else { return };
+            let on = exps.await.is_ok_and(|l| phoenix_api::rest::experiments::bucket(&l, crate::daily::TWELVE_DAYS_EXPERIMENT) == 1);
+            if on { offers.await.unwrap_or(Value::Null) } else { Value::Null }
+        } else {
+            Value::Null
+        };
         let now = chrono::Utc::now().timestamp();
-        let built = cx.background_executor().spawn(async move { (parse(&v), parse_home_with(&h, &v, &p, now), crate::collection::parse_categories(&v)) }).await;
+        let built = cx.background_executor().spawn(async move { (parse(&v), parse_home_full(&h, &v, &p, &o, now), crate::collection::parse_categories(&v)) }).await;
         let ticking = built.1.blocks.iter().any(|b| matches!(b, Block::Hero { sale: Some(_), .. }));
         let skus = home_skus(&built.1);
         CARDS.with(|c| *c.borrow_mut() = Some(built.0));
@@ -303,7 +310,9 @@ pub fn home_loaded() -> Option<std::rc::Rc<Home>> {
 fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> impl IntoElement {
     let search = search_input(window, cx);
     let sel = TAB.with(Cell::get);
-    let compact = width < 980.;
+    let pad_l = phoenix_theme::space::md();
+    let tool_gap = phoenix_theme::space::xs();
+    let pad_r = tool_gap + 4.;
     let collapsed = search_collapsed(width, SEARCH_OPEN.with(Cell::get), &search.read(cx).value());
     let search_focus = search.clone();
     let promo = PROMO_TAB.with(|t| t.borrow().clone());
@@ -311,7 +320,7 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
     let sel = if on_promo { usize::MAX } else { sel };
     let shops = GAME_SHOPS.with(|g| g.borrow().clone());
     let tabs = head_tabs(!shops.is_empty(), promo);
-    let gap = if compact { 16. } else { HEAD_TAB_GAP };
+    let gap = HEAD_TAB_GAP;
     let label = |t: &HeadTab| -> SharedString {
         match t {
             HeadTab::Page(0) => phoenix_i18n::t!("shop.tab_now"),
@@ -324,17 +333,16 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
     let tab_w = |t: &HeadTab| -> f32 {
         let w = text_w(window, &label(t), 16., FontWeight::MEDIUM);
         match t {
-            HeadTab::Browse | HeadTab::GameShops => w + 20.,
-            HeadTab::Promo(..) => w + 20.,
+            HeadTab::Browse | HeadTab::GameShops | HeadTab::Promo(..) => w + 22.,
             HeadTab::Page(_) => w,
         }
     };
     let widths: Vec<f32> = tabs.iter().map(tab_w).collect();
     let more_label = phoenix_i18n::t!("shop.tab_more");
-    let more_w = text_w(window, &more_label, 16., FontWeight::MEDIUM) + 20.;
+    let more_w = text_w(window, &more_label, 16., FontWeight::MEDIUM) + 22.;
     let orbs_w = 24. + 20. + 2. + ORBS.with(Cell::get).map_or(0., |b| text_w(window, &b.to_string(), 16., FontWeight::SEMIBOLD));
-    let right_w = 10. + if collapsed { 32. } else { 256. } + 2. * if compact { 8. } else { 10. } + 32. + orbs_w;
-    let left_w = if compact { 14. + 24. + 16. } else { 20. + 24. + 44. } + 14.;
+    let right_w = tool_gap + if collapsed { 32. } else { 256. } + 2. * tool_gap + 32. + orbs_w;
+    let left_w = pad_l + 24. + 44. + pad_r;
     let last = last_visible_tab(&widths, width - left_w - right_w, more_w, gap);
     let (shown, hidden) = tabs.split_at((last + 1).min(tabs.len()));
     let hidden: Vec<HeadTab> = hidden.to_vec();
@@ -349,7 +357,7 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
             .border_color(if selected { tk(idx::TEXT_STRONG) } else { gpui::transparent_black() })
             .flex()
             .items_center()
-            .gap(z(if icon.is_some() { 4. } else { 2. }))
+            .gap(z(4.))
             .whitespace_nowrap()
             .cursor_pointer()
             .text_size(z(16.))
@@ -357,12 +365,18 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
             .font_weight(FontWeight::MEDIUM)
             .text_color(tk(idx::TEXT_DEFAULT))
             .hover(|s| s.text_color(tk(idx::TEXT_STRONG)))
-            .when_some(icon, |d, i| d.child(glyph(i, 16., tk(idx::TEXT_DEFAULT))))
+            .when_some(icon, |d, i| d.child(glyph(i, 18., tk(idx::TEXT_DEFAULT))))
             .child(text)
             .when_some(caret, |d, open| d.child(glyph(if open { "chevron-up" } else { "chevron" }, 18., tk(idx::TEXT_DEFAULT))))
     };
-    let mut nav = div().min_w_0().overflow_hidden().flex().items_center().gap(z(gap)).ml(z(if compact { 16. } else { 44. }));
+    let mut nav = div().min_w_0().overflow_hidden().flex().items_center().gap(z(gap)).ml(z(44.));
     for t in shown {
+        let tag = match t {
+            HeadTab::Page(n) => format!("shop-tab-{n}"),
+            HeadTab::Browse => "shop-tab-browse".to_string(),
+            HeadTab::GameShops => "shop-tab-games".to_string(),
+            HeadTab::Promo(..) => "shop-tab-promo".to_string(),
+        };
         let el = match t.clone() {
             HeadTab::Page(n) => tab_el(("shop-tab", n).into(), label(t), n == sel, None, None).on_click(cx.listener(move |_, _, _, cx| {
                 select_tab(n);
@@ -384,12 +398,13 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
                 cx.notify();
             })),
         };
-        nav = nav.child(el);
+        nav = nav.child(el.node("tab", move || tag));
     }
     if !hidden.is_empty() {
         let hidden_sel = hidden.iter().any(|t| matches!(t, HeadTab::Page(n) if *n == sel) || matches!(t, HeadTab::Browse if sel == 1) || matches!(t, HeadTab::Promo(..) if on_promo));
         nav = nav.child(
             tab_el("shop-tab-more".into(), more_label, hidden_sel, None, Some(menu_open == Some(HeadMenu::More)))
+                .node("tab", || "shop-tab-more".into())
                 .relative()
                 .child(gpui::canvas(|b, _, _| HEAD_BOUNDS.with(|m| m.set([m.get()[0], Some(b)])), |_, _, _, _| {}).absolute().size_full())
                 .on_click(cx.listener(|_, _, _, cx| {
@@ -419,8 +434,8 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
         .min_w_0()
         .overflow_hidden()
         .h(z(49.))
-        .pl(z(if compact { 14. } else { 20. }))
-        .pr(z(14.))
+        .pl(z(pad_l))
+        .pr(z(pad_r))
         .border_b_1()
         .border_color(tk(idx::BORDER_SUBTLE))
         .bg(tk(idx::BACKGROUND_BASE_LOWEST))
@@ -432,11 +447,11 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
             div()
                 .flex_none()
                 .ml_auto()
-                .pl(z(10.))
+                .pl(z(tool_gap))
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap(z(if compact { 8. } else { 10. }))
+                .gap(z(tool_gap))
                 .child(if collapsed {
                     pill("shop-search-icon")
                         .w(z(32.))
@@ -472,9 +487,10 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
                         )
                         .into_any_element()
                 })
-                .child(pill("shop-wishlist").w(z(32.)).node("button", || "shop-wishlist".into()).child(glyph("heart", 16., tk(idx::INTERACTIVE_TEXT_DEFAULT))))
+                .child(pill("shop-wishlist").w(z(32.)).border_1().border_color(tk(idx::BORDER_MUTED)).node("button", || "shop-wishlist".into()).child(glyph("heart", 16., tk(idx::INTERACTIVE_TEXT_DEFAULT))))
                 .child(
                     pill("shop-orbs")
+                        .node("button", || "shop-balance".into())
                         .px(z(12.))
                         .gap(z(2.))
                         .whitespace_nowrap()
@@ -535,7 +551,7 @@ fn head_menu(which: HeadMenu, hidden: &[HeadTab], shops: &[GameShop], label: imp
                 });
                 match t {
                     HeadTab::GameShops => MenuItem::Submenu { label: label(t), items: game_items(), icon: None, subtext: None, danger: false, on_click: None },
-                    _ => MenuItem::Action { label: label(t), icon: None, subtext: None, danger: false, on_click },
+                    _ => MenuItem::Action { label: label(t), icon: None, subtext: None, danger: false, trailing: None, on_click },
                 }
             })
             .collect(),
@@ -617,7 +633,6 @@ pub fn card_sized<H: ShopHost>(app: &H, k: &ShopCard, width: f32, height: f32, s
         .rounded(z(8.))
         .border_2()
         .border_color(tk(idx::BORDER_MUTED))
-        .hover(|s| s.border_color(tk(idx::BORDER_SUBTLE)))
         .node_opt("card", phoenix_ui_kit::tag::seq("shop-card"))
         .bg(tk(idx::BACKGROUND_BASE_LOW))
         .cursor_pointer()
@@ -759,55 +774,56 @@ pub fn card_sized<H: ShopHost>(app: &H, k: &ShopCard, width: f32, height: f32, s
                         .text_color(tk(idx::TEXT_STRONG))
                         .child(div().min_w_0().overflow_hidden().text_ellipsis().child(bundle_title(k.items, &name))),
                 )
-                .child(
-                    div()
-                        .relative()
-                        .h(z(24.))
-                        .group_hover(group.clone(), |s| s.h(z(46.)))
+                .child({
+                    let fade = |el: gpui::Div, f: fn(gpui::Div, f32) -> gpui::Div| phoenix_ui_kit::hover::eased_fade(card_key, 250, phoenix_ui_kit::hover::EASE, el, f);
+                    let price = div().absolute().top(z(4.)).text_size(z(16.)).line_height(z(20.)).children(shown.as_ref().map(price_label));
+                    let buttons = div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .gap(z(8.))
                         .child(
-                            div()
-                                .absolute()
-                                .top(z(4.))
-                                .text_size(z(16.))
-                                .line_height(z(20.))
-                                .group_hover(group.clone(), |s| s.opacity(0.))
-                                .children(shown.as_ref().map(price_label)),
+                            phoenix_ui_kit::controls::button(buy_id, buy, phoenix_ui_kit::controls::BtnKind::Primary)
+                                .flex_1()
+                                .h(z(40.))
+                                .on_click(cx.listener(move |a, _, _, cx| {
+                                    cx.stop_propagation();
+                                    a.open_shop_purchase(look_of(&buy_card), false, cx);
+                                })),
                         )
                         .child(
-                            div()
-                                .absolute()
-                                .top(z(6.))
-                                .left_0()
-                                .right_0()
-                                .flex()
-                                .gap(z(8.))
-                                .opacity(0.)
-                                .group_hover(group, |s| s.opacity(1.))
-                                .child(
-                                    phoenix_ui_kit::controls::button(buy_id, buy, phoenix_ui_kit::controls::BtnKind::Primary)
-                                        .flex_1()
-                                        .h(z(40.))
-                                        .on_click(cx.listener(move |a, _, _, cx| {
-                                            cx.stop_propagation();
-                                            a.open_shop_purchase(look_of(&buy_card), false, cx);
-                                        })),
-                                )
-                                .child(
-                                    phoenix_ui_kit::controls::button(gift_id, SharedString::default(), phoenix_ui_kit::controls::BtnKind::Primary)
-                                        .size(z(40.))
-                                        .child(glyph("gift", 20., gpui::white()))
-                                        .on_click(cx.listener(move |a, _, _, cx| {
-                                            cx.stop_propagation();
-                                            a.open_shop_purchase(look_of(&gift_card), true, cx);
-                                        })),
-                                ),
-                        ),
-                ),
+                            phoenix_ui_kit::controls::button(gift_id, SharedString::default(), phoenix_ui_kit::controls::BtnKind::Primary)
+                                .size(z(40.))
+                                .child(glyph("gift", 20., gpui::white()))
+                                .on_click(cx.listener(move |a, _, _, cx| {
+                                    cx.stop_propagation();
+                                    a.open_shop_purchase(look_of(&gift_card), true, cx);
+                                })),
+                        );
+                    let row = div()
+                        .relative()
+                        .w_full()
+                        .child(fade(price, |d, t| d.opacity(1. - t)))
+                        .child(fade(buttons, |d, t| d.top(z(6. + 8. * (1. - t))).opacity(t)));
+                    fade(row, |d, t| d.h(z(24. + 22. * t)))
+                }),
         )
+        .child(phoenix_ui_kit::hover::eased_fade(
+            card_key,
+            200,
+            phoenix_ui_kit::hover::EASE,
+            div().absolute().top(z(-2.)).left(z(-2.)).right(z(-2.)).bottom(z(-2.)).rounded(z(8.)).border_2().border_color(tk(idx::BORDER_SUBTLE)),
+            |d, t| d.opacity(t),
+        ))
         .into_any_element()
 }
 
-fn arrow<H: ShopHost>(id: SharedString, icon: &'static str, left: bool, block: usize, len: usize, fit: usize, cx: &mut Context<H>) -> impl IntoElement {
+pub fn carousel_index(block: usize, initial: usize) -> usize {
+    CAROUSEL.with(|c| c.borrow().get(&block).copied().unwrap_or(initial))
+}
+
+pub fn carousel_arrow<H: ShopHost>(id: SharedString, icon: &'static str, left: bool, block: usize, (len, fit, initial): (usize, usize, usize), cx: &mut Context<H>) -> impl IntoElement {
     let step = if left { -1 } else { 1 };
     div()
         .absolute()
@@ -833,7 +849,7 @@ fn arrow<H: ShopHost>(id: SharedString, icon: &'static str, left: bool, block: u
                 .on_click(cx.listener(move |_, _, _, cx| {
                     CAROUSEL.with(|c| {
                         let mut c = c.borrow_mut();
-                        let cur = c.get(&block).copied().unwrap_or(0);
+                        let cur = c.get(&block).copied().unwrap_or(initial);
                         c.insert(block, carousel_start(cur, len, fit, step));
                     });
                     cx.notify();
@@ -857,8 +873,8 @@ pub fn carousel<H: ShopHost>(app: &H, home: &Home, block: usize, skus: &[u64], i
         .h(z(CARD_SIZE))
         .overflow_hidden()
         .child(row)
-        .when(first > 0, |d| d.child(arrow(format!("shop-prev-{block}").into(), "nav/back", true, block, len, n, cx)))
-        .when(first + n < len, |d| d.child(arrow(format!("shop-next-{block}").into(), "nav/forward", false, block, len, n, cx)))
+        .when(first > 0, |d| d.child(carousel_arrow(format!("shop-prev-{block}").into(), "nav/back", true, block, (len, n, 0), cx)))
+        .when(first + n < len, |d| d.child(carousel_arrow(format!("shop-next-{block}").into(), "nav/forward", false, block, (len, n, 0), cx)))
         .into_any_element()
 }
 
@@ -944,7 +960,8 @@ fn countdown_banner<H: ShopHost>(sale: &CollectionSale, now_secs: i64, cx: &mut 
         timer = timer.child(div().flex().gap(z(2.)).child(tile(hi)).child(tile(lo)));
     }
     let category = sale.category;
-    let copy = phoenix_i18n::t!("shop.sale_off", percent = sale.percent_off, collection = sale.collection_name);
+    let copy = if sale.daily { phoenix_i18n::t!("shop.daily_copy") } else { phoenix_i18n::t!("shop.sale_off", percent = sale.percent_off, collection = sale.collection_name) };
+    let cta = if sale.daily { phoenix_i18n::t!("shop.daily_cta") } else { phoenix_i18n::t!("shop.sale_cta") };
     div()
         .flex_none()
         .w(z(292.))
@@ -987,21 +1004,67 @@ fn countdown_banner<H: ShopHost>(sale: &CollectionSale, now_secs: i64, cx: &mut 
                             cx.notify();
                         }
                     }))
-                    .child(phoenix_i18n::t!("shop.sale_cta")),
+                    .child(cta),
             )
         })
         .into_any_element()
 }
 
 pub fn hero<H: ShopHost>(app: &H, home: &Home, block: usize, b: &Block, inner: f32, cx: &mut Context<H>) -> AnyElement {
-    let Block::Hero { banner, logo, backdrop, skus, sale } = b else { return div().into_any_element() };
+    let Block::Hero { banner, logo, backdrop, skus, sale, daily } = b else { return div().into_any_element() };
     let (top, bottom) = backdrop.map_or((gpui::black(), gpui::black()), |(a, b)| (gpui::rgb(a).into(), gpui::rgb(b).into()));
     let now = chrono::Utc::now().timestamp();
     let active_sale = sale.as_ref().filter(|s| s.ends_at > now);
+    let height = block_height(b, inner);
+    let content = match daily {
+        Some(d) => {
+            let lines = crate::daily::copy_lines();
+            let countdown = active_sale.map(|s| countdown_banner(s, now, cx));
+            let left = active_sale.is_some_and(|s| s.align_left);
+            let logo_el = logo.clone().map(|u| img(u.to_string()).h(z(crate::daily::LOGO_H)).max_w(z(540.)).object_fit(gpui::ObjectFit::Contain));
+            let header = if left {
+                div().flex().flex_col().items_start().gap(z(crate::daily::HEADER_GAP)).children(logo_el).children(countdown)
+            } else {
+                div().flex().justify_between().items_start().gap(z(16.)).child(div().flex().flex_col().children(logo_el)).children(countdown)
+            };
+            div()
+                .node("region", move || format!("shop-hero-{block}"))
+                .relative()
+                .w_full()
+                .h(z(height))
+                .pb(z(HERO_PAD_BOTTOM))
+                .flex()
+                .flex_col()
+                .child(div().h(z(crate::daily::header_h(active_sale, lines))).pt(z(crate::daily::HEADER_PAD_TOP)).pl(z(crate::daily::HEADER_PAD_START)).child(header))
+                .child(crate::daily::carousel(app, home, block, d, inner, cx))
+                .into_any_element()
+        }
+        None => div()
+            .node("region", move || format!("shop-hero-{block}"))
+            .relative()
+            .w_full()
+            .h(z(HERO_H))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .h(z(HERO_HEADER))
+                    .pt(z(19.))
+                    .pb(z(16.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(z(16.))
+                    .children(logo.clone().map(|u| img(u.to_string()).w(z(200.)).h(z(90.)).mb(z(12.)).object_fit(gpui::ObjectFit::Contain)))
+                    .children(active_sale.map(|s| countdown_banner(s, now, cx))),
+            )
+            .child(carousel(app, home, block, skus, inner, cx))
+            .into_any_element(),
+    };
     div()
         .relative()
         .w_full()
-        .h(z(HERO_H))
+        .h(z(height))
         .px(z(FEED_PAD_X))
         .child(
             div()
@@ -1014,28 +1077,7 @@ pub fn hero<H: ShopHost>(app: &H, home: &Home, block: usize, b: &Block, inner: f
                 .bg(gpui::linear_gradient(180., gpui::linear_color_stop(top, 0.), gpui::linear_color_stop(bottom, 1.)))
                 .children(banner.clone().map(|u| img(u.to_string()).size_full().object_fit(gpui::ObjectFit::Cover))),
         )
-        .child(
-            div()
-                .node("region", move || format!("shop-hero-{block}"))
-                .relative()
-                .w_full()
-                .h(z(HERO_H))
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .h(z(HERO_HEADER))
-                        .pt(z(19.))
-                        .pb(z(16.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(z(16.))
-                        .children(logo.clone().map(|u| img(u.to_string()).w(z(200.)).h(z(90.)).mb(z(12.)).object_fit(gpui::ObjectFit::Contain)))
-                        .children(active_sale.map(|s| countdown_banner(s, now, cx))),
-                )
-                .child(carousel(app, home, block, skus, inner, cx)),
-        )
+        .child(content)
         .into_any_element()
 }
 
@@ -1270,6 +1312,7 @@ pub fn render<H: ShopHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>
     }
     let zoom = phoenix_theme::zoom();
     let width = f32::from(window.viewport_size().width) / zoom - H::sidebar_width() - 72.;
+    crate::daily::measure_copy(window);
     let head = header(width, window, cx).into_any_element();
     let q = SEARCH.with(|s| s.borrow().clone()).map(|i| i.read(cx).value().to_lowercase()).unwrap_or_default();
     let cards = CARDS.with(|c| c.borrow().clone());
@@ -1442,7 +1485,7 @@ mod tests {
         let catalog = serde_json::json!({"categories": [{"products": [prod("3")]}]});
         let h = parse_home(&home, &catalog);
         assert_eq!(h.blocks.len(), 4);
-        assert_eq!(h.blocks[0], Block::Hero { banner: Some("b".into()), logo: Some("l".into()), backdrop: Some((0, 0x616161)), skus: vec![1, 2], sale: None });
+        assert_eq!(h.blocks[0], Block::Hero { banner: Some("b".into()), logo: Some("l".into()), backdrop: Some((0, 0x616161)), skus: vec![1, 2], sale: None, daily: None });
         assert!(matches!(&h.blocks[1], Block::Marketing(t) if t.len() == 2 && t[1].category == 51));
         assert!(matches!(&h.blocks[2], Block::Shelf { skus, button: Some(b), category: Some(60), .. } if skus == &vec![3] && b.as_ref() == "Tout voir"));
         assert_eq!(h.blocks[3], Block::Picks(vec![3, 1]));

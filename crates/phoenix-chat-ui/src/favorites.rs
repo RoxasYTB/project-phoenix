@@ -65,7 +65,11 @@ pub fn apply(f: &mut Frecency, req: &ActionRequest, undo: bool, removed: &mut Op
             let gone: Vec<GifItem> = f.favorite_gifs.iter().filter(|g| &*g.url == url.as_str() || &*g.url == key.as_str()).cloned().collect();
             f.favorite_gifs.retain(|g| &*g.url != url.as_str() && &*g.url != key.as_str());
             match (add, undo) {
-                (Some(g), false) => f.favorite_gifs.insert(0, GifItem { url: key.into(), preview: g.src.clone().into(), width: g.width, height: g.height }),
+                (Some(g), false) => {
+                    let entry = phoenix_api::rest::frecency::favorite_gif_entry(g, 0);
+                    let preview = phoenix_api::rest::frecency::favorite_gif_preview(&entry.src);
+                    f.favorite_gifs.insert(0, GifItem { url: key.into(), preview: preview.into(), width: g.width, height: g.height });
+                }
                 (None, true) => {
                     if let Some(prev) = removed.take() {
                         f.favorite_gifs.insert(0, prev);
@@ -159,5 +163,27 @@ mod tests {
         assert!(f.favorite_gifs.is_empty());
         apply(&mut f, &req, true, &mut gone);
         assert_eq!(f.favorite_gifs, vec![gif]);
+    }
+
+    #[test]
+    fn added_tenor_gif_uses_a_renderable_preview_and_rolls_back_on_undo() {
+        let mut f = Frecency::default();
+        let mut gone = None;
+        let req = ActionRequest::FavoriteGif {
+            url: "https://tenor.com/view/cat-1".into(),
+            add: Some(phoenix_api::rest::frecency::NewFavoriteGif {
+                url: "https://tenor.com/view/cat-1".into(),
+                src: "https://media.tenor.com/abcdefAAAPo/cat.mp4".into(),
+                gif_src: None,
+                width: 498,
+                height: 280,
+                format: phoenix_api::rest::frecency::GIF_FORMAT_VIDEO,
+            }),
+        };
+        apply(&mut f, &req, false, &mut gone);
+        assert_eq!(f.favorite_gifs.len(), 1);
+        assert_eq!(f.favorite_gifs[0].preview.as_ref(), "https://media.tenor.com/abcdefAAAAM/cat.gif");
+        apply(&mut f, &req, true, &mut gone);
+        assert!(f.favorite_gifs.is_empty());
     }
 }

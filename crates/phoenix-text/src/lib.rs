@@ -1,4 +1,5 @@
 pub mod emoji;
+pub mod emoticons;
 #[rustfmt::skip]
 pub mod emoji_data;
 pub mod emoji_seqs;

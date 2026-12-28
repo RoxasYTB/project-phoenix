@@ -72,6 +72,11 @@ fn route_key(app: &mut PhoenixApp, ks: &Keystroke, window: &mut Window, cx: &mut
         ui::search::open(app, window, cx);
         return true;
     }
+    if plain && ks.key == "escape" && soundboard::is_open(cx) {
+        soundboard::close(cx);
+        cx.notify();
+        return true;
+    }
     if is_open(cx) {
         return plain && picker_key(app, &ks.key, m.shift, window, cx);
     }
@@ -213,7 +218,7 @@ impl phoenix_pickers_ui::host::PickerHost for PhoenixApp {
         crate::media::lru::deferred_full(el).with_priority(50).into_any_element()
     }
 
-    fn picker_gif_favorite(gif: &types::GifItem, group: SharedString, cx: &App) -> AnyElement {
+    fn picker_gif_favorite(index: usize, gif: &types::GifItem, group: SharedString, cx: &App) -> AnyElement {
         let fav = phoenix_api::rest::frecency::NewFavoriteGif {
             url: gif.url.to_string(),
             src: gif.preview.to_string(),
@@ -222,7 +227,7 @@ impl phoenix_pickers_ui::host::PickerHost for PhoenixApp {
             height: gif.height,
             format: crate::ui::chat::gif_favorite::format_of(&gif.preview),
         };
-        crate::ui::chat::gif_favorite::in_picker(format!("pick-{}", gif.url), fav, group, cx).into_any_element()
+        crate::ui::chat::gif_favorite::in_picker(format!("pick-{index}-{}", gif.url), fav, group, cx).into_any_element()
     }
 
     fn picker_notify(&self, cx: &mut Context<Self>) {
@@ -234,6 +239,8 @@ impl phoenix_pickers_ui::host::PickerHost for PhoenixApp {
             0.
         } else if crate::ui::dm_profile_panel::peer(self).is_some() {
             320.
+        } else if self.sel.guild.is_some() && !crate::ui::chat::members_fit() {
+            0.
         } else if self.sel.guild.is_some() || self.sel.channel.is_some_and(|c| crate::ui::dm_profile_panel::is_group_dm(self, c)) {
             crate::theme::m::member_list_w()
         } else {

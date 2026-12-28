@@ -122,6 +122,7 @@ fn content_filters<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement 
     ];
     const ICONS: [&str; 3] = ["chat/eye", "blur", "deny"];
     let tab = get_pick(app, "cf-tab", Pick::Ui(0)).min(1);
+    let hair = phoenix_ui_kit::viewport::hairline_css();
     let header = div()
         .flex()
         .flex_col()
@@ -179,11 +180,11 @@ fn content_filters<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement 
             .child(gpui::svg().path("icons/chevron.svg").size(z(18.)).text_color(c(tok(idx::TEXT_DEFAULT))));
         let dd = dropdown_with(app, id, field, opts.clone(), cur, z(140.).into(), false, move |a, i, cx| set_pick(a, id, pk, i, cx), cx);
         div()
-            .h(z(49.))
+            .h(z(48. + hair))
             .py(z(4.))
             .flex()
             .items_center()
-            .border_b_1()
+            .border_b(z(hair))
             .border_color(c(tok(idx::BORDER_SUBTLE)))
             .child(div().flex_1().min_w_0().child(title_text(tr(label))))
             .child(dd)
@@ -197,7 +198,7 @@ fn content_filters<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement 
         .child(div().flex().flex_col().children(rows))
         .child(div().text_size(z(14.)).line_height(z(18.)).text_color(c(tok(idx::TEXT_MUTED))).child(tr(TABS[tab].1)));
     div()
-        .py(z(10.))
+        .py(z(phoenix_theme::space::xs()))
         .flex()
         .flex_col()
         .gap(z(16.))

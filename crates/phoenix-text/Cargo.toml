@@ -23,9 +23,7 @@ phoenix-i18n = { path = "../phoenix-i18n" }
 phoenix-model = { path = "../phoenix-model" }
 phoenix-theme = { path = "../phoenix-theme" }
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 tracing = "0.1"
 ttf-parser = "0.25"
 unicode-segmentation = "1.13.3"

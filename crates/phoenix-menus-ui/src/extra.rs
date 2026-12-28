@@ -6,7 +6,6 @@ use phoenix_backend::{
     types::synced::SettingsPatch,
 };
 use phoenix_model::{Id, ImageRef, Role};
-use phoenix_theme::icons;
 use phoenix_ui_kit::context_menu::MenuItem;
 
 use crate::{
@@ -32,7 +31,7 @@ pub fn wishlist_more_items<H: MenusHost>(e: &Entity<H>, wishlist: Option<String>
         })
         .with_subtext(phoenix_i18n::t!("wishlist.public_sub")),
         MenuItem::Separator,
-        MenuItem::action(phoenix_i18n::t!("wishlist.learn_more"), Some(icons::path("menu/open-link")), |_, _, cx: &mut App| cx.open_url(&wishlist_article_url())),
+        MenuItem::action(phoenix_i18n::t!("wishlist.learn_more"), None, |_, _, cx: &mut App| cx.open_url(&wishlist_article_url())).with_trailing("menu/open-link"),
     ]
 }
 

@@ -153,8 +153,10 @@ impl RestClient {
 
     pub async fn create_poll(&self, channel: ChannelId, question: &str, answers: &[PollAnswerInput], hours: u32, multi: bool) -> Result<Message> {
         let (body, headers) = poll_send(question, answers, hours, multi);
-        let v = self.request_json_with(Method::POST, &format!("/channels/{channel}/messages"), Some(body), &headers).await?;
-        Ok(serde_json::from_value(v)?)
+        let bytes = serde_json::to_vec(&super::OrderedJson(&body, POLL_KEY_ORDER))?;
+        let _queue = self.inner.send_queue.lock().await;
+        let (_, resp) = self.raw_with(Method::POST, &format!("/channels/{channel}/messages"), Body::Ordered(body, bytes), 0, &headers).await?;
+        Ok(serde_json::from_slice(&resp)?)
     }
 
     pub async fn end_poll(&self, channel: ChannelId, message: MessageId) -> Result<Message> {
@@ -176,6 +178,8 @@ impl RestClient {
     }
 }
 
+pub const POLL_KEY_ORDER: &[&str] = &["mobile_network_type", "content", "nonce", "tts", "flags", "poll"];
+
 pub type PollAnswerInput = (String, Option<(Option<Snowflake>, String)>);
 
 pub fn poll_body(question: &str, answers: &[PollAnswerInput], hours: u32, multi: bool) -> Value {
@@ -192,7 +196,7 @@ pub fn poll_body(question: &str, answers: &[PollAnswerInput], hours: u32, multi:
             json!({ "poll_media": media })
         })
         .collect();
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| ((d.as_millis() as u64 - 1_420_070_400_000) << 22).to_string()).unwrap_or_default();
+    let nonce = Snowflake::next_nonce().to_string();
     json!({
         "content": "",
         "nonce": nonce,

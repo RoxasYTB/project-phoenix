@@ -364,6 +364,7 @@ pub mod m {
     pub const HEADER_ICON: f32 = g::CHAT_INPUT_ICON_SIZE;
     pub const FRAME_RADIUS: f32 = g::RADIUS_MD;
     pub const USER_PANEL_H: f32 = 56.;
+    pub const PANELS_OVERLAP: f32 = 16.;
     pub const AVATAR: f32 = 40.;
     pub const MSG_GUTTER: f32 = 72.;
     pub const MEMBER_ROW_H: f32 = 42.;

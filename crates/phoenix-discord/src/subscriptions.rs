@@ -113,8 +113,8 @@ impl State {
         }
     }
 
-    fn idle(&mut self, keep: &[GuildId]) -> bool {
-        let mut queued = false;
+    fn idle(&mut self, keep: &[GuildId]) -> Vec<GuildId> {
+        let mut cleared = Vec::new();
         let mut gone = Vec::new();
         for (g, e) in &mut self.guilds {
             if keep.contains(g) || self.selected == Some(*g) {
@@ -125,12 +125,12 @@ impl State {
             if !e.threads {
                 gone.push(*g);
             }
-            queued = true;
+            cleared.push(*g);
         }
         for g in gone {
             self.guilds.remove(&g);
         }
-        queued
+        cleared
     }
 }
 
@@ -167,9 +167,10 @@ impl Subscriptions {
         self.state.lock().selected = g;
     }
 
-    pub fn idle(&self, gw: &GatewayHandle, keep: &[GuildId]) {
-        let queued = self.state.lock().idle(keep);
-        self.schedule(gw, queued);
+    pub fn idle(&self, gw: &GatewayHandle, keep: &[GuildId]) -> Vec<GuildId> {
+        let cleared = self.state.lock().idle(keep);
+        self.schedule(gw, !cleared.is_empty());
+        cleared
     }
 
     pub fn new_session(&self, gw: &GatewayHandle, keep: Option<GuildId>) {
@@ -280,7 +281,9 @@ mod tests {
         s.thread_list(b, Snowflake(21));
         s.channel(c, Snowflake(30), vec![FIRST_RANGE], true);
         take(&mut s);
-        assert!(s.idle(&[a]));
+        let mut cleared = s.idle(&[a]);
+        cleared.sort_by_key(|g| g.0);
+        assert_eq!(cleared, [b, c]);
         assert_eq!(
             take(&mut s),
             json!({

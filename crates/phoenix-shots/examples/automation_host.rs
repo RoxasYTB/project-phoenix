@@ -48,8 +48,19 @@ mod imp {
         Duration::from_secs(std::env::var("PHX_QA_IDLE").ok().and_then(|v| v.parse().ok()).unwrap_or(600))
     }
 
+    thread_local! {
+        static CLOCK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+
+    fn sync_clock(cx: &HeadlessAppContext) {
+        let now = std::time::Instant::now();
+        let prev = CLOCK.with(|c| c.replace(Some(now))).unwrap_or(now);
+        cx.advance_clock(now - prev);
+    }
+
     fn settle(cx: &mut HeadlessAppContext, budget: Duration) {
         let t0 = std::time::Instant::now();
+        sync_clock(cx);
         cx.run_until_parked();
         while cx.background_executor().tick() && t0.elapsed() < budget {}
     }
@@ -98,9 +109,14 @@ mod imp {
         }))
     }
 
+    const LOGGED_OUT_ENV: &str = "PHX_LOGGED_OUT";
+
     pub fn main() -> anyhow::Result<()> {
 
         phoenix_shots::isolate_prefs();
+        if std::env::var_os("PHX_CSD").is_some_and(|v| v == "1") {
+            phoenix_app::ui::title_bar::FORCE_CLIENT_DECORATIONS.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         anyhow::ensure!(phoenix_app::automation::enabled(), "set {}=1 to start the automation host", phoenix_app::automation::AUTOMATION_ENV);
         let qa = qa_mode();
         let private = transport::addr_from_env();
@@ -164,6 +180,8 @@ mod imp {
                 }
             }
             anyhow::ensure!(ready, "no READY on the real account (token missing from the keyring?)");
+        } else if std::env::var_os(LOGGED_OUT_ENV).is_some_and(|v| v == "1") {
+            pump(&mut cx, win, 30);
         } else {
             cx.update_window(win, |_, window, cx| {
                 app.update(cx, |a, cx| {
@@ -174,7 +192,7 @@ mod imp {
             })?;
             pump(&mut cx, win, 30);
         }
-        let server = match private {
+        let mut server = match private {
             Some(path) => transport::start_at(path)?,
             None => transport::start(&name)?,
         };
@@ -188,10 +206,12 @@ mod imp {
                     return Ok(());
                 }
                 std::thread::sleep(Duration::from_millis(15));
+                sync_clock(&cx);
                 cx.run_until_parked();
                 continue;
             };
             last = std::time::Instant::now();
+            frame(&mut cx, win);
             if req.tool == "restart" {
                 req.reply(Ok(json!({ "restarting": true })));
                 std::thread::sleep(Duration::from_millis(100));

@@ -4,6 +4,7 @@ use phoenix_chat_ui::state::CreateThread;
 use phoenix_host::AppHost;
 use phoenix_model::Id;
 use phoenix_theme::{c, generated::idx, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 pub trait ThreadCreateHost: AppHost {
     fn active_thread_form(&self) -> Option<&CreateThread>;
@@ -91,6 +92,7 @@ pub fn panel<H: ThreadCreateHost>(app: &H, width: gpui::Pixels, cx: &mut Context
         .child(
             div()
                 .id("create-thread-close")
+                .relative()
                 .flex_none()
                 .ml(z(10.))
                 .size(z(32.))
@@ -98,6 +100,7 @@ pub fn panel<H: ThreadCreateHost>(app: &H, width: gpui::Pixels, cx: &mut Context
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .node("button", || "create-thread-close".into())
                 .child(icon("close", 20., t(idx::INTERACTIVE_ICON_DEFAULT)))
                 .on_click(cx.listener(|a, _: &ClickEvent, window, cx| a.close_create_thread(window, cx))),
         );
@@ -146,6 +149,7 @@ pub fn panel<H: ThreadCreateHost>(app: &H, width: gpui::Pixels, cx: &mut Context
                     div().flex().flex_col().child(label(if source.is_some() { phoenix_i18n::t!("thread.name_optional") } else { phoenix_i18n::t!("thread.name") })).child(
                         div()
                             .id("create-thread-name")
+                            .relative()
                             .h(z(40.))
                             .rounded(z(8.))
                             .border_1()
@@ -155,6 +159,7 @@ pub fn panel<H: ThreadCreateHost>(app: &H, width: gpui::Pixels, cx: &mut Context
                             .flex()
                             .items_center()
                             .text_size(z(16.))
+                            .node("textbox", || "create-thread-name".into())
                             .child(Input::new(&name).appearance(false).bordered(false)),
                     ),
                 )
@@ -162,9 +167,11 @@ pub fn panel<H: ThreadCreateHost>(app: &H, width: gpui::Pixels, cx: &mut Context
                     div().flex().flex_col().child(label(phoenix_i18n::t!("thread.private"))).child(
                         div()
                             .id("create-thread-private")
+                            .relative()
                             .flex()
                             .gap(z(12.))
                             .cursor_pointer()
+                            .node("checkbox", || "create-thread-private".into())
                             .child(checkbox)
                             .child(
                                 div()
@@ -184,6 +191,7 @@ pub fn panel<H: ThreadCreateHost>(app: &H, width: gpui::Pixels, cx: &mut Context
         );
     let composer = div()
         .id("create-thread-composer")
+        .relative()
         .flex_none()
         .mx(z(10.))
         .mb(z(10.))
@@ -198,10 +206,12 @@ pub fn panel<H: ThreadCreateHost>(app: &H, width: gpui::Pixels, cx: &mut Context
         .items_center()
         .text_size(z(16.))
         .line_height(z(22.))
+        .node("textbox", || "create-thread-composer".into())
         .child(div().flex_1().child(Input::new(&starter).appearance(false).bordered(false)));
     Some(
         div()
             .id("create-thread")
+            .relative()
             .w(width)
             .flex_none()
             .h_full()
@@ -214,6 +224,7 @@ pub fn panel<H: ThreadCreateHost>(app: &H, width: gpui::Pixels, cx: &mut Context
             .bg(t(idx::BACKGROUND_BASE_LOWER))
             .flex()
             .flex_col()
+            .node("region", || "create-thread".into())
             .child(header)
             .child(
                 phoenix_ui_kit::scrollbar::host(phoenix_ui_kit::scrollbar::Bar::ThinFade)

@@ -121,3 +121,40 @@ pub enum RemoteAuthUpdate {
     Scanned { username: String, avatar: String },
     Ended(Option<String>),
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RegisterRequest {
+    pub email: String,
+    pub username: String,
+    pub global_name: String,
+    pub password: String,
+    pub date_of_birth: String,
+    pub consent: bool,
+    pub promotional_email_opt_in: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RegisterFailure {
+    Fields(Vec<(String, String)>),
+    Message(String),
+    RetryAfter(u64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PromoEmailOptIn {
+    pub required: bool,
+    pub pre_checked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocationMetadata {
+    pub consent_required: bool,
+    pub minimum_age: Option<u32>,
+    pub promo_email: Option<PromoEmailOptIn>,
+}
+
+impl Default for LocationMetadata {
+    fn default() -> Self {
+        Self { consent_required: true, minimum_age: None, promo_email: None }
+    }
+}

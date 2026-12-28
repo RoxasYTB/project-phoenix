@@ -10,6 +10,7 @@ pub const PURCHASES: &str = "/users/@me/collectibles-purchases?variants_return_s
 
 pub const COLLECTIBLES_APPLICATION_ID: &str = "1096190356233670716";
 pub const STOREFRONT_PROMOTIONS: &str = "/storefront/promotions?application_ids=1096190356233670716";
+pub const SEQUENCED_OFFERS: &str = "/collectibles-collection-sequenced-offers";
 pub const RECOMMENDED_ITEMS: &str = "/storefront/recommended-items?application_ids=1096190356233670716&limit=100";
 
 pub const PREMIUM_TYPE_NITRO: u64 = 2;
@@ -157,6 +158,10 @@ impl RestClient {
 
     pub async fn get_storefront_promotions(&self) -> Result<Value> {
         self.call(Method::GET, STOREFRONT_PROMOTIONS, Body::None).await
+    }
+
+    pub async fn get_sequenced_offers(&self) -> Result<Value> {
+        self.call(Method::GET, SEQUENCED_OFFERS, Body::None).await
     }
 
     pub async fn get_storefront_config(&self) -> Result<Value> {

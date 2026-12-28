@@ -142,7 +142,7 @@ fn list_open<H: SlashHost>(app: &H, cx: &App) -> Option<(String, Vec<SlashComman
     (!m.is_empty()).then(|| (t.clone(), m))
 }
 
-fn fill<H: SlashHost>(app: &mut H, cmd: &SlashCommand, window: &mut Window, cx: &mut Context<H>) {
+pub fn fill<H: SlashHost>(app: &mut H, cmd: &SlashCommand, window: &mut Window, cx: &mut Context<H>) {
     let first_req = cmd.options().iter().find(|o| slash::required(o)).map(slash::name);
     let v = match first_req {
         Some(o) => format!("/{} {}:", cmd.name, o),

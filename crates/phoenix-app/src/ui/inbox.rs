@@ -24,6 +24,7 @@ pub use phoenix_inbox_ui::icons::svg_asset;
 pub use phoenix_inbox_ui::moderation::{BAN_DEFAULT_DELETE, BAN_HISTORY, BAN_REASONS, REASON_MAX, TIMEOUTS, countdown_label, mod_reason, reason_area_key};
 pub use phoenix_inbox_ui::pins::{note_pin_button, pins_popout};
 use phoenix_inbox_ui::pins::PinsHost;
+use phoenix_ui_kit::tag::Tag as _;
 use phoenix_ui_kit::tokens::tk;
 pub use phoenix_backend::perms::{ADMINISTRATOR, BAN_MEMBERS, KICK_MEMBERS, MODERATE_MEMBERS, has_perm};
 
@@ -605,7 +606,7 @@ fn unread_card(app: &PhoenixApp, card: &crate::commands::state::UnreadCard, ix: 
         .child(channel_head_with(app, ch, vec![bell, read, chevron], collapsed, card_mentions(app, card), s));
     let head = sticky_head(head, s);
     if collapsed {
-        return inbox_box().child(head).into_any_element();
+        return inbox_box().node("listitem", move || format!("inbox-card-{}", ch.0)).child(head).into_any_element();
     }
     let local_day = |ts: i64| chrono::DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&chrono::Local).date_naive());
     let today = chrono::Local::now().date_naive();
@@ -691,7 +692,7 @@ fn unread_card(app: &PhoenixApp, card: &crate::commands::state::UnreadCard, ix: 
             ),
         );
     }
-    inbox_box().flex_col_reverse().child(body).child(head).into_any_element()
+    inbox_box().node("listitem", move || format!("inbox-card-{}", ch.0)).flex_col_reverse().child(body).child(head).into_any_element()
 }
 
 pub fn popouts(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> Vec<AnyElement> {

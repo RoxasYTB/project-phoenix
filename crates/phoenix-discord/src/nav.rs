@@ -216,6 +216,15 @@ fn thread_member_muted(c: &api::Channel) -> bool {
     thread_member_mute(c).0
 }
 
+fn joined(cache: &Cache, c: &api::Channel) -> bool {
+    c.member.is_some() || cache.channel(c.id).is_some_and(|x| x.member.is_some())
+}
+
+fn thread_event(cache: &Cache, c: &api::Channel) -> Option<NavEvent> {
+    let t = thread(c)?;
+    Some(if joined(cache, c) { NavEvent::ThreadUpsert(t) } else { NavEvent::ThreadActive(t) })
+}
+
 fn thread(c: &api::Channel) -> Option<phoenix_model::Channel> {
     if !c.kind.is_thread() || c.thread_metadata.as_ref().is_some_and(|m| m.archived) {
         return None;
@@ -252,6 +261,9 @@ pub fn is_everyone_denied(
     everyone_ow.is_some_and(|o| o.deny.contains(api::Permissions::VIEW_CHANNEL))
 }
 
+const HAS_ONLY_SYSTEM_MESSAGES: u64 = 1 << 23;
+const SPOILER_CHANNEL: u64 = 1 << 21;
+
 fn extra(cache: &Cache, c: &api::Channel) -> ChannelExtra {
     let everyone_denied = |ch: &api::Channel| {
         ch.guild_id.is_some_and(|g| {
@@ -274,11 +286,14 @@ fn extra(cache: &Cache, c: &api::Channel) -> ChannelExtra {
             && !perms.is_empty()
             && (!perms.contains(send_bit) || (locked_thread && !perms.contains(api::Permissions::MANAGE_THREADS))),
         attach_blocked: c.guild_id.is_some() && !perms.is_empty() && !perms.contains(api::Permissions::ATTACH_FILES),
+        react_blocked: c.guild_id.is_some() && !perms.is_empty() && !perms.contains(api::Permissions::ADD_REACTIONS),
         thread_archived: c.thread_metadata.as_ref().is_some_and(|m| m.archived),
         thread_locked: locked_thread,
         can_manage_threads: perms.contains(api::Permissions::MANAGE_THREADS),
         connect_denied: c.kind.is_voice() && !perms.is_empty() && !perms.contains(api::Permissions::CONNECT),
         media: c.kind == api::ChannelType::GuildMedia,
+        only_system: c.flags & HAS_ONLY_SYSTEM_MESSAGES != 0,
+        spoiler: c.flags & SPOILER_CHANNEL != 0,
         nsfw: c.nsfw,
         locked: everyone_denied(c),
         group_icon: c
@@ -332,13 +347,18 @@ pub fn snapshot(cache: &Cache, ready: &Ready) -> Vec<AppEvent> {
         folders = folders_from_json(ready.user_settings.as_ref());
     }
     let mut threads = Vec::new();
+    let mut active = Vec::new();
     let mut extras = Vec::new();
     let mutes = convert::parse_mutes(ready.user_guild_settings.as_ref());
     for g in cache.guilds() {
         for c in cache.guild_channels(g.id) {
             if let Some(mut t) = thread(&c) {
-                t.muted |= mutes.channels.contains(&c.id.0);
-                threads.push(t);
+                if joined(cache, &c) {
+                    t.muted |= mutes.channels.contains(&c.id.0);
+                    threads.push(t);
+                } else {
+                    active.push(AppEvent::Nav(NavEvent::ThreadActive(t)));
+                }
             }
         }
         extras.extend(guild_extras(cache, g.id));
@@ -353,13 +373,15 @@ pub fn snapshot(cache: &Cache, ready: &Ready) -> Vec<AppEvent> {
         .filter(|g| g.kind == RelationshipType::IncomingRequest)
         .map(|g| (id(g.id), g.application_id.map_or(Id(0), id)))
         .collect();
-    vec![
+    let mut out = vec![
         AppEvent::Nav(NavEvent::Snapshot { relationships, folders, threads, extras, message_requests, spam_requests }),
         AppEvent::Nav(NavEvent::GameRequests(games)),
         AppEvent::Nav(NavEvent::Banners(banners)),
         AppEvent::Nav(NavEvent::SoundsSeen(sounds_seen(cache, &proto))),
         AppEvent::Nav(NavEvent::QuestOnboardingDismissed(quest_onboarding_dismissed(&proto))),
-    ]
+    ];
+    out.extend(active);
+    out
 }
 
 pub fn on_gateway(cache: &Cache, ev: &GatewayEvent) -> Vec<AppEvent> {
@@ -391,17 +413,17 @@ pub fn on_gateway(cache: &Cache, ev: &GatewayEvent) -> Vec<AppEvent> {
         }
         GatewayEvent::ThreadCreate(c) | GatewayEvent::ThreadUpdate(c) => {
             out.push(AppEvent::Nav(NavEvent::Extras(vec![(id(c.id), extra(cache, c))])));
-            out.push(AppEvent::Nav(match thread(c) {
-                Some(t) => NavEvent::ThreadUpsert(t),
-                None => NavEvent::ThreadDelete(id(c.id)),
-            }));
+            out.push(AppEvent::Nav(thread_event(cache, c).unwrap_or(NavEvent::ThreadDelete(id(c.id)))));
         }
         GatewayEvent::ThreadDelete(c) => out.push(AppEvent::Nav(NavEvent::ThreadDelete(id(c.id)))),
         GatewayEvent::Unknown { name, data } if name == "THREAD_MEMBER_UPDATE" || name == "THREAD_MEMBERS_UPDATE" => {
             if let Some(c) = data.get("id").and_then(snowflake).and_then(|t| cache.channel(api::Snowflake(t)))
-                && let Some(t) = thread(&c)
+                && let Some(ev) = thread_event(cache, &c)
             {
-                out.push(AppEvent::Nav(NavEvent::ThreadUpsert(t)));
+                if matches!(ev, NavEvent::ThreadActive(_)) {
+                    out.push(AppEvent::Nav(NavEvent::ThreadDelete(id(c.id))));
+                }
+                out.push(AppEvent::Nav(ev));
             }
         }
         GatewayEvent::Unknown { name, data } if name == "USER_SETTINGS_PROTO_UPDATE" => {
@@ -440,10 +462,9 @@ pub fn on_gateway(cache: &Cache, ev: &GatewayEvent) -> Vec<AppEvent> {
                 data.get("members").and_then(Value::as_array).into_iter().flatten().filter_map(|m| m.get("id").and_then(snowflake)).collect();
             for t in data.get("threads").and_then(Value::as_array).into_iter().flatten() {
                 if let Ok(c) = serde_json::from_value::<api::Channel>(t.clone())
-                    && joined.contains(&c.id.0)
                     && let Some(t) = thread(&c)
                 {
-                    out.push(AppEvent::Nav(NavEvent::ThreadUpsert(t)));
+                    out.push(AppEvent::Nav(if joined.contains(&c.id.0) { NavEvent::ThreadUpsert(t) } else { NavEvent::ThreadActive(t) }));
                 }
             }
         }
@@ -457,8 +478,8 @@ pub fn on_gateway(cache: &Cache, ev: &GatewayEvent) -> Vec<AppEvent> {
             out.push(AppEvent::Nav(NavEvent::Banners(vec![(id(g.id), g.properties.banner.clone())])));
             out.push(AppEvent::Nav(NavEvent::Extras(guild_extras(cache, g.id))));
             for c in cache.guild_channels(g.id) {
-                if let Some(t) = thread(&c) {
-                    out.push(AppEvent::Nav(NavEvent::ThreadUpsert(t)));
+                if let Some(ev) = thread_event(cache, &c) {
+                    out.push(AppEvent::Nav(ev));
                 }
             }
         }
@@ -787,6 +808,10 @@ pub async fn request(rest: RestClient, req: NavRequest) -> Result<NavReply, Back
             }
             NavReply::Done
         }
+        NavRequest::MessageRequestPreviews(ids) => {
+            let v = call(Method::GET, preview_path(&ids), None).await?;
+            NavReply::Previews(previews(&ids, &v))
+        }
         NavRequest::CloseDm(ch) => {
             call(Method::DELETE, format!("/channels/{}?silent=false", sf(ch)), None).await?;
             NavReply::Done
@@ -887,6 +912,29 @@ pub fn rel_request(user: u64, action: &RelAction) -> (Method, String, Option<Val
 pub fn message_request_call(channel: u64, accept: bool) -> (Method, String, Option<Value>) {
     let path = format!("/channels/{channel}/recipients/@me");
     if accept { (Method::PUT, path, Some(json!({ "consent_status": 2 }))) } else { (Method::DELETE, path, None) }
+}
+
+pub fn preview_path(ids: &[Id]) -> String {
+    let q: Vec<String> = ids.iter().map(|i| format!("channel_ids={}", i.0)).collect();
+    format!("/users/@me/message-requests/supplemental-data?{}", q.join("&"))
+}
+
+pub fn previews(ids: &[Id], v: &Value) -> Vec<(Id, Option<phoenix_model::Message>)> {
+    let mut out: Vec<(Id, Option<phoenix_model::Message>)> = ids.iter().map(|i| (*i, None)).collect();
+    for e in v.as_array().into_iter().flatten() {
+        let Some(ch) = e.get("channel_id").and_then(snowflake) else { continue };
+        let msg = e.get("message_preview").filter(|m| m.is_object()).and_then(|m| {
+            let mut m = m.clone();
+            if m.get("channel_id").is_none_or(Value::is_null) {
+                m["channel_id"] = json!(ch.to_string());
+            }
+            serde_json::from_value::<api::Message>(m).ok()
+        });
+        if let Some(slot) = out.iter_mut().find(|(i, _)| i.0 == ch) {
+            slot.1 = msg.map(|m| convert::message(&m));
+        }
+    }
+    out
 }
 
 pub fn reject_batches(ids: &[Id]) -> Vec<(Method, String, Option<Value>)> {
@@ -995,6 +1043,20 @@ mod rel_tests {
     }
 
     #[test]
+    fn message_request_previews_follow_the_supplemental_data() {
+        assert_eq!(preview_path(&[Id(5), Id(9)]), "/users/@me/message-requests/supplemental-data?channel_ids=5&channel_ids=9");
+        let v = json!([
+            { "channel_id": "5", "message_preview": { "id": "77", "content": "hello there", "timestamp": "2026-12-10T10:00:00+00:00", "author": { "id": "3", "username": "someone" } } },
+            { "channel_id": "8", "message_preview": null }
+        ]);
+        let p = previews(&[Id(5), Id(9)], &v);
+        assert_eq!(p.len(), 2);
+        let m = p[0].1.as_ref().expect("preview");
+        assert_eq!((p[0].0, m.id, m.channel, m.author, m.content.as_ref()), (Id(5), Id(77), Id(5), Id(3), "hello there"));
+        assert!(p[1].1.is_none());
+    }
+
+    #[test]
     fn message_request_calls_match_the_client() {
         let (m, p, b) = message_request_call(7, true);
         assert_eq!((m, p.as_str(), b), (Method::PUT, "/channels/7/recipients/@me", Some(json!({ "consent_status": 2 }))));
@@ -1091,7 +1153,7 @@ mod tests {
     }
 
     #[test]
-    fn thread_list_sync_lists_only_joined_threads() {
+    fn thread_list_sync_keeps_unjoined_threads_apart() {
         let t = |i: u64| json!({"id": i.to_string(), "type": 11, "guild_id": "1", "parent_id": "2", "name": format!("t{i}"),
             "thread_metadata": {"archived": false, "locked": false, "auto_archive_duration": 1440, "archive_timestamp": "2026-11-24T00:00:00+00:00"}});
         let data = json!({"guild_id": "1", "threads": [t(10), t(11)], "members": [{"id": "11", "user_id": "5", "flags": 1, "join_timestamp": "2026-11-24T00:00:00+00:00"}]});
@@ -1099,6 +1161,34 @@ mod tests {
         let out = on_gateway(&Cache::default(), &ev);
         let ids: Vec<Id> = out.iter().filter_map(|e| match e { AppEvent::Nav(NavEvent::ThreadUpsert(c)) => Some(c.id), _ => None }).collect();
         assert_eq!(ids, vec![Id(11)]);
+        let other: Vec<Id> = out.iter().filter_map(|e| match e { AppEvent::Nav(NavEvent::ThreadActive(c)) => Some(c.id), _ => None }).collect();
+        assert_eq!(other, vec![Id(10)]);
+    }
+
+    #[test]
+    fn only_joined_threads_reach_the_channel_list() {
+        let t = |i: u64, member: bool| {
+            let mut v = json!({"id": i.to_string(), "type": 11, "guild_id": "1", "parent_id": "2", "name": format!("t{i}"),
+                "thread_metadata": {"archived": false, "locked": false, "auto_archive_duration": 1440, "archive_timestamp": "2026-11-24T00:00:00+00:00"}});
+            if member {
+                v["member"] = json!({"id": i.to_string(), "user_id": "5", "flags": 1, "join_timestamp": "2026-11-24T00:00:00+00:00"});
+            }
+            serde_json::from_value::<api::Channel>(v).unwrap()
+        };
+        let cache = Cache::default();
+        let kind = |e: &[AppEvent]| -> Vec<&'static str> {
+            e.iter()
+                .filter_map(|e| match e {
+                    AppEvent::Nav(NavEvent::ThreadUpsert(_)) => Some("joined"),
+                    AppEvent::Nav(NavEvent::ThreadActive(_)) => Some("active"),
+                    AppEvent::Nav(NavEvent::ThreadDelete(_)) => Some("delete"),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(kind(&on_gateway(&cache, &GatewayEvent::ThreadCreate(Box::new(t(10, true))))), ["joined"]);
+        assert_eq!(kind(&on_gateway(&cache, &GatewayEvent::ThreadCreate(Box::new(t(11, false))))), ["active"]);
+        assert_eq!(kind(&on_gateway(&cache, &GatewayEvent::ThreadUpdate(Box::new(t(11, false))))), ["active"]);
     }
 
     #[test]

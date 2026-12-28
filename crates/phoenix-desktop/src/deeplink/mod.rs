@@ -5,6 +5,7 @@ use phoenix_model::Id;
 
 pub mod ipc;
 pub mod route;
+pub mod rpc;
 
 pub const PROTOCOL: &str = "discord";
 pub const MULTI_INSTANCE_FLAG: &str = "--multi-instance";
@@ -108,7 +109,11 @@ pub fn url_from_args(args: &[String]) -> Option<String> {
         return args.get(pass + 1).cloned();
     }
     let prefix = format!("{PROTOCOL}://");
-    args.iter().skip(1).find(|a| a.to_ascii_lowercase().starts_with(&prefix)).cloned()
+    let web = |a: &str| {
+        let l = a.to_ascii_lowercase();
+        (l.starts_with("https://") || l.starts_with("http://")) && parse(a).is_some()
+    };
+    args.iter().skip(1).find(|a| a.to_ascii_lowercase().starts_with(&prefix) || web(a)).cloned()
 }
 
 pub fn multi_instance(args: &[String]) -> bool {
@@ -220,6 +225,8 @@ mod tests {
         assert_eq!(url_from_args(&a(&["phoenix", "--", "x", "--url"])), None);
         assert_eq!(url_from_args(&a(&["discord://first-is-the-binary"])), None);
         assert_eq!(url_from_args(&a(&["phoenix", "--multi-instance"])), None);
+        assert_eq!(url_from_args(&a(&["phoenix", "https://discord.gg/abc"])).as_deref(), Some("https://discord.gg/abc"));
+        assert_eq!(url_from_args(&a(&["phoenix", "https://example.com/abc"])), None);
         assert!(multi_instance(&a(&["phoenix", "--multi-instance"])));
     }
 

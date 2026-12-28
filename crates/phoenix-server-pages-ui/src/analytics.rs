@@ -15,8 +15,9 @@ pub fn weekly(v: &Value, key: &str) -> Option<(f64, Option<f64>)> {
     Some((cur, prev.filter(|p| *p != 0.).map(|p| (cur - p) / p * 100.)))
 }
 
-pub fn fr_number(x: f64, decimals: usize) -> String {
-    format!("{x:.decimals$}").replace('.', ",")
+pub fn local_number(x: f64, decimals: usize) -> String {
+    let s = format!("{x:.decimals$}");
+    if phoenix_i18n::decimal(0.5, 1).contains(',') { s.replace('.', ",") } else { s }
 }
 
 pub fn window_at(end: chrono::DateTime<chrono::Utc>) -> (String, String) {
@@ -50,7 +51,7 @@ fn trend(delta: Option<f64>) -> gpui::Div {
         .items_center()
         .gap(z(5.))
         .children(arrow.map(|(n, c)| super::icon(n, 14., c)))
-        .child(text(12., 16., FontWeight::NORMAL, idx::TEXT_DEFAULT, phoenix_i18n::t!("gs2.since_last_week", pct = fr_number(d.abs(), if d.abs().fract().abs() < f64::EPSILON { 0 } else { 1 }))))
+        .child(text(12., 16., FontWeight::NORMAL, idx::TEXT_DEFAULT, phoenix_i18n::t!("gs2.since_last_week", pct = local_number(d.abs(), if d.abs().fract().abs() < f64::EPSILON { 0 } else { 1 }))))
 }
 
 fn stat(title_key: &str, value: String, delta: Option<f64>, info: bool, left: bool) -> gpui::Div {
@@ -101,12 +102,12 @@ pub fn render<H: crate::Host>(app: &H, guild: Id, cx: &mut Context<H>) -> AnyEle
     let c = weekly(&eng, "communicators");
     let n = weekly(&growth, "new_members");
     let r = weekly(&ret, "pct_retained");
-    let num = |x: Option<(f64, Option<f64>)>| x.map(|(v, _)| fr_number(v, 0)).unwrap_or_else(|| "-".into());
+    let num = |x: Option<(f64, Option<f64>)>| x.map(|(v, _)| local_number(v, 0)).unwrap_or_else(|| "-".into());
     p = p.child(div().mt(z(46.)).flex().child(stat("gs2.weekly_visitors", num(v), v.and_then(|x| x.1), true, true)).child(stat("gs2.weekly_communicators", num(c), c.and_then(|x| x.1), true, false))).child(
         div()
             .flex()
             .child(stat("gs2.weekly_new_members", num(n), n.and_then(|x| x.1), false, true))
-            .child(stat("gs2.weekly_retention", r.map(|(v, _)| format!("{}%", fr_number(v, 1))).unwrap_or_else(|| "-".into()), r.and_then(|x| x.1), true, false)),
+            .child(stat("gs2.weekly_retention", r.map(|(v, _)| format!("{}%", local_number(v, 1))).unwrap_or_else(|| "-".into()), r.and_then(|x| x.1), true, false)),
     );
     p.into_any_element()
 }
@@ -119,14 +120,15 @@ mod tests {
     #[test]
     fn weekly_matches_the_client() {
         let eng = json!([{ "visitors": 240, "communicators": 40 }, { "visitors": 290, "communicators": 34 }]);
+        let n = |x: f64| local_number(x, 1).replace(',', ".");
         let (v, d) = weekly(&eng, "visitors").unwrap();
         assert_eq!(v, 240.);
-        assert_eq!(fr_number(d.unwrap().abs(), 1), "17,2");
-        assert_eq!(fr_number(weekly(&eng, "communicators").unwrap().1.unwrap(), 1), "17,6");
+        assert_eq!(n(d.unwrap().abs()), "17.2");
+        assert_eq!(n(weekly(&eng, "communicators").unwrap().1.unwrap()), "17.6");
         let ret = json!([{ "pct_retained": 24.137931034482758 }, { "pct_retained": 40.0 }]);
         let (r, d) = weekly(&ret, "pct_retained").unwrap();
-        assert_eq!(fr_number(r, 1), "24,1");
-        assert_eq!(fr_number(d.unwrap().abs(), 1), "39,7");
+        assert_eq!(n(r), "24.1");
+        assert_eq!(n(d.unwrap().abs()), "39.7");
     }
 
     #[test]

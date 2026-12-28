@@ -1,9 +1,10 @@
 use gpui::{App, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_home_ui::state::HomeView;
-use phoenix_theme::{Palette, c, generated::idx, z};
+use phoenix_theme::{Palette, c, generated::idx, space, z};
 use phoenix_ui_kit::{
     hover,
     icon::{Icon, icon},
+    tag::Tag as _,
     tooltip::Tipped as _,
 };
 
@@ -89,6 +90,7 @@ pub fn top<H: RailHost>(entity: &Entity<H>, cx: &App) -> impl IntoElement {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t(if selected { idx::TEXT_DEFAULT } else if strong { idx::TEXT_STRONG } else { idx::TEXT_MUTED }))
                 .when(selected, |d| d.bg(t(idx::INTERACTIVE_BACKGROUND_SELECTED)))
+                .node("tab", move || format!("dm-nav-{id}"))
                 .when(!selected, |d| {
                     let hover_fg = if id == "quests" { idx::TEXT_STRONG } else { idx::INTERACTIVE_TEXT_HOVER };
                     d.hover(move |s| s.bg(t(idx::INTERACTIVE_BACKGROUND_HOVER)).text_color(t(hover_fg)))
@@ -134,8 +136,9 @@ pub fn top<H: RailHost>(entity: &Entity<H>, cx: &App) -> impl IntoElement {
                 .id("dm-header")
                 .group("dm-header")
                 .h(z(24.))
-                .pl(z(20.))
-                .pr(z(6.))
+                .mr(z(8.))
+                .pl(z(space::md()))
+                .pr(z(space::xs() - 4.))
                 .pb(z(4.))
                 .flex()
                 .justify_between()
@@ -144,10 +147,11 @@ pub fn top<H: RailHost>(entity: &Entity<H>, cx: &App) -> impl IntoElement {
                 .line_height(z(18.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(t(idx::CHANNELS_DEFAULT))
+                .node("header", || "dm-header".into())
                 .hover(|s| s.text_color(t(idx::INTERACTIVE_TEXT_HOVER)))
                 .child({
                     let h = phoenix_i18n::t!("dm.header");
-                    phoenix_ui_kit::bidi::align(div().flex_1().min_w_0().mr(z(10.)).text_ellipsis(), &h).child(h)
+                    phoenix_ui_kit::bidi::align(div().flex_1().min_w_0().mr(z(space::xs())).text_ellipsis(), &h).child(h)
                 })
                 .child({
                     let btn = |id: &'static str, glyph: gpui::Svg| {
@@ -177,6 +181,7 @@ pub fn top<H: RailHost>(entity: &Entity<H>, cx: &App) -> impl IntoElement {
                         )
                         .child(
                             btn("new-dm", gpui::svg().path(phoenix_theme::icons::path("plus-medium")))
+                                .node("button", || "dm-new".into())
                                 .tip(phoenix_i18n::t!("groupdm.create"))
                                 .on_click(move |_, _, cx| e.update(cx, |a, cx| a.open_group_dm_picker(cx))),
                         )

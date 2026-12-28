@@ -41,6 +41,11 @@ pub fn sync(a: &mut PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp
     if a.login_ui.adding && !is_open() {
         end(a);
     }
+    if std::mem::take(&mut a.login_ui.logged_out) {
+        for f in [a.login.email.clone(), a.login.password.clone(), a.login.token.clone(), a.login.mfa.clone()] {
+            f.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+    }
     if !a.login_ui.clear_fields || a.screen != crate::app::Screen::Main {
         return;
     }

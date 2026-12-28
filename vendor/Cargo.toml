@@ -1,10 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["gpui-pre", "gpui-pre-wgpu", "gpui-pre-linux"]
-exclude = ["gpui-base"]
+exclude = ["gpui-base", "cosmic-text"]
 
 [patch.crates-io]
 gpui-pre = { path = "gpui-pre" }
+cosmic-text = { path = "cosmic-text" }
 
 [profile.dev]
 debug = "line-tables-only"

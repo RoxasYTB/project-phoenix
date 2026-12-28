@@ -640,9 +640,12 @@ pub fn render<H: crate::Host>(app: &H, guild: Id, cx: &mut Context<H>) -> AnyEle
                 d.child(
                     div()
                         .mt(z(12.))
-                        .child(phoenix_modals_ui::settings_form::info_notice(phoenix_i18n::t!(
-                            "gs2.tag_change_info"
-                        ))),
+                        .child(phoenix_ui_kit::modal::info_notice_link(
+                            "tag-change-info",
+                            phoenix_i18n::t!("gs2.tag_change_info"),
+                            &phoenix_i18n::t!("gs2.tag_change_learn"),
+                            format!("https://support.discord.com/hc/{}/articles/31444248479639", phoenix_i18n::locale().to_lowercase()),
+                        )),
                 )
             })
             .child(div().mt(z(40.)).child(label(phoenix_i18n::t!("gs2.tag_badge"))))

@@ -92,6 +92,7 @@ fn set_startup_env(vars: Vec<(&'static str, String)>) {
 pub fn relaunch_command() -> std::io::Result<Command> {
     let mut cmd = Command::new(std::env::current_exe()?);
     cmd.args(std::env::args_os().skip(1));
+    cmd.env(phoenix_desktop::updater::RESTART_ENV, std::process::id().to_string());
     for k in APPLIED.get().into_iter().flatten() {
         cmd.env_remove(k);
     }

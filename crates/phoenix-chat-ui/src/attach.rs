@@ -4,6 +4,7 @@ use gpui::{Context, Entity};
 use phoenix_media as media;
 use phoenix_model::{Attachment, Message, SendState};
 use phoenix_theme::{generated::idx, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 pub use crate::files::{file_class, file_icon_url, human_size, loadable};
 use crate::host::ChatHost;
@@ -12,7 +13,7 @@ use crate::{tk, video_player, voice_message};
 
 pub trait AttachHost: ChatHost {
     fn upload_in_flight(&self, nonce: u64) -> Option<&Sending>;
-    fn cancel_sending(&mut self, key: u64, cx: &mut Context<Self>);
+    fn cancel_sending(&mut self, key: u64, window: &mut gpui::Window, cx: &mut Context<Self>);
 }
 
 fn named_icon(name: &str, size: f32, color: gpui::Hsla) -> gpui::Svg {
@@ -20,6 +21,10 @@ fn named_icon(name: &str, size: f32, color: gpui::Hsla) -> gpui::Svg {
 }
 
 pub fn file_card<H: ChatHost>(a: &Attachment) -> AnyElement {
+    file_card_tagged::<H>(a, None)
+}
+
+pub fn file_card_tagged<H: ChatHost>(a: &Attachment, node_id: Option<String>) -> AnyElement {
     let url = a.url.clone();
     let group: SharedString = format!("file-{}", a.url).into();
     let remote = loadable(&url);
@@ -38,6 +43,7 @@ pub fn file_card<H: ChatHost>(a: &Attachment) -> AnyElement {
                 .border_1()
                 .border_color(tk(idx::BORDER_SUBTLE))
                 .shadow(phoenix_ui_kit::shadow::low_shadow())
+                .node_opt("attachment", node_id)
                 .flex()
                 .items_center()
                 .child(img(SharedString::new_static(file_icon_url(file_class(&a.filename)))).flex_none().w(z(30.)).h(z(40.)).mr(z(8.)))
@@ -61,7 +67,7 @@ pub fn file_card<H: ChatHost>(a: &Attachment) -> AnyElement {
                         .child(div().text_size(z(12.)).line_height(z(16.)).text_color(tk(idx::TEXT_MUTED)).child(human_size(a.size))),
                 ),
         )
-        .when(remote, |d| d.children(H::media_bar(a, group.clone(), 432., false)))
+        .when(remote, |d| d.children(H::media_bar(a, group.clone(), 432., false, false)))
         .into_any_element()
 }
 
@@ -177,7 +183,7 @@ pub fn video_group(url: &str) -> SharedString {
 }
 
 pub fn video_card<H: ChatHost>(a: &Attachment, (w, h): (f32, f32), cx: &App) -> AnyElement {
-    let poster = media::video_poster(&a.url, (w * 2.) as u32, (h * 2.) as u32);
+    let poster = media::video_poster(&a.url, media::device_px(w), media::device_px(h));
     let original = if a.original.is_empty() { a.url.clone() } else { a.original.clone() };
     let group = video_group(&a.url);
     if video_player::supported() && loadable(&original) {
@@ -409,7 +415,7 @@ pub fn upload_progress_card<H: AttachHost>(app: &H, entity: &Entity<H>, msg: &Me
                         .text_color(tk(idx::INTERACTIVE_TEXT_DEFAULT))
                         .hover(|s| s.text_color(tk(idx::INTERACTIVE_TEXT_HOVER)))
                         .child(svg().path(phoenix_theme::icons::path("close")).flex_none().size(z(24.)))
-                        .on_click(move |_, _, cx| e.update(cx, |a, cx| a.cancel_sending(key, cx))),
+                        .on_click(move |_, window, cx| e.update(cx, |a, cx| a.cancel_sending(key, window, cx))),
                 )
             })
             .into_any_element(),

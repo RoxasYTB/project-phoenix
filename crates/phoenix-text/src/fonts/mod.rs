@@ -101,17 +101,140 @@ pub struct Extracted {
     pub missing: Vec<(PathBuf, String)>,
 }
 
-pub fn extract(cache: &Path, dir: &Path) -> Extracted {
-    let mut entries: HashMap<String, PathBuf> = HashMap::new();
-    for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
-        let p = e.path();
-        let mut head = [0u8; 1024];
-        let Ok(mut f) = std::fs::File::open(&p) else { continue };
-        let n = f.read(&mut head).unwrap_or(0);
-        if let Some(k) = asset_key(&head[..n]) {
-            entries.insert(k, p);
+const SCAN_HEADER: &str = "phoenix-font-scan 1";
+
+fn relevant(key: &str) -> bool {
+    [".css", ".woff2", ".woff", ".ttf", ".otf"].iter().any(|e| key.ends_with(e))
+}
+
+fn dir_stamp(cache: &Path) -> Option<u128> {
+    let m = std::fs::metadata(cache).ok()?.modified().ok()?;
+    Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
+}
+
+fn scan_manifest(cache: &Path, dir: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    cache.hash(&mut h);
+    dir.join(format!(".scan-{:016x}", h.finish()))
+}
+
+#[derive(Default)]
+struct Scan {
+    stamp: Option<u128>,
+    written: Vec<String>,
+    missing: Vec<(String, String)>,
+    seen: HashMap<String, Option<String>>,
+}
+
+impl Scan {
+    fn read(path: &Path, header_only: bool) -> Option<Scan> {
+        use std::io::BufRead;
+        let mut lines = std::io::BufReader::new(std::fs::File::open(path).ok()?).lines();
+        if lines.next()?.ok()? != SCAN_HEADER {
+            return None;
+        }
+        let mut scan = Scan::default();
+        for line in lines {
+            let line = line.ok()?;
+            let mut f = line.split('\t');
+            match (f.next(), f.next(), f.next()) {
+                (Some("t"), Some(t), None) => scan.stamp = t.parse().ok(),
+                (Some("w"), Some(n), None) => scan.written.push(n.to_owned()),
+                (Some("m"), Some(n), Some(a)) => scan.missing.push((n.to_owned(), a.to_owned())),
+                (Some("e"), Some(_), _) if header_only => break,
+                (Some("e"), Some(n), k) => {
+                    scan.seen.insert(n.to_owned(), k.map(str::to_owned));
+                }
+                _ => return None,
+            }
+        }
+        Some(scan)
+    }
+
+    fn write(&self, path: &Path) {
+        use std::fmt::Write as _;
+        let mut s = format!("{SCAN_HEADER}\n");
+        if let Some(t) = self.stamp {
+            let _ = writeln!(s, "t\t{t}");
+        }
+        for n in &self.written {
+            let _ = writeln!(s, "w\t{n}");
+        }
+        for (n, a) in &self.missing {
+            let _ = writeln!(s, "m\t{n}\t{a}");
+        }
+        for (n, k) in &self.seen {
+            let _ = match k {
+                Some(k) => writeln!(s, "e\t{n}\t{k}"),
+                None => writeln!(s, "e\t{n}"),
+            };
+        }
+        let tmp = path.with_extension("part");
+        if std::fs::write(&tmp, s).is_err() || std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
     }
+
+    fn result(&self, dir: &Path, skip: &[PathBuf]) -> Option<Extracted> {
+        let written: Vec<PathBuf> = self.written.iter().map(|n| dir.join(n)).collect();
+        if !written.iter().all(|p| p.is_file()) {
+            return None;
+        }
+        let missing = self
+            .missing
+            .iter()
+            .map(|(n, a)| (dir.join(n), a.clone()))
+            .filter(|(t, _)| !t.exists() && !t.with_extension("ttf").exists())
+            .collect();
+        Some(Extracted { written: written.into_iter().filter(|p| !skip.contains(p)).collect(), missing })
+    }
+
+    fn relevant(&self) -> Vec<(&String, &String)> {
+        let mut v: Vec<_> = self.seen.iter().filter_map(|(n, k)| Some((n, k.as_ref()?))).collect();
+        v.sort();
+        v
+    }
+}
+
+fn entry_key(p: &Path) -> Option<String> {
+    let mut head = [0u8; 1024];
+    let n = std::fs::File::open(p).ok()?.read(&mut head).ok()?;
+    asset_key(&head[..n])
+}
+
+pub fn extract(cache: &Path, dir: &Path) -> Extracted {
+    extract_skipping(cache, dir, &[])
+}
+
+fn extract_skipping(cache: &Path, dir: &Path, skip: &[PathBuf]) -> Extracted {
+    let manifest = scan_manifest(cache, dir);
+    let stamp = dir_stamp(cache);
+    if stamp.is_some()
+        && let Some(prev) = Scan::read(&manifest, true)
+        && prev.stamp == stamp
+        && let Some(e) = prev.result(dir, skip)
+    {
+        return e;
+    }
+    let prev = Scan::read(&manifest, false).unwrap_or_default();
+    let mut scan = Scan { stamp, ..Default::default() };
+    for e in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        let Some(name) = e.file_name().to_str().map(str::to_owned) else { continue };
+        let key = match prev.seen.get(&name) {
+            Some(k) => k.clone(),
+            None => entry_key(&e.path()).filter(|k| relevant(k)),
+        };
+        scan.seen.insert(name, key);
+    }
+    let same = scan.relevant() == prev.relevant();
+    if same && let Some(e) = prev.result(dir, skip) {
+        scan.written = prev.written;
+        scan.missing = prev.missing;
+        scan.write(&manifest);
+        return e;
+    }
+    let entries: HashMap<String, PathBuf> = scan.seen.iter().filter_map(|(n, k)| Some((k.clone()?, cache.join(n)))).collect();
     let mut faces = Vec::new();
     for (k, p) in &entries {
         if k.ends_with(".css")
@@ -130,41 +253,45 @@ pub fn extract(cache: &Path, dir: &Path) -> Extracted {
             continue;
         }
         let ext = asset.rsplit('.').next().unwrap_or("woff2");
-        let target = dir.join(face_file(&family, weight, italic, ext));
+        let name = face_file(&family, weight, italic, ext);
+        let target = dir.join(&name);
+        if skip.contains(&target) {
+            continue;
+        }
         let Some(b) = entries.get(&asset).and_then(|p| body(p)).filter(|b| is_font(b)) else {
             if !target.exists() && !target.with_extension("ttf").exists() {
+                scan.missing.push((name, asset.clone()));
                 out.missing.push((target, asset));
             }
             continue;
         };
         if std::fs::metadata(&target).is_ok_and(|m| m.len() == b.len() as u64) || std::fs::write(&target, &b).is_ok() {
+            scan.written.push(name);
             out.written.push(target);
         }
     }
+    scan.write(&manifest);
     out
+}
+
+pub fn caches_newest_first(mut caches: Vec<PathBuf>) -> Vec<PathBuf> {
+    caches.sort_by_key(|c| std::cmp::Reverse(dir_stamp(c)));
+    caches
 }
 
 fn download(missing: Vec<(PathBuf, String)>) -> Vec<PathBuf> {
     if missing.is_empty() || std::env::var_os("PHX_NO_FONT_DOWNLOAD").is_some() {
         return Vec::new();
     }
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return Vec::new() };
-    rt.block_on(async {
-        let client = reqwest::Client::new();
-        let mut got = Vec::new();
-        for (target, asset) in missing {
-            let url = format!("https://discord.com/assets/{}", asset.trim_start_matches("/assets/"));
-            let Ok(r) = client.get(url).send().await else { continue };
-            if !r.status().is_success() {
-                continue;
-            }
-            let Ok(b) = r.bytes().await else { continue };
-            if is_font(&b) && std::fs::write(&target, &b).is_ok() {
-                got.push(target);
-            }
+    let mut got = Vec::new();
+    for (target, asset) in missing {
+        let url = format!("https://discord.com/assets/{}", asset.trim_start_matches("/assets/"));
+        let Some(b) = phoenix_base::net::get(&url, None) else { continue };
+        if is_font(&b) && std::fs::write(&target, &b).is_ok() {
+            got.push(target);
         }
-        got
-    })
+    }
+    got
 }
 
 pub fn init() -> Vec<PathBuf> {
@@ -178,16 +305,19 @@ pub fn init() -> Vec<PathBuf> {
     let Some(dir) = out_dir() else { return Vec::new() };
     let mut written = Vec::new();
     let mut missing: Vec<(PathBuf, String)> = Vec::new();
-    for c in phoenix_theme::icons::discord_caches() {
-        let e = extract(&c, &dir);
+    for c in caches_newest_first(phoenix_theme::icons::discord_caches()) {
+        let e = extract_skipping(&c, &dir, &written);
         written.extend(e.written);
+        missing.retain(|(t, _)| !written.contains(t));
         for m in e.missing {
-            if !missing.iter().any(|(t, _)| *t == m.0) {
+            if !written.contains(&m.0) && !missing.iter().any(|(t, _)| *t == m.0) {
                 missing.push(m);
             }
         }
+        if missing.is_empty() && !written.is_empty() {
+            break;
+        }
     }
-    missing.retain(|(t, _)| !written.contains(t));
     if std::fs::create_dir_all(&dir).is_ok() {
         for &(family, weight, italic, asset) in WEB_UI_FACES {
             let target = dir.join(face_file(family, weight, italic, "woff2"));
@@ -285,7 +415,7 @@ pub struct Decoded {
     pub key: String,
     pub css: String,
     pub family: String,
-    pub ttf: Vec<u8>,
+    pub ttf: std::borrow::Cow<'static, [u8]>,
 }
 
 fn load_decoded(dir: &Path) -> Vec<Decoded> {
@@ -297,7 +427,16 @@ fn load_decoded(dir: &Path) -> Vec<Decoded> {
         }
         let Some(key) = p.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else { continue };
         let Some(css) = key.rsplit_once('-').map(|(f, _)| f.replace('_', " ")) else { continue };
-        let Ok(ttf) = std::fs::read(&p) else { continue };
+        if INSTALLED.read().contains(&key) {
+            continue;
+        }
+        let ttf = match phoenix_base::memory::map_file(&p) {
+            Some(m) => std::borrow::Cow::Borrowed(m),
+            None => match std::fs::read(&p) {
+                Ok(b) => std::borrow::Cow::Owned(b),
+                Err(_) => continue,
+            },
+        };
         let Some(family) = ttf_family(&ttf) else { continue };
         out.push(Decoded { key, css, family, ttf });
     }
@@ -312,7 +451,10 @@ fn extract_and_decode() -> Vec<Decoded> {
             continue;
         }
         if let Some(ttf) = std::fs::read(&p).ok().and_then(|b| to_ttf(&b)) {
-            let _ = std::fs::write(&ttf_path, ttf);
+            let tmp = ttf_path.with_extension("ttf.part");
+            if std::fs::write(&tmp, ttf).is_err() || std::fs::rename(&tmp, &ttf_path).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
         }
     }
     load_decoded(&dir)
@@ -339,7 +481,7 @@ fn install(fonts: Vec<Decoded>, cx: &mut gpui::App) -> bool {
     for f in fonts {
         map.entry(f.css).or_insert_with(|| gpui::SharedString::from(f.family));
         keys.push(f.key);
-        blobs.push(std::borrow::Cow::Owned(f.ttf));
+        blobs.push(f.ttf);
     }
     if cx.text_system().add_fonts(blobs).is_err() {
         return false;
@@ -727,6 +869,59 @@ mod tests {
         assert_eq!(parse_font_faces_styled(css), vec![("gg sans".into(), 600, true, "cd.woff2".into())]);
     }
 
+    fn cache_entry(dir: &Path, name: &str, key: &str, body: &[u8]) {
+        let mut b = MAGIC.to_vec();
+        b.extend_from_slice(&[0; 4]);
+        b.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        b.extend_from_slice(&[0; 8]);
+        b.extend_from_slice(key.as_bytes());
+        b.extend_from_slice(body);
+        b.extend_from_slice(&EOF_MAGIC);
+        std::fs::write(dir.join(name), b).unwrap();
+    }
+
+    fn touch_dir(dir: &Path, secs: u64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        std::fs::File::open(dir).unwrap().set_modified(t).unwrap();
+    }
+
+    #[test]
+    fn font_scan_reuses_its_manifest_until_the_cache_changes() {
+        let root = std::env::temp_dir().join(format!("phoenix-font-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (cache, out) = (root.join("Cache_Data"), root.join("fonts"));
+        std::fs::create_dir_all(&cache).unwrap();
+        let css = br#"@font-face{font-family:gg sans;font-weight:400;src:url(/assets/f1.woff2) format("woff2")}"#;
+        cache_entry(&cache, "aa_0", "1/0/_dk_https://discord.com https://discord.com/assets/a.css", css);
+        cache_entry(&cache, "bb_0", "1/0/_dk_https://discord.com https://discord.com/assets/f1.woff2", b"wOF2font");
+        cache_entry(&cache, "cc_0", "1/0/_dk_https://discord.com https://discord.com/assets/x.js", b"js");
+        touch_dir(&cache, 1_000);
+        let target = out.join("gg_sans-400.woff2");
+        assert_eq!(extract(&cache, &out).written, vec![target.clone()]);
+        assert_eq!(std::fs::read(&target).unwrap(), b"wOF2font");
+        cache_entry(&cache, "aa_0", "garbage", b"");
+        touch_dir(&cache, 1_000);
+        assert_eq!(extract(&cache, &out).written, vec![target.clone()]);
+        cache_entry(&cache, "dd_0", "1/0/_dk_https://discord.com https://discord.com/assets/y.png", b"png");
+        touch_dir(&cache, 2_000);
+        assert_eq!(extract(&cache, &out).written, vec![target.clone()]);
+        std::fs::remove_file(&target).unwrap();
+        assert!(extract(&cache, &out).written.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_most_recently_changed_cache_is_read_first() {
+        let root = std::env::temp_dir().join(format!("phoenix-font-order-{}", std::process::id()));
+        let (old, new) = (root.join("old"), root.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        touch_dir(&old, 1_000);
+        touch_dir(&new, 2_000);
+        assert_eq!(caches_newest_first(vec![old.clone(), root.join("gone"), new.clone()]), vec![new, old, root.join("gone")]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     #[ignore]
     fn extract_local() {
@@ -791,7 +986,7 @@ mod tests {
         let web = std::fs::read(dir.join("fallback/Noto_Sans-400.ttf")).ok().and_then(|b| fallback::rename(&b, "Phx Noto Sans Web"));
         let platform = gpui_platform::current_platform(true).text_system();
         let ts = std::sync::Arc::new(gpui::TextSystem::new(platform));
-        let mut blobs: Vec<std::borrow::Cow<'static, [u8]>> = client.iter().map(|f| std::borrow::Cow::Owned(f.ttf.clone())).collect();
+        let mut blobs: Vec<std::borrow::Cow<'static, [u8]>> = client.iter().map(|f| f.ttf.clone()).collect();
         blobs.extend(web.clone().map(std::borrow::Cow::Owned));
         ts.add_fonts(blobs).expect("fonts");
         let wts = gpui::WindowTextSystem::new(ts.clone());

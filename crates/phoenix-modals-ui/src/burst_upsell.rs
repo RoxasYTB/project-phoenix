@@ -33,6 +33,10 @@ thread_local! {
     static ART_IMG: RefCell<Option<Art>> = const { RefCell::new(None) };
 }
 
+pub fn holds_art() -> bool {
+    ART_IMG.with(|a| a.borrow().is_some())
+}
+
 pub fn release_art(open: bool) {
     if !open {
         ART_IMG.with(|a| {

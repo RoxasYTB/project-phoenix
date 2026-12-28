@@ -67,6 +67,31 @@ impl MessageExtHost for PhoenixApp {
         crate::thread_recent::get(thread).and_then(|r| self.users.get(&r.author).map(|u| u.avatar.clone()))
     }
 
+    fn reaction_access(&self, channel: Id) -> phoenix_chat_ui::message_ext::ReactionAccess {
+        let Some(ch) = self.channels.get(&channel).or_else(|| self.nav.find_thread(channel)) else {
+            return Default::default();
+        };
+        let extra = self.nav.extras.get(&channel);
+        let private = ch.guild.is_none();
+        let system_dm = private && ch.voice_users.len() == 1 && ch.voice_users.first().and_then(|u| self.users.get(u)).is_some_and(crate::model::User::is_system);
+        let now = chrono::Utc::now().timestamp();
+        let timed_out = ch
+            .guild
+            .and_then(|g| self.backend.member_timeout_until(g, self.me.id))
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
+            .is_some_and(|t| t.timestamp() > now);
+        let parent = self.nav.thread_parent(channel).or(ch.parent);
+        phoenix_chat_ui::message_ext::ReactionAccess {
+            private,
+            system_dm,
+            lurking: ch.guild.is_some_and(crate::ui::join_flow::is_lurking),
+            timed_out,
+            can_add: !extra.is_some_and(|x| x.react_blocked),
+            active: !extra.is_some_and(|x| x.thread_archived && x.thread_locked && !x.can_manage_threads),
+            media_thread: parent.and_then(|p| self.nav.extras.get(&p)).is_some_and(|x| x.media),
+        }
+    }
+
     fn retry_send(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>) {
         PhoenixApp::retry_send(self, channel, msg, cx);
     }
@@ -129,6 +154,10 @@ impl MessageExtHost for PhoenixApp {
 
     fn open_profile(&mut self, user: Id, guild: Option<Id>, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         PhoenixApp::open_profile(self, user, guild, pos, window, cx);
+    }
+
+    fn open_profile_beside(&mut self, user: Id, guild: Option<Id>, pos: Point<Pixels>, beside: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        PhoenixApp::open_profile_at(self, user, guild, pos, Some(beside), window, cx);
     }
 
     fn open_user_menu(user: Id, guild: Option<Id>, pos: Point<Pixels>, window: &mut Window) {

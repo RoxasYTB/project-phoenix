@@ -612,6 +612,16 @@ fn paint_line(
                 }
             }
         };
+        // PHOENIX PATCH (bidi decorations, docs/gpui-patches.md): on a line with right-to-left
+        // text the glyph indices do not grow along the paint order, so each glyph takes the
+        // colour of the run that holds its index, and decorations are drawn per visual span.
+        let styles = decoration_runs;
+        let bidi = !layout.is_logically_ordered();
+        let style_ends = if bidi {
+            super::bidi::decoration_run_ends(styles)
+        } else {
+            SmallVec::new()
+        };
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
         let mut run_end = 0;
@@ -699,7 +709,11 @@ fn paint_line(
                 let mut finished_underline: Option<(Point<Pixels>, UnderlineStyle, Range<usize>)> =
                     None;
                 let mut finished_strikethrough: Option<(Point<Pixels>, StrikethroughStyle)> = None;
-                if glyph.index >= run_end {
+                if bidi {
+                    if let Some(run) = super::bidi::decoration_run_at(&style_ends, glyph.index) {
+                        color = styles[run].color;
+                    }
+                } else if glyph.index >= run_end {
                     let mut style_run = decoration_runs.next();
 
                     // ignore style runs that apply to a partial glyph
@@ -816,6 +830,48 @@ fn paint_line(
             }
         }
 
+        if bidi {
+            let align_width = align_width.unwrap_or(layout.width);
+            for span in layout.decoration_spans(styles, wrap_boundaries) {
+                let style = &styles[span.run];
+                if style.underline.is_none() && style.strikethrough.is_none() {
+                    continue;
+                }
+                let x = row_origin_x(origin, align_width, &align, layout, wrap_boundaries, span.row)
+                    + span.left;
+                let row_top = origin.y + line_height * span.row as f32;
+                let width = span.right - span.left;
+                if let Some(underline) = style.underline.as_ref() {
+                    let start = style_ends[span.run] - style.len as usize;
+                    let underline_style = UnderlineStyle {
+                        color: Some(underline.color.unwrap_or(style.color)),
+                        thickness: underline.thickness,
+                        wavy: underline.wavy,
+                    };
+                    paint_underline(
+                        start..style_ends[span.run],
+                        point(x, underline_at(row_top).0),
+                        width,
+                        &painted(&underline_style, row_top),
+                        window,
+                    );
+                }
+                if let Some(strikethrough) = style.strikethrough.as_ref() {
+                    window.paint_strikethrough(
+                        point(
+                            x,
+                            row_top + (((deco_ascent * 0.5) + baseline_offset.y) * 0.5),
+                        ),
+                        width,
+                        &StrikethroughStyle {
+                            color: Some(strikethrough.color.unwrap_or(style.color)),
+                            thickness: strikethrough.thickness,
+                        },
+                    );
+                }
+            }
+        }
+
         let mut last_line_end_x = first_glyph_x + layout.width;
         if let Some(boundary) = wrap_boundaries.last() {
             let run = &layout.runs[boundary.run_ix];
@@ -889,6 +945,24 @@ fn paint_line_background(
         wrap_boundaries,
     );
     window.paint_layer(line_bounds, |window| {
+        if !layout.is_logically_ordered() {
+            let align_width = align_width.unwrap_or(layout.width);
+            for span in layout.decoration_spans(decoration_runs, wrap_boundaries) {
+                let Some(background) = decoration_runs[span.run].background_color else {
+                    continue;
+                };
+                let x = row_origin_x(origin, align_width, &align, layout, wrap_boundaries, span.row)
+                    + span.left;
+                window.paint_quad(fill(
+                    Bounds {
+                        origin: point(x, origin.y + line_height * span.row as f32),
+                        size: size(span.right - span.left, line_height),
+                    },
+                    background,
+                ));
+            }
+            return Ok(());
+        }
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
         let mut run_end = 0;
@@ -1062,6 +1136,30 @@ fn line_paint_bounds(
         row_start = row_end;
     }
     bounds
+}
+
+/// Screen x of layout x zero for row `row`: the row's aligned origin minus the layout x at
+/// which the row starts.
+fn row_origin_x(
+    origin: Point<Pixels>,
+    align_width: Pixels,
+    align: &TextAlign,
+    layout: &LineLayout,
+    wrap_boundaries: &[WrapBoundary],
+    row: usize,
+) -> Pixels {
+    let row_start = row
+        .checked_sub(1)
+        .and_then(|ix| wrap_boundaries.get(ix))
+        .map_or(px(0.), |b| layout.runs[b.run_ix].glyphs[b.glyph_ix].position.x);
+    aligned_origin_x(
+        origin,
+        align_width,
+        row_start,
+        align,
+        layout,
+        wrap_boundaries.get(row).as_ref(),
+    ) - row_start
 }
 
 fn aligned_origin_x(

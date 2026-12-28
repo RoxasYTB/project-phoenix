@@ -75,14 +75,21 @@ pub fn tree<H: AutomationHost>(cx: &Ctx<H>, app: &mut App) -> Result<Vec<Element
     let visible = |b: &Bounds<Pixels>| b.size.width > px(0.) && b.size.height > px(0.) && b.origin.y < vp.height * zoom && b.origin.y + b.size.height > px(0.);
     let tagged = phoenix_ui_kit::tag::nodes();
     let a = cx.app.read(app);
+    let covered = a.main_covered();
+    let chat_tagged = tagged.iter().any(|n| {
+        n.id.strip_prefix("chat-messages-").and_then(|r| r.rsplit('-').next()).and_then(|m| m.parse::<u64>().ok()).is_some_and(|m| a.message_index(m).is_some())
+    });
     let mut out = vec![Element { id: "window".into(), role: "window", text: None, bounds: Bounds { origin: point(px(0.), px(0.)), size: vp }, style: None }];
-    for view in a.lists() {
+    for view in a.lists().into_iter().filter(|_| !covered) {
         let (name, role, list) = (view.name, view.role, view.state);
         let view = scaled(list.viewport_bounds());
         if !visible(&view) {
             continue;
         }
         out.push(Element { id: name.into(), role: "list", text: None, bounds: view, style: None });
+        if name == "chat" && chat_tagged {
+            continue;
+        }
         let n = list.item_count();
         for ix in 0..n {
             let Some(b) = list.bounds_for_item(ix).map(scaled).filter(visible) else { continue };
@@ -98,9 +105,13 @@ pub fn tree<H: AutomationHost>(cx: &Ctx<H>, app: &mut App) -> Result<Vec<Element
     let side_thread = a.side_thread();
     let chat_view = out.iter().find(|e| e.id == "chat").map(|e| e.bounds);
     let mut extra = Vec::new();
-    for node in tagged.into_iter().rev() {
+    let layers = if covered { tagged.iter().rposition(|n| n.id == phoenix_ui_kit::tag::LAYERS).unwrap_or(0) } else { 0 };
+    for node in tagged.into_iter().skip(layers).rev() {
         let (id, b) = (node.id, scaled(node.bounds));
-        if !visible(&b) || !seen.insert(id.clone()) {
+        if !visible(&b) || !seen.insert(id.clone()) || id == phoenix_ui_kit::tag::LAYERS {
+            continue;
+        }
+        if covered && is_main_nav(&id) {
             continue;
         }
         if !has_chat_rows
@@ -115,7 +126,7 @@ pub fn tree<H: AutomationHost>(cx: &Ctx<H>, app: &mut App) -> Result<Vec<Element
         {
             extra.push(Element { id: format!("thread-msg-{}", ix + 1), role: "message", text: Some(line), bounds: b, style: Some(node.style.clone()) });
         }
-        extra.push(Element { role: node.role.unwrap_or_else(|| tag_role(&id)), text: super::text_of(&id), id, bounds: b, style: Some(node.style) });
+        extra.push(Element { role: node.role.unwrap_or_else(|| tag_role(&id)), text: tagged_text(&id, |c| a.channel_name(c)), id, bounds: b, style: Some(node.style) });
     }
     extra.reverse();
     out.extend(extra);
@@ -126,6 +137,10 @@ pub fn tree<H: AutomationHost>(cx: &Ctx<H>, app: &mut App) -> Result<Vec<Element
         }
     }
     Ok(out)
+}
+
+pub fn is_main_nav(id: &str) -> bool {
+    ["channels___", "private-channels___", "guildsnav___"].iter().any(|p| id.starts_with(p))
 }
 
 pub fn thread_message_of(tag: &str, thread: u64) -> Option<u64> {
@@ -240,6 +255,21 @@ pub fn qa_asset(path: &str) -> Result<std::path::PathBuf, String> {
     Ok(p)
 }
 
+fn enter_is_read_only<H: AutomationHost>(cx: &Ctx<H>, app: &mut App) -> bool {
+    let entity = cx.app.clone();
+    app.update_window(cx.win, |_, window, cx| H::enter_is_read_only(&entity, window, cx)).unwrap_or(false)
+}
+
+fn known_key(k: &str) -> bool {
+    k.chars().count() == 1
+        || matches!(
+            k,
+            "backspace" | "delete" | "insert" | "left" | "right" | "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "escape" | "enter"
+                | "tab" | "space" | "menu" | "back" | "forward"
+        )
+        || k.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=35).contains(&n))
+}
+
 fn sends(ks: &Keystroke) -> bool {
     ks.key == "enter" && !ks.modifiers.shift
 }
@@ -323,10 +353,14 @@ pub fn plan<H: AutomationHost>(cx: &Ctx<H>, tool: &str, a: &Value, app: &mut App
                 Some(Value::String(s)) => s.split_whitespace().collect(),
                 _ => return Err("give keys, for example \"ctrl-k\" or [\"escape\"]".into()),
             };
+            let lone = keys.len() == 1;
             let mut steps = Vec::new();
             for k in keys {
                 let ks = Keystroke::parse_with_os(k, gpui::OperatingSystem::Linux).map_err(|e| format!("bad keystroke {k}: {e:?}"))?;
-                if sends(&ks) && !channel_allows_writes(cx, app) {
+                if !known_key(&ks.key) {
+                    return Err(format!("unknown key {} in {k}, use names like pageup, pagedown, escape, enter or f5", ks.key));
+                }
+                if sends(&ks) && !channel_allows_writes(cx, app) && !(lone && enter_is_read_only(cx, app)) {
                     return Err("refused: Enter could send a message outside the test channel".into());
                 }
                 steps.push(Step::Key(ks));
@@ -335,7 +369,7 @@ pub fn plan<H: AutomationHost>(cx: &Ctx<H>, tool: &str, a: &Value, app: &mut App
         }
         "type_text" => {
             let text = arg_str(a, "text").ok_or("give text")?.to_owned();
-            if text.contains('\n') && !channel_allows_writes(cx, app) {
+            if text.contains('\n') && !channel_allows_writes(cx, app) && !enter_is_read_only(cx, app) {
                 return Err("refused: a newline could send a message outside the test channel".into());
             }
             Outcome::Steps(vec![Step::Text(text)], json!({}))
@@ -398,7 +432,7 @@ fn navigate<H: AutomationHost>(cx: &Ctx<H>, route: &str, app: &mut App) -> Resul
             let page = cx.app.update(app, |a, cx| a.open_settings_page(&r["settings:".len()..], cx))?;
             return Ok(json!({ "route": "settings", "page": page }));
         }
-        "/store" | "/shop" => {
+        "/store" | "/shop" | "/quest-home" | "/discovery" | "/discovery/applications" => {
             cx.app.update(app, |a, cx| a.open_home_page(&route[1..], cx))?;
             return Ok(json!({ "route": route }));
         }
@@ -453,6 +487,14 @@ fn state<H: AutomationHost>(cx: &Ctx<H>, app: &mut App) -> Result<Value, String>
     Ok(out)
 }
 
+pub fn channel_row_id(id: &str) -> Option<u64> {
+    id.strip_prefix("channels___")?.parse().ok()
+}
+
+fn tagged_text(id: &str, channel_name: impl FnOnce(u64) -> Option<String>) -> Option<String> {
+    super::text_of(id).filter(|t| !t.is_empty()).or_else(|| channel_row_id(id).and_then(channel_name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,6 +533,17 @@ mod tests {
         assert_eq!(thread_message_of("chat-messages-1006-42", 77), None);
         assert_eq!(thread_message_of("chat-messages-77-x", 77), None);
         assert_eq!(thread_message_of("message-content-42", 77), None);
+    }
+
+    #[test]
+    fn channel_rows_carry_the_channel_name() {
+        assert_eq!(channel_row_id("channels___1574900893613039696"), Some(1574900893613039696));
+        assert_eq!(channel_row_id("private-channels___9"), None);
+        assert_eq!(channel_row_id("channels___x"), None);
+        let name = |c: u64| (c == 7).then(|| "phoenix-vocal".to_owned());
+        assert_eq!(tagged_text("channels___7", name).as_deref(), Some("phoenix-vocal"));
+        assert_eq!(tagged_text("channels___8", name), None);
+        assert_eq!(tagged_text("private-channels___7", name), None);
     }
 
     #[test]

@@ -1,5 +1,4 @@
 use crate::ui::chat::state::ChatActionsHost;
-use std::ops::Range;
 
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla, Pixels, Point, SharedString, Window};
 use phoenix_api::rest::frecency::NewFavoriteGif;
@@ -32,6 +31,9 @@ impl ChatHost for PhoenixApp {
     }
     fn mention_click(entity: &Entity<Self>, m: &Mention, window: &mut Window, cx: &mut App) {
         mention::click(entity, m, window, cx)
+    }
+    fn open_classification(entity: &Entity<Self>, id: u64, cx: &mut App) {
+        entity.update(cx, |a, cx| crate::ui::safety_detail::open(a, id, cx));
     }
     fn rich_context_menu(entity: &Entity<Self>, msg: Id, bi: usize, pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
         if let Some(u) = mention::hovered_user(msg, bi, 0) {
@@ -152,8 +154,16 @@ impl phoenix_chat_ui::header::ChatHeaderHost for PhoenixApp {
     fn hdr_toggle_members(&mut self) {
         self.view.show_members = !self.view.show_members;
     }
+    fn hdr_members_shown(&self) -> bool {
+        self.view.show_members && (self.sel.guild.is_none() || crate::ui::chat::members_fit())
+    }
     fn hdr_ring_call(&mut self, ch: Id, cx: &mut Context<Self>) {
-        self.blocked_write(crate::actions::guard::GuardedWrite::ring_call(ch.0), cx);
+        self.join_voice(Some(ch), cx);
+        crate::ui::call_view::show(ch);
+        if crate::actions::guard::writes_enabled() {
+            self.blocked_write(crate::actions::guard::GuardedWrite::ring_call(ch.0), cx);
+        }
+        cx.notify();
     }
     fn hdr_toggle_pins(&mut self, cx: &mut Context<Self>) {
         PhoenixApp::toggle_pins(self, cx)
@@ -194,6 +204,9 @@ impl phoenix_chat_ui::header::ChatHeaderHost for PhoenixApp {
 }
 
 impl phoenix_chat_ui::message_view::ChatViewHost for PhoenixApp {
+    fn mv_suppress_embeds(&mut self, channel: Id, id: Id, shift: bool, cx: &mut Context<Self>) {
+        ChatActionsHost::request_suppress_embeds(self, channel, id, shift, cx)
+    }
     fn mv_messages(&self, ch: Id) -> Option<&crate::app::ChannelMessages> {
         self.messages.get(&ch)
     }
@@ -256,7 +269,7 @@ impl phoenix_chat_ui::message_view::ChatViewHost for PhoenixApp {
     fn mv_upload_card(&self, entity: &Entity<Self>, msg: &crate::model::Message) -> Option<AnyElement> {
         crate::ui::chat::attach::upload_progress_card(self, entity, msg)
     }
-    fn mv_reply_preview(&self, id: crate::model::Id, text: &str) -> (SharedString, Vec<Range<usize>>) {
+    fn mv_reply_preview(&self, id: crate::model::Id, text: &str) -> (SharedString, Vec<crate::richtext::PreviewSpan>) {
         super::reply_preview_cached(id, text, || crate::richtext::preview_with_mentions(&crate::markdown::parse(text, &self.resolver())))
     }
     fn mv_reply_placeholder(&self, referenced: Option<&crate::model::Message>, voice: bool, preview_empty: bool) -> (Option<&'static str>, Option<AnyElement>) {

@@ -643,7 +643,10 @@ impl TextLayout {
     ) -> LayoutId {
         let text_style = window.text_style();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
-        let line_height = window.pixel_snap(
+        // PHOENIX PATCH (line height, docs/gpui-patches.md): Chromium keeps a line box at the
+        // CSS line-height in LayoutUnits. Snapping it to a whole device pixel drew 18px lines
+        // at 17.6px at 1.25x and lost 0.4px per line.
+        let line_height = window.snap_line_height(
             text_style
                 .line_height
                 .to_pixels(font_size.into(), window.rem_size()),
@@ -1383,6 +1386,13 @@ pub(crate) fn ceil_to_layout_unit(width: Pixels, scale_factor: f32) -> Pixels {
     crate::px((f32::from(width) * units).ceil() / units)
 }
 
+// PHOENIX PATCH (line height, docs/gpui-patches.md): `LayoutUnit(float)` truncates to 1/64 of a
+// device pixel. The small bias keeps exact products such as 18 × 1.1 from losing a unit to f32.
+pub(crate) fn floor_to_layout_unit(length: Pixels, scale_factor: f32) -> Pixels {
+    let units = 64. * scale_factor.max(f32::EPSILON);
+    crate::px((f32::from(length) * units + 1e-3).floor() / units)
+}
+
 // PHOENIX PATCH (rewrap slack, docs/gpui-patches.md): `layout_bounds` rounds both edges to
 // device pixels, so a box can paint up to one device pixel narrower than its measured width
 // (0.667px at 1.5x). Rewrapping on that difference broke chips sized to their own text
@@ -1411,6 +1421,16 @@ mod tests {
         assert!(!needs_rewrap(crate::px(18.229), crate::px(17.8), 2.));
         assert!(needs_rewrap(crate::px(120.), crate::px(80.), 1.));
         assert!(!needs_rewrap(crate::px(120.), crate::px(0.), 1.));
+    }
+
+    #[test]
+    fn line_height_keeps_layout_units_like_chromium() {
+        assert_eq!(floor_to_layout_unit(crate::px(18.), 1.25), crate::px(18.));
+        assert_eq!(f32::from(floor_to_layout_unit(crate::px(18.), 1.25)) * 1.25, 22.5);
+        assert_eq!(floor_to_layout_unit(crate::px(17.), 1.5), crate::px(17.));
+        assert_eq!(floor_to_layout_unit(crate::px(20.), 1.), crate::px(20.));
+        let lh = f32::from(floor_to_layout_unit(crate::px(18.), 1.1)) * 1.1 * 64.;
+        assert!((lh - lh.round()).abs() < 1e-2 && (lh.round() - 1267.).abs() < 1e-3);
     }
 
     #[test]

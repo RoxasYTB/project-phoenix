@@ -101,6 +101,16 @@ impl PhoenixApp {
         cx.notify();
     }
 
+    pub fn clear_voice_channel_status(&mut self, channel: Id, cx: &mut Context<Self>) {
+        let fut = self.backend.guarded_write(crate::actions::guard::GuardedWrite::voice_channel_status(channel.0, ""));
+        cx.spawn(async move |this, cx| {
+            if fut.await.is_err() {
+                let _ = this.update(cx, |a, cx| phoenix_host::AppHost::toast(a, crate::t!("acct.blocked"), cx));
+            }
+        })
+        .detach();
+    }
+
     pub fn submit_voice_status(&mut self, cx: &mut Context<Self>) {
         let got = with_modal(|m| match m {
             Some(Modal::VoiceStatus(s)) if !s.saving => s.input.as_ref().map(|i| (s.channel, s.initial.clone(), i.read(cx).value().to_string())),

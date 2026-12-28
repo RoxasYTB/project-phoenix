@@ -262,7 +262,8 @@ pub fn render_frame(anim: &Anim, frame: f64, px_size: u32, color: Hsla, cx: &App
 
 fn render_frame_with(r: &SvgRenderer, anim: &Anim, frame: f64, px_size: u32, color: Hsla) -> Option<Arc<RenderImage>> {
     let (rgb, alpha) = hex(color);
-    let svg = phoenix_media::lottie::frame_svg_tinted(&anim.root, frame, px_size.max(1), Some((&rgb, alpha)));
+    let root = anim.root()?;
+    let svg = phoenix_media::lottie::frame_svg_tinted(&root, frame, px_size.max(1), Some((&rgb, alpha)));
     let parsed = r.parse_svg(svg.as_bytes()).ok()?;
     let d = DevicePixels(px_size.max(1) as i32);
     r.render_parsed(&parsed, SvgSize::ExactSize(size(d, d))).ok()
@@ -581,8 +582,7 @@ fn cell_image(face: u32, colored: bool, tint: Hsla) -> Option<Arc<RenderImage>> 
     if let Some(i) = CELLS.with(|c| c.borrow().get(&key).cloned()) {
         return Some(i);
     }
-    let sprite = phoenix_theme::icons::emoji_sprite::get()?;
-    let mut cell = phoenix_theme::icons::emoji_sprite::cell(if colored { &sprite.colored } else { &sprite.mask }, face);
+    let mut cell = phoenix_theme::icons::emoji_sprite::get()?.face(colored, face)?;
     let t: gpui::Rgba = tint.into();
     let b = |x: f32| (x * 255.).round().clamp(0., 255.) as u8;
     for p in cell.pixels_mut() {

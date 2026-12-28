@@ -50,7 +50,7 @@ pub fn run(cx: &mut HeadlessAppContext, win: AnyWindowHandle, v: &Entity<Phoenix
     let dms: usize = std::env::var("PHX_SOAK_DMS").ok().and_then(|x| x.parse().ok()).unwrap_or(12);
     let csv_path = std::env::var("PHX_SOAK_CSV").unwrap_or_else(|_| "soak.csv".into());
     let mut csv = std::fs::File::create(&csv_path).expect("soak csv");
-    let _ = writeln!(csv, "step,secs,rss_kib,heap_kib,cached_channels,cached_msgs,users,members,presences,profiles,channel");
+    let _ = writeln!(csv, "step,secs,rss_kib,heap_kib,cached_channels,cached_msgs,users,members,presences,profiles,channel,img_shown_kib,img_left_kib,img_packed_kib");
     let plan = cx.update(|cx| targets(v.read(cx), per_guild, guilds, dms));
     println!("soak targets={} steps={steps}", plan.len());
     if plan.is_empty() {
@@ -142,8 +142,9 @@ pub fn run(cx: &mut HeadlessAppContext, win: AnyWindowHandle, v: &Entity<Phoenix
                 )
             });
             let (rss, hp) = (rss_kib(), heap() / 1024);
+            let img = cx.update(|cx| phoenix_app::media::lru::chat().map_or((0, 0, 0), |c| c.read(cx).footprint()));
             let line = format!(
-                "{step},{:.1},{rss},{hp},{},{},{},{},{},{},{}",
+                "{step},{:.1},{rss},{hp},{},{},{},{},{},{},{},{},{},{}",
                 t0.elapsed().as_secs_f32(),
                 stats.0,
                 stats.1,
@@ -151,7 +152,10 @@ pub fn run(cx: &mut HeadlessAppContext, win: AnyWindowHandle, v: &Entity<Phoenix
                 stats.3,
                 stats.4,
                 stats.5,
-                stats.6
+                stats.6,
+                img.0 / 1024,
+                img.1 / 1024,
+                img.2 / 1024
             );
             println!("soak {line}");
             let _ = writeln!(csv, "{line}");

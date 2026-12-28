@@ -269,6 +269,39 @@ pub fn image(url: SharedString, size: f32) -> gpui::Img {
     })
 }
 
+pub fn fill_image(color: gpui::Rgba, px: u32, notch: Option<u32>) -> RenderImage {
+    let px = px.clamp(1, 1024);
+    let mask = match notch {
+        Some(css) => notched_coverage(px, css),
+        None => coverage(px),
+    };
+    let ch = |v: f32| (v * 255.).round().clamp(0., 255.) as u8;
+    let (r, g, b) = (ch(color.r), ch(color.g), ch(color.b));
+    let mut out = image::RgbaImage::new(px, px);
+    for (x, y, p) in out.enumerate_pixels_mut() {
+        let m = mask[(y * px + x) as usize];
+        *p = image::Rgba([b, g, r, ch(color.a * m)]);
+    }
+    RenderImage::new(vec![image::Frame::new(out)])
+}
+
+pub fn notched_fill(color: gpui::Hsla, size: f32) -> gpui::Img {
+    gpui::img(move |window: &mut Window, cx: &mut App| {
+        let px = (size * phoenix_theme::zoom() * window.scale_factor()).round().max(1.) as u32;
+        let rgba = gpui::Rgba::from(color);
+        let notch = Some(size.round() as u32);
+        let key: (SharedString, u32, Option<u32>) = (format!("fill:{:.3}:{:.3}:{:.3}:{:.3}", rgba.r, rgba.g, rgba.b, rgba.a).into(), px, notch);
+        let store = cx.default_global::<Store>();
+        if let Some((State::Ready(img), used)) = store.images.get_mut(&key) {
+            *used = Instant::now();
+            return Some(Ok(img.clone()));
+        }
+        let img = Arc::new(fill_image(rgba, px, notch));
+        store.images.insert(key, (State::Ready(img.clone()), Instant::now()));
+        Some(Ok(img))
+    })
+}
+
 pub fn notched_image(url: SharedString, size: f32) -> gpui::Img {
     gpui::img(move |window: &mut Window, cx: &mut App| {
         let px = (size * phoenix_theme::zoom() * window.scale_factor()).round().max(1.) as u32;

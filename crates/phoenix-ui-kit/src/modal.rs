@@ -201,6 +201,22 @@ pub fn info_notice(t: impl Into<SharedString>) -> AnyElement {
     notice("info", idx::BORDER_FEEDBACK_INFO, idx::BACKGROUND_FEEDBACK_INFO, idx::ICON_FEEDBACK_INFO, div().flex_1().min_w_0().child(notice_text(t.into())))
 }
 
+pub fn info_notice_link(id: &'static str, t: impl Into<SharedString>, link: &str, url: String) -> AnyElement {
+    let t: SharedString = t.into();
+    let Some(start) = (!link.is_empty()).then(|| t.rfind(link)).flatten() else { return info_notice(t) };
+    let range = start..start + link.len();
+    let style = gpui::HighlightStyle { color: Some(c(tok(idx::TEXT_LINK))), ..Default::default() };
+    let styled = gpui::StyledText::new(t).with_highlights(vec![(range.clone(), style)]);
+    let body = gpui::InteractiveText::new(id, styled).on_click(vec![range], move |_, _, cx| cx.open_url(&url));
+    notice(
+        "info",
+        idx::BORDER_FEEDBACK_INFO,
+        idx::BACKGROUND_FEEDBACK_INFO,
+        idx::ICON_FEEDBACK_INFO,
+        div().flex_1().min_w_0().text_size(z(14.)).line_height(z(18.)).text_color(c(tok(idx::TEXT_STRONG))).child(body),
+    )
+}
+
 pub fn warning_notice(t: impl Into<SharedString>) -> AnyElement {
     notice("warning", idx::BORDER_FEEDBACK_WARNING, idx::BACKGROUND_FEEDBACK_WARNING, idx::ICON_FEEDBACK_WARNING, notice_text(t.into()).flex_1().min_w_0())
 }

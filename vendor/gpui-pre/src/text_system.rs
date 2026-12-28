@@ -1,3 +1,4 @@
+mod bidi;
 mod font_fallbacks;
 mod font_features;
 mod glyph_blur;
@@ -8,6 +9,7 @@ mod line_layout;
 mod line_wrapper;
 mod rich;
 
+pub use bidi::{glyph_run_positions, has_right_to_left_text, is_right_to_left_char};
 pub use font_fallbacks::*;
 pub use font_features::*;
 pub use glyph_blur::{blur_mask, blur_padding, dilate_mask, dilate_padding};
@@ -265,12 +267,29 @@ pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
     font_ids_by_font: RwLock<FxHashMap<Font, CachedFont>>,
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
-    raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
+    raster_bounds: RwLock<RasterBoundsCache>,
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
     fallback_font_stack: SmallVec<[Font; 2]>,
     font_generation: Arc<AtomicUsize>,
     missing_glyph_reporter: Arc<MissingGlyphReporter>,
     missing_glyph_receiver: Mutex<Option<MissingGlyphReceiver>>,
+}
+
+const RASTER_BOUNDS_CAP: usize = 16 * 1024;
+
+#[derive(Default)]
+struct RasterBoundsCache {
+    current: FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>,
+    previous: FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>,
+}
+
+impl RasterBoundsCache {
+    fn insert(&mut self, params: RenderGlyphParams, bounds: Bounds<DevicePixels>) {
+        if self.current.len() >= RASTER_BOUNDS_CAP {
+            self.previous = std::mem::take(&mut self.current);
+        }
+        self.current.insert(params, bounds);
+    }
 }
 
 #[derive(Clone)]
@@ -567,11 +586,14 @@ impl TextSystem {
     /// Get the rasterized size and location of a specific, rendered glyph.
     pub(crate) fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
         let raster_bounds = self.raster_bounds.upgradable_read();
-        if let Some(bounds) = raster_bounds.get(params) {
+        if let Some(bounds) = raster_bounds.current.get(params) {
             Ok(*bounds)
         } else {
             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
-            let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
+            let bounds = match raster_bounds.previous.remove(params) {
+                Some(bounds) => bounds,
+                None => self.platform_text_system.glyph_raster_bounds(params)?,
+            };
             raster_bounds.insert(params.clone(), bounds);
             Ok(bounds)
         }

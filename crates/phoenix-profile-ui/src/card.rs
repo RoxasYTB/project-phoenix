@@ -57,6 +57,7 @@ pub fn popout_message_bar<H: CardHost>(uid: Id, display: SharedString, e: Entity
             .bg(c(scoped(None, || tok(idx::INPUT_BACKGROUND_DEFAULT))))
             .border_1()
             .border_color(c(scoped(None, || tok(idx::INPUT_BORDER_DEFAULT))))
+            .node("field", || "profile-message-input".into())
             .on_click(move |_, _, cx| e.update(cx, |a, cx| a.message_user(uid, cx)))
             .child(
                 div()
@@ -99,8 +100,8 @@ pub fn popout_shell(theme: Option<(u32, u32)>, bg: u32, inner: Div, effect: Opti
         .shadow(popout_shadow())
         .overflow_hidden();
     let card = match theme {
-        None => card.bg(c(bg)).child(inner),
-        Some(t) => card.p(z(2.)).children(theme_backdrop(t, 0.)).child(inner.relative().rounded(z(6.)).overflow_hidden().bg(overlay(t))),
+        None => card.bg(c(bg)).node("dialog", || "profile-popout".into()).child(inner),
+        Some(t) => card.p(z(2.)).node("dialog", || "profile-popout".into()).children(theme_backdrop(t, 0.)).child(inner.relative().rounded(z(6.)).overflow_hidden().bg(overlay(t))),
     };
     card.children(effect.map(|e| {
         let pad = if theme.is_some() { 2. } else { 0. };
@@ -156,7 +157,8 @@ pub fn modal_profile_shell(pw: f32, theme: Option<(u32, u32)>, card_bg: u32) -> 
     div()
         .id("profile-modal-card")
         .relative()
-        .w(z(pw))
+        .w(z(pw + 2.))
+        .m(z(-1.))
         .flex_none()
         .flex()
         .flex_col()
@@ -172,7 +174,7 @@ pub fn modal_profile_shell(pw: f32, theme: Option<(u32, u32)>, card_bg: u32) -> 
         .shadow_md()
 }
 
-pub fn modal_avatar_slot(avatar: Div) -> Div {
+pub fn modal_avatar_slot(avatar: impl IntoElement) -> Div {
     div().absolute().left(z(CARD_PAD - RING)).top(z(BANNER - AV / 2. - RING)).child(avatar)
 }
 
@@ -333,23 +335,26 @@ pub fn tabs_column(bar: Div, scroller: Div) -> Stateful<Div> {
     div().id("profile-modal-tabs").flex_1().min_w_0().flex().flex_col().pt(z(20.)).child(bar).child(scroller)
 }
 
-pub fn close_button<H: CardHost>(system_bar: f32, e: Entity<H>) -> Stateful<Div> {
+pub fn close_button<H: CardHost>(mb: &ModalBox, e: Entity<H>) -> Stateful<Div> {
+    let hair = phoenix_ui_kit::viewport::hairline_css();
+    let side = if mb.border_inline { 1. } else { 0. };
     div()
         .id("profile-modal-close")
         .absolute()
-        .top(z(8. + system_bar))
-        .right(z(8.))
-        .size(z(32.))
+        .top(z(8. + mb.system_bar))
+        .right(z(8. - side))
+        .size(z(30. + 2. * hair))
         .rounded(z(8.))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .border_1()
+        .border(z(hair))
         .border_color(c(tok(idx::CONTROL_SECONDARY_BORDER_DEFAULT)))
         .bg(c(tok(idx::CONTROL_SECONDARY_BACKGROUND_DEFAULT)))
         .hover(|s| s.bg(c(tok(idx::CONTROL_SECONDARY_BACKGROUND_HOVER))))
         .on_click(move |_, _, cx| e.update(cx, |a, cx| a.close_profile_overlays(cx)))
+        .node("button", || "profile-modal-close".into())
         .child(gpui::svg().path(icons::path("close")).size(z(16.)).text_color(c(tok(idx::CONTROL_SECONDARY_TEXT_DEFAULT))))
 }
 

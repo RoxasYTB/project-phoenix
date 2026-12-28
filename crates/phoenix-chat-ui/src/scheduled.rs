@@ -7,6 +7,7 @@ use gpui::{
 use phoenix_api::{models::Snowflake, rest::guild_manage::AdminCall};
 use phoenix_model::Id;
 use phoenix_theme::{c, generated::idx, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 pub use phoenix_modals_ui::create_event::{CalPick, local, slots};
 
@@ -179,14 +180,8 @@ pub fn month_grid(month: NaiveDate, sunday: bool) -> Vec<Vec<NaiveDate>> {
     } else {
         first.weekday().num_days_from_monday()
     };
-    let mut day = first - Duration::days(back as i64);
-    let next = shift_month(first, 1);
-    let mut weeks = Vec::new();
-    while day < next {
-        weeks.push((0..7).map(|i| day + Duration::days(i)).collect());
-        day += Duration::days(7);
-    }
-    weeks
+    let start = first - Duration::days(back as i64);
+    (0..6).map(|w| (0..7).map(|i| start + Duration::days(w * 7 + i)).collect()).collect()
 }
 
 pub fn day_names(sunday: bool) -> Vec<SharedString> {
@@ -367,7 +362,7 @@ pub fn calendar_view<H: 'static>(
     .to_uppercase();
     let names = div()
         .flex()
-        .mb(z(10.))
+        .mb(z(18.))
         .children(day_names(sunday).into_iter().map(|n| {
             div()
                 .w(z(40.))
@@ -440,14 +435,12 @@ pub fn calendar_view<H: 'static>(
     let cal = div()
         .id("sched-calendar")
         .occlude()
-        .absolute()
-        .top(z(8.))
-        .left_0()
         .p(z(20.))
         .rounded(z(4.8))
         .border_1()
         .border_color(c(tok(idx::BORDER_SUBTLE)))
         .bg(c(tok(idx::BACKGROUND_SURFACE_HIGHER)))
+        .tag(|| "sched-calendar".into())
         .flex()
         .flex_col()
         .child(
@@ -467,8 +460,15 @@ pub fn calendar_view<H: 'static>(
         .child(nav_button("sched-prev", false, -1, month, pick.clone(), cx))
         .child(nav_button("sched-next", true, 1, month, pick, cx))
         .child(names)
-        .child(grid);
-    gpui::deferred(cal).with_priority(30).into_any_element()
+        .child(grid.tag(|| "sched-month".into()));
+    gpui::deferred(
+        gpui::anchored()
+            .snap_to_window()
+            .offset(gpui::point(gpui::px(0.), z(8.)))
+            .child(div().pb(z(2.333)).child(cal)),
+    )
+    .with_priority(30)
+    .into_any_element()
 }
 
 pub fn edit_content_call(id: Id, content: String, flags: u64) -> AdminCall {
@@ -571,7 +571,11 @@ mod tests {
         assert_eq!(g[5][6], NaiveDate::from_ymd_opt(2026, 12, 6).unwrap());
         let g = month_grid(nov, true);
         assert_eq!(g[0][0], NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
-        assert_eq!(g.len(), 5);
+        assert_eq!(g.len(), 6);
+        assert_eq!(g[5][6], NaiveDate::from_ymd_opt(2026, 12, 12).unwrap());
+        let g = month_grid(NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(), false);
+        assert_eq!(g[0][0], NaiveDate::from_ymd_opt(2026, 11, 30).unwrap());
+        assert_eq!(g[5][6], NaiveDate::from_ymd_opt(2027, 1, 10).unwrap());
         assert_eq!(
             shift_month(nov, 2),
             NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()

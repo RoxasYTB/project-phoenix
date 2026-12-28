@@ -68,6 +68,10 @@ fn preview(app: &PhoenixApp, text: &str, emoji: Option<&StatusEmoji>) -> AnyElem
         let bubble = div().absolute().left(z(105.)).top(z(98.)).child(phoenix_profile_ui::toolbar::preview_bubble(content, theme.is_some()));
         let inner = div()
             .relative()
+            .flex()
+            .flex_col()
+            .gap(z(8.))
+            .pb(z(4.))
             .rounded(z(if theme.is_some() { 6. } else { 8. }))
             .overflow_hidden()
             .when_some(theme, |d, t| d.bg(phoenix_theme::profile_theme::overlay(t)))

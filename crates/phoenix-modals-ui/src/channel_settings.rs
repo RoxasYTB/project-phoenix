@@ -239,6 +239,8 @@ pub struct ThreadFields {
     pub auto: u32,
     pub flags0: u64,
     pub flags: u64,
+    pub invite0: Option<bool>,
+    pub invite: Option<bool>,
 }
 
 pub fn thread_edit(name0: &str, name: &str, slow0: u32, slow: u32, t: &ThreadFields) -> phoenix_api::rest::guild_manage::ThreadEdit {
@@ -248,6 +250,7 @@ pub fn thread_edit(name0: &str, name: &str, slow0: u32, slow: u32, t: &ThreadFie
         slowmode: (slow != slow0).then_some(slow),
         auto_archive_duration: (t.auto != t.auto0).then_some(t.auto),
         flags: (t.flags != t.flags0).then_some(t.flags),
+        invitable: t.invite.filter(|_| t.invite != t.invite0),
         ..Default::default()
     }
 }
@@ -423,7 +426,8 @@ impl State {
         let mut s = Self::new(ch);
         s.slow0 = info.slowmode;
         s.slow = info.slowmode;
-        s.thread = Some(ThreadFields { auto0: info.auto_archive, auto: info.auto_archive, flags0: info.flags, flags: info.flags });
+        let invite = info.private.then_some(info.invitable);
+        s.thread = Some(ThreadFields { auto0: info.auto_archive, auto: info.auto_archive, flags0: info.flags, flags: info.flags, invite0: invite, invite });
         s.loaded = true;
         s
     }
@@ -677,6 +681,36 @@ fn thread_overview<H: ModalsHost>(s: &State, t: &ThreadFields, cx: &mut Context<
             .group(phoenix_ui_kit::controls::SWITCH_ROW)
             .child(switch("ts-spoiler-switch", t.flags & SPOILER_CHANNEL != 0)),
     )
+    .when_some(t.invite, |d, on| {
+        d.child(
+            div()
+                .id("ts-invitable")
+                .mt(z(24.))
+                .flex()
+                .items_center()
+                .gap(z(16.))
+                .cursor_pointer()
+                .on_click(cx.listener(|_, _, _, cx| {
+                    with_state(|s| {
+                        if let Some(v) = s.thread.as_mut().and_then(|t| t.invite.as_mut()) {
+                            *v = !*v;
+                        }
+                    });
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(z(4.))
+                        .child(crate::settings_form::label(phoenix_i18n::t!("thread.invitable")))
+                        .child(description(phoenix_i18n::t!("thread.invitable_desc"))),
+                )
+                .group(phoenix_ui_kit::controls::SWITCH_ROW)
+                .child(switch("ts-invitable-switch", on)),
+        )
+    })
 }
 
 fn render_thread<H: ModalsHost>(app: &H, s: &State, t: &ThreadFields, cx: &mut Context<H>) -> AnyElement {
@@ -703,6 +737,7 @@ fn render_thread<H: ModalsHost>(app: &H, s: &State, t: &ThreadFields, cx: &mut C
                 if let Some(t) = s.thread.as_mut() {
                     t.auto = t.auto0;
                     t.flags = t.flags0;
+                    t.invite = t.invite0;
                 }
                 input = s.name.clone().map(|i| (i, s.name0.clone()));
             });
@@ -720,7 +755,7 @@ fn save_thread<H: ModalsHost>(a: &mut H, cx: &mut Context<H>) {
     let mut out = None;
     with_state(|s| {
         if let Some(edit) = s.thread_dirty(cx) {
-            out = Some((s.channel, edit, s.slow, s.thread.as_ref().map(|t| (t.auto, t.flags))));
+            out = Some((s.channel, edit, s.slow, s.thread.as_ref().map(|t| (t.auto, t.flags, t.invite))));
         }
     });
     let Some((thread, edit, slow, fields)) = out else { return };
@@ -740,9 +775,10 @@ fn save_thread<H: ModalsHost>(a: &mut H, cx: &mut Context<H>) {
                         s.name0 = n;
                     }
                     s.slow0 = slow;
-                    if let (Some(t), Some((auto, flags))) = (s.thread.as_mut(), fields) {
+                    if let (Some(t), Some((auto, flags, invite))) = (s.thread.as_mut(), fields) {
                         t.auto0 = auto;
                         t.flags0 = flags;
+                        t.invite0 = invite;
                     }
                 }
             });
@@ -1017,14 +1053,19 @@ mod tests {
 
     #[test]
     fn thread_settings_only_send_changes() {
-        let t = ThreadFields { auto0: 4320, auto: 4320, flags0: 0, flags: 0 };
+        let t = ThreadFields { auto0: 4320, auto: 4320, flags0: 0, flags: 0, invite0: None, invite: None };
         assert_eq!(thread_edit("a", " a ", 0, 0, &t), Default::default());
-        let e = thread_edit("a", "b", 0, 30, &ThreadFields { auto0: 4320, auto: 10_080, flags0: 0, flags: 0 });
+        let e = thread_edit("a", "b", 0, 30, &ThreadFields { auto0: 4320, auto: 10_080, flags0: 0, flags: 0, invite0: None, invite: None });
         let body = phoenix_api::rest::guild_manage::thread_body(&e);
         assert_eq!(body, serde_json::json!({"name": "b", "rate_limit_per_user": 30, "auto_archive_duration": 10_080}));
         assert_eq!(thread_edit("a", "  ", 0, 0, &t).name, None);
         let spoiler = ThreadFields { flags0: 2, flags: 2 | SPOILER_CHANNEL, ..t };
         let body = phoenix_api::rest::guild_manage::thread_body(&thread_edit("a", "a", 0, 0, &spoiler));
         assert_eq!(body, serde_json::json!({"flags": 2 | (1 << 21)}));
+        let private = ThreadFields { invite0: Some(true), invite: Some(true), ..t.clone() };
+        assert_eq!(thread_edit("a", "a", 0, 0, &private), Default::default());
+        let closed = ThreadFields { invite: Some(false), ..private };
+        let body = phoenix_api::rest::guild_manage::thread_body(&thread_edit("a", "a", 0, 0, &closed));
+        assert_eq!(body, serde_json::json!({"invitable": false}));
     }
 }

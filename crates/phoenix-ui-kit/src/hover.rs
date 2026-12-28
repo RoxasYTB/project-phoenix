@@ -180,6 +180,8 @@ pub const EASE: gpui::CubicBezier = gpui::CubicBezier(0.25, 0.1, 0.25, 1.);
 
 pub const EASE_OUT: gpui::CubicBezier = gpui::CubicBezier(0., 0., 0.58, 1.);
 
+pub const EASE_IN_OUT: gpui::CubicBezier = gpui::CubicBezier(0.42, 0., 0.58, 1.);
+
 pub fn eased_fade<E: gpui::IntoElement + 'static>(
     key: u64,
     ms: u64,

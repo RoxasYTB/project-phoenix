@@ -23,15 +23,24 @@ pub fn spawn(timeouts_ms: Vec<u32>, on: OnIdle) {
 
 #[cfg(target_os = "linux")]
 fn run(timeouts_ms: Vec<u32>, on: Shared) -> Option<()> {
-    wl::run(timeouts_ms, on)
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("WAYLAND_SOCKET").is_some() {
+        return wl::run(timeouts_ms, on);
+    }
+    let x = x11::Idle::connect()?;
+    poll(&timeouts_ms, &on, || x.idle_ms())
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 fn run(timeouts_ms: Vec<u32>, on: Shared) -> Option<()> {
+    poll(&timeouts_ms, &on, native::idle_ms)
+}
+
+#[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+fn poll(timeouts_ms: &[u32], on: &Shared, idle_ms: impl Fn() -> Option<u64>) -> Option<()> {
     let mut idled = vec![false; timeouts_ms.len()];
     loop {
-        let idle = native::idle_ms()?;
-        for (i, change) in poll_changes(&timeouts_ms, &mut idled, idle) {
+        let idle = idle_ms()?;
+        for (i, change) in poll_changes(timeouts_ms, &mut idled, idle) {
             (*on.lock())(i, change);
         }
         std::thread::sleep(std::time::Duration::from_secs(5));
@@ -123,6 +132,62 @@ pub fn lock_change(last: &mut bool, now: bool) -> Option<bool> {
 }
 
 #[cfg(target_os = "linux")]
+mod x11 {
+    use std::io::IoSlice;
+
+    use x11rb::connection::{Connection, RequestConnection};
+    use x11rb::errors::ParseError;
+    use x11rb::rust_connection::RustConnection;
+    use x11rb::x11_utils::TryParse;
+
+    const EXTENSION: &str = "MIT-SCREEN-SAVER";
+    const QUERY_INFO: u8 = 1;
+
+    struct Info(u32);
+
+    impl TryParse for Info {
+        fn try_parse(v: &[u8]) -> Result<(Self, &[u8]), ParseError> {
+            let ms = v.get(16..20).ok_or(ParseError::InsufficientData)?;
+            let rest = v.get(32..).ok_or(ParseError::InsufficientData)?;
+            Ok((Info(u32::from_ne_bytes([ms[0], ms[1], ms[2], ms[3]])), rest))
+        }
+    }
+
+    pub(super) struct Idle {
+        conn: RustConnection,
+        opcode: u8,
+        root: u32,
+    }
+
+    impl Idle {
+        pub(super) fn connect() -> Option<Self> {
+            std::env::var_os("DISPLAY")?;
+            let (conn, screen) = x11rb::connect(None).ok()?;
+            let opcode = conn.extension_information(EXTENSION).ok()??.major_opcode;
+            let root = conn.setup().roots.get(screen)?.root;
+            Some(Self { conn, opcode, root })
+        }
+
+        pub(super) fn idle_ms(&self) -> Option<u64> {
+            let req = query_info(self.opcode, self.root);
+            let cookie = self.conn.send_request_with_reply::<Info>(&[IoSlice::new(&req)], Vec::new()).ok()?;
+            cookie.reply().ok().map(|i| u64::from(i.0))
+        }
+    }
+
+    pub(super) fn query_info(opcode: u8, root: u32) -> [u8; 8] {
+        let r = root.to_ne_bytes();
+        let len = 2u16.to_ne_bytes();
+        [opcode, QUERY_INFO, len[0], len[1], r[0], r[1], r[2], r[3]]
+    }
+
+    #[cfg(test)]
+    pub(super) fn parse_idle(reply: &[u8]) -> Option<u32> {
+        Info::try_parse(reply).ok().map(|(i, _)| i.0)
+    }
+}
+
+#[cfg(target_os = "linux")]
 mod wl {
     use wayland_client::globals::{GlobalListContents, registry_queue_init};
     use wayland_client::protocol::{wl_registry, wl_seat::{self, WlSeat}};
@@ -202,6 +267,21 @@ mod tests {
         assert!(poll_changes(&t, &mut idled, 62_000).is_empty());
         assert_eq!(poll_changes(&t, &mut idled, 700_000), vec![(1, true)]);
         assert_eq!(poll_changes(&t, &mut idled, 10), vec![(0, false), (1, false)]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn x11_screen_saver_query_matches_the_wire_format() {
+        let req = super::x11::query_info(140, 0x0000_04a1);
+        assert_eq!(req[0], 140);
+        assert_eq!(req[1], 1);
+        assert_eq!(u16::from_ne_bytes([req[2], req[3]]), 2);
+        assert_eq!(u32::from_ne_bytes([req[4], req[5], req[6], req[7]]), 0x04a1);
+        let mut reply = [0u8; 32];
+        reply[0] = 1;
+        reply[16..20].copy_from_slice(&90_000u32.to_ne_bytes());
+        assert_eq!(super::x11::parse_idle(&reply), Some(90_000));
+        assert_eq!(super::x11::parse_idle(&reply[..20]), None);
     }
 
     #[test]

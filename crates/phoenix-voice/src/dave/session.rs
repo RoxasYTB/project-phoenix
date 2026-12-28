@@ -45,6 +45,7 @@ pub struct DaveSession {
     encryptor: Option<FrameEncryptor>,
     decryptors: HashMap<u64, UserDecryptor>,
     passthrough_until: Option<Instant>,
+    downgrading: bool,
     installed_epoch: Option<Vec<u8>>,
     decryptor_epoch: Option<Vec<u8>>,
 }
@@ -61,6 +62,7 @@ impl DaveSession {
             encryptor: None,
             decryptors: HashMap::new(),
             passthrough_until: None,
+            downgrading: false,
             installed_epoch: None,
             decryptor_epoch: None,
         }
@@ -165,6 +167,7 @@ impl DaveSession {
     }
 
     fn execute(&mut self, version: u16) {
+        self.downgrading = false;
         if version == 0 {
             self.active_version = 0;
             self.encryptor = None;
@@ -189,6 +192,7 @@ impl DaveSession {
         if transition_id == 0 {
             self.execute(version);
         } else {
+            self.downgrading = version == 0 && self.active_version > 0;
             self.pending.insert(transition_id, version);
             out.push(DaveAction::TransitionReady(transition_id));
         }
@@ -279,7 +283,7 @@ impl DaveSession {
     pub fn decrypt(&mut self, user_id: u64, frame: &[u8]) -> Result<Vec<u8>> {
         if !is_encrypted(frame) {
             let sender_encrypts = self.decryptors.get(&user_id).is_some_and(|d| d.encrypted_seen);
-            if frame == super::frame::OPUS_SILENCE || (self.passthrough_allowed() && !sender_encrypts) {
+            if frame == super::frame::OPUS_SILENCE || self.downgrading || (self.passthrough_allowed() && !sender_encrypts) {
                 return Ok(frame.to_vec());
             }
             return Err(crate::Error::Crypto("unencrypted frame while E2EE required"));
@@ -519,6 +523,22 @@ pub(crate) mod tests {
         assert_eq!(c.decrypt(1, &f).unwrap(), [0x78, 9]);
         assert!(c.decrypt(1, &plain).is_err());
         assert_eq!(c.decrypt(1, &crate::dave::frame::OPUS_SILENCE).unwrap(), crate::dave::frame::OPUS_SILENCE);
+    }
+
+    #[test]
+    fn plaintext_from_a_sender_opens_once_a_downgrade_is_prepared() {
+        let (mut a, mut b) = paired_sessions();
+        let plain = [0x78u8, 0x05, 0x06];
+        let f = a.encrypt(Codec::Opus, &[0x78, 9]).unwrap();
+        assert_eq!(b.decrypt(1, &f).unwrap(), [0x78, 9]);
+        assert!(b.decrypt(1, &plain).is_err());
+        assert_eq!(b.handle(&DaveServerMessage::PrepareTransition { transition_id: 8, protocol_version: 0 }), vec![DaveAction::TransitionReady(8)]);
+        assert_eq!(b.decrypt(1, &plain).unwrap(), plain);
+        let g = a.encrypt(Codec::Opus, &[0x78, 10]).unwrap();
+        assert_eq!(b.decrypt(1, &g).unwrap(), [0x78, 10]);
+        b.handle(&DaveServerMessage::ExecuteTransition { transition_id: 8 });
+        assert!(!b.is_active());
+        assert_eq!(b.decrypt(1, &plain).unwrap(), plain);
     }
 
     #[test]

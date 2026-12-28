@@ -11,6 +11,7 @@ impl FrameHost for PhoenixApp {
         crate::perf::frame_painted();
         crate::automation::frame();
         crate::perf::on_render(self.sel.channel.map(|c| c.0), self.sel.channel.and_then(|c| self.messages.get(&c)).is_some_and(|e| e.loaded_once));
+        self.arm_second_tick(cx);
         full
     }
 
@@ -36,11 +37,15 @@ impl FrameHost for PhoenixApp {
     }
 
     fn frame_services(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::sounds::set_focused(window.is_window_active());
+        let active = window.is_window_active();
+        self.set_window_focused(active, cx);
+        crate::sounds::set_focused(active);
         phoenix_api::props::set_app_skeleton(self.screen == Screen::Main);
-        self.backend.set_activity(window.is_window_active(), self.voice.status == crate::voice::VoiceStatus::Connected);
-        crate::notifications::sync_focus(window.is_window_active(), self.sel.channel.map(|c| c.0));
-        crate::media::emoji::sync_motion(self.prefs.synced.flag("anim-emoji"), window.is_window_active());
+        self.backend.set_activity(active, self.voice.status == crate::voice::VoiceStatus::Connected);
+        let at_bottom = self.chat.at_bottom && !self.sel.channel.and_then(|c| self.messages.get(&c)).is_some_and(|e| e.detached);
+        self.backend.set_chat_at_bottom(at_bottom);
+        crate::notifications::sync_focus(active, self.sel.channel.map(|c| c.0));
+        crate::media::emoji::sync_motion(self.prefs.synced.flag("anim-emoji"), active);
         crate::ui::settings::effects::sync(self, cx);
         crate::tts::sync(self);
     }

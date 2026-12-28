@@ -161,7 +161,7 @@ pub fn parse(mut p: &[u8]) -> Result<Vec<Feedback>> {
     Ok(out)
 }
 
-pub fn report_blocks(mut p: &[u8]) -> Vec<(u32, u8)> {
+pub fn report_blocks(mut p: &[u8]) -> Vec<(u32, u8, u32)> {
     let mut out = Vec::new();
     while p.len() >= 4 {
         let count = (p[0] & 0x1f) as usize;
@@ -176,8 +176,8 @@ pub fn report_blocks(mut p: &[u8]) -> Vec<(u32, u8)> {
         if let Some(start) = start {
             for i in 0..count {
                 let o = start + i * 24;
-                if let Some(b) = pkt.get(o..o + 5) {
-                    out.push((u32::from_be_bytes([b[0], b[1], b[2], b[3]]), b[4]));
+                if let Some(b) = pkt.get(o..o + 12) {
+                    out.push((u32::from_be_bytes([b[0], b[1], b[2], b[3]]), b[4], u32::from_be_bytes([b[8], b[9], b[10], b[11]])));
                 }
             }
         }
@@ -193,9 +193,9 @@ mod tests {
     #[test]
     fn receiver_report_blocks() {
         let mut v = vec![0x81, PT_RR, 0, 7, 0, 0, 0, 1];
-        v.extend_from_slice(&[0, 0, 0, 42, 64, 0, 0, 3]);
-        v.extend_from_slice(&[0; 16]);
-        assert_eq!(report_blocks(&v), vec![(42, 64)]);
+        v.extend_from_slice(&[0, 0, 0, 42, 64, 0, 0, 3, 0, 1, 0, 5]);
+        v.extend_from_slice(&[0; 12]);
+        assert_eq!(report_blocks(&v), vec![(42, 64, 65_541)]);
     }
 
     #[test]
@@ -203,7 +203,7 @@ mod tests {
         let rr = build_rr(7, &[(42, 9), (43, 10)]);
         assert_eq!(rr.len(), 8 + 2 * 24);
         assert_eq!(&rr[..8], &[0x82, PT_RR, 0, 13, 0, 0, 0, 7]);
-        assert_eq!(report_blocks(&rr), vec![(42, 0), (43, 0)]);
+        assert_eq!(report_blocks(&rr), vec![(42, 0, 9), (43, 0, 10)]);
         assert_eq!(&rr[16..20], &[0, 0, 0, 9]);
         assert_eq!(build_rr(7, &[]), vec![0x80, PT_RR, 0, 1, 0, 0, 0, 7]);
         assert_eq!(parse(&rr).unwrap(), vec![Feedback::Other(PT_RR)]);

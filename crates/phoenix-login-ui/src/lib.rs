@@ -7,5 +7,6 @@ pub mod gate_flow;
 pub mod host;
 pub mod login;
 pub mod mfa;
+pub mod register;
 pub mod state;
 pub mod text;

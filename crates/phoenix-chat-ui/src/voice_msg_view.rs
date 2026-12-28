@@ -263,6 +263,7 @@ pub fn bar<H: VoiceMsgHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
     let channel = app.selected_channel()?;
     let st = cx.try_global::<Store>()?;
     let d = st.draft.as_ref().filter(|d| d.channel == channel)?;
+    let painter = window.current_view();
     let key = draft_key(channel);
     let reduced = phoenix_base::prefs::reduced_motion();
     let recording = matches!(d.phase, Phase::Recording(_));
@@ -284,6 +285,7 @@ pub fn bar<H: VoiceMsgHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         _ => Vec::new(),
     };
     let focus = st.send_focus.clone();
+    watch_view(painter, cx);
     let focus_now = std::mem::take(&mut store(cx).focus_send);
     if focus_now && let Some(h) = &focus {
         window.focus(h, cx);
@@ -495,6 +497,8 @@ pub fn shot_state<H: VoiceMsgHost>(app: &H, spec: &str, cx: &mut App) {
 pub fn draft_modal<H: VoiceMsgHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElement> {
     use phoenix_ui_kit::controls::{BtnKind, button};
     let (from, target) = cx.try_global::<Store>()?.modal?;
+    let painter = cx.entity_id();
+    watch_view(painter, cx);
     let ch = app.channel(from)?;
     let tgt_guild = app.channel(target).and_then(|c| c.guild);
     let is_dm = ch.guild.is_none();

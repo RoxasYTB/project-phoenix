@@ -134,22 +134,39 @@ pub fn item_full(title: SharedString, desc: Option<AnyElement>, trailing: Option
         phoenix_ui_kit::tag::note_text(n, &title);
         phoenix_ui_kit::tag::note_text(t, &title);
     }
+    let top_no_desc = top && desc.is_none();
     let row = div()
         .flex()
-        .gap(z(12.))
-        .child(div().flex_1().min_w_0().flex().flex_col().justify_center().gap(z(4.)).child(title_text(title).when(dim, |d| d.opacity(0.5)).node_opt("title", tid)).children(desc.map(|d| div().when(top, |d| d.max_w(z(572.))).node_opt("description", did).child(d))))
+        .when(top_no_desc, |d| d.justify_between())
+        .gap(z(if top { 24. } else { 12. }))
+        .child(
+            div()
+                .when(!top_no_desc, |d| if top { d.flex_grow(1.).flex_shrink(1.) } else { d.flex_1() })
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .when(top_no_desc, |d| d.pt(z(2.)))
+                .when(!top_no_desc, |d| d.justify_center())
+                .gap(z(4.))
+                .child(title_text(title).when(dim, |d| d.opacity(0.5)).node_opt("title", tid))
+                .children(desc.map(|d| div().when(top, |d| d.max_w(z(572.))).node_opt("description", did).child(d))),
+        )
         .children(trailing.map(|t| {
             let d = div().flex_none().flex();
-            if top { d.items_start().child(t) } else { d.items_center().child(t) }
+            if top {
+                d.when(!top_no_desc, |d| d.flex_grow(1.)).justify_end().items_start().child(t)
+            } else {
+                d.items_center().child(t)
+            }
         }));
     let Some(below) = below else {
         return row
             .node_opt("setting-row", nid)
-            .when(top, |d| d.py(z(10.)).min_h(z(48.)))
-            .when(!top, |d| d.py(z(12.)).min_h(z(48.)))
+            .py(z(phoenix_theme::space::xs()))
+            .min_h(z(48.))
             .rounded(z(16.));
     };
-    div().node_opt("setting-row", nid).flex().flex_col().gap(z(8.)).py(z(10.)).rounded(z(16.)).child(row).child(below)
+    div().node_opt("setting-row", nid).flex().flex_col().gap(z(8.)).py(z(phoenix_theme::space::xs())).rounded(z(16.)).child(row).child(below)
 }
 
 pub fn select_width(opts: &[SharedString], cx: &gpui::App) -> f32 {
@@ -401,12 +418,12 @@ pub fn related<H: SettingsHost>(app: &H, icon: &'static str, title: &'static str
 
 pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<AnyElement>, cx: &mut Context<H>) {
     match b {
-        B::Title(t) => out.push(controls::section_heading(tr(t), None).mb(z(-9.)).into_any_element()),
+        B::Title(t) => out.push(title_block(tr(t), None)),
         B::Lead(t) => out.push(div().mt(z(-21.)).pb(z(15.)).child(desc_text(tr(t))).into_any_element()),
         B::Legend(t) => out.push(
             div()
                 .pt(z(10.))
-                .pb(z(7.))
+                .pb(z(6.))
                 .text_size(z(16.))
                 .line_height(z(20.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -578,7 +595,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
             }
         }
         B::KeyGroup(l, d, rows) => out.push(key_group(l, d, rows).into_any_element()),
-        B::Divider => out.push(div().mt(z(50.)).mb(z(40.)).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE))).into_any_element()),
+        B::Divider => out.push(div().mt(z(crate::view::divider_gap())).mb(z(crate::view::divider_gap() - phoenix_theme::space::xs())).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE))).into_any_element()),
         B::Custom(_, f) => out.push(f(app, cx)),
     }
 }
@@ -586,18 +603,46 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
 pub fn render<H: SettingsHost>(app: &H, blocks: &'static [B<H>], cx: &mut Context<H>) -> Div {
     let q = query(app, cx);
     let mut out = Vec::new();
-    let kept = filter(blocks, &q);
+    let kept: Vec<&'static B<H>> = filter(blocks, &q).into_iter().filter(|b| shown(app, b, cx)).collect();
     let mut it = kept.into_iter().peekable();
     while let Some(b) = it.next() {
         if let (B::Title(t), Some(B::Lead(l))) = (b, it.peek()) {
-            let lead = div().pt(z(1.)).child(desc_text(tr(l))).into_any_element();
-            out.push(controls::section_heading(tr(t), Some(lead)).mb(z(-9.)).into_any_element());
+            let lead = desc_text(tr(l)).into_any_element();
+            out.push(title_block(tr(t), Some(lead)));
             it.next();
             continue;
         }
         render_block(app, b, &mut out, cx);
     }
-    div().flex().flex_col().gap(z(10.)).children(out)
+    div().flex().flex_col().gap(z(phoenix_theme::space::xs())).children(out)
+}
+
+const GATED: &[(&str, &str)] = &[("act-status", phoenix_api::rest::experiments::NOTIFY_FRIENDS_ON_CUSTOM_STATUS)];
+
+thread_local! {
+    static EXPERIMENTS: std::cell::RefCell<Option<Vec<(u32, i64)>>> = const { std::cell::RefCell::new(None) };
+    static FETCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn shown<H: SettingsHost>(app: &H, b: &B<H>, cx: &mut Context<H>) -> bool {
+    let B::Switch(id, ..) = b else { return true };
+    let Some(&(_, name)) = GATED.iter().find(|(g, _)| g == id) else { return true };
+    let on = EXPERIMENTS.with(|e| e.borrow().as_ref().map(|l| phoenix_api::rest::experiments::bucket(l, name) == 1));
+    if on.is_none() && !FETCHING.with(|f| f.replace(true)) {
+        let fut = phoenix_backend::backend::Backend::user_experiments(app.backend().as_ref());
+        cx.spawn(async move |this, cx| {
+            let list = fut.await.unwrap_or_default();
+            EXPERIMENTS.with(|e| *e.borrow_mut() = Some(list));
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+    on.unwrap_or(false)
+}
+
+fn title_block(t: SharedString, lead: Option<AnyElement>) -> AnyElement {
+    let xs = phoenix_theme::space::xs();
+    controls::section_heading(t, lead).pb(z(phoenix_theme::space::lg())).mb(z(1. - xs)).into_any_element()
 }
 
 pub fn block_matches<H: SettingsHost>(b: &'static B<H>, q: &str) -> bool {

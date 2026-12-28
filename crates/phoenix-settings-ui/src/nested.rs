@@ -112,7 +112,7 @@ impl Standing {
 }
 
 fn divider() -> Div {
-    div().my(z(50.)).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE)))
+    div().my(z(crate::view::divider_gap())).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE)))
 }
 
 

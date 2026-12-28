@@ -55,7 +55,7 @@ pub fn card_rich(width: f32, title: SharedString, subtitle: Option<AnyElement>, 
 }
 
 pub fn card_bare(width: f32, backdrop: AnyElement, body: AnyElement, footer: Option<AnyElement>, close: Action) -> AnyElement {
-    card_inner(width, 720., Err(backdrop), body, footer, close)
+    card_inner(width, 720., Err(backdrop), body, footer, close, false)
 }
 
 pub fn card_sized(
@@ -67,7 +67,11 @@ pub fn card_sized(
     footer: Option<AnyElement>,
     close: Action,
 ) -> AnyElement {
-    card_inner(width, max_h, Ok((title, subtitle)), body, footer, close)
+    card_inner(width, max_h, Ok((title, subtitle)), body, footer, close, false)
+}
+
+pub fn card_scrolling(width: f32, max_h: f32, title: SharedString, body: AnyElement, footer: Option<AnyElement>, close: Action, scrolls: bool) -> AnyElement {
+    card_inner(width, max_h, Ok((title, None)), body, footer, close, scrolls)
 }
 
 fn card_inner(
@@ -77,7 +81,9 @@ fn card_inner(
     body: AnyElement,
     footer: Option<AnyElement>,
     close: Action,
+    scrolls: bool,
 ) -> AnyElement {
+    let hair = phoenix_ui_kit::viewport::hairline_css();
     let close2 = close.clone();
     let (head, backdrop) = match head {
         Ok(h) => (Some(h), None),
@@ -120,11 +126,14 @@ fn card_inner(
                 .flex()
                 .flex_col()
                 .gap(z(8.))
-                .child(div().pr(z(36.)).text_size(z(20.)).line_height(z(24.)).font_weight(FontWeight::SEMIBOLD).text_color(c(tok(idx::TEXT_STRONG))).node_opt("heading", tid).child(title))
-                .children(subtitle.map(|s| div().text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_SUBTLE))).child(s)))
+                .node("header", || "modal-header".into())
+                .child(div().pr(z(36.)).child(div().text_size(z(20.)).line_height(z(24.)).font_weight(FontWeight::SEMIBOLD).text_color(c(tok(idx::TEXT_STRONG))).node_opt("heading", tid).node("heading", || "modal-title".into()).child(title)))
+                .children(subtitle.map(|s| div().text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_SUBTLE))).node("text", || "modal-subtitle".into()).child(s)))
         }))
-        .child(div().id("amodal-body").px(z(24.)).pt(z(8.)).flex().flex_col().flex_shrink_1().min_h_0().overflow_y_scroll().text_size(z(16.)).text_color(c(tok(idx::TEXT_DEFAULT))).child(body))
-        .children(footer.map(|f| div().flex_none().pt(z(16.)).px(z(24.)).pb(z(8.)).flex().gap(z(8.)).justify_end().child(f)))
+        .child(div().flex_none().h(z(16.)).when(scrolls, |d| d.h(z(16. + hair)).border_b(z(hair)).border_color(c(tok(idx::BORDER_SUBTLE)))))
+        .child(div().id("amodal-body").px(z(24.)).flex().flex_col().flex_shrink_1().min_h_0().overflow_y_scroll().text_size(z(16.)).text_color(c(tok(idx::TEXT_DEFAULT))).node("region", || "modal-body".into()).child(body))
+        .child(div().flex_none().h(z(8.)).when(scrolls, |d| d.h(z(8. + hair)).border_t(z(hair)).border_color(c(tok(idx::BORDER_SUBTLE)))))
+        .children(footer.map(|f| div().flex_none().pt(z(16.)).px(z(24.)).pb(z(8.)).flex().gap(z(8.)).justify_end().node("footer", || "modal-footer".into()).child(f)))
         .child(
             div()
                 .id("amodal-close")
@@ -159,9 +168,9 @@ pub fn sub_frame(id: &'static str, width: f32, title: SharedString, body: AnyEle
         .pb(z(16.))
         .flex()
         .flex_col()
-        .child(div().pt(z(16.)).px(z(24.)).pb(z(8.)).pr(z(60.)).child(crate::settings_form::text(title, 20., 24., idx::TEXT_STRONG).font_weight(FontWeight::SEMIBOLD)))
+        .child(div().pt(z(16.)).px(z(24.)).pb(z(8.)).pr(z(60.)).node("header", || "modal-header".into()).child(crate::settings_form::text(title, 20., 24., idx::TEXT_STRONG).font_weight(FontWeight::SEMIBOLD).node("heading", || "modal-title".into())))
         .child(body)
-        .child(div().pt(z(16.)).px(z(24.)).pb(z(8.)).flex().gap(z(8.)).child(footer))
+        .child(div().pt(z(16.)).px(z(24.)).pb(z(8.)).flex().gap(z(8.)).node("footer", || "modal-footer".into()).child(footer))
         .child(
             div()
                 .id(SharedString::from(format!("{id}-x")))
@@ -174,6 +183,7 @@ pub fn sub_frame(id: &'static str, width: f32, title: SharedString, body: AnyEle
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .node("button", || "modal-close".into())
                 .hover(|s| s.bg(c(tok(idx::CONTROL_ICON_ONLY_BACKGROUND_HOVER))))
                 .on_click(move |_, w, cx| close(w, cx))
                 .child(gpui::svg().path(phoenix_theme::icons::path("close")).flex_none().size(z(20.)).text_color(c(tok(idx::CONTROL_ICON_ONLY_ICON_DEFAULT)))),

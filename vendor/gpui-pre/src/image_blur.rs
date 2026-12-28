@@ -129,7 +129,8 @@ pub fn blurred(
             evicted: Vec::new(),
         });
     }
-    let bytes = source.as_bytes(frame)?;
+    let pixels = source.transient_pixels();
+    let bytes = pixels.get(frame)?.buffer().as_raw().as_slice();
     let size = source.size(frame);
     let (image, pad) = blur_bgra(
         bytes,

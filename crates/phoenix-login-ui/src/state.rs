@@ -111,6 +111,8 @@ pub struct LoginUi {
     pub reveal_password: bool,
     pub adding: bool,
     pub clear_fields: bool,
+    pub logged_out: bool,
+    pub register: Option<crate::register::RegisterForm>,
 }
 
 pub const QR_BACKOFF_MIN_MS: u64 = 1500;
@@ -156,6 +158,7 @@ pub struct SuspendedView {
     pub detail: Option<u64>,
     pub appeal: Option<Appeal>,
     pub generation: u64,
+    pub signed_in: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2,6 +2,7 @@ use gpui::{AnyElement, App, ClickEvent, Div, IntoElement, ParentElement, SharedS
 use phoenix_model::Id;
 use phoenix_theme::{generated::idx, z};
 use phoenix_ui_kit::icon::Icon;
+use phoenix_ui_kit::tag::Tag as _;
 use phoenix_ui_kit::tooltip::Tipped as _;
 
 use crate::icons::{ChatIcon, icon};
@@ -45,7 +46,9 @@ pub fn tool_button(id: &'static str, msg: u64, i: SharedString, _size: f32) -> g
         Some((true, _)) => glyph.size(z(22.)).into_any_element(),
         _ => glyph.size(z(20.)).into_any_element(),
     };
-    phoenix_ui_kit::hover::track(bar_button(id), k).child(sized)
+    phoenix_ui_kit::hover::track(bar_button(id), k)
+        .node("button", move || format!("msg-toolbar-{}", id.strip_prefix("tb-").unwrap_or(id)))
+        .child(sized)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +86,7 @@ pub struct ToolbarCaps {
     pub can_configure_join: bool,
     pub can_reply: bool,
     pub can_forward: bool,
+    pub no_reactions: bool,
 }
 
 pub fn toolbar_layout(k: ToolbarCaps) -> Vec<ToolbarButton> {
@@ -106,10 +110,12 @@ pub fn toolbar_layout(k: ToolbarCaps) -> Vec<ToolbarButton> {
         if k.own && k.can_reply {
             v.push(ReplySelf);
         }
-    } else {
+    } else if !k.no_reactions {
         v.push(Quick);
     }
-    v.push(AddReaction);
+    if !k.no_reactions {
+        v.push(AddReaction);
+    }
     if !k.own && k.can_reply {
         v.push(Reply);
     }
@@ -190,6 +196,7 @@ pub fn toolbar(p: ToolbarProps, on_event: impl Fn(ToolbarEvent, &mut Window, &mu
         .border_1()
         .border_color(tk(idx::BORDER_MUTED))
         .rounded(z(8.))
+        .node("toolbar", || "msg-toolbar".into())
         .shadow(vec![gpui::BoxShadow {
             color: gpui::hsla(0., 0., 0., 0.14),
             offset: gpui::point(z(0.), z(1.)),
@@ -215,6 +222,7 @@ pub fn toolbar(p: ToolbarProps, on_event: impl Fn(ToolbarEvent, &mut Window, &mu
                     let on = on.clone();
                     bar = bar.child(
                         bar_button(("quick", i))
+                            .node("button", move || format!("msg-toolbar-quick-{i}"))
                             .child(phoenix_media::emoji::emoji_element(&emoji, 20.))
                             .on_click(move |_, w, cx| on(ToolbarEvent::React(emoji.clone(), eid), w, cx)),
                     );
@@ -298,6 +306,7 @@ mod tests {
         assert!(!toolbar_layout(ToolbarCaps { can_configure_join: true, ..other }).contains(&Configure));
         let welcome = ToolbarCaps { can_reply: true, ..Default::default() };
         assert_eq!(toolbar_layout(welcome), [Quick, AddReaction, Reply, More]);
+        assert_eq!(toolbar_layout(ToolbarCaps { no_reactions: true, ..other }), [Reply, Forward, More]);
         assert_eq!(toolbar_layout(ToolbarCaps::default()), [Quick, AddReaction, More]);
     }
 }

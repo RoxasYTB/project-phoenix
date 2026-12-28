@@ -123,6 +123,32 @@ pub fn load_hub<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     cx.notify();
 }
 
+pub fn open_classification<H: LoginHost>(app: &mut H, id: u64, on_missing: fn(&mut H, &mut Context<H>), cx: &mut Context<H>) {
+    let generation = app.login_ui_mut().suspended.generation + 1;
+    app.login_ui_mut().suspended = SuspendedView { generation, signed_in: true, detail: Some(id), ..Default::default() };
+    let fut = app.backend().safety_hub();
+    cx.spawn(async move |this, cx| {
+        let res = fut.await;
+        let _ = this.update(cx, |a, cx| {
+            let view = &mut a.login_ui_mut().suspended;
+            if view.generation != generation || view.detail != Some(id) {
+                return;
+            }
+            match res {
+                Ok(hub) if hub.violations.iter().any(|v| v.id == id) => view.hub = HubState::Ready(hub),
+                _ => {
+                    view.detail = None;
+                    view.hub = HubState::Failed;
+                    on_missing(a, cx);
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
 pub fn toggle<H: LoginHost>(app: &mut H, list: usize, cx: &mut Context<H>) {
     app.login_ui_mut().suspended.open[list] = !app.login_ui_mut().suspended.open[list];
     cx.notify();
@@ -222,7 +248,11 @@ fn submit_appeal<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     let (id, signal) = (a.violation, a.signal);
     let note = a.note_text(cx);
     let generation = app.login_ui_mut().suspended.generation;
-    let fut = app.backend().request_suspended_review(id, signal, note);
+    let fut = if app.login_ui().suspended.signed_in {
+        app.backend().request_review(id, signal, note)
+    } else {
+        app.backend().request_suspended_review(id, signal, note)
+    };
     cx.spawn(async move |this, cx| {
         let res = fut.await;
         let _ = this.update(cx, |app, cx| {

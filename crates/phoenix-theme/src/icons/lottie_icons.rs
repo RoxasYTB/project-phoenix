@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 
 use super::cache;
@@ -117,8 +118,11 @@ pub fn markers(v: &Value) -> HashMap<&str, Marker> {
     out
 }
 
+const TREE_IDLE: Duration = Duration::from_secs(10);
+
 pub struct Anim {
-    pub root: Value,
+    json: Box<[u8]>,
+    tree: Mutex<Option<(Arc<Value>, Instant)>>,
     pub fps: f64,
     pub markers: HashMap<String, Marker>,
 }
@@ -127,7 +131,26 @@ impl Anim {
     pub fn new(root: Value) -> Self {
         let fps = root.get("fr").and_then(Value::as_f64).filter(|f| *f > 0.).unwrap_or(60.);
         let markers = markers(&root).into_iter().map(|(k, m)| (k.to_owned(), m)).collect();
-        Anim { root, fps, markers }
+        let json = serde_json::to_vec(&root).unwrap_or_default().into_boxed_slice();
+        Anim { json, tree: Mutex::new(Some((Arc::new(root), Instant::now()))), fps, markers }
+    }
+
+    pub fn root(&self) -> Option<Arc<Value>> {
+        let mut tree = self.tree.lock();
+        if let Some((root, used)) = tree.as_mut() {
+            *used = Instant::now();
+            return Some(root.clone());
+        }
+        let root = Arc::new(serde_json::from_slice::<Value>(&self.json).ok()?);
+        *tree = Some((root.clone(), Instant::now()));
+        Some(root)
+    }
+
+    fn release_idle(&self, now: Instant) {
+        let mut tree = self.tree.lock();
+        if tree.as_ref().is_some_and(|(_, used)| now.saturating_duration_since(*used) >= TREE_IDLE) {
+            *tree = None;
+        }
     }
 
     pub fn marker(&self, name: &str) -> Option<Marker> {
@@ -141,7 +164,10 @@ fn store() -> &'static RwLock<HashMap<Lottie, Arc<Anim>>> {
 }
 
 pub fn get(k: Lottie) -> Option<Arc<Anim>> {
-    store().read().get(&k).cloned()
+    let store = store().read();
+    let now = Instant::now();
+    store.values().for_each(|a| a.release_idle(now));
+    store.get(&k).cloned()
 }
 
 pub fn install(k: Lottie, root: Value) {
@@ -236,6 +262,23 @@ pub(super) fn init(icons: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parsed(a: &Anim) -> bool {
+        a.tree.lock().is_some()
+    }
+
+    #[test]
+    fn an_idle_tree_is_parsed_again_from_its_json() {
+        let a = Anim::new(serde_json::json!({"fr": 30, "w": 24, "markers": [{"cm": "all", "tm": 0, "dr": 10}]}));
+        let first = a.root().unwrap();
+        a.release_idle(Instant::now());
+        assert!(parsed(&a));
+        a.release_idle(Instant::now() + TREE_IDLE);
+        assert!(!parsed(&a));
+        assert_eq!(a.root().unwrap(), first);
+        assert_eq!(a.fps, 30.);
+        assert!(a.marker("all").is_some());
+    }
 
     #[test]
     fn finds_icons_in_a_chunk() {

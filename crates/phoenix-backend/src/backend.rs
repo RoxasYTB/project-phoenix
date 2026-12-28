@@ -26,6 +26,7 @@ const REJECTED: &str = "\u{1}rejected\u{1}";
 const FIELDS: &str = "\u{2}fields\u{2}";
 const ACCOUNT: &str = "\u{3}account\u{3}";
 const OFFLINE: &str = "\u{4}offline\u{4}";
+const RATE_LIMITED: &str = "\u{5}rate-limited\u{5}";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountStatus {
@@ -133,6 +134,12 @@ impl BackendError {
     }
     pub fn is_rejected(&self) -> bool {
         self.0.starts_with(REJECTED)
+    }
+    pub fn rate_limited(msg: impl std::fmt::Display) -> Self {
+        Self(format!("{RATE_LIMITED}{msg}"))
+    }
+    pub fn is_rate_limited(&self) -> bool {
+        self.0.starts_with(RATE_LIMITED)
     }
     pub fn offline(msg: impl std::fmt::Display) -> Self {
         Self(format!("{OFFLINE}{msg}"))
@@ -257,6 +264,9 @@ pub trait Backend: Send + Sync + 'static {
     fn login(&self, creds: Credentials) -> BoxFuture<ReadyData>;
     fn select_guild(&self, guild: Option<Id>) -> BoxFuture<()>;
     fn select_channel(&self, channel: Id) -> BoxFuture<()>;
+    fn mark_channel_read(&self, channel: Id) -> BoxFuture<()> {
+        self.select_channel(channel)
+    }
     fn load_messages(&self, channel: Id, before: Option<Id>, limit: u32) -> BoxFuture<Vec<Message>>;
     fn load_messages_at(&self, _channel: Id, _at: HistoryAt, _limit: u32) -> BoxFuture<Vec<Message>> {
         Box::pin(async { Ok(Vec::new()) })
@@ -265,6 +275,9 @@ pub trait Backend: Send + Sync + 'static {
     fn edit_message(&self, channel: Id, id: Id, content: String) -> BoxFuture<Message>;
     fn patch_attachments(&self, _channel: Id, _id: Id, _attachments: Vec<AttachmentPatch>) -> BoxFuture<Message> {
         Box::pin(async { Err(BackendError("attachment edits are not supported by this backend".into())) })
+    }
+    fn set_message_flags(&self, _channel: Id, _id: Id, _flags: u64) -> BoxFuture<Message> {
+        Box::pin(async { Err(BackendError("message flag edits are not supported by this backend".into())) })
     }
     fn send_tts_message(&self, channel: Id, content: String) -> BoxFuture<Message> {
         let fut = self.send_message(channel, content, None);
@@ -336,11 +349,11 @@ pub trait Backend: Send + Sync + 'static {
         None
     }
     fn prefetch_messages(&self, _channel: Id) {}
-    fn has_cached_messages(&self, _channel: Id) -> bool {
-        false
+    fn fresh_page(&self, _channel: Id) -> Option<Vec<Message>> {
+        None
     }
-    fn recent_cached_channels(&self, _n: usize) -> Vec<Id> {
-        Vec::new()
+    fn page_is_fresh(&self, _channel: Id) -> bool {
+        false
     }
     fn restore_session(&self) -> Option<BoxFuture<ReadyData>> {
         None
@@ -403,6 +416,12 @@ pub trait Backend: Send + Sync + 'static {
     fn remote_auth(&self) -> Option<BoxFuture<ReadyData>> {
         None
     }
+    fn location_metadata(&self) -> BoxFuture<crate::types::auth::LocationMetadata> {
+        Box::pin(async { Ok(crate::types::auth::LocationMetadata::default()) })
+    }
+    fn register(&self, _req: crate::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, crate::types::auth::RegisterFailure>> {
+        Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.register_unavailable").to_string())) })
+    }
     fn cancel_remote_auth(&self) {}
     fn authorize_ip(&self, _login: String, _code: String) -> BoxFuture<()> {
         Box::pin(async { Err(BackendError(String::new())) })
@@ -414,11 +433,20 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Err(BackendError(SUSPENDED_EXPIRED.into())) })
     }
     fn close_suspended(&self) {}
+    fn safety_hub(&self) -> BoxFuture<SuspendedHub> {
+        Box::pin(async { Err(BackendError(String::new())) })
+    }
+    fn request_review(&self, _violation: u64, _signal: Option<u8>, _note: String) -> BoxFuture<()> {
+        Box::pin(async { Err(BackendError(String::new())) })
+    }
+    fn request_stream(&self, _channel: Id, _target: Id, _application_id: Option<String>, _party: Option<String>, _session: Option<String>) -> BoxFuture<()> {
+        Box::pin(async { Err(BackendError(String::new())) })
+    }
     fn request_suspended_review(&self, _violation: u64, _signal: Option<u8>, _note: String) -> BoxFuture<()> {
         Box::pin(async { Err(BackendError(String::new())) })
     }
     fn shutdown(&self) {}
-    fn notify_prefs(&self) -> Option<crate::types::notify_prefs::NotifyPrefs> {
+    fn notify_prefs(&self) -> Option<std::sync::Arc<crate::types::notify_prefs::NotifyPrefs>> {
         None
     }
     fn is_media_channel(&self, _channel: Id) -> bool {
@@ -487,6 +515,7 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn set_activity(&self, _foregrounded: bool, _rtc_connected: bool) {}
+    fn set_chat_at_bottom(&self, _at_bottom: bool) {}
     fn set_members_shown(&self, _shown: bool) {}
     fn user_profile(&self, _user: Id, _guild: Option<Id>) -> BoxFuture<crate::types::presence::Profile> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.profiles_unavailable").to_string())) })
@@ -606,6 +635,9 @@ pub trait Backend: Send + Sync + 'static {
     fn activity_shelf(&self, _guild: Option<Id>) -> BoxFuture<serde_json::Value> {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
+    fn channel_summaries(&self, _channel: Id) -> BoxFuture<serde_json::Value> {
+        Box::pin(async { Ok(serde_json::Value::Null) })
+    }
     fn orbs_balance(&self) -> BoxFuture<Option<u64>> {
         Box::pin(async { Ok(None) })
     }
@@ -637,6 +669,9 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
     fn storefront_promotions(&self) -> BoxFuture<serde_json::Value> {
+        Box::pin(async { Ok(serde_json::Value::Null) })
+    }
+    fn sequenced_offers(&self) -> BoxFuture<serde_json::Value> {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
     fn game_shops(&self) -> BoxFuture<serde_json::Value> {

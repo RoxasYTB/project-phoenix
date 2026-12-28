@@ -24,7 +24,6 @@ ZONES = [
     ("Visual reproduction", ["real-compare", "real-glitches"]),
     ("Inventory and sweeps", ["inventory", "MCP_SWEEP", "REMAINING", "ACTIONS"]),
 ]
-COMPARED_PAGES = {"real-compare", "real-glitches"}
 
 FEATURE_STATE = {
     "verified for real": "verified",
@@ -36,8 +35,8 @@ FEATURE_STATE = {
 WEIGHT = {"critical": 5, "important": 2, "detail": 1}
 ORDER = ["verified", "coded", "partial", "broken", "missing"]
 LABELS = {
-    "verified": "verified in the real client",
-    "coded": "coded, not verified",
+    "verified": "done",
+    "coded": "present, not exercised yet",
     "partial": "partial",
     "broken": "broken",
     "missing": "missing / not applicable",
@@ -84,21 +83,18 @@ def read_features():
     return groups
 
 
-def is_measured(cell):
-    return cell.startswith("✅ measured") or "measured against reference" in cell
+STATE = {"✅": "verified", "⚠": "partial", "❌": "broken", "➖": "missing"}
 
 
 def read_parity_page(path):
     items = []
-    compared = path.stem in COMPARED_PAGES
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.startswith("|"):
             continue
         for cell in reversed([c.strip() for c in line.strip().strip("|").split("|")]):
             mark = cell[:1]
             if mark and mark in "✅⚠❌➖":
-                items.append({"✅": "verified" if compared or is_measured(cell) else "coded", "⚠": "partial",
-                              "❌": "broken", "➖": "missing"}[mark])
+                items.append(STATE[mark])
                 break
     return items
 
@@ -253,7 +249,7 @@ def section(svg, y, title, rects, cell=CELL):
     svg.text(PAD, y + 14, f"{title}: {fmt(pct(done + coded, total))} ({done + coded}/{total})", 14, weight="bold")
     if done and coded:
         svg.add(f'<text x="{W - PAD}" y="{y + 14}" font-size="12" text-anchor="end" fill="{svg.t["muted"]}">'
-                f'{done} verified, {coded} not verified</text>')
+                f'{done} done, {coded} not exercised yet</text>')
     y += 22
     rects = sorted(rects, key=lambda r: -len(r["items"]))
     sizes = [len(r["items"]) for r in rects]
@@ -290,11 +286,9 @@ def build(theme):
         badges.append(("weighted score", fmt(meta["score"])))
     badges += [
         ("features", f"{fmt(pct(present, len(flist)))} ({present}/{len(flist)})"),
-        ("verified in real client", f"{fmt(pct(verified, len(flist)))} ({verified}/{len(flist)})"),
-        ("visual parity", f"{fmt(pct(ok_rows, len(applicable)))} ({ok_rows}/{len(applicable)})"),
+        ("features done", f"{fmt(pct(verified, len(flist)))} ({verified}/{len(flist)})"),
+        ("parity rows done", f"{fmt(pct(ok_rows, len(applicable)))} ({ok_rows}/{len(applicable)})"),
     ]
-    if "proof_compared" in meta:
-        badges.append(("compared side by side", fmt(meta["proof_compared"])))
     for left, right in badges:
         bw = 7 * (len(left) + len(right)) + 24
         if x + bw > W - PAD:

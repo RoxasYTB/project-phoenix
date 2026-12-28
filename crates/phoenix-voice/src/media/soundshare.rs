@@ -47,36 +47,54 @@ pub fn tone_frame(n: u64) -> Vec<i16> {
 impl Soundshare {
     pub fn start(source: Source, out: UnboundedSender<AudioOut>) -> Result<Self> {
         let mut enc = OpusEncoder::new(true, BITRATE)?;
-        let mut parec = match source {
-            Source::Monitor => Some(Parec(
-                Command::new("parec")
-                    .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=20"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|e| Error::Encoder(format!("parec: {e}")))?,
-            )),
-            Source::Tone => None,
+        let feed = match source {
+            Source::Monitor => match Command::new("parec")
+                .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=20"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(child) => Feed::Parec(Parec(child)),
+                Err(e) => loopback_or(e)?,
+            },
+            Source::Tone => Feed::Tone,
         };
         let stop = Arc::new(AtomicBool::new(false));
         let s2 = stop.clone();
         let thread = std::thread::Builder::new()
             .name("phoenix-soundshare".into())
             .spawn(move || {
-                let mut stdout = parec.as_mut().and_then(|p| p.0.stdout.take());
-                let mut buf = vec![0u8; FRAME_SAMPLES * 4];
-                let mut next = Instant::now();
-                let mut n = 0u64;
-                while !s2.load(Ordering::Relaxed) {
-                    let pcm: Vec<i16> = match stdout.as_mut() {
-                        Some(r) => {
-                            if r.read_exact(&mut buf).is_err() {
+                let mut send = |pcm: &[i16]| {
+                    let frame = if pcm.iter().all(|s| s.unsigned_abs() < 8) {
+                        AudioOut::End
+                    } else {
+                        match enc.encode(pcm) {
+                            Ok(f) => AudioOut::Frame(f),
+                            Err(_) => return true,
+                        }
+                    };
+                    out.send(frame).is_ok()
+                };
+                match feed {
+                    Feed::Parec(mut parec) => {
+                        let Some(mut stdout) = parec.0.stdout.take() else { return };
+                        let mut buf = vec![0u8; FRAME_SAMPLES * 4];
+                        while !s2.load(Ordering::Relaxed) {
+                            if stdout.read_exact(&mut buf).is_err() {
                                 break;
                             }
-                            buf.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect()
+                            let pcm: Vec<i16> = buf.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+                            if !send(&pcm) {
+                                break;
+                            }
                         }
-                        None => {
+                        drop(parec);
+                    }
+                    Feed::Tone => {
+                        let mut next = Instant::now();
+                        let mut n = 0u64;
+                        while !s2.load(Ordering::Relaxed) {
                             next += Duration::from_millis(20);
                             let now = Instant::now();
                             if next > now {
@@ -84,27 +102,65 @@ impl Soundshare {
                             } else {
                                 next = now;
                             }
-                            tone_frame(n)
+                            if !send(&tone_frame(n)) {
+                                break;
+                            }
+                            n += 1;
                         }
-                    };
-                    n += 1;
-                    let frame = if pcm.iter().all(|s| s.unsigned_abs() < 8) {
-                        AudioOut::End
-                    } else {
-                        match enc.encode(&pcm) {
-                            Ok(f) => AudioOut::Frame(f),
-                            Err(_) => continue,
-                        }
-                    };
-                    if out.send(frame).is_err() {
-                        break;
                     }
+                    #[cfg(feature = "audio")]
+                    Feed::Loopback => loopback_loop(&s2, &mut send),
                 }
-                drop(parec);
             })
             .map_err(Error::Io)?;
         Ok(Self { stop, thread: Some(thread) })
     }
+}
+
+enum Feed {
+    Parec(Parec),
+    Tone,
+    #[cfg(feature = "audio")]
+    Loopback,
+}
+
+#[cfg(feature = "audio")]
+fn loopback_or(_: std::io::Error) -> Result<Feed> {
+    Ok(Feed::Loopback)
+}
+
+#[cfg(not(feature = "audio"))]
+fn loopback_or(e: std::io::Error) -> Result<Feed> {
+    Err(Error::Encoder(format!("parec: {e}")))
+}
+
+#[cfg(feature = "audio")]
+fn loopback_loop(stop: &AtomicBool, send: &mut dyn FnMut(&[i16]) -> bool) {
+    use crate::audio::dsp::{Resampler, to_i16};
+    let (tx, rx) = std::sync::mpsc::channel();
+    let Some((stream, rate)) = crate::audio::device::open_loopback(tx) else {
+        tracing::warn!("no output loopback for the stream sound");
+        return;
+    };
+    let mut rs = Resampler::new(rate, 48_000, 2);
+    let mut pending: Vec<f32> = Vec::new();
+    while !stop.load(Ordering::Relaxed) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(chunk) => rs.process(&chunk, &mut pending),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        let mut sent = 0;
+        while pending.len() - sent >= FRAME_SAMPLES * 2 {
+            if !send(&to_i16(&pending[sent..sent + FRAME_SAMPLES * 2])) {
+                drop(stream);
+                return;
+            }
+            sent += FRAME_SAMPLES * 2;
+        }
+        pending.drain(..sent);
+    }
+    drop(stream);
 }
 
 impl Drop for Soundshare {

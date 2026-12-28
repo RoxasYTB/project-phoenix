@@ -56,8 +56,17 @@ pub trait AutomationHost: Sized + 'static {
     fn thread_message_line(&self, _id: u64) -> Option<(usize, String)> {
         None
     }
+    fn channel_name(&self, _id: u64) -> Option<String> {
+        None
+    }
     fn settings_bounds(&self) -> Option<Bounds<Pixels>>;
+    fn main_covered(&self) -> bool {
+        false
+    }
     fn channel_allows_writes(&self) -> bool;
+    fn enter_is_read_only(_this: &Entity<Self>, _window: &Window, _cx: &App) -> bool {
+        false
+    }
     fn attach_paths(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>);
     fn go_home(&mut self, cx: &mut Context<Self>);
     fn open_settings(&mut self, cx: &mut Context<Self>);
@@ -110,7 +119,7 @@ pub fn serve<H: AutomationHost>(win: gpui::AnyWindowHandle, app: Entity<H>, cx: 
     if SERVING.swap(true, Ordering::Relaxed) {
         return;
     }
-    let server = match transport::start(&format!("phoenix-{}", std::process::id())) {
+    let mut server = match transport::start(&format!("phoenix-{}", std::process::id())) {
         Ok(s) => s,
         Err(e) => {
             tracing::warn!("automation server not started: {e}");
@@ -120,12 +129,7 @@ pub fn serve<H: AutomationHost>(win: gpui::AnyWindowHandle, app: Entity<H>, cx: 
     };
     let ctx = tools::Ctx { win, app, offline: false };
     cx.spawn(async move |cx| {
-        loop {
-            let Some(req) = server.try_next() else {
-                let tick = std::time::Duration::from_millis(if allowed() { 25 } else { 250 });
-                cx.background_executor().timer(tick).await;
-                continue;
-            };
+        while let Some(req) = server.next().await {
             phoenix_api::rest::guard::mark_automation_action();
             let plan = cx.update(|cx| tools::plan(&ctx, &req.tool, &req.args, cx));
             match plan {

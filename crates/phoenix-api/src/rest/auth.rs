@@ -130,6 +130,10 @@ impl RestClient {
         self.call(Method::POST, "/safety-hub/suspended/@me", Body::Json(json!({ "token": token }))).await
     }
 
+    pub async fn safety_hub(&self) -> Result<SafetyHub> {
+        self.call(Method::GET, "/safety-hub/@me", Body::None).await
+    }
+
     pub async fn request_suspended_review(&self, token: &str, classification: &str, signal: Option<u8>, user_input: &str) -> Result<()> {
         let path = format!("/safety-hub/suspended/request-review/{classification}");
         self.call_empty(Method::PUT, &path, Body::Json(json!({ "signal": signal, "user_input": user_input, "token": token }))).await

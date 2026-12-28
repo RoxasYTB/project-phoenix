@@ -3,6 +3,7 @@ pub mod file_types;
 pub mod gateway_parity;
 pub mod guard;
 pub mod hooks;
+pub use phoenix_api::live_revision;
 pub mod mobile_status;
 pub mod perms;
 pub mod role_gradient;
@@ -30,6 +31,7 @@ pub mod slash;
 pub mod voice_flags;
 pub mod voice_start_time;
 pub mod sidebar_rules;
+pub mod silent;
 
 pub mod types {
     pub mod account;

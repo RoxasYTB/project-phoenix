@@ -79,6 +79,7 @@ pub trait AppHost: phoenix_backend::state::Slices + Sized + 'static {
     fn open_thread_form(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>);
     fn remind_message(&mut self, channel: Id, msg: Id, due_unix: u64, cx: &mut Context<Self>);
     fn report_message(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>);
+    fn report_spam_request(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>);
 
     fn toggle_channel_pin(&mut self, channel: Id, cx: &mut Context<Self>);
     fn move_channel(&mut self, guild: Id, channel: Id, dest: Dest, cx: &mut Context<Self>);

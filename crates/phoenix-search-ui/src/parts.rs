@@ -2,6 +2,7 @@ use gpui::{AnyElement, Context, FontWeight, ParentElement, SharedString, Styled,
 use phoenix_api::rest::search::FilterKey;
 use phoenix_backend::types::search::{SearchRequest, SortOrder};
 use phoenix_host::AppHost;
+use phoenix_ui_kit::tag::Tag as _;
 use phoenix_ui_kit::tokens::{named, tk};
 use phoenix_text::search_highlight::Highlighter;
 use phoenix_theme::{generated::idx, z};
@@ -122,6 +123,7 @@ pub fn sm_secondary(id: &'static str, glyph: &str, label: SharedString) -> gpui:
         .line_height(z(18.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(tk(idx::TEXT_STRONG))
+        .node("button", || id.into())
         .child(named(glyph, 16., tk(idx::TEXT_STRONG)))
         .child(label)
 }
@@ -268,6 +270,7 @@ pub fn icon_secondary(id: &'static str, glyph: &str) -> gpui::Stateful<gpui::Div
         .items_center()
         .justify_center()
         .cursor_pointer()
+        .node("button", || id.into())
         .child(named(glyph, 16., tk(idx::TEXT_STRONG)))
 }
 
@@ -389,6 +392,7 @@ pub fn option_row(id: (&'static str, usize)) -> gpui::Stateful<gpui::Div> {
         .items_center()
         .cursor_pointer()
         .hover(|s| s.bg(tk(idx::INTERACTIVE_BACKGROUND_HOVER)))
+        .node("option", move || format!("{}-{}", id.0, id.1))
 }
 
 pub fn group_header(label: SharedString) -> gpui::Div {
@@ -401,6 +405,7 @@ pub fn group_header(label: SharedString) -> gpui::Div {
         .line_height(z(16.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tk(idx::TEXT_SUBTLE))
+        .node_opt("heading", phoenix_ui_kit::tag::seq("search-group"))
         .child(div().flex_1().child(label))
 }
 

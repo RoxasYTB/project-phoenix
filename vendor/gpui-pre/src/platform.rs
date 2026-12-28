@@ -3541,6 +3541,19 @@ fn decode_animated_frames<'a>(
     Ok(frames)
 }
 
+// PHOENIX PATCH: one decode path for the first decode and for the ones that
+// bring freed pixels back, so both give the same frames.
+pub(crate) fn decode_raster_image(
+    bytes: &[u8],
+    format: image::ImageFormat,
+) -> Result<SmallVec<[Frame; 1]>> {
+    match format {
+        image::ImageFormat::Gif => decode_gif_image(bytes),
+        image::ImageFormat::WebP => decode_webp_image(bytes),
+        _ => decode_static_image(bytes, format),
+    }
+}
+
 pub(crate) fn decode_gif_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
     let decoder = GifDecoder::new(Cursor::new(bytes))?;
     decode_animated_frames(decoder, "GIF")
@@ -3615,6 +3628,30 @@ impl Image {
     #[cfg(any(test, feature = "test-support"))]
     pub fn is_asset_cached(self: &Arc<Self>, cx: &App) -> bool {
         ImageSource::Image(self.clone()).is_asset_cached(cx)
+    }
+
+    // PHOENIX PATCH: like `to_image_data`, keeping this image as the source the
+    // pixels are decoded again from once the atlas holds them.
+    pub(crate) fn to_releasable_image_data(
+        self: &Arc<Self>,
+        svg_renderer: SvgRenderer,
+    ) -> Result<Arc<RenderImage>> {
+        let format = match self.format {
+            ImageFormat::Gif => image::ImageFormat::Gif,
+            ImageFormat::Png => image::ImageFormat::Png,
+            ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+            ImageFormat::Webp => image::ImageFormat::WebP,
+            ImageFormat::Bmp => image::ImageFormat::Bmp,
+            ImageFormat::Tiff => image::ImageFormat::Tiff,
+            ImageFormat::Ico => image::ImageFormat::Ico,
+            ImageFormat::Pnm => image::ImageFormat::Pnm,
+            ImageFormat::Svg => return self.to_image_data(svg_renderer),
+        };
+        let frames = decode_raster_image(&self.bytes, format)?;
+        let source = self.clone();
+        Ok(Arc::new(RenderImage::new(frames).with_redecode(move || {
+            decode_raster_image(&source.bytes, format).ok()
+        })))
     }
 
     /// Convert the clipboard image to an `ImageData` object.

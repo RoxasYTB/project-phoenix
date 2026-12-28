@@ -84,11 +84,16 @@ pub struct PanelBox {
     pub buttons_top: f32,
 }
 
+pub fn panel_pad() -> f32 {
+    phoenix_theme::space::md() - phoenix_theme::space::xs() + 4.
+}
+
 pub fn panel_box(enlarge: bool) -> PanelBox {
+    let pad = panel_pad();
     if enlarge {
-        PanelBox { pad_top: 8., pad_bottom: 14., gap: 10., ping_top: 6., label_h: 24., label_top: -1., buttons_top: 6. }
+        PanelBox { pad_top: pad - 6., pad_bottom: pad, gap: 10., ping_top: 6., label_h: 24., label_top: -1., buttons_top: 6. }
     } else {
-        PanelBox { pad_top: 12., pad_bottom: 12., gap: 12., ping_top: 0., label_h: 20., label_top: 0., buttons_top: 0. }
+        PanelBox { pad_top: pad, pad_bottom: pad, gap: 12., ping_top: 0., label_h: 20., label_top: 0., buttons_top: 0. }
     }
 }
 

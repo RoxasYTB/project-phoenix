@@ -34,6 +34,7 @@ pub fn link_token(icon: &markdown::LinkIcon) -> String {
         markdown::LinkIcon::Chevron => format!("{LINK_TOKEN}chevron"),
         markdown::LinkIcon::Guild(url) => format!("{LINK_TOKEN}guild:{url}"),
         markdown::LinkIcon::GuildText(acronym) => format!("{LINK_TOKEN}text:{acronym}"),
+        markdown::LinkIcon::Attachment => format!("{LINK_TOKEN}attachment"),
     }
 }
 
@@ -41,6 +42,9 @@ pub fn parse_link_token(token: &str) -> Option<markdown::LinkIcon> {
     let t = token.strip_prefix(LINK_TOKEN)?;
     if t == "chevron" {
         return Some(markdown::LinkIcon::Chevron);
+    }
+    if t == "attachment" {
+        return Some(markdown::LinkIcon::Attachment);
     }
     if let Some(name) = t.strip_prefix("icon:") {
         return Some(markdown::LinkIcon::Channel(link_icon_name(name)));
@@ -251,6 +255,9 @@ pub fn rich_inline(inline: &Inline, revealed: &dyn Fn(usize) -> bool, base: Hsla
             let name = inline.channel_icons.iter().find(|(at, _)| *at == s.range.start).map_or("hash", |(_, n)| *n);
             emoji.push((s.range.start..s.range.start + 1, channel_icon_token(name).into()));
         }
+        if s.link.is_some() && inline.channel_icons.iter().any(|(at, n)| *at == s.range.start && *n == markdown::ATTACHMENT_ICON) {
+            emoji.push((s.range.start..s.range.start + markdown::ATTACHMENT_SLOT.len(), link_token(&markdown::LinkIcon::Attachment).into()));
+        }
         if let Some(Mention::Link(l)) = &s.mention {
             for (r, icon) in &l.icons {
                 emoji.push((s.range.start + r.start..s.range.start + r.end, link_token(icon).into()));
@@ -308,7 +315,7 @@ pub struct RenderedMessage {
     pub blocks: Vec<RBlock>,
     pub mentions_me: bool,
     pub preview: SharedString,
-    pub preview_mentions: Vec<Range<usize>>,
+    pub preview_mentions: Vec<PreviewSpan>,
     pub parsed: Vec<Block>,
 }
 
@@ -317,7 +324,7 @@ pub fn build(
     resolver: &dyn MentionResolver,
     me: Id,
     revealed: &dyn Fn(usize) -> bool,
-) -> (Vec<Block>, Vec<RBlock>, bool, SharedString, Vec<Range<usize>>) {
+) -> (Vec<Block>, Vec<RBlock>, bool, SharedString, Vec<PreviewSpan>) {
     let parsed = markdown::parse(content, resolver);
     let mentions_me = parsed.iter().filter_map(Block::inline).any(|i| {
         i.spans.iter().any(|s| {
@@ -350,7 +357,19 @@ pub fn plain_text(parsed: &[Block]) -> String {
     text.replace('\n', " ")
 }
 
-pub fn preview_with_mentions(parsed: &[Block]) -> (String, Vec<Range<usize>>) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewKind {
+    Mention,
+    Link,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewSpan {
+    pub range: Range<usize>,
+    pub kind: PreviewKind,
+}
+
+pub fn preview_with_mentions(parsed: &[Block]) -> (String, Vec<PreviewSpan>) {
     let mut text = String::new();
     let mut mentions = Vec::new();
     for (n, b) in parsed.iter().enumerate() {
@@ -363,14 +382,27 @@ pub fn preview_with_mentions(parsed: &[Block]) -> (String, Vec<Range<usize>>) {
             b => {
                 if let Some(i) = b.inline() {
                     text.push_str(&i.text);
-                    mentions.extend(i.spans.iter().filter(|s| s.mention.is_some()).map(|s| s.range.start + at..s.range.end + at));
+                    mentions.extend(i.spans.iter().filter_map(|s| {
+                        let kind = if s.mention.is_some() {
+                            PreviewKind::Mention
+                        } else if s.style.has(Style::LINK) && !s.style.has(Style::SPOILER) {
+                            PreviewKind::Link
+                        } else {
+                            return None;
+                        };
+                        Some(PreviewSpan { range: s.range.start + at..s.range.end + at, kind })
+                    }));
                 }
             }
         }
     }
     let text = text.replace('\n', " ");
     let cut = text.char_indices().nth(120).map_or(text.len(), |(i, _)| i);
-    let mentions = mentions.into_iter().filter(|r| r.start < cut).map(|r| r.start..r.end.min(cut)).collect();
+    let mentions = mentions
+        .into_iter()
+        .filter(|s| s.range.start < cut)
+        .map(|s| PreviewSpan { range: s.range.start..s.range.end.min(cut), kind: s.kind })
+        .collect();
     (text[..cut].to_string(), mentions)
 }
 

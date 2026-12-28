@@ -55,6 +55,7 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
                 crate::actions::close_modal();
                 self.leave_demo(cx);
             }
+            A::Register(action) => phoenix_login_ui::register::action(self, action, window, cx),
             A::LogOut => {
                 let fut = self.backend.forget_account(self.me.id.0);
                 cx.spawn(async move |_, _| {
@@ -105,6 +106,7 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
     }
 
     fn finish_login(&mut self, ready: crate::backend::ReadyData, cx: &mut Context<Self>) {
+        phoenix_login_ui::register::clear_underage();
         self.apply_ready(ready, cx);
     }
 }

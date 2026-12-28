@@ -12,7 +12,7 @@ pub use phoenix_backend::types::search::{SearchRequest, SortOrder, SearchPage};
 pub use phoenix_backend::rest::search::{PAGE};
 pub use phoenix_search_ui::parts::{INDEX_RETRIES, MIN_SEARCH_DATE, group_digits, indexing_text, pager_with, results_width, strip_in};
 pub use phoenix_search_ui::popout::{append_and_submit, on_key, open, submit};
-pub use phoenix_search_ui::scope::{cross_dm, in_dm, on_context_change};
+pub use phoenix_search_ui::scope::{cross_dm, forget_all, in_dm, on_context_change};
 use phoenix_search_ui::popout::options_popout;
 pub use phoenix_search_ui::results::{
     Search, SearchHistory, SearchState, close, close_dm_menu, close_sort_menu, grouped_results, is_focused, is_open, live_bar, rerun, results_panel, results_shown, run, set_query,

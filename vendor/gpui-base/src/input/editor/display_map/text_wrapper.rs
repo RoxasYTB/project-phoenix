@@ -1206,6 +1206,33 @@ impl LineLayout {
         None
     }
 
+    /// The caret offset one stop to the left (or right) of `offset` on screen, inside the visual
+    /// line that holds it. `None` when that line has no right-to-left text or the caret is at
+    /// its edge, so the caller moves logically instead.
+    pub(crate) fn visual_step(
+        &self,
+        offset: usize,
+        rightward: bool,
+        line_end_affinity: bool,
+    ) -> Option<usize> {
+        let mut acc_len = 0;
+        for (i, line) in self.wrapped_lines.iter().enumerate() {
+            let is_last = i + 1 == self.wrapped_lines.len();
+            let inside = if is_last || line_end_affinity {
+                offset >= acc_len && offset <= acc_len + line.len
+            } else {
+                offset >= acc_len && offset < acc_len + line.len
+            };
+            if inside {
+                return line
+                    .visual_step(offset - acc_len, rightward)
+                    .map(|step| acc_len + step);
+            }
+            acc_len += line.len;
+        }
+        None
+    }
+
     /// Get the closest index for the given x in this line layout.
     ///
     /// This ignores y, so it only makes sense for a layout that is known to occupy a single

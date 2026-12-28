@@ -113,7 +113,9 @@ pub fn leave<H: HistoryHost>(app: &mut H, cx: &mut Context<H>) -> bool {
     if entry.loading {
         return true;
     }
-    app.history_entry(ch).loading = true;
+    let entry = app.history_entry(ch);
+    entry.loading = true;
+    entry.jumping_present = Some(std::time::Instant::now());
     let fetch = app.history_backend().load_messages(ch, None, PAGE);
     cx.spawn(async move |this, cx| {
         let result = fetch.await;
@@ -121,7 +123,9 @@ pub fn leave<H: HistoryHost>(app: &mut H, cx: &mut Context<H>) -> bool {
             if !app.history(ch).is_some_and(|entry| entry.detached) {
                 return;
             }
-            app.history_entry(ch).loading = false;
+            let entry = app.history_entry(ch);
+            entry.loading = false;
+            entry.jumping_present = None;
             if app.selected_channel() != Some(ch) {
                 return;
             }

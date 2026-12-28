@@ -56,15 +56,36 @@ impl phoenix_chat_ui::favorites::ReactionPickerHost for PhoenixApp {
     }
 }
 
+fn sync_gif_favorites(cx: &mut gpui::App) {
+    if !cx.has_global::<crate::ui::pickers::Pickers>() || !cx.has_global::<crate::ui::pickers::GifState>() {
+        return;
+    }
+    let Some(favs) = cx.global::<crate::ui::pickers::Pickers>().frecency.as_ref().map(|f| f.favorite_gifs.clone()) else { return };
+    let label = crate::t!("picker.favorites");
+    let g = cx.global_mut::<crate::ui::pickers::GifState>();
+    if g.shown.as_deref() == Some(label.as_ref()) {
+        g.results = favs;
+    }
+}
+
 impl PhoenixApp {
     pub(crate) fn set_favorite_expression(&mut self, req: crate::actions::ActionRequest, cx: &mut Context<Self>) {
         apply_favorite::<Self>(&req, false, cx);
+        sync_gif_favorites(cx);
         let back = req.clone();
         self.action(req, cx, move |a, r, cx| {
-            if let Err(e) = r {
-                apply_favorite::<Self>(&back, true, cx);
-                crate::ui::pickers::soundboard::refresh(a, cx);
-                a.parity_toast(e.0, cx);
+            match r {
+                Ok(_) => {
+                    if cx.try_global::<crate::ui::pickers::Pickers>().is_some_and(|p| p.frecency.is_none()) {
+                        crate::ui::pickers::load_frecency(a, cx);
+                    }
+                }
+                Err(e) => {
+                    apply_favorite::<Self>(&back, true, cx);
+                    sync_gif_favorites(cx);
+                    crate::ui::pickers::soundboard::refresh(a, cx);
+                    a.parity_toast(e.0, cx);
+                }
             }
             cx.notify();
         });
@@ -179,6 +200,34 @@ impl phoenix_chat_ui::message_menu::MenuHost for PhoenixApp {
     fn menu_remove_reactions(&mut self, ch: crate::model::Id, id: crate::model::Id, emoji: Option<crate::model::Reaction>, cx: &mut Context<Self>) {
         self.remove_reactions(ch, id, emoji, cx)
     }
+
+    fn menu_poll_open(id: crate::model::Id) -> bool {
+        crate::commands::store::get(id).and_then(|p| p.poll.clone()).is_some_and(|p| !p.ended(chrono::Utc::now().timestamp()))
+    }
+
+    fn menu_has_reminder(id: crate::model::Id) -> bool {
+        phoenix_actions::reminders::list().iter().any(|m| m.id == id)
+    }
+
+    fn menu_complete_reminder(&mut self, ch: crate::model::Id, id: crate::model::Id, cx: &mut Context<Self>) {
+        self.clear_reminder(ch, id, cx)
+    }
+
+    fn menu_end_poll(&mut self, ch: crate::model::Id, id: crate::model::Id, cx: &mut Context<Self>) {
+        let before = crate::commands::store::get(id).and_then(|p| p.poll.clone());
+        crate::commands::store::update_poll(id, |p| p.finalized = true);
+        self.refresh_message(ch, id);
+        self.parity_request(crate::commands::ParityRequest::EndPoll { channel: ch, message: id }, cx, move |a, res, cx| {
+            if let Err(e) = res {
+                if let Some(old) = before {
+                    crate::commands::store::update_poll(id, |p| *p = old);
+                }
+                a.refresh_message(ch, id);
+                a.parity_toast(e.0, cx);
+            }
+        });
+        cx.notify();
+    }
 }
 
 impl ThreadHost for PhoenixApp {
@@ -196,6 +245,12 @@ impl ThreadHost for PhoenixApp {
 
     fn thread_more(thread: crate::model::Id, at: gpui::Point<gpui::Pixels>, window: &mut Window) {
         crate::ui::thread_menu::open_at(thread, crate::actions::thread::Place::Sidebar, at, window)
+    }
+}
+
+impl phoenix_chat_ui::summaries::SummariesHost for PhoenixApp {
+    fn summaries_channel_nsfw(&self, channel: crate::model::Id) -> bool {
+        self.nav.extras.get(&channel).is_some_and(|e| e.nsfw)
     }
 }
 

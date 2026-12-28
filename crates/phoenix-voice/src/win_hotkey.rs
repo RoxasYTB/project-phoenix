@@ -1,8 +1,9 @@
 use std::{sync::mpsc, thread, time::Duration};
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT,
-    VK_OEM_3, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    GetAsyncKeyState, VK_BACK, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU,
+    VK_NEXT, VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_PRIOR,
+    VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 
 type Keys = Vec<(String, String)>;
@@ -92,39 +93,9 @@ pub fn pressed(required: u8, held: u8, key_down: bool) -> bool {
 }
 
 pub fn parse(stroke: &str) -> Option<(u8, u16)> {
+    let (mods, key) = crate::keystroke::split(stroke);
     let mut modifiers = 0;
-    let mut parts = stroke.split('-').peekable();
-    while let Some(part) = parts.next() {
-        if parts.peek().is_none() {
-            let key = match part {
-                "space" => VK_SPACE,
-                "return" | "enter" => VK_RETURN,
-                "escape" => VK_ESCAPE,
-                "tab" => VK_TAB,
-                "backspace" => VK_BACK,
-                "delete" => VK_DELETE,
-                "insert" => VK_INSERT,
-                "home" => VK_HOME,
-                "end" => VK_END,
-                "pageup" => VK_PRIOR,
-                "pagedown" => VK_NEXT,
-                "left" => VK_LEFT,
-                "right" => VK_RIGHT,
-                "up" => VK_UP,
-                "down" => VK_DOWN,
-                "grave" | "`" => VK_OEM_3,
-                key if key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric() => u16::from(key.as_bytes()[0].to_ascii_uppercase()),
-                function if function.len() > 1 && function.starts_with('f') => {
-                    let number: u16 = function[1..].parse().ok()?;
-                    if !(1..=24).contains(&number) {
-                        return None;
-                    }
-                    VK_F1 + number - 1
-                }
-                _ => return None,
-            };
-            return Some((modifiers, key));
-        }
+    for part in mods.split('-').filter(|_| !mods.is_empty()) {
         modifiers |= match part {
             "alt" => MOD_ALT,
             "ctrl" => MOD_CTRL,
@@ -133,7 +104,45 @@ pub fn parse(stroke: &str) -> Option<(u8, u16)> {
             _ => return None,
         };
     }
-    None
+    let key = match key {
+        "space" => VK_SPACE,
+        "return" | "enter" => VK_RETURN,
+        "escape" => VK_ESCAPE,
+        "tab" => VK_TAB,
+        "backspace" => VK_BACK,
+        "delete" => VK_DELETE,
+        "insert" => VK_INSERT,
+        "home" => VK_HOME,
+        "end" => VK_END,
+        "pageup" => VK_PRIOR,
+        "pagedown" => VK_NEXT,
+        "left" => VK_LEFT,
+        "right" => VK_RIGHT,
+        "up" => VK_UP,
+        "down" => VK_DOWN,
+        "capslock" => VK_CAPITAL,
+        "grave" | "`" => VK_OEM_3,
+        ";" => VK_OEM_1,
+        "=" => VK_OEM_PLUS,
+        "," => VK_OEM_COMMA,
+        "-" => VK_OEM_MINUS,
+        "." => VK_OEM_PERIOD,
+        "/" => VK_OEM_2,
+        "[" => VK_OEM_4,
+        "\\" => VK_OEM_5,
+        "]" => VK_OEM_6,
+        "'" => VK_OEM_7,
+        key if key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric() => u16::from(key.as_bytes()[0].to_ascii_uppercase()),
+        function if function.len() > 1 && function.starts_with('f') => {
+            let number: u16 = function[1..].parse().ok()?;
+            if !(1..=24).contains(&number) {
+                return None;
+            }
+            VK_F1 + number - 1
+        }
+        _ => return None,
+    };
+    Some((modifiers, key))
 }
 
 #[cfg(test)]
@@ -150,6 +159,12 @@ mod tests {
         assert_eq!(parse("super-space"), Some((MOD_WIN, VK_SPACE)));
         assert_eq!(parse("f"), Some((0, u16::from(b'F'))));
         assert_eq!(parse("f25"), None);
+        assert_eq!(parse("-"), Some((0, VK_OEM_MINUS)));
+        assert_eq!(parse("ctrl--"), Some((MOD_CTRL, VK_OEM_MINUS)));
+        assert_eq!(parse("alt-;"), Some((MOD_ALT, VK_OEM_1)));
+        assert_eq!(parse("shift-\\"), Some((MOD_SHIFT, VK_OEM_5)));
+        assert_eq!(parse("ctrl-"), None);
+        assert_eq!(parse("ctrl---"), None);
         assert_eq!(parse("hyper-m"), None);
         assert_eq!(parse(""), None);
     }

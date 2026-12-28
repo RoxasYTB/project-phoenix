@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, prelude::FluentBuilder};
 pub use phoenix_host::{AppHost, Nav};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::{
     app::PhoenixApp,
@@ -255,11 +256,17 @@ impl AppHost for PhoenixApp {
     }
 
     fn remind_message(&mut self, channel: Id, msg: Id, due_unix: u64, cx: &mut Context<Self>) {
-        phoenix_actions::message::remind_message(self, channel, msg, due_unix, cx);
+        let found = phoenix_chat_ui::actions::ChatActionsHost::find_msg(self, channel, msg).cloned();
+        phoenix_actions::message::remind_message(self, channel, msg, due_unix, found, cx);
     }
 
     fn report_message(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>) {
         PhoenixApp::report_message(self, channel, msg, cx);
+    }
+
+    fn report_spam_request(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>) {
+        use crate::discord_backend::convert::sf;
+        self.open_report(phoenix_api::rest::reporting::ReportTarget::FirstDm { channel: sf(channel), message: sf(msg) }, cx);
     }
 
     fn toggle_channel_pin(&mut self, channel: Id, cx: &mut Context<Self>) {
@@ -364,7 +371,7 @@ impl AppHost for PhoenixApp {
     }
 
     fn self_avatar(&self, size: f32, deco_key: u64) -> AnyElement {
-        ui::avatar_with_status_speaking(
+        phoenix_ui_kit::avatar::avatar_with_status_tagged(
             Some(&self.me),
             size,
             self.presence,
@@ -372,6 +379,7 @@ impl AppHost for PhoenixApp {
             ui::avatar_deco::source(Some(&self.me), Some(deco_key)),
             false,
             ui::voice_panel::self_speaking_ring(self),
+            phoenix_ui_kit::tag::id_for(|| "user-panel-avatar".into()).map(|a| (a, "user-panel-status-dot".into())),
         )
         .into_any_element()
     }
@@ -383,7 +391,7 @@ impl AppHost for PhoenixApp {
     }
 
     fn self_sub_text(&self) -> Option<AnyElement> {
-        ui::members::self_sub_text(self).map(|r| r.into_any_element())
+        ui::members::self_sub_text(self).map(|r| r.node("status", || "user-panel-status".into()).into_any_element())
     }
 
     fn status_text(&self, text: SharedString, font_px: f32) -> AnyElement {

@@ -1140,15 +1140,28 @@ impl<M: InputModeKind> TextElement<M> {
         last_layout: &LastLayout,
         bounds: &Bounds<Pixels>,
     ) -> Option<Path<Pixels>> {
-        let corners = Self::layout_range_corners(&range, last_layout)?;
-        let points = frame_outline_points(&corners);
+        let rows = Self::layout_range_rows(&range, last_layout)?;
         let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
         let mut builder = gpui::PathBuilder::fill();
-        builder.move_to(origin + *points.first()?);
-        for point in points.iter().skip(1) {
-            builder.line_to(origin + *point);
+        if rows.iter().all(|row| row.spans.len() < 2) {
+            let corners: Vec<_> = rows.iter().map(RangeRow::corners).collect();
+            let points = frame_outline_points(&corners);
+            builder.move_to(origin + *points.first()?);
+            for point in points.iter().skip(1) {
+                builder.line_to(origin + *point);
+            }
+            builder.close();
+        } else {
+            for row in &rows {
+                for span in &row.spans {
+                    builder.move_to(origin + point(span.start, row.top));
+                    builder.line_to(origin + point(span.end, row.top));
+                    builder.line_to(origin + point(span.end, row.bottom));
+                    builder.line_to(origin + point(span.start, row.bottom));
+                    builder.close();
+                }
+            }
         }
-        builder.close();
         builder.build().ok()
     }
 
@@ -1159,6 +1172,15 @@ impl<M: InputModeKind> TextElement<M> {
         range: &Range<usize>,
         last_layout: &LastLayout,
     ) -> Option<Vec<Corners<Point<Pixels>>>> {
+        Some(
+            Self::layout_range_rows(range, last_layout)?
+                .iter()
+                .map(RangeRow::corners)
+                .collect(),
+        )
+    }
+
+    fn layout_range_rows(range: &Range<usize>, last_layout: &LastLayout) -> Option<Vec<RangeRow>> {
         let range = range.start.max(last_layout.visible_range_offset.start)
             ..range.end.min(last_layout.visible_range_offset.end);
         if range.is_empty() {
@@ -1166,7 +1188,7 @@ impl<M: InputModeKind> TextElement<M> {
         }
 
         let mut y = last_layout.visible_top;
-        let mut corners = Vec::new();
+        let mut rows = Vec::new();
         for (&line_offset, line) in last_layout
             .visible_line_byte_offsets
             .iter()
@@ -1179,31 +1201,34 @@ impl<M: InputModeKind> TextElement<M> {
                 let start_ix = range.start.max(offset);
                 let end_ix = range.end.min(end);
                 let is_last = row + 1 == line.wrapped_lines.len();
-                // A selected newline has a one-space cell, including empty lines.
-                // A wrap boundary is not a newline and must not get such a cell.
                 let newline = is_last && range.start <= end && range.end > end;
                 if start_ix < end_ix || newline {
-                    let indent = line.line_indent(row);
-                    let left = alignment + indent + shaped.x_for_index(start_ix.min(end) - offset);
-                    let right = alignment
-                        + indent
-                        + if newline {
-                            shaped.width + last_layout.space_width
-                        } else {
-                            shaped.x_for_index(end_ix - offset)
-                        };
-                    corners.push(Corners {
-                        top_left: point(left, y),
-                        top_right: point(right, y),
-                        bottom_left: point(left, y + last_layout.line_height),
-                        bottom_right: point(right, y + last_layout.line_height),
-                    });
+                    let shift = alignment + line.line_indent(row);
+                    let mut spans: SmallVec<[Range<Pixels>; 2]> = shaped
+                        .x_spans(start_ix.min(end) - offset..end_ix - offset)
+                        .into_iter()
+                        .map(|span| shift + span.start..shift + span.end)
+                        .collect();
+                    if newline {
+                        let cell = shift + shaped.width..shift + shaped.width + last_layout.space_width;
+                        match spans.last_mut() {
+                            Some(last) if (cell.start - last.end).abs() < px(0.5) => last.end = cell.end,
+                            _ => spans.push(cell),
+                        }
+                    }
+                    if !spans.is_empty() {
+                        rows.push(RangeRow {
+                            top: y,
+                            bottom: y + last_layout.line_height,
+                            spans,
+                        });
+                    }
                 }
                 offset = end;
                 y += last_layout.line_height;
             }
         }
-        (!corners.is_empty()).then_some(corners)
+        (!rows.is_empty()).then_some(rows)
     }
 
     fn layout_range_decorations(
@@ -3096,6 +3121,25 @@ fn print_points_as_svg_path(
         );
         for p in points.iter().skip(1) {
             println!("L{},{}", p.x.as_f32() as i32, p.y.as_f32() as i32);
+        }
+    }
+}
+
+struct RangeRow {
+    top: Pixels,
+    bottom: Pixels,
+    spans: SmallVec<[Range<Pixels>; 2]>,
+}
+
+impl RangeRow {
+    fn corners(&self) -> Corners<Point<Pixels>> {
+        let left = self.spans.iter().map(|span| span.start).min().unwrap_or_default();
+        let right = self.spans.iter().map(|span| span.end).max().unwrap_or_default();
+        Corners {
+            top_left: point(left, self.top),
+            top_right: point(right, self.top),
+            bottom_left: point(left, self.bottom),
+            bottom_right: point(right, self.bottom),
         }
     }
 }

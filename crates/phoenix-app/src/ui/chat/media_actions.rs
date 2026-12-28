@@ -8,8 +8,8 @@ use crate::model::{Attachment, AttachmentKind, Id, Message};
 
 pub use phoenix_chat_ui::media_actions::{MediaActionsHost, Owner, edit_patch, remove_patch, set_owner};
 
-pub fn bar(a: &Attachment, group: SharedString, width: f32, visual: bool) -> Option<AnyElement> {
-    phoenix_chat_ui::media_actions::bar::<PhoenixApp>(a, group, width, visual)
+pub fn bar(a: &Attachment, group: SharedString, width: f32, visual: bool, single: bool) -> Option<AnyElement> {
+    phoenix_chat_ui::media_actions::bar::<PhoenixApp>(a, group, width, visual, single)
 }
 
 impl MediaActionsHost for PhoenixApp {

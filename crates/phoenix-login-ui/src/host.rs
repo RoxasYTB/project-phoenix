@@ -38,6 +38,7 @@ pub enum LoginAction {
     SwitchTo(u64),
     LeaveDemo,
     LogOut,
+    Register(crate::register::RegisterAction),
 }
 
 pub trait LoginHost: AppHost {

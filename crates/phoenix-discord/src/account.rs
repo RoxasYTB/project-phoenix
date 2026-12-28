@@ -64,6 +64,20 @@ fn flagged(f: phoenix_api::rest::auth::SafetyFlaggedContent) -> Option<phoenix_b
     Some(phoenix_backend::backend::FlaggedMessage { content: f.content, attachments })
 }
 
+fn suspended_hub(hub: phoenix_api::rest::auth::SafetyHub) -> phoenix_backend::backend::SuspendedHub {
+    let violations = hub.classifications.into_iter().chain(hub.guild_classifications.unwrap_or_default()).filter_map(violation).collect();
+    let eligibility = hub.appeal_eligibility.unwrap_or_default();
+    phoenix_backend::backend::SuspendedHub {
+        state: hub.account_standing.state,
+        violations,
+        appeal_eligible: hub.is_appeal_eligible,
+        dsa_eligible: hub.is_dsa_eligible.unwrap_or(false),
+        age_verify: eligibility.iter().any(|e| matches!(e, 3 | 4)),
+        underage_decided: hub.manual_review_decided_underage.unwrap_or(false),
+        username: hub.username.unwrap_or_default(),
+    }
+}
+
 fn review_err(e: ApiError) -> BackendError {
     match &e {
         ApiError::Api { body, .. } if body.code == phoenix_backend::backend::DSA_APPEAL_REQUEST_DEFLECTION => err(phoenix_i18n::t!("login.appeal.not_eligible").to_string()),
@@ -134,16 +148,20 @@ impl DiscordBackend {
             let token = inner.suspended_token.lock().clone().ok_or_else(|| err(phoenix_backend::backend::SUSPENDED_EXPIRED))?;
             let rest = RestClient::unauthenticated(inner.props.clone());
             let hub = rest.suspended_safety_hub(token.expose()).await.map_err(hub_err)?;
-            let violations = hub.classifications.into_iter().chain(hub.guild_classifications.unwrap_or_default()).filter_map(violation).collect();
-            let eligibility = hub.appeal_eligibility.unwrap_or_default();
-            Ok(phoenix_backend::backend::SuspendedHub {
-                state: hub.account_standing.state,
-                violations,
-                appeal_eligible: hub.is_appeal_eligible,
-                dsa_eligible: hub.is_dsa_eligible.unwrap_or(false),
-                age_verify: eligibility.iter().any(|e| matches!(e, 3 | 4)),
-                underage_decided: hub.manual_review_decided_underage.unwrap_or(false),
-                username: hub.username.unwrap_or_default(),
+            Ok(suspended_hub(hub))
+        })
+    }
+
+    pub(super) fn safety_hub_impl(&self) -> BoxFuture<phoenix_backend::backend::SuspendedHub> {
+        self.with_session(move |_, s| async move { s.rest.safety_hub().await.map(suspended_hub).map_err(hub_err) })
+    }
+
+    pub(super) fn request_review_impl(&self, violation: u64, signal: Option<u8>, note: String) -> BoxFuture<()> {
+        self.with_session(move |_, s| async move {
+            let w = phoenix_backend::guard::GuardedWrite::safety_request_review(violation, signal, &note);
+            s.rest.guarded_write(&w).await.map(drop).map_err(|e| match e {
+                ApiError::WriteBlocked { .. } => crate::api_err(e),
+                e => review_err(e),
             })
         })
     }
@@ -214,6 +232,7 @@ impl DiscordBackend {
             };
             s.rest.set_locale(&out.locale);
             let consent = s.rest.get_consent().await.ok();
+            super::science::apply_consents(consent.as_ref());
             let email = s.rest.get_email_settings().await.ok();
             out.rest = phoenix_backend::types::synced_map::read_rest(consent.as_ref(), email.as_ref());
             Ok(out)
@@ -226,7 +245,12 @@ impl DiscordBackend {
                 use phoenix_backend::types::synced_map::Rest;
                 use phoenix_backend::types::synced_map::rest;
                 match rest(id).map(|r| r.0) {
-                    Some(Rest::Consent(k)) => s.rest.set_consent(k, *v).await.map_err(api_err)?,
+                    Some(Rest::Consent(k)) => {
+                        s.rest.set_consent(k, *v).await.map_err(api_err)?;
+                        if k == "usage_statistics" {
+                            phoenix_api::rest::science::set_usage_statistics(*v);
+                        }
+                    }
                     Some(Rest::Email(k)) => s.rest.patch_email_setting(k, *v).await.map(|_| ()).map_err(api_err)?,
                     None => return Err(err(format!("unknown setting {id}"))),
                 }
@@ -338,7 +362,7 @@ fn density_from_proto(v: i32) -> Option<Density> {
     match v {
         1 => Some(Density::Compact),
         2 => Some(Density::Cozy),
-        3 | 4 => Some(Density::Default),
+        0 | 3 | 4 => Some(Density::Default),
         _ => None,
     }
 }
@@ -360,7 +384,7 @@ pub(super) fn on_gateway(s: &Session, ev: &GatewayEvent) {
     let me = s.adapter.lock().me;
     phoenix_backend::hooks::on_gateway(&s.notify.lock(), &s.cache, me, ev);
     match ev {
-        GatewayEvent::Unknown { name, data } if name == "USER_GUILD_SETTINGS_UPDATE" => s.notify.lock().update(data),
+        GatewayEvent::Unknown { name, data } if name == "USER_GUILD_SETTINGS_UPDATE" => std::sync::Arc::make_mut(&mut s.notify.lock()).update(data),
         GatewayEvent::Ready(_) => {
             for g in s.cache.guilds() {
                 phoenix_model::guild_live::load(g.id.0, &g.stage_instances, &g.guild_scheduled_events, &g.activity_instances);
@@ -377,7 +401,7 @@ pub(super) fn on_gateway(s: &Session, ev: &GatewayEvent) {
                 phoenix_model::guild_live::load(g.id.0, &g.stage_instances, &g.guild_scheduled_events, &g.activity_instances);
             }
             if let Some(d) = g.properties.default_message_notifications {
-                s.notify.lock().set_default(g.id.0, phoenix_backend::types::notify_prefs::Level::from_default(Some(d)));
+                std::sync::Arc::make_mut(&mut s.notify.lock()).set_default(g.id.0, phoenix_backend::types::notify_prefs::Level::from_default(Some(d)));
             }
         }
         _ => {}
@@ -531,6 +555,21 @@ pub fn parse_guild_affinities(v: &serde_json::Value) -> Vec<phoenix_model::Id> {
         .and_then(serde_json::Value::as_array)
         .map(|a| a.iter().filter_map(|e| e.get("guild_id")?.as_str()?.parse().ok().map(phoenix_model::Id)).collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod density_tests {
+    use super::*;
+
+    #[test]
+    fn an_unset_density_reads_as_default_like_the_client() {
+        assert_eq!(density_from_proto(0), Some(Density::Default));
+        assert_eq!(density_from_proto(1), Some(Density::Compact));
+        assert_eq!(density_from_proto(2), Some(Density::Cozy));
+        assert_eq!(density_from_proto(3), Some(Density::Default));
+        assert_eq!(density_from_proto(4), Some(Density::Default));
+        assert_eq!(density_from_proto(9), None);
+    }
 }
 
 #[cfg(test)]

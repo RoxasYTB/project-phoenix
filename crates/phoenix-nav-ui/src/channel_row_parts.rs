@@ -113,7 +113,6 @@ pub fn channel_row_parts<H: ChannelRowHost>(app: &H, entity: &Entity<H>, id: Id)
             extra.is_some_and(|e| e.locked),
             extra.is_some_and(|e| e.nsfw),
             if selected { t(idx::INTERACTIVE_BACKGROUND_SELECTED) } else { c(Palette::BG_TERTIARY) },
-            (!selected && !ch.muted && voice != Some(id)).then(|| SharedString::from(format!("chrow{}", id.0))),
         )
     };
     let name: SharedString = extra.and_then(|e| e.group_name.clone()).filter(|_| is_dm).or_else(|| app.row_nickname(ch)).unwrap_or_else(|| ch.name.clone());

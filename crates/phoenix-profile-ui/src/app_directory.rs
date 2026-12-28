@@ -6,12 +6,13 @@ use serde_json::Value;
 use phoenix_backend::backend::Backend as _;
 use phoenix_host::AppHost;
 use phoenix_theme::{c, generated::idx, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 pub trait AppProfileHost: AppHost {
     fn app_profile_stub(&mut self, what: &str, cx: &mut Context<Self>);
 }
 
-pub const BANNER_H: f32 = 246.;
+pub const BANNER_RATIO: f32 = 4.51389;
 pub const AVATAR: f32 = 104.;
 pub const SIDE_W: f32 = 240.;
 pub const COL_GAP: f32 = 48.;
@@ -596,7 +597,7 @@ fn sidebar(p: &Profile) -> AnyElement {
         }
         col = col.child(div().flex().flex_col().child(side_title(phoenix_i18n::t!("app_profile.links"))).child(list));
     }
-    col.into_any_element()
+    col.node("region", || "app-profile-sidebar".into()).into_any_element()
 }
 
 fn header<H: AppProfileHost>(p: Option<&Profile>, cx: &mut Context<H>) -> AnyElement {
@@ -631,6 +632,7 @@ fn header<H: AppProfileHost>(p: Option<&Profile>, cx: &mut Context<H>) -> AnyEle
         )
         .child(div().flex_1().min_w_0().flex().justify_center().children(p.map(|p| text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), p.name.clone()).overflow_hidden().text_ellipsis().whitespace_nowrap())))
         .child(div().size(z(32.)).flex_none())
+        .node("header", || "app-profile-header".into())
         .into_any_element()
 }
 
@@ -641,12 +643,12 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut 
         return div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWEST)).child(header(None, cx)).into_any_element();
     };
     let tab = STATE.with(|s| s.borrow().tab);
-    let banner = div().w_full().h(z(BANNER_H)).overflow_hidden().bg(tk(idx::BACKGROUND_BASE_LOWER)).children(p.banner.clone().map(|b| {
+    let banner = div().w_full().aspect_ratio(BANNER_RATIO).overflow_hidden().bg(tk(idx::BACKGROUND_BASE_LOWER)).children(p.banner.clone().map(|b| {
         img(b.clone()).id(phoenix_media::anim_id(&b)).size_full().object_fit(gpui::ObjectFit::Cover)
     }));
     let avatar = div()
         .absolute()
-        .top(z(BANNER_H - 52.))
+        .top(z(-52.))
         .left(z(PAD_X - 4.))
         .size(z(AVATAR))
         .rounded(z(24.))
@@ -731,7 +733,7 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, _window: &mut Window, cx: &mut 
         .size_full()
         .relative()
         .bg(tk(idx::BACKGROUND_BASE_LOWEST))
-        .child(scroll.child(div().relative().child(banner).child(avatar).child(content)))
+        .child(scroll.child(div().relative().child(banner.node("region", || "app-profile-banner".into())).child(div().relative().w_full().child(avatar.node("avatar", || "app-profile-avatar".into()))).child(content)))
         .child(header(Some(&p), cx))
         .into_any_element()
 }

@@ -1,11 +1,14 @@
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
+const MAX_NONCE_SEQUENCE: u16 = 4095;
+static NONCE_STATE: Mutex<(u64, u16)> = Mutex::new((0, 0));
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Snowflake(pub u64);
@@ -44,6 +47,34 @@ impl Snowflake {
             .map(|d| d.as_millis() as u64)
             .unwrap_or(DISCORD_EPOCH_MS);
         Self::from_timestamp_ms(ms)
+    }
+
+    pub fn next_nonce_at(unix_ms: u64, state: &mut (u64, u16)) -> Self {
+        let (last_ms, seq) = state;
+        let ms = unix_ms.max(*last_ms);
+        let next_seq = if ms != *last_ms {
+            *last_ms = ms;
+            *seq = 1;
+            0
+        } else if *seq <= MAX_NONCE_SEQUENCE {
+            let s = *seq;
+            *seq += 1;
+            s
+        } else {
+            *last_ms = ms.saturating_add(1);
+            *seq = 1;
+            0
+        };
+        Self(((*last_ms).saturating_sub(DISCORD_EPOCH_MS) << 22) | u64::from(next_seq))
+    }
+
+    pub fn next_nonce() -> Self {
+        let ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(DISCORD_EPOCH_MS);
+        let mut state = NONCE_STATE.lock().unwrap_or_else(|e| e.into_inner());
+        Self::next_nonce_at(ms, &mut state)
     }
 }
 
@@ -120,5 +151,25 @@ mod tests {
         let b: Snowflake = serde_json::from_str("42").unwrap();
         assert_eq!(a, b);
         assert_eq!(serde_json::to_string(&a).unwrap(), "\"42\"");
+    }
+
+    #[test]
+    fn next_nonce_increments_within_same_ms_and_resets_on_new_ms() {
+        let mut state = (0, 0);
+        let t = DISCORD_EPOCH_MS + 10_000;
+        let a = Snowflake::next_nonce_at(t, &mut state);
+        let b = Snowflake::next_nonce_at(t, &mut state);
+        let c = Snowflake::next_nonce_at(t + 1, &mut state);
+        assert_eq!(a.timestamp_ms(), t);
+        assert_eq!(b.timestamp_ms(), t);
+        assert_eq!(a.0 & 0x3fffff, 0);
+        assert_eq!(b.0 & 0x3fffff, 1);
+        assert!(b > a);
+        assert_eq!(c.timestamp_ms(), t + 1);
+        assert_eq!(c.0 & 0x3fffff, 0);
+        let mut overflow = (t, 4096);
+        let d = Snowflake::next_nonce_at(t, &mut overflow);
+        assert_eq!(d.timestamp_ms(), t + 1);
+        assert_eq!(d.0 & 0x3fffff, 0);
     }
 }

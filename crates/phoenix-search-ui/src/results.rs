@@ -12,6 +12,7 @@ use phoenix_text::search_highlight::Highlighter;
 use phoenix_theme::{Palette, c, generated::idx, m as layout, z};
 use phoenix_ui_kit::{
     avatar::avatar,
+    tag::Tag as _,
     tokens::{named, tk},
 };
 
@@ -60,6 +61,8 @@ pub fn is_focused(window: &Window, cx: &App) -> bool {
         .is_some_and(|s| gpui::Focusable::focus_handle(s.input.read(cx), cx).is_focused(window))
 }
 
+static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 pub fn close<H: AppHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
     if cx.has_global::<Search>() {
         cx.global_mut::<Search>().0 = None;
@@ -74,7 +77,7 @@ pub fn run<H: AppHost>(app: &mut H, req: SearchRequest, cx: &mut Context<H>) {
 
 fn run_attempt<H: AppHost>(app: &mut H, req: SearchRequest, attempts: u32, cx: &mut Context<H>) {
     let Some(s) = cx.global_mut::<Search>().0.as_mut() else { return };
-    s.seq += 1;
+    s.seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let seq = s.seq;
     s.loading = attempts == 0;
     s.error = None;
@@ -88,10 +91,8 @@ fn run_attempt<H: AppHost>(app: &mut H, req: SearchRequest, attempts: u32, cx: &
                 if let Ok(p) = &res {
                     app.adopt_search_threads(p, cx);
                 }
-                let s = cx.global_mut::<Search>().0.as_mut()?;
-                if s.seq != seq {
-                    return None;
-                }
+                let live = cx.global::<Search>().0.as_ref().is_some_and(|s| s.seq == seq);
+                let s = if live { cx.global_mut::<Search>().0.as_mut()? } else { crate::scope::kept_state_mut(cx, seq)? };
                 s.loading = false;
                 let mut retry = None;
                 match res {
@@ -165,6 +166,7 @@ fn result_card<H: AppHost>(app: &H, ix: usize, m: &Message, query: &str, cx: &mu
         .bg(tk(idx::BACKGROUND_BASE_LOWEST))
         .border_1()
         .border_color(tk(idx::BORDER_SUBTLE))
+        .node("listitem", move || format!("search-result-{ix}"))
         .relative()
         .group("search-hit")
         .pt(z(6.))
@@ -334,6 +336,7 @@ pub fn live_bar<H: AppHost>(input: &Entity<InputState>, active: bool, cx: &mut C
         .bg(c(Palette::BG_PRIMARY))
         .border_1()
         .border_color(tk(if active { idx::INPUT_BORDER_ACTIVE } else { idx::INPUT_BORDER_DEFAULT }))
+        .node("searchbox", || "search-bar".into())
         .occlude()
         .flex()
         .items_center()
@@ -341,6 +344,7 @@ pub fn live_bar<H: AppHost>(input: &Entity<InputState>, active: bool, cx: &mut C
         .child(
             div()
                 .id("search-bar-close")
+                .node("button", || "search-bar-close".into())
                 .size(z(24.))
                 .p(z(4.))
                 .flex()
@@ -385,7 +389,8 @@ pub fn results_panel<H: AppHost>(
         .items_center()
         .justify_between()
         .gap(z(8.))
-        .child(div().min_w_0().truncate().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::MEDIUM).text_color(tk(idx::TEXT_STRONG)).child(title))
+        .node("header", || "search-results-header".into())
+        .child(div().min_w_0().truncate().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::MEDIUM).text_color(tk(idx::TEXT_STRONG)).node("heading", || "search-results-title".into()).child(title))
         .child(
             div()
                 .flex_none()
@@ -454,6 +459,7 @@ pub fn results_panel<H: AppHost>(
         .bg(tk(idx::BACKGROUND_BASE_LOWEST))
         .border_l_1()
         .border_color(tk(idx::APP_FRAME_BORDER))
+        .tag(|| "search-results".into())
         .occlude()
         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|_, _, _, cx| {
             close_sort_menu(cx);
@@ -469,7 +475,7 @@ pub fn results_panel<H: AppHost>(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .child(div().id("search-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&results_scroll).child(body))
+                .child(div().id("search-scroll").flex_1().min_h_0().overflow_y_scroll().track_scroll(&results_scroll).node("list", || "search-results-list".into()).child(body))
                 .children(phoenix_ui_kit::scrollbar::thin_scrollbar_div(&results_scroll)),
         )
         .children(pager);
@@ -532,6 +538,7 @@ fn channel_group_header<H: AppHost>(app: &H, ch: Id, hl: &Highlighter) -> gpui::
         .mb(z(8.))
         .flex()
         .items_center()
+        .node("heading", move || format!("search-result-channel-{}", ch.0))
         .child(div().w(z(20.)).flex_none().pr(z(4.)).child(gpui::svg().path(glyph).size(z(16.)).text_color(tk(idx::TEXT_STRONG))))
         .child(div().flex_1().min_w_0().truncate().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::MEDIUM).text_color(tk(idx::TEXT_STRONG)).child(header_name(name, hl)))
         .when_some(parent, |d, p| {

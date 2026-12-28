@@ -16,16 +16,18 @@ pub(super) fn wire(
 ) -> Wiring {
     let mut subs = Vec::new();
     subs.push(cx.observe_window_activation(window, |this, window, cx| {
-        this.profile_fx_clock.set_active(window.is_window_active());
-        if !window.is_window_active() {
+        let active = window.is_window_active();
+        this.profile_fx_clock.set_active(active);
+        if !active {
             ui::states::blur_all();
         }
+        this.set_window_focused(active, cx);
         cx.notify();
     }));
     subs.extend(ui::pickers::install(composer, window, cx));
     subs.push(cx.subscribe_in(composer, window, |this, _, ev: &InputEvent, window, cx| {
         match ev {
-            InputEvent::PressEnter { shift: false, .. } if ui::chat::announce::enter_inserts_newline(this) => {
+            InputEvent::PressEnter { shift: false, .. } if ui::chat::announce::enter_inserts_newline(this, cx) => {
                 this.composer.update(cx, |s, cx| s.insert("\n", window, cx));
             }
             InputEvent::PressEnter { shift: false, .. } => this.submit_composer(window, cx),
@@ -83,16 +85,6 @@ pub(super) fn wire(
     })
     .detach();
 
-    cx.spawn(async move |this, cx| {
-        loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            if this.update(cx, |this, cx| { this.expire_typing(cx); crate::ui::modals::burst_upsell::release_art(); crate::ui::burst::tick(cx); if crate::voice::start_time::ticking() { cx.notify(); } }).is_err() {
-                break;
-            }
-        }
-    })
-    .detach();
-
     if !crate::paths::is_sandboxed() {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
@@ -109,11 +101,20 @@ pub(super) fn wire(
     let message_list = if ui::chat::rows::measure_everything() { message_list.measure_all() } else { message_list };
     let weak = cx.entity().downgrade();
     message_list.set_scroll_handler(move |ev: &gpui::ListScrollEvent, _w, cx: &mut App| {
-        if ev.visible_range.start == 0 {
-            let _ = weak.update(cx, |this, cx| this.load_older(cx));
-        }
-        let _ = weak.update(cx, |this, cx| this.detached_on_scroll(ev, cx));
-        let _ = weak.update(cx, |this, cx| this.chat_on_scroll(ev, cx));
+        let ev = gpui::ListScrollEvent {
+            visible_range: ev.visible_range.clone(),
+            count: ev.count,
+            is_scrolled: ev.is_scrolled,
+            is_following_tail: ev.is_following_tail,
+        };
+        let weak = weak.clone();
+        cx.defer(move |cx| {
+            if ev.visible_range.start == 0 {
+                let _ = weak.update(cx, |this, cx| this.load_older(cx));
+            }
+            let _ = weak.update(cx, |this, cx| this.detached_on_scroll(&ev, cx));
+            let _ = weak.update(cx, |this, cx| this.chat_on_scroll(&ev, cx));
+        });
     });
 
     let restore = backend.restore_session();
@@ -138,7 +139,6 @@ pub(super) fn wire(
             let res = fut.await;
             let _ = this.update(cx, |this, cx| {
                 let t0 = std::time::Instant::now();
-                let live = res.is_ok();
                 this.login.busy = false;
                 match res {
                     Ok(ready) if this.screen == Screen::Main => {
@@ -156,9 +156,6 @@ pub(super) fn wire(
                     }
                 }
                 crate::perf::span("ready_applied", t0);
-                if live {
-                    crate::history_ui::warm_recent(this, cx);
-                }
                 cx.notify();
             });
         })

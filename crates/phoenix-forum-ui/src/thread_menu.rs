@@ -95,10 +95,7 @@ pub fn mute_item<H: ForumHost>(app: &H, e: &Entity<H>, t: Id) -> MenuItem {
 }
 
 pub fn muted_until(end_ms: i64) -> Option<String> {
-    use chrono::TimeZone;
-    let dt = chrono::Local.timestamp_millis_opt(end_ms).single()?;
-    let time = if phoenix_i18n::locale() == "en" { dt.format("%-m/%-d, %-I:%M %p") } else { dt.format("%d/%m %H:%M") };
-    Some(phoenix_i18n::t!("thread.muted_until", time = time.to_string()).to_string())
+    phoenix_i18n::stamps::muted_until(end_ms).map(|s| s.to_string())
 }
 
 pub fn notify_item<H: ForumHost>(app: &H, e: &Entity<H>, t: Id) -> MenuItem {

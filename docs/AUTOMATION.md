@@ -18,6 +18,8 @@ There are two pieces:
 
 One offscreen instance runs as a user service and is restarted by the integrator after every merge, so it always runs the latest `int-bin/automation_host`. Agents use it instead of launching `real_shots`, `views` or `screenshot` renders, which each cost a full process and a lot of memory.
 
+The host runs on GPUI's test dispatcher, whose clock only moves when told to. It advances that clock by the real elapsed time before every settle, so timers (submenu hover delays, toasts, deferred selections, typing indicators) fire as they do in the windowed client.
+
 ```sh
 cp scripts/automation/phoenix-automation.service ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -41,7 +43,7 @@ PHX_AUTOMATION_NAME=qa phoenix-mcp call state
 
 - Started on demand only, never as a service. It listens as `qa` and refuses to start while another `qa` host answers, so there is one real-account instance at most (one extra gateway connection while it runs).
 - Closed after: `phoenix-mcp call restart` exits it, and it exits by itself after `PHX_QA_IDLE` seconds without a call (default 600). `scripts/qa/run.sh` starts and closes it around a run.
-- Same tools as the demo host. It is an automation session, so the REST guard refuses and logs (`agent session: write refused`) every write outside the test text channel `1576039645127385188` (and threads created in it) and the test voice channel `1574900893613039696`; `#général` posting is withdrawn, acks are not sent, the protected-writes switch stays off. The gateway refuses a voice state update for any other channel (`automation session: voice join refused`). `type_text` refuses Enter outside those two channels, and trap channels never open.
+- Same tools as the demo host. It is an automation session, so the REST guard refuses and logs (`agent session: write refused`) every write outside the test text channel `1576039645127385188` (and threads created in it) and the test voice channel `1574900893613039696`; `#général` posting is withdrawn, acks are not sent, the protected-writes switch stays off. The gateway refuses a voice state update for any other channel (`automation session: voice join refused`). `type_text` and `key` refuse Enter outside those two channels, except a lone Enter while the search box has focus (it only runs the search), and trap channels never open.
 - No capture device is ever opened: before logging in the host calls `phoenix_voice::capture_guard::forbid_devices()`, so the mic stream is never built (the call sends silence), the camera refuses to start and screen picking fails.
 - The token never leaves the keyring: the host only loads it, never writes or prints it.
 - Rules for QA runs: messages start with `[Test Phoenix]`, at least 30 s between two sends, only your own messages are edited or deleted, no settings change, no other channel, never `#honeypot`. Mute before joining the test voice channel.
@@ -54,7 +56,7 @@ Scenarios live in `scripts/qa/` (see `scripts/qa/README.md`). Each step asserts 
 claude mcp add phoenix -- ~/discord-phoenix/int-bin/phoenix-mcp
 ```
 
-The bridge picks the socket from `PHX_AUTOMATION_SOCKET` (full path), else `PHX_AUTOMATION_NAME`, else the shared `demo` instance, else the newest socket that accepts a connection. To give a session a stable name across calls:
+The bridge picks the socket from `PHX_AUTOMATION_SOCKET` (full path), else `PHX_AUTOMATION_NAME`, else the shared `demo` instance. When the shared instance exists, the bridge only ever talks to it and waits up to 30 s while it restarts (the integrator restarts it after every merge), so a restart never sends an agent's clicks to another Phoenix, such as the user's own window. Only when there is no shared instance does it fall back to the newest socket that accepts a connection. To give a session a stable name across calls:
 
 ```sh
 claude mcp add phoenix -e PHX_MCP_SESSION=qa-menus -- ~/discord-phoenix/int-bin/phoenix-mcp
@@ -95,11 +97,11 @@ Coordinates are window pixels (logical, after page zoom). Elements are addressed
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `screenshot` | `id` or `region` `[x, y, w, h]`, optional `path` | PNG of the window or the part asked, at device resolution. The MCP reply carries it as an image; `path` also saves it. |
-| `ui_tree` | `filter`, `accessibility` | Elements with `id`, `role`, `text` and `bounds`: the window, the guild, channel, message and member lists and every laid out row in them (channel names, categories, threads, voice users, member headers, message author and text), and the settings page. With `accessibility: true`, the GPUI AccessKit tree is added when an assistive technology is connected (it has roles and labels, no bounds). |
+| `ui_tree` | `filter`, `accessibility` | Elements with `id`, `role`, `text` and `bounds`: the window, the guild, channel, message and member lists and every laid out row in them (channel names, categories, threads, voice users, member headers, message author and text), and the settings page. While settings, a modal or the full profile covers the main screen, the main lists and the guild, channel and DM rows under it are left out, so a click can no longer land on whatever the overlay shows at that spot. With `accessibility: true`, the GPUI AccessKit tree is added when an assistive technology is connected (it has roles and labels, no bounds). |
 | `click`, `right_click`, `double_click`, `hover` | `id` (+ `corner`: `c`, `tl`, `tr`, `bl`, `br`, `t`, `b`, `l`, `r`) or `x`, `y`; `dx`, `dy`; `modifiers` | The point used. Events go through the window's normal dispatch, with a frame between each. |
 | `scroll` | same target, `delta_x`, `delta_y` | Ten wheel events over the target. |
 | `drag` | `from_id`/`from_x`/`from_y`, `to_id`/`to_x`/`to_y` | Press, twelve moves, release. |
-| `key` | `keys`: `"escape"`, `"ctrl-k"` or a list | GPUI keystroke syntax. |
+| `key` | `keys`: `"escape"`, `"ctrl-k"` or a list | GPUI keystroke syntax. Unknown key names such as `page_up` are refused instead of being typed as text; use `pageup`, `pagedown`, `f5`. |
 | `type_text` | `text` | Typed into the focused field, character by character. |
 | `navigate` | `route`: `home`, `settings`, `/channels/<guild>/<channel>`, `/channels/@me/<dm>`, or a `discord://` / `https://discord.com` channel link | Invites and templates are refused. |
 | `state` | | Route, screen, guild and channel, message count, open modal and menus (`message`, `nav`, `user`, `popout`, `profile`), focus (composer, app root), composer text, version, fps and frame time over the last 2 s, RSS. |

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui::{App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
 use phoenix_theme::{generated::idx, z};
 use phoenix_ui_kit::controls::{BtnKind, button_sm};
 
@@ -13,11 +13,17 @@ pub struct NewMessagesBar {
     text: SharedString,
     on_jump: Handler,
     on_mark_read: Handler,
+    pill: Option<gpui::AnyElement>,
 }
 
 impl NewMessagesBar {
     pub fn new(text: SharedString, on_jump: impl Fn(&mut Window, &mut App) + 'static, on_mark_read: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { text, on_jump: Rc::new(on_jump), on_mark_read: Rc::new(on_mark_read) }
+        Self { text, on_jump: Rc::new(on_jump), on_mark_read: Rc::new(on_mark_read), pill: None }
+    }
+
+    pub fn pill(mut self, pill: Option<gpui::AnyElement>) -> Self {
+        self.pill = pill;
+        self
     }
 }
 
@@ -48,6 +54,7 @@ impl RenderOnce for NewMessagesBar {
             .text_size(z(14.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(tk(idx::WHITE))
+            .children(self.pill.map(|p| div().flex_none().ml(z(-8.)).child(p)))
             .child(
                 div()
                     .id("new-messages-jump")
@@ -88,19 +95,20 @@ impl RenderOnce for NewMessagesBar {
 #[derive(IntoElement)]
 pub struct JumpBar {
     reply: bool,
+    loading: Option<std::time::Instant>,
     on_go: Handler,
 }
 
 impl JumpBar {
-    pub fn new(reply: bool, on_go: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { reply, on_go: Rc::new(on_go) }
+    pub fn new(reply: bool, loading: Option<std::time::Instant>, on_go: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self { reply: reply && loading.is_none(), loading, on_go: Rc::new(on_go) }
     }
 }
 
 impl RenderOnce for JumpBar {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (a, b) = (self.on_go.clone(), self.on_go);
-        let reply = self.reply;
+        let (reply, loading) = (self.reply, self.loading);
         div().absolute().bottom(z(36.)).left_0().right(z(16.)).flex().justify_center().child(
             div()
                 .id("jump-present")
@@ -117,7 +125,7 @@ impl RenderOnce for JumpBar {
                 .flex()
                 .items_center()
                 .text_color(tk(idx::TEXT_DEFAULT))
-                .on_click(move |_: &ClickEvent, w, cx| a(w, cx))
+                .when(loading.is_none(), |d| d.on_click(move |_: &ClickEvent, w, cx| a(w, cx)))
                 .child(
                     div()
                         .flex_1()
@@ -132,10 +140,16 @@ impl RenderOnce for JumpBar {
                         .text_ellipsis()
                         .child(if reply { phoenix_i18n::t!("chat.viewing_reply") } else { phoenix_i18n::t!("chat.older") }),
                 )
-                .child(
-                    button_sm("jump-present-btn", if reply { phoenix_i18n::t!("chat.jump_original") } else { phoenix_i18n::t!("chat.jump_present") }, BtnKind::Primary)
-                        .on_click(move |_: &ClickEvent, w, cx| b(w, cx)),
-                ),
+                .child(match loading {
+                    Some(since) => div()
+                        .id("jump-present-loading")
+                        .pr(z(12.))
+                        .child(phoenix_ui_kit::spinner::pulsing_ellipsis(since, tk(idx::WHITE)))
+                        .into_any_element(),
+                    None => button_sm("jump-present-btn", if reply { phoenix_i18n::t!("chat.jump_original") } else { phoenix_i18n::t!("chat.jump_present") }, BtnKind::Primary)
+                        .on_click(move |_: &ClickEvent, w, cx| b(w, cx))
+                        .into_any_element(),
+                }),
         )
     }
 }
@@ -178,7 +192,7 @@ pub fn new_messages_text<H: BarsHost>(nm: crate::state::NewMessages) -> SharedSt
     }
 }
 
-pub fn new_messages_bar<H: BarsHost>(nm: Option<crate::state::NewMessages>, cx: &mut gpui::Context<H>) -> Option<gpui::AnyElement> {
+pub fn new_messages_bar<H: BarsHost>(nm: Option<crate::state::NewMessages>, pill: Option<gpui::AnyElement>, cx: &mut gpui::Context<H>) -> Option<gpui::AnyElement> {
     let text = new_messages_text::<H>(nm?);
     let (j, r) = (cx.entity().downgrade(), cx.entity().downgrade());
     Some(
@@ -191,17 +205,18 @@ pub fn new_messages_bar<H: BarsHost>(nm: Option<crate::state::NewMessages>, cx: 
                 r.update(cx, |a, cx| a.bar_mark_read(cx)).ok();
             },
         )
+        .pill(pill)
         .into_any_element(),
     )
 }
 
-pub fn jump_bar<H: BarsHost>(scrolled_up: bool, reply: Option<(phoenix_model::Id, phoenix_model::Id)>, cx: &mut gpui::Context<H>) -> Option<gpui::AnyElement> {
+pub fn jump_bar<H: BarsHost>(scrolled_up: bool, reply: Option<(phoenix_model::Id, phoenix_model::Id)>, loading: Option<std::time::Instant>, cx: &mut gpui::Context<H>) -> Option<gpui::AnyElement> {
     if !scrolled_up {
         return None;
     }
     let e = cx.entity().downgrade();
     Some(
-        JumpBar::new(reply.is_some(), move |_, cx| {
+        JumpBar::new(reply.is_some(), loading, move |_, cx| {
             e.update(cx, |a, cx| match reply {
                 Some((ch, msg)) => a.bar_jump_to_message(ch, msg, cx),
                 None => a.bar_jump_to_present(cx),

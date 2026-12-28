@@ -27,6 +27,8 @@ pub struct Node {
     pub style: NodeStyle,
 }
 
+pub const LAYERS: &str = "root-layers";
+
 pub fn set_enabled(f: fn() -> bool) {
     let _ = ENABLED.set(f);
 }
@@ -45,7 +47,10 @@ struct Own {
 fn own(s: &StyleRefinement) -> Own {
     Own {
         background: s.background.as_ref().and_then(|f| f.color()).and_then(|b| b.as_solid()),
-        radius: s.corner_radii.top_left.or(s.corner_radii.top_right).or(s.corner_radii.bottom_left).or(s.corner_radii.bottom_right),
+        radius: {
+            let r = &s.corner_radii;
+            (r.top_left.is_some() || r.top_right.is_some() || r.bottom_left.is_some() || r.bottom_right.is_some()).then(|| r.top_left.unwrap_or(AbsoluteLength::Pixels(Pixels::ZERO)))
+        },
         opacity: s.opacity,
         border: [s.border_widths.top, s.border_widths.right, s.border_widths.bottom, s.border_widths.left],
     }
@@ -203,6 +208,10 @@ mod tests {
         let mut plain = div();
         let o = own(gpui::Styled::style(&mut plain));
         assert!(o.background.is_none() && o.radius.is_none() && o.opacity.is_none());
+        let mut bl = div().rounded_bl(px(8.));
+        assert_eq!(own(gpui::Styled::style(&mut bl)).radius, Some(AbsoluteLength::Pixels(Pixels::ZERO)));
+        let mut t = div().rounded_t(px(4.));
+        assert_eq!(own(gpui::Styled::style(&mut t)).radius, Some(AbsoluteLength::Pixels(px(4.))));
     }
 
     #[test]

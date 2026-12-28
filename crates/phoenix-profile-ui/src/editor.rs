@@ -35,24 +35,32 @@ pub fn group_label(key: &str, nitro: bool) -> Div {
 }
 
 pub fn tile(id: &str, w: f32, h: f32, locked: bool) -> Stateful<Div> {
+    let grp = SharedString::from(format!("pe-tile-grp-{id}"));
     div()
         .id(SharedString::from(format!("pe-tile-{id}")))
-        .tag(|| format!("pe-tile-{id}"))
+        .group(grp.clone())
         .relative()
         .w(z(w))
         .h(z(h))
         .flex_none()
         .rounded(z(8.))
         .overflow_hidden()
-        .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))))
-        .border_1()
-        .border_color(c(tok(idx::BORDER_MUTED)))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(z(8.))
+                .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
+                .group_hover(grp, |s| s.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))))
+                .border_1()
+                .border_color(c(tok(idx::BORDER_MUTED))),
+        )
         .when(locked, |d| d.opacity(0.5))
+        .tag(|| format!("pe-tile-{id}"))
 }
 
 pub fn plus_icon(size: f32) -> gpui::Svg {

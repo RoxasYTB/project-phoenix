@@ -22,6 +22,9 @@ phoenix-model = { path = "../phoenix-model" }
 phoenix-text = { path = "../phoenix-text" }
 phoenix-theme = { path = "../phoenix-theme" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+
 [dev-dependencies]
 phoenix-api = { path = "../phoenix-api" }
 unicode-segmentation = "1.13.3"

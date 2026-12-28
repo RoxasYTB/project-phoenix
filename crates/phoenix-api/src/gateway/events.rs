@@ -55,6 +55,10 @@ pub struct Ready {
     pub swp_message_promotion_default_opted_out: Option<bool>,
     #[serde(default)]
     pub qos_token: Option<String>,
+    #[serde(default)]
+    pub analytics_token: Option<String>,
+    #[serde(default)]
+    pub consents: Option<Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -253,22 +257,69 @@ pub enum MemberListItem {
     Member(Box<MemberListMember>),
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct MemberListMember {
-    #[serde(flatten)]
     pub member: Member,
-    #[serde(default)]
     pub presence: Option<Value>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "op", rename_all = "UPPERCASE")]
+impl<'de> Deserialize<'de> for MemberListMember {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct PresenceOnly {
+            #[serde(default)]
+            presence: Option<Value>,
+        }
+        let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
+        let member = serde_json::from_str(raw.get()).map_err(<D::Error as serde::de::Error>::custom)?;
+        let p: PresenceOnly = serde_json::from_str(raw.get()).map_err(<D::Error as serde::de::Error>::custom)?;
+        Ok(Self { member, presence: p.presence })
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum MemberListOp {
-    Sync { range: [u32; 2], #[serde(default)] items: Vec<MemberListItem> },
+    Sync { range: [u32; 2], items: Vec<MemberListItem> },
     Insert { index: u32, item: MemberListItem },
     Update { index: u32, item: MemberListItem },
     Delete { index: u32 },
     Invalidate { range: [u32; 2] },
+}
+
+impl<'de> Deserialize<'de> for MemberListOp {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "UPPERCASE")]
+        enum Kind {
+            Sync,
+            Insert,
+            Update,
+            Delete,
+            Invalidate,
+        }
+        #[derive(Deserialize)]
+        struct Fields {
+            op: Kind,
+            #[serde(default)]
+            range: Option<[u32; 2]>,
+            #[serde(default)]
+            items: Option<Vec<MemberListItem>>,
+            #[serde(default)]
+            index: Option<u32>,
+            #[serde(default)]
+            item: Option<MemberListItem>,
+        }
+        let f = Fields::deserialize(d)?;
+        let range = || f.range.ok_or_else(|| <D::Error as serde::de::Error>::missing_field("range"));
+        let index = || f.index.ok_or_else(|| <D::Error as serde::de::Error>::missing_field("index"));
+        Ok(match f.op {
+            Kind::Sync => MemberListOp::Sync { range: range()?, items: f.items.unwrap_or_default() },
+            Kind::Insert => MemberListOp::Insert { index: index()?, item: f.item.ok_or_else(|| <D::Error as serde::de::Error>::missing_field("item"))? },
+            Kind::Update => MemberListOp::Update { index: index()?, item: f.item.ok_or_else(|| <D::Error as serde::de::Error>::missing_field("item"))? },
+            Kind::Delete => MemberListOp::Delete { index: index()? },
+            Kind::Invalidate => MemberListOp::Invalidate { range: range()? },
+        })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -855,5 +906,49 @@ mod resync_tests {
         assert_eq!(all.soundboard_sounds.len(), 1);
         let GatewayEvent::PollVoteAddMany(p) = parse_dispatch("MESSAGE_POLL_VOTE_ADD_MANY", r#"{"channel_id":"5","message_id":"6","guild_id":"9","votes":[{"answer_id":1,"users":["7","8"]},{"answer_id":2,"users":["9"]}]}"#) else { panic!("votes") };
         assert_eq!(p.votes, vec![PollVoteBatch { answer_id: 1, users: vec![Snowflake(7), Snowflake(8)] }, PollVoteBatch { answer_id: 2, users: vec![Snowflake(9)] }]);
+    }
+}
+
+#[cfg(test)]
+mod member_list_tests {
+    use super::*;
+
+    const RAW: &str = r#"{"guild_id":"9","id":"everyone","member_count":3,"online_count":2,"groups":[{"id":"online","count":2}],"ops":[
+        {"op":"SYNC","range":[0,99],"items":[{"group":{"id":"online","count":2}},{"member":{"user":{"id":"7","username":"a"},"roles":["3"],"nick":"n","presence":{"status":"online","activities":[]}}}]},
+        {"items":null,"op":"SYNC","range":[100,199]},
+        {"index":1,"op":"UPDATE","item":{"member":{"user":{"id":"7","username":"a"},"roles":[]}}},
+        {"op":"INSERT","index":2,"item":{"group":{"id":"offline"}}},
+        {"op":"DELETE","index":5},
+        {"op":"INVALIDATE","range":[100,199]}]}"#;
+
+    fn check(l: &GuildMemberListUpdate) {
+        assert_eq!(l.ops.len(), 6);
+        let MemberListOp::Sync { range, items } = &l.ops[0] else { panic!("sync first") };
+        assert_eq!(*range, [0, 99]);
+        let MemberListItem::Member(m) = &items[1] else { panic!("member second") };
+        assert_eq!((m.member.user_id(), m.member.nick.as_deref(), m.member.roles.len()), (Some(Snowflake(7)), Some("n"), 1));
+        assert_eq!(m.presence.as_ref().and_then(|p| p.get("status")).and_then(Value::as_str), Some("online"));
+        assert!(matches!(&l.ops[1], MemberListOp::Sync { range: [100, 199], items } if items.is_empty()));
+        let MemberListOp::Update { index: 1, item: MemberListItem::Member(u) } = &l.ops[2] else { panic!("update third") };
+        assert!(u.presence.is_none() && u.member.roles.is_empty());
+        assert!(matches!(&l.ops[3], MemberListOp::Insert { index: 2, item: MemberListItem::Group { count: 0, .. } }));
+        assert!(matches!(l.ops[4], MemberListOp::Delete { index: 5 }));
+        assert!(matches!(l.ops[5], MemberListOp::Invalidate { range: [100, 199] }));
+    }
+
+    #[test]
+    fn member_list_ops_decode_from_text_and_values() {
+        let GatewayEvent::GuildMemberListUpdate(l) = parse_dispatch("GUILD_MEMBER_LIST_UPDATE", RAW) else { panic!("not parsed") };
+        check(&l);
+        let v: Value = serde_json::from_str(RAW).unwrap();
+        check(&serde_json::from_value::<GuildMemberListUpdate>(v).unwrap());
+    }
+
+    #[test]
+    fn member_list_ops_reject_what_the_tagged_enum_rejected() {
+        for bad in [r#"{"op":"SYNC"}"#, r#"{"op":"UPDATE","index":1}"#, r#"{"op":"DELETE"}"#, r#"{"op":"MOVE","index":1}"#, r#"{"index":1}"#] {
+            assert!(serde_json::from_str::<MemberListOp>(bad).is_err(), "{bad}");
+        }
+        assert!(serde_json::from_str::<MemberListMember>(r#"{"roles":"x"}"#).is_err());
     }
 }

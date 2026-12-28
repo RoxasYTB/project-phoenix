@@ -10,6 +10,8 @@ pub const THREAD_SIDEBAR_RESERVED_W: f32 = 315.;
 
 pub static NOTICE_CLOSED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
 
+pub static NOTICES_HIDDEN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("PHX_MOCK_NOTICE_CLOSED").is_some());
+
 pub static LABEL_CX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub fn discovery_label_probe() -> impl IntoElement {
@@ -182,6 +184,16 @@ pub fn new_member_badge(id: Id) -> gpui::Stateful<gpui::Div> {
         .cursor_pointer()
         .child(gpui::svg().path(phoenix_theme::icons::path("new-user")).size_full().text_color(tk(idx::TEXT_FEEDBACK_POSITIVE)))
         .tip(phoenix_i18n::t!("chat.new_member"))
+}
+
+pub fn silent_badge(id: Id) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(("silent-message", id.0))
+        .flex_none()
+        .size(z(16.))
+        .ml(z(4.))
+        .child(gpui::svg().path(phoenix_theme::icons::path("bell-z")).size_full().text_color(tk(idx::TEXT_MUTED)))
+        .tip(phoenix_i18n::t!("chat.silent_message"))
 }
 
 pub fn row_wrapper() -> gpui::Div {
@@ -365,7 +377,7 @@ pub fn media_image_with(
     still: bool,
 ) -> gpui::Stateful<gpui::Img> {
     let animated = phoenix_media::is_animated(url) || phoenix_media::is_animated(&filename) || phoenix_media::is_animated(&original);
-    let (width, height) = ((w * 2.) as u32, (h * 2.) as u32);
+    let (width, height) = (phoenix_media::device_px(w), phoenix_media::device_px(h));
     let (src, fallbacks) = if animated {
         let mut sources = phoenix_media::gif_image_sources(url, &original, width, height, !still).into_iter();
         (sources.next().expect("GIF preview source"), sources.collect())
@@ -548,10 +560,45 @@ pub fn direct_video(e: &Embed) -> Option<phoenix_model::EmbedMedia> {
     e.video.clone().filter(|v| e.kind.as_deref() == Some("video") && is_direct_video(&v.url) && crate::video_player::supported())
 }
 
+pub fn attachment_favorite(a: &phoenix_model::Attachment) -> Option<phoenix_api::rest::frecency::NewFavoriteGif> {
+    if a.kind != phoenix_model::AttachmentKind::Image || a.width == 0 || a.height == 0 {
+        return None;
+    }
+    let animated = animated_attachment(&a.url) || animated_attachment(&a.original) || animated_attachment(&a.filename);
+    if !animated {
+        return None;
+    }
+    Some(phoenix_api::rest::frecency::NewFavoriteGif {
+        url: if a.original.is_empty() { a.url.to_string() } else { a.original.to_string() },
+        src: a.url.to_string(),
+        gif_src: None,
+        width: a.width,
+        height: a.height,
+        format: phoenix_api::rest::frecency::GIF_FORMAT_IMAGE,
+    })
+}
+
 pub fn embed_favorite(e: &Embed) -> Option<phoenix_api::rest::frecency::NewFavoriteGif> {
-    let m = e.image.as_ref().or(e.video.as_ref())?;
-    let animated = e.kind.as_deref() == Some("gifv") || animated_attachment(&m.url);
-    if !animated || m.width == 0 || m.height == 0 {
+    let gifv = e.kind.as_deref() == Some("gifv");
+    let (m, is_video) = if gifv {
+        match e.video.as_ref() {
+            Some(v) => (v, true),
+            None => (e.image.as_ref().or(e.thumbnail.as_ref())?, false),
+        }
+    } else if let Some(img) = e.image.as_ref() {
+        (img, false)
+    } else if let Some(th) = e.thumbnail.as_ref() {
+        (th, false)
+    } else {
+        (e.video.as_ref()?, true)
+    };
+    let animated = gifv || animated_attachment(&m.url) || e.url.as_deref().is_some_and(animated_attachment);
+    let (width, height) = [(m.width, m.height)]
+        .into_iter()
+        .chain(e.thumbnail.as_ref().map(|t| (t.width, t.height)))
+        .chain(e.image.as_ref().map(|i| (i.width, i.height)))
+        .find(|&(w, h)| w > 0 && h > 0)?;
+    if !animated {
         return None;
     }
     let gif_src = e.thumbnail.as_ref().filter(|_| e.provider.as_deref() == Some("Klipy")).map(|t| t.url.to_string());
@@ -559,9 +606,9 @@ pub fn embed_favorite(e: &Embed) -> Option<phoenix_api::rest::frecency::NewFavor
         url: e.url.as_ref().filter(|u| !u.is_empty()).unwrap_or(&m.url).to_string(),
         src: m.url.to_string(),
         gif_src,
-        width: m.width,
-        height: m.height,
-        format: if e.video.is_some() { phoenix_api::rest::frecency::GIF_FORMAT_VIDEO } else { phoenix_api::rest::frecency::GIF_FORMAT_IMAGE },
+        width,
+        height,
+        format: if is_video { phoenix_api::rest::frecency::GIF_FORMAT_VIDEO } else { phoenix_api::rest::frecency::GIF_FORMAT_IMAGE },
     })
 }
 
@@ -627,7 +674,10 @@ pub fn animated_attachment(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{embed_emoji_px, indent_split};
+    use phoenix_api::rest::frecency::{GIF_FORMAT_IMAGE, GIF_FORMAT_VIDEO};
+    use phoenix_model::{Attachment, AttachmentKind, Embed, EmbedMedia};
+
+    use super::{attachment_favorite, embed_emoji_px, embed_favorite, indent_split};
 
     #[test]
     fn embed_emoji_are_18px_except_in_headings() {
@@ -645,5 +695,82 @@ mod tests {
             assert!((got - w).abs() <= bound, "{w}: {r}+{i} gives {got}");
         }
         assert_eq!(indent_split(0., a, b), (0, 0));
+    }
+
+    #[test]
+    fn attachment_favorite_matches_single_gifs_and_animated_webp() {
+        let gif = Attachment {
+            kind: AttachmentKind::Image,
+            filename: "cat.gif".into(),
+            url: "https://media.discordapp.net/attachments/1/2/cat.gif?ex=1".into(),
+            original: "https://cdn.discordapp.com/attachments/1/2/cat.gif?ex=1".into(),
+            width: 320,
+            height: 240,
+            ..Default::default()
+        };
+        let fav = attachment_favorite(&gif).unwrap();
+        assert_eq!(fav.url, "https://cdn.discordapp.com/attachments/1/2/cat.gif?ex=1");
+        assert_eq!(fav.src, "https://media.discordapp.net/attachments/1/2/cat.gif?ex=1");
+        assert_eq!(fav.format, GIF_FORMAT_IMAGE);
+
+        let webp = Attachment {
+            kind: AttachmentKind::Image,
+            filename: "anim.webp".into(),
+            url: "https://media.discordapp.net/attachments/1/2/anim.webp?animated=true".into(),
+            width: 200,
+            height: 200,
+            ..Default::default()
+        };
+        assert!(attachment_favorite(&webp).is_some());
+
+        let static_png = Attachment {
+            kind: AttachmentKind::Image,
+            filename: "pic.png".into(),
+            url: "https://media.discordapp.net/attachments/1/2/pic.png".into(),
+            width: 200,
+            height: 200,
+            ..Default::default()
+        };
+        assert!(attachment_favorite(&static_png).is_none());
+
+        let video = Attachment { kind: AttachmentKind::Video, ..gif };
+        assert!(attachment_favorite(&video).is_none());
+    }
+
+    #[test]
+    fn embed_favorite_covers_thumbnail_image_embeds_and_gifv_fallbacks() {
+        let direct_gif = Embed {
+            kind: Some("image".into()),
+            url: Some("https://i.imgur.com/cat.gif".into()),
+            thumbnail: Some(EmbedMedia {
+                url: "https://images-ext-1.discordapp.net/external/x/https/i.imgur.com/cat.gif".into(),
+                width: 400,
+                height: 300,
+            }),
+            ..Default::default()
+        };
+        let fav = embed_favorite(&direct_gif).unwrap();
+        assert_eq!(fav.url, "https://i.imgur.com/cat.gif");
+        assert_eq!(fav.format, GIF_FORMAT_IMAGE);
+        assert_eq!((fav.width, fav.height), (400, 300));
+
+        let gifv_zero_video = Embed {
+            kind: Some("gifv".into()),
+            url: Some("https://tenor.com/view/cat-1".into()),
+            video: Some(EmbedMedia { url: "https://media.tenor.com/abcdeAAAPo/cat.mp4".into(), width: 0, height: 0 }),
+            thumbnail: Some(EmbedMedia { url: "https://media.tenor.com/abcdeAAAAe/cat.png".into(), width: 498, height: 280 }),
+            ..Default::default()
+        };
+        let fav = embed_favorite(&gifv_zero_video).unwrap();
+        assert_eq!(fav.format, GIF_FORMAT_VIDEO);
+        assert_eq!((fav.width, fav.height), (498, 280));
+
+        let static_image = Embed {
+            kind: Some("image".into()),
+            url: Some("https://example.com/pic.png".into()),
+            thumbnail: Some(EmbedMedia { url: "https://images-ext-1.discordapp.net/external/x/https/example.com/pic.png".into(), width: 400, height: 300 }),
+            ..Default::default()
+        };
+        assert!(embed_favorite(&static_image).is_none());
     }
 }

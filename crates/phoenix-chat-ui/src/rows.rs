@@ -24,6 +24,7 @@ struct Keep {
 
 const ESTIMATE: f32 = 56.;
 const MEASURE_BUDGET: Duration = Duration::from_millis(4);
+const REMEMBER_REACH: Pixels = px(1600.);
 const HEIGHTS_CAP: usize = 20_000;
 
 type HeightKey = (u64, u32, u32);
@@ -36,6 +37,10 @@ thread_local! {
     static TOP_ROW: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
     static TOP_ROW_SHOWN: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
     static SETTLED: Cell<bool> = const { Cell::new(true) };
+    static SETTLED_ON: Cell<Option<(u64, u32, u32, u64)>> = const { Cell::new(None) };
+    static SETTLED_KEYS: RefCell<Vec<Option<u64>>> = const { RefCell::new(Vec::new()) };
+    static SPARE_KEYS: RefCell<Vec<Option<u64>>> = const { RefCell::new(Vec::new()) };
+    static CLEARS: Cell<u64> = const { Cell::new(0) };
 }
 
 pub fn is_settled() -> bool {
@@ -111,6 +116,7 @@ fn remember(key: Option<u64>, width: u32, generation: u32, height: f32) {
     HEIGHTS.with_borrow_mut(|h| {
         if h.len() >= HEIGHTS_CAP {
             h.clear();
+            CLEARS.set(CLEARS.get() + 1);
         }
         h.insert((key, width, generation), height);
     });
@@ -135,26 +141,37 @@ pub fn measure_ahead<H: RowsHost>(entity: Entity<H>, render: RenderRow<H>) -> An
             let generation = phoenix_theme::style_generation();
             let count = list.item_count();
             let top = list.logical_scroll_top();
-            let keys: Vec<Option<u64>> = {
+            let mut keys = SPARE_KEYS.take();
+            keys.clear();
+            {
                 let app = entity.read(cx);
                 let msgs = app.history(channel).map_or(&[][..], |e| &e.msgs[..]);
-                (0..count).map(|ix| if ix == 0 { Some(!channel.0) } else { msgs.get(ix - 1).map(|m| m.id.0) }).collect()
-            };
-            for (ix, key) in keys.iter().enumerate().skip(top.item_ix) {
-                if let Some(b) = list.bounds_for_item(ix) {
-                    remember(*key, width, generation, f32::from(b.size.height));
-                }
+                keys.extend((0..count).map(|ix| if ix == 0 { Some(!channel.0) } else { msgs.get(ix - 1).map(|m| m.id.0) }));
             }
+            let reach = view.size.height + REMEMBER_REACH;
+            let mut seen = -top.offset_in_item;
+            list.visit_item_heights(top.item_ix..count, |ix, h| {
+                if let Some(h) = h {
+                    remember(keys[ix], width, generation, f32::from(h));
+                    seen += h;
+                }
+                seen < reach
+            });
             let pending = PENDING.take();
             let (seen_channel, seen_width, seen_count) = HINTED.get();
             let full = seen_channel != channel.0 || seen_width != width || (seen_count != count && pending.is_empty());
             if full || !pending.is_empty() || seen_count != count {
                 HINTED.set((channel.0, width, count));
                 let ranges: Vec<std::ops::Range<usize>> = if full { std::iter::once(0..count).collect() } else { pending };
+                let mut measured = vec![false; count];
+                list.visit_item_heights(top.item_ix..count, |ix, h| {
+                    measured[ix] = h.is_some();
+                    true
+                });
                 let mut hints = Vec::new();
                 for ix in ranges.into_iter().flatten().filter(|ix| *ix < count) {
                     if ix != top.item_ix
-                        && list.bounds_for_item(ix).is_none()
+                        && !measured[ix]
                         && let Some(h) = cached(keys[ix], width, generation)
                     {
                         hints.push((ix, h));
@@ -163,12 +180,20 @@ pub fn measure_ahead<H: RowsHost>(entity: Entity<H>, render: RenderRow<H>) -> An
                 set_hints(&list, &hints);
                 let _ = list.clone().with_uniform_item_height(px(ESTIMATE));
             }
+            let stamp = (channel.0, width, generation, CLEARS.get());
+            if SETTLED.get() && SETTLED_ON.get() == Some(stamp) && SETTLED_KEYS.with_borrow(|k| *k == keys) {
+                SPARE_KEYS.set(keys);
+                return;
+            }
             let mut order: Vec<usize> = (0..count).filter(|ix| keys[*ix].is_some() && cached(keys[*ix], width, generation).is_none()).collect();
             if order.is_empty() {
                 SETTLED.set(true);
+                SETTLED_ON.set(Some(stamp));
+                SPARE_KEYS.set(SETTLED_KEYS.replace(keys));
                 return;
             }
             SETTLED.set(false);
+            SETTLED_ON.set(None);
             order.sort_by_key(|ix| ix.abs_diff(top.item_ix));
             let space = size(AvailableSpace::Definite(view.size.width), AvailableSpace::MinContent);
             let started = Instant::now();
@@ -184,6 +209,7 @@ pub fn measure_ahead<H: RowsHost>(entity: Entity<H>, render: RenderRow<H>) -> An
                 }
             }
             set_hints(&list, &hints);
+            SPARE_KEYS.set(keys);
             window.request_animation_frame();
         },
         |_, _, _, _| {},

@@ -170,6 +170,9 @@ pub fn message(m: &api::Message) -> phoenix_model::Message {
         return out;
     }
     crate::message_store::record(m);
+    for g in &m.mention_games {
+        phoenix_model::game_names::remember(g.id.0, &g.name);
+    }
     let reply_to = m
         .message_reference
         .as_ref()
@@ -271,6 +274,8 @@ pub fn message(m: &api::Message) -> phoenix_model::Message {
                             duration_secs: a.duration_secs.unwrap_or(0.),
                             waveform: a.waveform.clone().unwrap_or_default().into(),
                         }),
+                    clip: kind == phoenix_model::AttachmentKind::Video && a.flags & 1 != 0,
+                    thumbnail: a.flags & 2 != 0,
                 }
             })
             .chain(m.sticker_items.iter().map(|st| {
@@ -877,7 +882,14 @@ pub fn roles(g: &api::Guild) -> Vec<phoenix_model::Role> {
 pub fn guild_with_threads(cache: &Cache, g: &api::Guild, channels: &[phoenix_model::Channel], rc: &ReadCtx) -> phoenix_model::Guild {
     let muted = rc.mutes.guilds.contains(&g.id.0);
     let mut out = guild(g, channels, muted);
-    out.unread |= !muted && rc.events.unread(g).is_some();
+    let (unread, mentions) = event_and_thread_unread(cache, g, rc, muted);
+    out.unread |= unread;
+    out.mentions += mentions;
+    out
+}
+
+fn event_and_thread_unread(cache: &Cache, g: &api::Guild, rc: &ReadCtx, muted: bool) -> (bool, u32) {
+    let mut out = (!muted && rc.events.unread(g).is_some(), 0);
     for t in cache.guild_channels(g.id) {
         let Some(m) = t.member.as_ref() else { continue };
         if !t.kind.is_thread() || t.thread_metadata.as_ref().is_some_and(|m| m.archived) {
@@ -885,10 +897,43 @@ pub fn guild_with_threads(cache: &Cache, g: &api::Guild, channels: &[phoenix_mod
         }
         let (unread, mentions) = rc.unread(&t);
         let thread_muted = m.get("muted").and_then(Value::as_bool).unwrap_or(false);
-        out.unread |= unread && !muted && !thread_muted;
-        out.mentions += mentions;
+        out.0 |= unread && !muted && !thread_muted;
+        out.1 += mentions;
     }
     out
+}
+
+pub fn guild_unread(cache: &Cache, g: &api::Guild, rc: &ReadCtx) -> (bool, u32) {
+    let muted = rc.mutes.guilds.contains(&g.id.0);
+    let perms_known = cache.current_user().is_some_and(|me| cache.member(g.id, me.id).is_some());
+    let listed: Vec<_> = cache
+        .guild_channels(g.id)
+        .into_iter()
+        .filter(|c| !c.is_obfuscated() && !c.kind.is_thread() && channel_kind(c.kind).is_some())
+        .filter(|c| !c.is_guild_resource() || !rc.mutes.opt_in.contains(&g.id.0))
+        .collect();
+    let muted_cat = |p: api::Snowflake| {
+        rc.mutes.channels.contains(&p.0) && listed.iter().any(|c| c.id == p && c.kind == api::ChannelType::GuildCategory)
+    };
+    let (mut unread, mut mentions) = (false, 0);
+    for c in listed.iter().filter(|c| c.kind != api::ChannelType::GuildCategory) {
+        let (u, m) = rc.unread(c);
+        if !u && m == 0 {
+            continue;
+        }
+        if perms_known && !cache.permissions_in(c.id).contains(api::Permissions::VIEW_CHANNEL) {
+            continue;
+        }
+        mentions += m;
+        unread |= u && !rc.mutes.channels.contains(&c.id.0) && !c.parent_id.is_some_and(muted_cat);
+    }
+    let (eu, em) = event_and_thread_unread(cache, g, rc, muted);
+    ((!muted && unread) || eu, mentions + em)
+}
+
+fn guild_unread_event(cache: &Cache, g: &api::Guild, rc: &ReadCtx) -> AppEvent {
+    let (unread, mentions) = guild_unread(cache, g, rc);
+    AppEvent::GuildUnread { guild: id(g.id), unread, mentions }
 }
 
 pub fn guild_age_restricted(p: &api::GuildProperties) -> bool {
@@ -1014,9 +1059,57 @@ pub fn build_ready(cache: &Cache, ready: &Ready, prefs: &Prefs) -> ReadyData {
     }
 }
 
+struct ListConv {
+    row: phoenix_backend::types::presence::ListEntry,
+    acts: Option<(Id, Vec<phoenix_backend::types::presence::Activity>)>,
+    member: Option<(phoenix_model::Member, phoenix_model::User)>,
+}
+
+#[derive(Clone)]
+struct ListSlot {
+    item: MemberListItem,
+    conv: std::sync::OnceLock<std::sync::Arc<ListConv>>,
+}
+
+impl ListSlot {
+    fn new(item: &MemberListItem) -> Self {
+        Self { item: item.clone(), conv: std::sync::OnceLock::new() }
+    }
+
+    fn conv(&self, guild: api::GuildId) -> &ListConv {
+        self.conv.get_or_init(|| {
+            let (row, acts) = crate::presence_parse::list_row(Some(&self.item));
+            let member = match &self.item {
+                MemberListItem::Member(m) => m.member.user.as_ref().map(|u| {
+                    let p = m.presence.as_ref();
+                    if let Some(p) = p {
+                        phoenix_backend::mobile_status::note_value(u.id.0, p);
+                    }
+                    let member = phoenix_model::Member {
+                        user: id(u.id),
+                        roles: m.member.roles.iter().copied().map(id).collect(),
+                        presence: presence(p.and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("offline")),
+                        activity: p.and_then(|p| p.get("activities")).and_then(Value::as_array).and_then(|a| activity(a)),
+                        nick: m.member.nick.as_deref().filter(|n| !n.is_empty()).map(|n| collapse_ws(n).into()),
+                        avatar: member_avatar_url(guild, u.id, &m.member),
+                        decoration: member_decoration_url(&m.member),
+                        nameplate: member_nameplate(&m.member),
+                        joined_at: joined_unix(&m.member),
+                        rejoined: m.member.flags & 1 != 0,
+                        premium_since: premium_unix(&m.member),
+                    };
+                    (member, user(u))
+                }),
+                MemberListItem::Group { .. } => None,
+            };
+            std::sync::Arc::new(ListConv { row, acts, member })
+        })
+    }
+}
+
 #[derive(Default)]
 struct MemberList {
-    items: Vec<Option<MemberListItem>>,
+    items: Vec<Option<ListSlot>>,
 }
 
 impl MemberList {
@@ -1032,17 +1125,17 @@ impl MemberList {
                     let start = range[0] as usize;
                     self.ensure(start + items.len());
                     for (i, it) in items.iter().enumerate() {
-                        self.items[start + i] = Some(it.clone());
+                        self.items[start + i] = Some(ListSlot::new(it));
                     }
                 }
                 MemberListOp::Insert { index, item } => {
                     let i = (*index as usize).min(self.items.len());
-                    self.items.insert(i, Some(item.clone()));
+                    self.items.insert(i, Some(ListSlot::new(item)));
                 }
                 MemberListOp::Update { index, item } => {
                     let i = *index as usize;
                     self.ensure(i + 1);
-                    self.items[i] = Some(item.clone());
+                    self.items[i] = Some(ListSlot::new(item));
                 }
                 MemberListOp::Delete { index } => {
                     let i = *index as usize;
@@ -1059,36 +1152,33 @@ impl MemberList {
             }
         }
     }
+
+    fn rows(&self, guild: api::GuildId) -> (Vec<phoenix_backend::types::presence::ListEntry>, Vec<(Id, Vec<phoenix_backend::types::presence::Activity>)>) {
+        let (mut rows, mut acts) = (Vec::with_capacity(self.items.len()), Vec::new());
+        for slot in &self.items {
+            match slot {
+                Some(ListSlot { item: item @ MemberListItem::Group { .. }, .. }) => rows.push(crate::presence_parse::list_row(Some(item)).0),
+                Some(slot) => {
+                    let c = slot.conv(guild);
+                    rows.push(c.row.clone());
+                    acts.extend(c.acts.clone());
+                }
+                None => rows.push(phoenix_backend::types::presence::ListEntry::Loading),
+            }
+        }
+        (rows, acts)
+    }
+
     fn members(&self, guild: api::GuildId) -> (Vec<phoenix_model::Member>, Vec<phoenix_model::User>) {
         let mut seen = HashSet::new();
         let (mut ms, mut us) = (Vec::new(), Vec::new());
-        for it in self.items.iter().flatten() {
-            let MemberListItem::Member(m) = it else { continue };
-            let Some(u) = &m.member.user else { continue };
-            if !seen.insert(u.id.0) {
+        for slot in self.items.iter().flatten().filter(|s| matches!(s.item, MemberListItem::Member(_))) {
+            let Some((m, u)) = &slot.conv(guild).member else { continue };
+            if !seen.insert(m.user.0) {
                 continue;
             }
-            us.push(user(u));
-            let p = m.presence.as_ref();
-            if let Some(p) = p {
-                phoenix_backend::mobile_status::note_value(u.id.0, p);
-            }
-            ms.push(phoenix_model::Member {
-                user: id(u.id),
-                roles: m.member.roles.iter().copied().map(id).collect(),
-                presence: presence(p.and_then(|p| p.get("status")).and_then(Value::as_str).unwrap_or("offline")),
-                activity: p
-                    .and_then(|p| p.get("activities"))
-                    .and_then(Value::as_array)
-                    .and_then(|a| activity(a)),
-                nick: m.member.nick.as_deref().filter(|n| !n.is_empty()).map(|n| collapse_ws(n).into()),
-                avatar: member_avatar_url(guild, u.id, &m.member),
-                decoration: member_decoration_url(&m.member),
-                nameplate: member_nameplate(&m.member),
-                joined_at: joined_unix(&m.member),
-                rejoined: m.member.flags & 1 != 0,
-                premium_since: premium_unix(&m.member),
-            });
+            us.push(u.clone());
+            ms.push(m.clone());
         }
         (ms, us)
     }
@@ -1106,6 +1196,13 @@ pub struct Adapter {
 impl Adapter {
     pub fn new(me: api::Snowflake, prefs: Prefs) -> Self {
         Self { me, prefs, lists: HashMap::new(), shown: HashMap::new(), chunked: HashMap::new(), statuses: HashMap::new() }
+    }
+
+    pub fn forget_lists(&mut self, guilds: &[api::GuildId]) {
+        for g in guilds {
+            self.lists.remove(&g.0);
+            self.shown.remove(&g.0);
+        }
     }
 
     pub fn mentions_me(&self, cache: &Cache, m: &api::Message) -> bool {
@@ -1136,9 +1233,7 @@ impl Adapter {
         e.mentions = n;
         let g = cache.channel(api::Snowflake(channel))?.guild_id?;
         let gg = cache.guild(g)?;
-        let chs = guild_channels(cache, g, &self.prefs.ctx());
-        let mg = guild_with_threads(cache, &gg, &chs, &self.prefs.ctx());
-        Some(AppEvent::GuildUnread { guild: mg.id, unread: mg.unread, mentions: mg.mentions })
+        Some(guild_unread_event(cache, &gg, &self.prefs.ctx()))
     }
 
     pub fn mark_read(&mut self, channel: u64, msg: u64) {
@@ -1151,6 +1246,27 @@ impl Adapter {
         let e = self.prefs.reads.entry(channel).or_default();
         e.last_read = msg;
         e.mentions = mentions;
+    }
+
+    pub fn read_events(&self, cache: &Cache, channel: api::ChannelId) -> Vec<AppEvent> {
+        let mut out = Vec::new();
+        let Some(c) = cache.channel(channel) else { return out };
+        let guild = c.guild_id;
+        let is_dm = guild.is_none() && c.kind.is_private();
+        if guild.is_some() {
+            let (unread, mentions) = self.prefs.ctx().unread(&c);
+            out.push(AppEvent::ChannelUnread { channel: id(channel), unread, mentions });
+        }
+        if let Some(g) = guild
+            && let Some(gg) = cache.guild(g)
+        {
+            out.push(guild_unread_event(cache, &gg, &self.prefs.ctx()));
+        } else if is_dm
+            && let Some(dm) = dm_channel(&c, &self.prefs.ctx())
+        {
+            out.push(AppEvent::DmUpsert(dm));
+        }
+        out
     }
 
     fn guild_state(&self, cache: &Cache, g: api::Snowflake, out: &mut Vec<AppEvent>) {
@@ -1172,7 +1288,7 @@ impl Adapter {
         let list = lists.entry(l.id.clone()).or_default();
         list.apply(&l.ops);
         for it in list.items.iter_mut().flatten() {
-            if let MemberListItem::Group { id: gid, count } = it
+            if let MemberListItem::Group { id: gid, count } = &mut it.item
                 && let Some(g) = l.groups.iter().find(|g| &g.id == gid)
             {
                 *count = g.count;
@@ -1213,7 +1329,7 @@ impl Adapter {
 
     fn emit_list(&self, cache: &Cache, guild: api::GuildId, out: &mut Vec<AppEvent>) {
         let Some(list) = self.shown_list(guild.0) else { return };
-        let (rows, acts) = crate::presence_parse::list_rows(list.items.iter());
+        let (rows, acts) = list.rows(guild);
         self.emit_members(cache, guild, out);
         let me = id(self.me);
         out.extend(acts.into_iter().filter(|(user, _)| *user != me).map(|(user, activities)| AppEvent::Activities { user, activities }));
@@ -1309,9 +1425,7 @@ impl Adapter {
                 if let Some(g) = guild
                     && let Some(gg) = cache.guild(g)
                 {
-                    let chs = guild_channels(cache, g, &self.prefs.ctx());
-                    let mg = guild_with_threads(cache, &gg, &chs, &self.prefs.ctx());
-                    out.push(AppEvent::GuildUnread { guild: mg.id, unread: mg.unread, mentions: mg.mentions });
+                    out.push(guild_unread_event(cache, &gg, &self.prefs.ctx()));
                 } else if is_dm
                     && let Some(dm) = channel.as_deref().and_then(|c| dm_channel(c, &self.prefs.ctx()))
                 {
@@ -1325,9 +1439,7 @@ impl Adapter {
                     out.push(AppEvent::ChannelUnread { channel: id(c.id), unread, mentions });
                 }
                 if let Some(gg) = cache.guild(*guild_id) {
-                    let chs = guild_channels(cache, *guild_id, &ctx);
-                    let mg = guild_with_threads(cache, &gg, &chs, &ctx);
-                    out.push(AppEvent::GuildUnread { guild: mg.id, unread: mg.unread, mentions: mg.mentions });
+                    out.push(guild_unread_event(cache, &gg, &ctx));
                 }
             }
             GatewayEvent::MessageUpdate(v) => {
@@ -1382,9 +1494,7 @@ impl Adapter {
                     && let Some(g) = c.guild_id
                     && let Some(gg) = cache.guild(g)
                 {
-                    let chs = guild_channels(cache, g, &self.prefs.ctx());
-                    let mg = guild_with_threads(cache, &gg, &chs, &self.prefs.ctx());
-                    out.push(AppEvent::GuildUnread { guild: mg.id, unread: mg.unread, mentions: mg.mentions });
+                    out.push(guild_unread_event(cache, &gg, &self.prefs.ctx()));
                 }
             }
             GatewayEvent::TypingStart(t) => {

@@ -1,6 +1,7 @@
 use gpui::SharedString;
 
 pub mod deco;
+pub mod game_names;
 pub mod grouping;
 pub mod guild_live;
 pub mod member_index;
@@ -25,7 +26,7 @@ pub enum ImageRef {
     Url(SharedString),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct User {
     pub id: Id,
     pub name: SharedString,
@@ -214,6 +215,8 @@ pub struct Attachment {
     pub unscanned: u8,
     pub description: Option<SharedString>,
     pub voice: Option<VoiceMeta>,
+    pub clip: bool,
+    pub thumbnail: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -319,6 +322,9 @@ impl ThreadInfo {
         }
     }
 }
+
+pub const SUPPRESS_EMBEDS: u64 = 1 << 2;
+pub const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 
 #[derive(Clone, Debug, Default)]
 pub struct Message {
@@ -428,7 +434,7 @@ pub struct Role {
     pub connection: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Member {
     pub user: Id,
     pub roles: Vec<Id>,

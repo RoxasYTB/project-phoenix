@@ -105,18 +105,14 @@ pub fn channel_icon_override(kind: ChannelKind, rules: bool, locked: bool) -> Op
     if rules { Some("rules-channel") } else { lock_icon_name(kind).filter(|_| locked) }
 }
 
-pub fn decorated_icon(kind: ChannelKind, special: Option<&'static str>, color: gpui::Hsla, locked: bool, nsfw: bool, bg: gpui::Hsla, hover: Option<SharedString>) -> AnyElement {
-    let hov = move |g: gpui::Svg| match hover.clone() {
-        Some(h) => g.group_hover(h, |s| s.text_color(t(idx::INTERACTIVE_TEXT_HOVER))),
-        None => g,
-    };
+pub fn decorated_icon(kind: ChannelKind, special: Option<&'static str>, color: gpui::Hsla, locked: bool, nsfw: bool, bg: gpui::Hsla) -> AnyElement {
     div()
         .relative()
         .size(z(20.))
         .flex_none()
         .map(|d| match special.or_else(|| channel_icon_override(kind, false, locked && !nsfw)) {
-            Some(name) => d.child(hov(gpui::svg().path(phoenix_theme::icons::path(name)).size(z(20.)).flex_none().text_color(color))),
-            None => d.child(hov(icon(channel_icon(kind), 20., color))),
+            Some(name) => d.child(gpui::svg().path(phoenix_theme::icons::path(name)).size(z(20.)).flex_none().text_color(color)),
+            None => d.child(icon(channel_icon(kind), 20., color)),
         })
         .when(nsfw, |d| {
             d.child(
@@ -238,8 +234,10 @@ pub fn boost_goal(count: u32, enabled: bool, max: u32, on_open: BoostOpen, on_me
     } else {
         phoenix_i18n::t!("guild.boost_goal.count", n = count, max = max)
     };
+    let key = phoenix_ui_kit::hover::key("boost-goal");
+    let grow_ms = phoenix_base::prefs::motion(200).as_millis() as u64;
     Some(
-        div().w_full().pl(z(8.)).pr(z(8.)).mb(z(12.)).child(
+        div().w_full().pl(z(8.)).pr(z(8.)).mb(z(12.)).child(phoenix_ui_kit::hover::track(
         div()
             .id("boost-goal")
             .group("boost-goal")
@@ -264,9 +262,11 @@ pub fn boost_goal(count: u32, enabled: bool, max: u32, on_open: BoostOpen, on_me
                 div()
                     .relative()
                     .h(z(26.))
-                    .rounded_full()
-                    .bg(t(idx::BACKGROUND_BASE_LOW))
-                    .child(
+                    .child(phoenix_ui_kit::hover::eased_fade(
+                        key,
+                        grow_ms,
+                        phoenix_ui_kit::hover::EASE,
+                        div().absolute().inset_0().rounded_full().bg(t(idx::BACKGROUND_BASE_LOW)).child(
                         div().absolute().top_0().bottom_0().left_0().w(gpui::relative(pct)).p(z(2.)).child(
                         div()
                             .size_full()
@@ -285,7 +285,9 @@ pub fn boost_goal(count: u32, enabled: bool, max: u32, on_open: BoostOpen, on_me
                             })
                             .shadow(phoenix_ui_kit::shadow::low_shadow()),
                         ),
-                    )
+                        ),
+                        |d, k| d.top(z(-1.3 * k)).bottom(z(-1.3 * k)).left(gpui::relative(-0.01 * k)).right(gpui::relative(-0.01 * k)),
+                    ))
                     .child(
                         div()
                             .absolute()
@@ -325,7 +327,8 @@ pub fn boost_goal(count: u32, enabled: bool, max: u32, on_open: BoostOpen, on_me
                             ),
                     ),
             ),
-        )
+            key,
+        ))
         .into_any_element(),
     )
 }

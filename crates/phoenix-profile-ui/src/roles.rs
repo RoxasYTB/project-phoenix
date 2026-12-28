@@ -3,6 +3,7 @@ use gpui::{Context, Div, ParentElement, Pixels, Point, SharedString, Styled, Win
 use phoenix_host::AppHost;
 use phoenix_model::Id;
 use phoenix_theme::{c, generated::idx, role_color, tok, z};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::parts::{FULL_ROLE_ROW_W, ROLE_ROW_W, role_pill_w, roles_fit};
 
@@ -141,7 +142,7 @@ pub fn roles_block<H: RolesHost>(app: &H, guild: Option<Id>, uid: Id, roles: Vec
             .when(label, |d| d.child(div().text_size(z(12.)).line_height(z(16.)).child(phoenix_i18n::t!("profile.add_role"))))
     });
     let dev = app.synced().developer_mode;
-    div().mt(z(2.)).flex().flex_wrap().gap(z(4.)).children(roles.into_iter().take(shown).enumerate().map(|(i, r)| {
+    div().mt(z(2.)).flex().flex_wrap().gap(z(4.)).node("list", || "profile-roles".into()).children(roles.into_iter().take(shown).enumerate().map(|(i, r)| {
         let cap = if all { FULL_ROLE_ROW_W } else if !expanded && shown < total && i >= row2 { second_row } else { ROLE_ROW_W };
         let clipped = widths.get(i).is_some_and(|w| *w > cap);
         let remove = guild.filter(|g| app.role_removable(*g, uid, &r)).map(|g| {
@@ -186,6 +187,7 @@ pub fn roles_block<H: RolesHost>(app: &H, guild: Option<Id>, uid: Id, roles: Vec
             .text_size(z(12.))
             .line_height(z(16.))
             .text_color(c(tok(idx::TEXT_DEFAULT)))
+            .node_opt("badge", phoenix_ui_kit::tag::seq("profile-role-pill"))
             .when(dev, |d| {
                 let role = r.id;
                 d.on_mouse_down(gpui::MouseButton::Right, move |ev, w, cx| {

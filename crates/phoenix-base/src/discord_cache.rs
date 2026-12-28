@@ -1,58 +1,156 @@
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAGIC: [u8; 8] = [0x30, 0x5c, 0x72, 0xa7, 0x1b, 0x6d, 0xfb, 0xfc];
 const EOF_MAGIC: [u8; 8] = [0xd8, 0x41, 0x0d, 0x97, 0x45, 0x6f, 0xfa, 0xf4];
 
+#[cfg(test)]
 fn js_key(head: &[u8]) -> Option<String> {
     asset_key(head, ".js")
 }
 
+#[cfg(test)]
 fn asset_key(head: &[u8], ext: &str) -> Option<String> {
-    if head.len() < 24 || head[..8] != MAGIC {
-        return None;
+    match head_name(head) {
+        Head::Asset(name) => (name.ends_with(ext) && !name.contains('/')).then_some(name),
+        _ => None,
     }
-    let kl = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
-    let key = std::str::from_utf8(head.get(24..24 + kl)?).ok()?;
-    let name = key.rsplit_once("/assets/")?.1;
-    let name = name.split_once('?').map_or(name, |(n, _)| n);
-    (name.ends_with(ext) && !name.contains('/')).then(|| name.to_owned())
 }
 
-pub fn asset_entries(cache: &Path, ext: &str) -> Vec<(String, PathBuf)> {
+enum Head {
+    Asset(String),
+    Other,
+    Unknown,
+}
+
+fn head_name(head: &[u8]) -> Head {
+    if head.len() < 24 || head[..8] != MAGIC {
+        return if head.len() >= 8 && head[..8] != MAGIC { Head::Other } else { Head::Unknown };
+    }
+    let Some(kl) = head[12..16].try_into().ok().map(u32::from_le_bytes).map(|k| k as usize) else { return Head::Unknown };
+    let Some(raw) = head.get(24..24 + kl) else { return Head::Unknown };
+    let Ok(key) = std::str::from_utf8(raw) else { return Head::Other };
+    let Some((_, name)) = key.rsplit_once("/assets/") else { return Head::Other };
+    let name = name.split_once('?').map_or(name, |(n, _)| n);
+    Head::Asset(name.to_owned())
+}
+
+fn read_head(p: &Path) -> Option<Head> {
+    let mut head = [0u8; 1024];
+    let mut f = std::fs::File::open(p).ok()?;
+    let n = f.read(&mut head).unwrap_or(0);
+    Some(head_name(&head[..n]))
+}
+
+fn index_file(cache: &Path) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    cache.hash(&mut h);
+    Some(crate::paths::cache_dir()?.join("discord-cache-keys").join(format!("{:016x}", h.finish())))
+}
+
+fn load_index(file: &Path) -> HashMap<String, Option<String>> {
+    let Ok(text) = std::fs::read_to_string(file) else { return HashMap::new() };
+    text.lines()
+        .map(|l| match l.split_once('\t') {
+            Some((f, n)) => (f.to_owned(), Some(n.to_owned())),
+            None => (l.to_owned(), None),
+        })
+        .collect()
+}
+
+fn save_index(file: &Path, keys: &[(String, Option<String>)]) {
+    let mut text = String::with_capacity(keys.len() * 32);
+    for (f, n) in keys {
+        text.push_str(f);
+        if let Some(n) = n {
+            text.push('\t');
+            text.push_str(n);
+        }
+        text.push('\n');
+    }
+    let Some(dir) = file.parent() else { return };
+    let _ = std::fs::create_dir_all(dir);
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = file.with_extension(format!("tmp{}-{seq}", std::process::id()));
+    if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+fn scan(cache: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(cache) else { return Vec::new() };
+    let file = index_file(cache);
+    let known = file.as_deref().map(load_index).unwrap_or_default();
+    let mut keys = Vec::with_capacity(known.len());
+    let mut changed = false;
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(cache) else { return out };
     for e in rd.flatten() {
-        let p = e.path();
-        if !p.is_file() {
+        let is_file = match e.file_type() {
+            Ok(t) if t.is_symlink() => e.path().is_file(),
+            Ok(t) => t.is_file(),
+            Err(_) => false,
+        };
+        if !is_file {
             continue;
         }
-        let mut head = [0u8; 1024];
-        let Ok(mut f) = std::fs::File::open(&p) else { continue };
-        let n = f.read(&mut head).unwrap_or(0);
-        if let Some(k) = asset_key(&head[..n], ext) {
-            out.push((k, p));
+        let p = e.path();
+        let fname = e.file_name();
+        let fname = fname.to_str().filter(|f| !f.contains(['\t', '\n']));
+        let name = match fname.and_then(|f| known.get(f)) {
+            Some(n) => n.clone(),
+            None => {
+                let head = read_head(&p);
+                let name = match &head {
+                    Some(Head::Asset(n)) => Some(n.clone()),
+                    _ => None,
+                };
+                let settled = match &head {
+                    Some(Head::Asset(n)) => !n.contains(['\t', '\n']),
+                    Some(Head::Other) => true,
+                    _ => false,
+                };
+                if let Some(f) = fname.filter(|_| settled) {
+                    changed = true;
+                    keys.push((f.to_owned(), name.clone()));
+                }
+                if let Some(n) = name {
+                    out.push((n, p));
+                }
+                continue;
+            }
+        };
+        if let Some(f) = fname {
+            keys.push((f.to_owned(), name.clone()));
         }
+        if let Some(n) = name {
+            out.push((n, p));
+        }
+    }
+    if let Some(file) = file
+        && (changed || keys.len() != known.len())
+    {
+        save_index(&file, &keys);
     }
     out
 }
 
+pub fn asset_files(cache: &Path) -> Vec<(String, PathBuf)> {
+    scan(cache)
+}
+
+pub fn asset_entries(cache: &Path, ext: &str) -> Vec<(String, PathBuf)> {
+    scan(cache).into_iter().filter(|(n, _)| n.ends_with(ext) && !n.contains('/')).collect()
+}
+
 pub fn js_entries(cache: &Path) -> Vec<(String, PathBuf)> {
-    let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(cache) else { return Vec::new() };
-    for e in rd.flatten() {
-        let p = e.path();
-        if !p.is_file() {
-            continue;
-        }
-        let mut head = [0u8; 1024];
-        let Ok(mut f) = std::fs::File::open(&p) else { continue };
-        let n = f.read(&mut head).unwrap_or(0);
-        if let Some(k) = js_key(&head[..n]) {
-            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push((len, k, p));
-        }
-    }
+    let mut out: Vec<(u64, String, PathBuf)> = scan(cache)
+        .into_iter()
+        .filter(|(n, _)| n.ends_with(".js") && !n.contains('/'))
+        .filter_map(|(n, p)| Some((std::fs::metadata(&p).ok()?.len(), n, p)))
+        .collect();
     out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     out.into_iter().map(|(_, k, p)| (k, p)).collect()
 }
@@ -157,6 +255,44 @@ mod tests {
         h.extend_from_slice(&[0; 8]);
         h.extend_from_slice(key.as_bytes());
         h
+    }
+
+    fn entry(dir: &Path, file: &str, key: &str) {
+        let mut b = head(key);
+        b.extend_from_slice(b"body");
+        std::fs::write(dir.join(file), b).unwrap();
+    }
+
+    #[test]
+    fn indexed_scan_matches_the_headers_and_follows_the_directory() {
+        let dir = std::env::temp_dir().join(format!("phoenix-cache-index-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        entry(&dir, "aa_0", "1/0/https://discord.com/assets/web.a.js?x=1");
+        entry(&dir, "bb_0", "1/0/https://discord.com/assets/b.css");
+        entry(&dir, "cc_0", "1/0/https://cdn.discordapp.com/avatars/1/a.png");
+        entry(&dir, "dd_0", "1/0/https://discord.com/assets/sounds/d.mp3");
+        std::fs::write(dir.join("ee_0"), &MAGIC[..6]).unwrap();
+        let sorted = |mut v: Vec<(String, PathBuf)>| {
+            v.sort();
+            v
+        };
+        for _ in 0..2 {
+            assert_eq!(js_entries(&dir), vec![("web.a.js".to_owned(), dir.join("aa_0"))]);
+            assert_eq!(asset_entries(&dir, ".css"), vec![("b.css".to_owned(), dir.join("bb_0"))]);
+            assert!(asset_entries(&dir, ".mp3").is_empty());
+            assert_eq!(sorted(asset_files(&dir)).len(), 3);
+        }
+        let index = std::fs::read_to_string(index_file(&dir).unwrap()).unwrap();
+        let mut lines: Vec<&str> = index.lines().collect();
+        lines.sort();
+        assert_eq!(lines, ["aa_0\tweb.a.js", "bb_0\tb.css", "cc_0", "dd_0\tsounds/d.mp3"]);
+        entry(&dir, "ee_0", "1/0/https://discord.com/assets/e.js");
+        std::fs::remove_file(dir.join("aa_0")).unwrap();
+        assert_eq!(js_entries(&dir), vec![("e.js".to_owned(), dir.join("ee_0"))]);
+        let index = std::fs::read_to_string(index_file(&dir).unwrap()).unwrap();
+        assert!(index.contains("ee_0\te.js") && !index.contains("aa_0"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

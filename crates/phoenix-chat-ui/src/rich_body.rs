@@ -31,6 +31,10 @@ pub fn rich_k<H: ChatHost>(entity: &Entity<H>, msg: Id, bi: usize, t: &RichText,
         }
         return el;
     }
+    if edited.is_none() && t.click_ranges.is_empty() {
+        let [styled, probe] = plain_parts::<H>(msg, bi, t);
+        return div().line_height(gpui::relative(1.375)).child(styled).child(probe).into_any_element();
+    }
     let (text, runs) = if edited.is_some() { with_edited(t) } else { (t.text.clone(), t.runs.clone()) };
     let runs = H::hovered_runs(msg, bi, 0, &t.click_ranges, &t.click_targets, &runs).unwrap_or(runs);
     let runs = H::anchor_runs(msg, bi, 0, &runs).unwrap_or(runs);
@@ -113,6 +117,22 @@ pub fn rich_k<H: ChatHost>(entity: &Entity<H>, msg: Id, bi: usize, t: &RichText,
         .child(probe)
         .children(overlay)
         .into_any_element()
+}
+
+pub fn is_plain<H: ChatHost>(t: &RichText) -> bool {
+    t.emoji.is_empty() && !t.has_mention() && !has_code(t, H::mono_font()) && t.click_ranges.is_empty()
+}
+
+pub fn plain_parts<H: ChatHost>(msg: Id, bi: usize, t: &RichText) -> [AnyElement; 2] {
+    let runs = t.runs.clone();
+    let runs = H::hovered_runs(msg, bi, 0, &t.click_ranges, &t.click_targets, &runs).unwrap_or(runs);
+    let runs = H::anchor_runs(msg, bi, 0, &runs).unwrap_or(runs);
+    let sel_bi = selection::BODY_BASE + bi;
+    selection::note(msg.0, sel_bi, t.text.clone(), &[]);
+    let runs = selection::highlight(msg.0, sel_bi, 0, t.text.len(), runs);
+    let styled = StyledText::new(t.text.clone()).with_runs(runs);
+    let probe = selection::probe(styled.layout().clone(), msg.0, sel_bi, 0, t.text.len());
+    [styled.into_any_element(), probe.into_any_element()]
 }
 
 pub fn block<H: ChatHost>(entity: &Entity<H>, msg: Id, bi: usize, b: &RBlock, edited: Option<i64>) -> AnyElement {

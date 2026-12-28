@@ -26,6 +26,7 @@ pub trait MessageExtHost: BurstTipHost<Chat = ChatState> + phoenix_host::SharedH
     fn textarea_menu(area: &Entity<gpui_component::input::TextareaState>, window: &mut Window);
     fn composer_button(id: &'static str, icon: Icon, glyph: f32, hover_bg: bool) -> Stateful<Div>;
     fn thread_author_avatar(&self, thread: Id) -> Option<ImageRef>;
+    fn reaction_access(&self, channel: Id) -> ReactionAccess;
 
     fn retry_send(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>);
     fn discard_local(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>);
@@ -43,7 +44,47 @@ pub trait MessageExtHost: BurstTipHost<Chat = ChatState> + phoenix_host::SharedH
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>);
     fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>);
     fn open_profile(&mut self, user: Id, guild: Option<Id>, pos: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>);
+    fn open_profile_beside(&mut self, user: Id, guild: Option<Id>, pos: Point<Pixels>, beside: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = beside;
+        self.open_profile(user, guild, pos, window, cx);
+    }
     fn open_user_menu(user: Id, guild: Option<Id>, pos: Point<Pixels>, window: &mut Window);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReactionAccess {
+    pub private: bool,
+    pub system_dm: bool,
+    pub lurking: bool,
+    pub timed_out: bool,
+    pub can_add: bool,
+    pub active: bool,
+    pub media_thread: bool,
+}
+
+impl Default for ReactionAccess {
+    fn default() -> Self {
+        Self { private: false, system_dm: false, lurking: false, timed_out: false, can_add: true, active: true, media_thread: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReactionGate {
+    pub creates_off: bool,
+    pub updates_off: bool,
+    pub lurking: bool,
+}
+
+pub fn reaction_gate(a: ReactionAccess) -> ReactionGate {
+    let can_chat = a.private || !a.timed_out;
+    let open = a.active && !a.media_thread;
+    let chat = can_chat && open;
+    let create = (a.private || (can_chat && a.can_add)) && !a.system_dm && open;
+    ReactionGate { creates_off: a.lurking || !chat || !create, updates_off: a.system_dm || a.lurking || !chat || (!a.private && a.timed_out), lurking: a.lurking }
+}
+
+pub fn gate_for<H: MessageExtHost>(app: &H, channel: Id) -> ReactionGate {
+    reaction_gate(app.reaction_access(channel))
 }
 
 fn guild_of<H: MessageExtHost>(app: &H, ch: Id) -> Option<Id> {
@@ -74,6 +115,7 @@ pub fn toolbar_caps<H: MessageExtHost>(app: &H, msg: &Message, shift: bool) -> T
         can_configure_join: guild.is_some() && rules.configure && app.has_permission(guild, MANAGE_GUILD),
         can_reply: rules.reply,
         can_forward: rules.forward && !voice,
+        no_reactions: gate_for(app, msg.channel).creates_off,
     }
 }
 
@@ -144,6 +186,7 @@ pub fn on_right_click<H: MessageExtHost>(entity: &Entity<H>, msg: &Message) -> i
 
 pub fn reactions<H: MessageExtHost>(app: &H, entity: &Entity<H>, msg: &Message, after_accessory: bool) -> AnyElement {
     let (ch, id) = (msg.channel, msg.id);
+    let gate = gate_for(app, ch);
     let mut row = div().tag(move || format!("message-reactions-{}", id.0)).pt(z(if after_accessory { 8. } else { 4. })).pb(z(10.)).mb(z(-8.)).flex().flex_wrap().gap(z(4.)).items_center();
     for (ix, r) in msg.reactions.iter().enumerate() {
         if r.burst_count > 0 {
@@ -153,10 +196,16 @@ pub fn reactions<H: MessageExtHost>(app: &H, entity: &Entity<H>, msg: &Message, 
             row = row.child(normal_pill(app, entity, msg, ix, r));
         }
     }
+    if gate.creates_off {
+        return row.into_any_element();
+    }
     let e = entity.clone();
-    row.child(crate::reactions::AddReaction::new(move |_, cx| {
-        e.update(cx, |a, cx| a.open_emoji_picker(EmojiTarget::Reaction { channel: ch, msg: id }, cx))
-    }))
+    row.child(
+        crate::reactions::AddReaction::new(move |_, cx| {
+            e.update(cx, |a, cx| a.open_emoji_picker(EmojiTarget::Reaction { channel: ch, msg: id }, cx))
+        })
+        .node_id(phoenix_ui_kit::tag::id_for(|| format!("message-reaction-add-{}", id.0))),
+    )
     .into_any_element()
 }
 
@@ -165,8 +214,13 @@ pub fn normal_pill<H: MessageExtHost>(app: &H, entity: &Entity<H>, msg: &Message
     let fade_key = burst_tip::pill_key(ch, id, r, false);
     let (e, e_hover) = (entity.clone(), entity.clone());
     let (rc, rh) = (r.clone(), r.clone());
-    crate::reactions::ReactionPill::new(ix, r.clone(), fade_key, H::reaction_a11y(&r.emoji, r.count, r.me, false), burst_tip::probe(fade_key))
-        .tip(burst_tip::layer(app, entity, msg, r, false))
+    let gate = gate_for(app, ch);
+    let pill = crate::reactions::ReactionPill::new(ix, r.clone(), fade_key, H::reaction_a11y(&r.emoji, r.count, r.me, false), burst_tip::probe(fade_key))
+        .node_id(phoenix_ui_kit::tag::id_for(|| format!("message-reaction-{}-{ix}", id.0)));
+    if gate.updates_off {
+        return pill.read_only(!gate.lurking).into_any_element();
+    }
+    pill.tip(burst_tip::layer(app, entity, msg, r, false))
         .on_hover(move |on, _, cx| burst_tip::on_pill_hover(&e_hover, ch, id, &rh, false, on, cx))
         .on_click(move |window, cx| {
             burst_tip::dismiss::<H>(fade_key);
@@ -182,6 +236,8 @@ pub fn burst_pill<H: MessageExtHost>(app: &H, entity: &Entity<H>, msg: &Message,
     let accent = burst::palette(&r.burst_colors, !phoenix_theme::is_light()).map(|p| p.accent);
     let (e_hover, e_click) = (entity.clone(), entity.clone());
     let (rh, rc) = (r.clone(), r.clone());
+    let gate = gate_for(app, ch);
+    let ro = gate.updates_off;
     let props = crate::reactions::BurstPillProps {
         channel: ch,
         msg: id,
@@ -190,12 +246,13 @@ pub fn burst_pill<H: MessageExtHost>(app: &H, entity: &Entity<H>, msg: &Message,
         fade_key,
         label: H::reaction_a11y(&r.emoji, r.burst_count, r.me_burst, true),
         probe: burst_tip::probe(fade_key),
-        tip: burst_tip::layer(app, entity, msg, r, true),
+        tip: (!ro).then(|| burst_tip::layer(app, entity, msg, r, true)).flatten(),
+        read_only: ro && !gate.lurking,
     };
     crate::reactions::burst_pill(
         props,
         move |on, changed, _, cx| {
-            if changed {
+            if changed && !ro {
                 burst_tip::on_pill_hover(&e_hover, ch, id, &rh, true, on, cx);
             }
             if on && let Some(accent) = accent {
@@ -204,6 +261,9 @@ pub fn burst_pill<H: MessageExtHost>(app: &H, entity: &Entity<H>, msg: &Message,
             }
         },
         move |window, cx| {
+            if ro {
+                return;
+            }
             burst_tip::dismiss::<H>(fade_key);
             window.refresh();
             e_click.update(cx, |a, cx| a.toggle_burst(ch, id, &rc, cx));
@@ -266,8 +326,9 @@ pub fn edit_box<H: MessageExtHost>(app: &H, entity: &Entity<H>, msg: &Message, c
                         .text_size(fz(16.))
                         .line_height(fz(22.))
                         .text_color(c(Palette::TEXT_NORMAL))
+                        .children(crate::format_bar::render(&input, true, cx))
                         .child(
-                            div().mx(z(-4.)).child(
+                            crate::format_bar::track(div().mx(z(-4.)), &input).child(
                                 gpui_component::input::Textarea::new(&input)
                                     .token(crate::rich_input::render_token)
                                     .context_menu({
@@ -375,8 +436,45 @@ pub fn thread_chip<H: MessageExtHost>(app: &H, entity: &Entity<H>, t: &ThreadRef
     })
 }
 
+thread_local! {
+    static AUTHOR_ANCHORS: std::cell::RefCell<std::collections::HashMap<u64, [Option<gpui::Bounds<Pixels>>; 2]>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+pub const AVATAR_ANCHOR: usize = 0;
+pub const NAME_ANCHOR: usize = 1;
+
+pub fn note_author_anchor(msg: Id, slot: usize, b: gpui::Bounds<Pixels>) {
+    AUTHOR_ANCHORS.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 512 {
+            m.clear();
+        }
+        m.entry(msg.0).or_default()[slot] = Some(b);
+    });
+}
+
+pub fn author_anchor(msg: Id, at: Point<Pixels>) -> Option<gpui::Bounds<Pixels>> {
+    AUTHOR_ANCHORS.with(|m| m.borrow().get(&msg.0).and_then(|s| s.iter().flatten().find(|b| b.contains(&at)).copied()))
+}
+
+pub fn anchor_probe(msg: Id, slot: usize) -> impl IntoElement {
+    gpui::canvas(move |b, _, _| note_author_anchor(msg, slot, b), |_, _, _, _| {}).absolute().inset_0()
+}
+
 pub fn open_author<H: MessageExtHost>(entity: &Entity<H>, msg: &Message) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    open_user(entity, msg.author, msg.channel)
+    let e = entity.clone();
+    let (user, ch, id) = (msg.author, msg.channel, msg.id);
+    move |ev, w, cx| {
+        let pos = ev.position();
+        let Some(beside) = author_anchor(id, pos).filter(|_| !ev.modifiers().shift) else {
+            return open_user(&e, user, ch)(ev, w, cx);
+        };
+        cx.stop_propagation();
+        e.update(cx, |a, cx| {
+            let guild = guild_of(a, ch);
+            a.open_profile_beside(user, guild, pos, beside, w, cx)
+        });
+    }
 }
 
 pub fn open_user<H: MessageExtHost>(entity: &Entity<H>, user: Id, ch: Id) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -408,5 +506,30 @@ pub fn open_user_menu<H: MessageExtHost>(entity: &Entity<H>, user: Id, ch: Id) -
         cx.stop_propagation();
         let guild = guild_of(e.read(cx), ch);
         H::open_user_menu(user, guild, ev.position, w);
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::{ReactionAccess, ReactionGate, reaction_gate};
+
+    #[test]
+    fn reactions_follow_the_client_rules() {
+        let open = ReactionAccess::default();
+        assert_eq!(reaction_gate(open), ReactionGate::default());
+        let no_perm = reaction_gate(ReactionAccess { can_add: false, ..open });
+        assert!(no_perm.creates_off && !no_perm.updates_off);
+        let dm = reaction_gate(ReactionAccess { private: true, can_add: false, ..open });
+        assert!(!dm.creates_off && !dm.updates_off);
+        let system = reaction_gate(ReactionAccess { private: true, system_dm: true, ..open });
+        assert!(system.creates_off && system.updates_off);
+        let timeout = reaction_gate(ReactionAccess { timed_out: true, ..open });
+        assert!(timeout.creates_off && timeout.updates_off);
+        let lurk = reaction_gate(ReactionAccess { lurking: true, ..open });
+        assert!(lurk.creates_off && lurk.updates_off && lurk.lurking);
+        let locked = reaction_gate(ReactionAccess { active: false, ..open });
+        assert!(locked.creates_off && locked.updates_off);
+        let media = reaction_gate(ReactionAccess { media_thread: true, ..open });
+        assert!(media.creates_off && media.updates_off);
     }
 }

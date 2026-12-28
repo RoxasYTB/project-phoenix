@@ -440,6 +440,8 @@ pub fn checkbox_option_el(id: impl Into<ElementId>, label: gpui::AnyElement, sel
         )
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .text_size(z(16.))
                 .line_height(z(20.))
                 .text_color(c(tok(idx::TEXT_DEFAULT)))
@@ -478,6 +480,7 @@ pub enum BtnKind {
     Warning,
     Expressive,
     OverlayPrimary,
+    OverlaySecondary,
 }
 
 const MANA_HOVER_MS: u64 = 150;
@@ -485,6 +488,10 @@ const MANA_HOVER_MS: u64 = 150;
 const MANA_GROUP: &str = "mana-btn";
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: BtnKind) -> gpui::Stateful<Div> {
+    button_with_bg(id, label, kind, None)
+}
+
+fn button_with_bg(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: BtnKind, bg_override: Option<gpui::Hsla>) -> gpui::Stateful<Div> {
     use idx::*;
     let [bg, fg, border, hbg, hfg, hborder, abg, afg, aborder] = match kind {
         BtnKind::Secondary => [
@@ -553,6 +560,17 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bt
             CONTROL_OVERLAY_PRIMARY_TEXT_ACTIVE,
             CONTROL_OVERLAY_PRIMARY_BORDER_ACTIVE,
         ],
+        BtnKind::OverlaySecondary => [
+            CONTROL_OVERLAY_SECONDARY_BACKGROUND_DEFAULT,
+            CONTROL_OVERLAY_SECONDARY_TEXT_DEFAULT,
+            CONTROL_OVERLAY_SECONDARY_BORDER_DEFAULT,
+            CONTROL_OVERLAY_SECONDARY_BACKGROUND_HOVER,
+            CONTROL_OVERLAY_SECONDARY_TEXT_HOVER,
+            CONTROL_OVERLAY_SECONDARY_BORDER_HOVER,
+            CONTROL_OVERLAY_SECONDARY_BACKGROUND_ACTIVE,
+            CONTROL_OVERLAY_SECONDARY_TEXT_ACTIVE,
+            CONTROL_OVERLAY_SECONDARY_BORDER_ACTIVE,
+        ],
         BtnKind::CriticalSecondary => [
             CONTROL_CRITICAL_SECONDARY_BACKGROUND_DEFAULT,
             CONTROL_CRITICAL_SECONDARY_TEXT_DEFAULT,
@@ -588,6 +606,8 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bt
     let k = crate::hover::key(("mana-btn", &id));
     let fading = crate::hover::state(k).is_some_and(|(on, at)| on && at.elapsed() < std::time::Duration::from_millis(MANA_HOVER_MS));
     let root = crate::hover::track(crate::a11y::named(div().id(id), gpui::Role::Button, || label.clone()), k).relative();
+    let base_bg = bg_override.unwrap_or_else(|| c(tok(bg)));
+    let hair = crate::viewport::hairline_css();
     let root = if fading {
         root.bg(gpui::transparent_black())
             .text_color(c(tok(hfg)))
@@ -595,7 +615,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bt
             .group(MANA_GROUP)
             .child(crate::hover::fade_layer_pressed(
                 k,
-                c(tok(bg)),
+                base_bg,
                 c(tok(hbg)),
                 Some((MANA_GROUP, c(tok(abg)))),
                 MANA_HOVER_MS,
@@ -606,21 +626,21 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bt
                 k,
                 MANA_HOVER_MS,
                 crate::hover::EASE_OUT,
-                div().absolute().top(z(-1.)).left(z(-1.)).right(z(-1.)).bottom(z(-1.)).rounded(z(8.)).border_1(),
+                div().absolute().top(z(-hair)).left(z(-hair)).right(z(-hair)).bottom(z(-hair)).rounded(z(8.)).border(z(hair)),
                 move |d, t| d.border_color(crate::hover::mix(c(tok(border)), c(tok(hborder)), t)),
             ))
     } else {
-        root.bg(c(tok(bg))).border_color(c(tok(border))).text_color(c(tok(fg))).hover(move |s| s.bg(c(tok(hbg))).text_color(c(tok(hfg))).border_color(c(tok(hborder))))
+        root.bg(base_bg).border_color(c(tok(border))).text_color(c(tok(fg))).hover(move |s| s.bg(c(tok(hbg))).text_color(c(tok(hfg))).border_color(c(tok(hborder))))
     };
     root.flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .h(z(40.))
+        .h(z(38. + hair * 2.))
         .min_w(z(100.))
         .px(z(14.67))
         .rounded(z(8.))
-        .border_1()
+        .border(z(hair))
         .active(move |s| s.bg(c(tok(abg))).text_color(c(tok(afg))).border_color(c(tok(aborder))))
         .cursor_pointer()
         .text_size(z(16.))
@@ -630,6 +650,9 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bt
         .max_w_full()
         .node_opt("button", nid)
         .map(|d| {
+            if label.is_empty() {
+                return d;
+            }
             let text = div().relative().min_w_0().truncate().child(label);
             if fading {
                 d.child(crate::hover::eased_fade(k, MANA_HOVER_MS, crate::hover::EASE_OUT, text, move |d, t| {
@@ -642,6 +665,28 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Bt
 }
 
 pub fn button_icon(id: impl Into<ElementId>, icon: &'static str, label: impl Into<SharedString>, kind: BtnKind) -> gpui::Stateful<Div> {
+    button_icon_sized(id, icon, 20., label, kind, None)
+}
+
+pub fn button_icon_sm(id: impl Into<ElementId>, icon: &'static str, label: impl Into<SharedString>, kind: BtnKind) -> gpui::Stateful<Div> {
+    button_icon_sized(id, icon, 16., label, kind, None)
+        .h(z(30. + crate::viewport::hairline_css() * 2.))
+        .min_w(z(0.))
+        .px(z(11.))
+        .text_size(z(14.))
+        .line_height(z(18.))
+}
+
+pub fn button_icon_sm_bg(id: impl Into<ElementId>, icon: &'static str, label: impl Into<SharedString>, kind: BtnKind, bg: gpui::Hsla) -> gpui::Stateful<Div> {
+    button_icon_sized(id, icon, 16., label, kind, Some(bg))
+        .h(z(30. + crate::viewport::hairline_css() * 2.))
+        .min_w(z(0.))
+        .px(z(11.))
+        .text_size(z(14.))
+        .line_height(z(18.))
+}
+
+fn button_icon_sized(id: impl Into<ElementId>, icon: &'static str, icon_px: f32, label: impl Into<SharedString>, kind: BtnKind, bg_override: Option<gpui::Hsla>) -> gpui::Stateful<Div> {
     let fg = match kind {
         BtnKind::Secondary => idx::CONTROL_SECONDARY_TEXT_DEFAULT,
         BtnKind::Primary => idx::CONTROL_PRIMARY_TEXT_DEFAULT,
@@ -651,18 +696,19 @@ pub fn button_icon(id: impl Into<ElementId>, icon: &'static str, label: impl Int
         BtnKind::Warning => idx::CONTROL_PRIMARY_TEXT_DEFAULT,
         BtnKind::Expressive => idx::CONTROL_EXPRESSIVE_TEXT_DEFAULT,
         BtnKind::OverlayPrimary => idx::CONTROL_OVERLAY_PRIMARY_TEXT_DEFAULT,
+        BtnKind::OverlaySecondary => idx::CONTROL_OVERLAY_SECONDARY_TEXT_DEFAULT,
     };
     let label: SharedString = label.into();
     let id: ElementId = id.into();
     if let Some(n) = crate::tag::id_for(|| format!("button-{id}")) {
         crate::tag::note_text(&n, &label);
     }
-    let b = button(id, SharedString::default(), kind);
-    b.gap(z(4.)).child(gpui::svg().path(phoenix_theme::icons::path(icon)).flex_none().size(z(20.)).text_color(c(tok(fg)))).child(label)
+    let b = button_with_bg(id, SharedString::default(), kind, bg_override);
+    b.gap(z(4.)).child(gpui::svg().path(phoenix_theme::icons::path(icon)).flex_none().size(z(icon_px)).text_color(c(tok(fg)))).child(label)
 }
 
 pub fn button_sm(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: BtnKind) -> gpui::Stateful<Div> {
-    button(id, label, kind).h(z(32.)).min_w(z(60.)).px(z(10.67)).text_size(z(14.)).line_height(z(18.))
+    button(id, label, kind).h(z(30. + crate::viewport::hairline_css() * 2.)).min_w(z(60.)).px(z(10.67)).text_size(z(14.)).line_height(z(18.))
 }
 
 pub fn select_field(id: impl Into<ElementId>, value: impl Into<SharedString>) -> gpui::Stateful<Div> {

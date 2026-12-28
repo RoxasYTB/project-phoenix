@@ -47,6 +47,12 @@ impl AnyView {
         self.into_element().cached(style)
     }
 
+    /// Like [`AnyView::cached`], but the height comes from the view's own content: the view
+    /// is laid out inline whenever it renders, and a replay keeps the height it had then.
+    pub fn cached_fit(self, style: StyleRefinement) -> ViewElement<AnyView> {
+        self.into_element().cached_fit(style)
+    }
+
     /// Convert this to a weak handle.
     pub fn downgrade(&self) -> AnyWeakView {
         AnyWeakView {
@@ -258,6 +264,14 @@ impl<T: Render> Entity<T> {
     pub fn cached(self, style: StyleRefinement) -> ViewElement<Entity<T>> {
         ViewElement::with_type_name(self, type_name::<T>()).cached(style)
     }
+
+    /// Like [`Entity::cached`], but the height comes from the entity's own content: the view
+    /// is laid out inline whenever it renders, and a replay keeps the height it had then.
+    /// `style` must lay out like the root element the view renders, apart from its height.
+    #[track_caller]
+    pub fn cached_fit(self, style: StyleRefinement) -> ViewElement<Entity<T>> {
+        ViewElement::with_type_name(self, type_name::<T>()).cached_fit(style)
+    }
 }
 
 /// The element type for [`View`] implementations. Wraps a `View` and hooks it
@@ -267,6 +281,8 @@ pub struct ViewElement<V: View> {
     view: Option<V>,
     entity_id: Option<EntityId>,
     cached_style: Option<StyleRefinement>,
+    fit: bool,
+    inline_accessed: Option<FxHashSet<EntityId>>,
     layout_id: Option<LayoutId>,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
@@ -290,6 +306,8 @@ impl<V: View> ViewElement<V> {
         ViewElement {
             entity_id,
             cached_style: None,
+            fit: false,
+            inline_accessed: None,
             layout_id: None,
             #[cfg(feature = "profiler")]
             view_type_name,
@@ -312,6 +330,12 @@ impl<V: View> ViewElement<V> {
         self.cached_style = Some(style);
         self
     }
+
+    pub(crate) fn cached_fit(mut self, style: StyleRefinement) -> Self {
+        self.cached_style = Some(style);
+        self.fit = true;
+        self
+    }
 }
 
 impl<V: View> IntoElement for ViewElement<V> {
@@ -326,6 +350,12 @@ struct ViewElementState {
     prepaint_range: Range<PrepaintStateIndex>,
     paint_range: Range<PaintIndex>,
     cache_key: ViewElementCacheKey,
+    /// The draw in which the view was last prepainted on its own. A cached view nested in
+    /// a view that was replayed keeps the ranges of an older frame, so it can only be
+    /// replayed again when it was prepainted in the previous draw.
+    drawn: u64,
+    /// The height a fit view had when it last rendered, used to lay it out when it is replayed.
+    fit_height: Option<Pixels>,
     /// The entities the view accessed while it was last drawn, in any phase,
     /// restored when its prepaint is reused so the window stays subscribed.
     accessed_entities: FxHashSet<EntityId>,
@@ -375,7 +405,7 @@ impl<V: View> Element for ViewElement<V> {
 
     fn request_layout(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
@@ -385,9 +415,11 @@ impl<V: View> Element for ViewElement<V> {
             #[cfg(feature = "profiler")]
             let start = window.window_profiler.begin_view();
             let view = &mut self.view;
+            let fit = self.fit.then_some(&mut self.inline_accessed).zip(id);
             let layout = request_layout_view(
                 entity_id,
                 self.cached_style.as_ref(),
+                fit,
                 window,
                 cx,
                 &mut |window, cx| render_view(view.take().unwrap(), window, cx),
@@ -427,6 +459,8 @@ impl<V: View> Element for ViewElement<V> {
                 bounds,
                 self.layout_id,
                 element,
+                self.fit,
+                self.inline_accessed.take(),
                 window,
                 cx,
                 &mut |window, cx| render_view(self.view.take().unwrap(), window, cx),
@@ -492,6 +526,7 @@ impl Render for EmptyView {
 fn request_layout_view(
     entity_id: EntityId,
     cached_style: Option<&StyleRefinement>,
+    fit: Option<(&mut Option<FxHashSet<EntityId>>, &GlobalElementId)>,
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
@@ -502,6 +537,41 @@ fn request_layout_view(
             Some(style) if !caching_disabled => {
                 let mut root_style = Style::default();
                 root_style.refine(style);
+                if let Some((inline_accessed, global_id)) = fit {
+                    let height = if window.dirty_views.contains(&entity_id) || window.refreshing {
+                        None
+                    } else {
+                        window.with_element_state::<ViewElementState, _>(global_id, |state, window| {
+                            let state = state.unwrap_or_else(|| ViewElementState {
+                                prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
+                                paint_range: PaintIndex::default()..PaintIndex::default(),
+                                cache_key: ViewElementCacheKey {
+                                    bounds: Bounds::default(),
+                                    placement: None,
+                                    content_mask: ContentMask { bounds: Bounds::default() },
+                                    text_style: TextStyle::default(),
+                                    opacity: 1.,
+                                },
+                                drawn: 0,
+                                fit_height: None,
+                                accessed_entities: FxHashSet::default(),
+                            });
+                            let height = state.fit_height.filter(|_| state.drawn + 1 == window.draw_count);
+                            (height, state)
+                        })
+                    };
+                    match height {
+                        Some(height) => root_style.size.height = height.into(),
+                        None => {
+                            let ((layout_id, element), accessed) = cx.detect_accessed_entities(|cx| {
+                                let mut element = render(window, cx);
+                                (element.request_layout(window, cx), element)
+                            });
+                            *inline_accessed = Some(accessed);
+                            return (layout_id, Some(element));
+                        }
+                    }
+                }
                 let layout_id = window.request_layout(root_style, None, cx);
                 (layout_id, None)
             }
@@ -535,6 +605,8 @@ fn prepaint_view(
     bounds: Bounds<Pixels>,
     layout_id: Option<LayoutId>,
     element: &mut Option<AnyElement>,
+    fit: bool,
+    inline_accessed: Option<FxHashSet<EntityId>>,
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
@@ -542,7 +614,44 @@ fn prepaint_view(
     window.set_view_id(entity_id);
     window.with_rendered_view(entity_id, |window| {
         if let Some(mut element) = element.take() {
-            element.prepaint(window, cx);
+            let Some(accessed) = inline_accessed else {
+                element.prepaint(window, cx);
+                return Some(element);
+            };
+            let content_mask = window.content_mask();
+            let placement = layout_id.map(|id| {
+                (
+                    window.layout_unsnapped_origin(id),
+                    window.layout_size_unsnapped(id),
+                    window.layout_device_size_unsnapped(id),
+                )
+            });
+            let text_style = window.text_style();
+            let opacity = window.element_opacity();
+            let prepaint_start = window.prepaint_index();
+            let (_, more) = cx.detect_accessed_entities(|cx| element.prepaint(window, cx));
+            let prepaint_end = window.prepaint_index();
+            let mut accessed_entities = accessed;
+            accessed_entities.extend(more);
+            window.with_element_state::<ViewElementState, _>(global_id.unwrap(), |_, window| {
+                (
+                    (),
+                    ViewElementState {
+                        accessed_entities,
+                        prepaint_range: prepaint_start..prepaint_end,
+                        paint_range: PaintIndex::default()..PaintIndex::default(),
+                        drawn: window.draw_count,
+                        fit_height: Some(bounds.size.height),
+                        cache_key: ViewElementCacheKey {
+                            bounds,
+                            placement,
+                            content_mask,
+                            text_style,
+                            opacity,
+                        },
+                    },
+                )
+            });
             return Some(element);
         }
 
@@ -570,7 +679,9 @@ fn prepaint_view(
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
+                    && element_state.drawn + 1 == window.draw_count
                 {
+                    element_state.drawn = window.draw_count;
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
                     cx.entities
@@ -581,7 +692,10 @@ fn prepaint_view(
                     return (None, element_state);
                 }
 
-                let refreshing = mem::replace(&mut window.refreshing, true);
+                // PHOENIX PATCH (nested cached views): a view rendered again no longer forces
+                // `refreshing` on its subtree, so a cached view nested inside it (the member
+                // list inside the chat pane) is replayed when it is clean, exactly like the
+                // cached views under the root, which is rendered again every frame.
                 let prepaint_start = window.prepaint_index();
                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
                     let mut element = render(window, cx);
@@ -593,13 +707,15 @@ fn prepaint_view(
                         }
                         None => bounds.size,
                     };
-                    element.layout_as_root(Size::<AvailableSpace>::from(available), window, cx);
+                    let laid_out = element.layout_as_root(Size::<AvailableSpace>::from(available), window, cx);
+                    if fit && laid_out.height != bounds.size.height {
+                        window.on_next_frame(move |_, cx| cx.notify(entity_id));
+                    }
                     element.prepaint_at(bounds.origin, window, cx);
                     element
                 });
 
                 let prepaint_end = window.prepaint_index();
-                window.refreshing = refreshing;
 
                 (
                     Some(element),
@@ -607,6 +723,8 @@ fn prepaint_view(
                         accessed_entities,
                         prepaint_range: prepaint_start..prepaint_end,
                         paint_range: PaintIndex::default()..PaintIndex::default(),
+                        drawn: window.draw_count,
+                        fit_height: fit.then_some(bounds.size.height),
                         cache_key: ViewElementCacheKey {
                             bounds,
                             placement,

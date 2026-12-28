@@ -1,8 +1,8 @@
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Body, RestClient, moderation::rfc3339};
+use super::{Body, MOBILE_NETWORK_TYPE, RestClient, context, moderation::rfc3339};
 use crate::error::Result;
 use crate::models::{Channel, ChannelId, GuildId, Message, MessageId, ReactionEmoji, Snowflake};
 
@@ -12,12 +12,39 @@ pub fn emoji_source_path(emoji: u64) -> String {
     format!("/emojis/{emoji}/source")
 }
 
-pub fn forward_body(channel: ChannelId, message: MessageId, guild: Option<GuildId>, nonce: u64) -> Value {
-    let mut r = json!({ "type": REFERENCE_FORWARD, "channel_id": channel, "message_id": message });
-    if let Some(g) = guild {
-        r["guild_id"] = json!(g);
+#[derive(Serialize)]
+struct ForwardReference {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guild_id: Option<GuildId>,
+    channel_id: ChannelId,
+    message_id: MessageId,
+    #[serde(rename = "type")]
+    kind: u8,
+}
+
+#[derive(Serialize)]
+struct ForwardWire {
+    mobile_network_type: &'static str,
+    content: &'static str,
+    nonce: String,
+    tts: bool,
+    message_reference: ForwardReference,
+    flags: u64,
+}
+
+fn forward_wire(channel: ChannelId, message: MessageId, guild: Option<GuildId>, nonce: u64) -> ForwardWire {
+    ForwardWire {
+        mobile_network_type: MOBILE_NETWORK_TYPE,
+        content: "",
+        nonce: nonce.to_string(),
+        tts: false,
+        message_reference: ForwardReference { guild_id: guild, channel_id: channel, message_id: message, kind: REFERENCE_FORWARD },
+        flags: 0,
     }
-    json!({ "message_reference": r, "nonce": nonce.to_string(), "content": "", "flags": 0, "tts": false })
+}
+
+pub fn forward_body(channel: ChannelId, message: MessageId, guild: Option<GuildId>, nonce: u64) -> Value {
+    serde_json::to_value(forward_wire(channel, message, guild, nonce)).unwrap_or_default()
 }
 
 pub fn greet_body(sticker: Snowflake, channel: ChannelId, message: MessageId, guild: Option<GuildId>) -> Value {
@@ -87,16 +114,24 @@ struct Created {
 
 impl RestClient {
     pub async fn forward_message(&self, to: ChannelId, from: ChannelId, message: MessageId, guild: Option<GuildId>) -> Result<Message> {
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        self.call(Method::POST, &format!("/channels/{to}/messages"), Body::Json(forward_body(from, message, guild, nonce << 22))).await
+        let wire = forward_wire(from, message, guild, Snowflake::next_nonce().0);
+        let body = Body::Ordered(serde_json::to_value(&wire)?, serde_json::to_vec(&wire)?);
+        let extra = context::location(Some("forwarding"));
+        let _queue = self.inner.send_queue.lock().await;
+        let (_, bytes) = self.raw_with(Method::POST, &format!("/channels/{to}/messages"), body, 0, &extra).await?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     pub async fn greet(&self, sticker: Snowflake, channel: ChannelId, message: MessageId, guild: Option<GuildId>) -> Result<Message> {
-        self.call(Method::POST, &format!("/channels/{channel}/greet"), Body::Json(greet_body(sticker, channel, message, guild))).await
+        let extra = context::location(Some("greet"));
+        let (_, bytes) = self.raw_with(Method::POST, &format!("/channels/{channel}/greet"), Body::Json(greet_body(sticker, channel, message, guild)), 0, &extra).await?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     pub async fn greet_wave(&self, channel: ChannelId, sticker: Snowflake) -> Result<Message> {
-        self.call(Method::POST, &format!("/channels/{channel}/greet"), Body::Json(wave_body(sticker))).await
+        let extra = context::location(Some("send_wave"));
+        let (_, bytes) = self.raw_with(Method::POST, &format!("/channels/{channel}/greet"), Body::Json(wave_body(sticker)), 0, &extra).await?;
+        Ok(serde_json::from_slice(&bytes)?)
     }
 
     pub async fn create_thread_from_message(&self, channel: ChannelId, message: MessageId, name: &str) -> Result<Channel> {
@@ -152,12 +187,63 @@ mod tests {
     #[test]
     fn forward() {
         let v = forward_body(Snowflake(1), Snowflake(2), Some(Snowflake(3)), 42);
+        assert_eq!(v["mobile_network_type"], "unknown");
         assert_eq!(v["message_reference"]["type"], 1);
         assert_eq!(v["message_reference"]["message_id"], "2");
         assert_eq!(v["message_reference"]["channel_id"], "1");
         assert_eq!(v["message_reference"]["guild_id"], "3");
         assert_eq!(v["nonce"], "42");
+        assert_eq!(v["tts"], false);
+        assert_eq!(v["flags"], 0);
         assert!(forward_body(Snowflake(1), Snowflake(2), None, 1)["message_reference"].get("guild_id").is_none());
+        let wire = String::from_utf8(serde_json::to_vec(&forward_wire(Snowflake(1), Snowflake(2), Some(Snowflake(3)), 42)).unwrap()).unwrap();
+        assert_eq!(
+            wire,
+            r#"{"mobile_network_type":"unknown","content":"","nonce":"42","tts":false,"message_reference":{"guild_id":"3","channel_id":"1","message_id":"2","type":1},"flags":0}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn forward_message_uses_discord_epoch_nonce_and_forwarding_context() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let (head, len) = loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(h) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..h]).into_owned();
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .unwrap_or(0);
+                    if buf.len() >= h + 4 + len {
+                        break (head, len);
+                    }
+                }
+            };
+            let start = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let body = buf[start..start + len].to_vec();
+            let msg = r#"{"id":"99","channel_id":"7","content":"","author":{"id":"1","username":"me"},"timestamp":"2026-12-08T00:00:00+00:00","attachments":[]}"#;
+            let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{msg}", msg.len());
+            sock.write_all(resp.as_bytes()).await.unwrap();
+            (head, body)
+        });
+        let rest = RestClient::with_base(Some("t".into()), crate::ClientProperties::linux_desktop(), format!("http://{addr}"));
+        let m = rest.forward_message(Snowflake(7), Snowflake(1), Snowflake(2), Some(Snowflake(3))).await.unwrap();
+        assert_eq!(m.id, Snowflake(99));
+        let (head, body) = server.await.unwrap();
+        assert!(head.contains("eyJsb2NhdGlvbiI6ImZvcndhcmRpbmcifQ=="), "{head}");
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["mobile_network_type"], "unknown");
+        let n: u64 = v["nonce"].as_str().unwrap().parse().unwrap();
+        let ms = Snowflake(n).timestamp_ms();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        assert!(now.abs_diff(ms) < 5_000, "forward nonce timestamp drifted: {ms} vs {now}");
     }
 
     #[test]

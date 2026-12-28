@@ -9,6 +9,7 @@ use regex::{Captures, Regex};
 pub const FSI: char = '\u{2068}';
 pub const PDI: char = '\u{2069}';
 pub const IS_VOICE_MESSAGE: u64 = 1 << 13;
+pub const SPOILER_CHANNEL: u64 = 1 << 21;
 const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,6 +145,20 @@ pub fn fallback(m: &api::Message) -> String {
         Some(a) => phoenix_i18n::t!("notif.uploaded", filename = attachment_name(a)).to_string(),
         None => String::new(),
     }
+}
+
+pub fn spoiler_body(m: &api::Message) -> String {
+    let key = match m.attachments.as_slice() {
+        [] => "notif.spoiler_message",
+        [a] if m.content.trim().is_empty() => match a.content_type.as_deref().unwrap_or_default() {
+            "image/gif" => "notif.spoiler_gif",
+            t if t.starts_with("image/") => "notif.spoiler_image",
+            t if t.starts_with("video/") => "notif.spoiler_video",
+            _ => "notif.spoiler_attachments",
+        },
+        _ => "notif.spoiler_attachments",
+    };
+    phoenix_i18n::t!(key).to_string()
 }
 
 fn poll_question(m: &api::Message) -> Option<String> {

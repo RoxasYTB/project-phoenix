@@ -20,6 +20,7 @@ pub struct UserRelation {
 
 pub struct VoiceMenu {
     pub watch: Option<MenuItem>,
+    pub moves: Option<MenuItem>,
     pub mods: Vec<MenuItem>,
 }
 
@@ -28,6 +29,7 @@ pub trait UserMenuHost: MenusHost {
     fn user_in_voice(&self, user: Id) -> bool;
     fn note_label(&self, user: Id) -> &'static str;
     fn can_manage_role(&self, guild: Id, role: &Role) -> bool;
+    fn can_manage_user(&self, guild: Id, user: Id) -> bool;
     fn voice_menu(&self, user: Id, guild: Option<Id>, e: &Entity<Self>) -> VoiceMenu;
     fn local_voice_items(&self, user: Id, tile: bool, cx: &mut Context<Self>) -> Vec<MenuItem>;
     fn app_command_items(&self, e: &Entity<Self>, user: Id, guild: Id, dismiss: Dismiss, cx: &mut Context<Self>) -> Vec<MenuItem>;
@@ -46,6 +48,7 @@ struct Open {
     guild: Option<Id>,
     pos: Point<Pixels>,
     tile: bool,
+    media: bool,
 }
 
 thread_local! {
@@ -61,12 +64,17 @@ pub fn close() -> bool {
 }
 
 pub fn open(user: Id, guild: Option<Id>, pos: Point<Pixels>, window: &mut Window) {
-    OPEN.with(|o| *o.borrow_mut() = Some(Open { user, guild, pos, tile: false }));
+    OPEN.with(|o| *o.borrow_mut() = Some(Open { user, guild, pos, tile: false, media: false }));
+    window.refresh();
+}
+
+pub fn open_media(user: Id, guild: Option<Id>, pos: Point<Pixels>, window: &mut Window) {
+    OPEN.with(|o| *o.borrow_mut() = Some(Open { user, guild, pos, tile: false, media: true }));
     window.refresh();
 }
 
 pub fn open_tile(user: Id, guild: Option<Id>, pos: Point<Pixels>, window: &mut Window) {
-    OPEN.with(|o| *o.borrow_mut() = Some(Open { user, guild, pos, tile: true }));
+    OPEN.with(|o| *o.borrow_mut() = Some(Open { user, guild, pos, tile: true, media: true }));
     window.refresh();
 }
 
@@ -95,10 +103,6 @@ pub fn render<H: UserMenuHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElemen
     }
     let voice = app.voice_menu(u, g, &e);
     let mut items = Vec::new();
-    if let Some(w) = voice.watch {
-        items.push(w);
-        items.push(MenuItem::Separator);
-    }
     items.push(act(&e, phoenix_i18n::t!("menu.profile"), Rc::new(move |a: &mut H, _, _, cx| a.open_profile_modal(u, cx))));
     if app.selected_channel().is_some() {
         items.push(act(&e, phoenix_i18n::t!("menu.mention"), Rc::new(move |a: &mut H, _, w, cx| a.insert_mention(format!("<@{}>", u.0), w, cx))));
@@ -108,8 +112,8 @@ pub fn render<H: UserMenuHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElemen
     }
     let rel = app.relation(u);
     let bot = app.user(u).is_some_and(|x| x.bot);
-    if !me && !bot && !rel.blocked {
-        items.push(act(&e, phoenix_i18n::t!("menu.call"), Rc::new(move |a: &mut H, _, _, cx| a.open_call_ui(u, cx))));
+    if !me && !bot && rel.friend && !rel.blocked {
+        items.push(act(&e, phoenix_i18n::t!("menu.start_call"), Rc::new(move |a: &mut H, _, _, cx| a.open_call_ui(u, cx))));
     }
     if !me && !app.streamer_hides_info() {
         items.push(
@@ -120,8 +124,11 @@ pub fn render<H: UserMenuHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElemen
     if !me && rel.friend {
         items.push(act(&e, phoenix_modals_ui::nickname::friend_title(rel.nicknamed), Rc::new(move |a: &mut H, _, _, cx| a.open_friend_nickname(u, cx))));
     }
+    if let Some(w) = voice.watch {
+        items.push(w);
+    }
     items.push(MenuItem::Separator);
-    if app.user_in_voice(u) {
+    if o.media && app.user_in_voice(u) {
         let local = app.local_voice_items(u, o.tile, cx);
         if me {
             items.extend(local.into_iter().take(2));
@@ -132,7 +139,7 @@ pub fn render<H: UserMenuHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElemen
     if let Some(gid) = g {
         if me {
             items.push(act(&e, phoenix_i18n::t!("menu.edit_server_profile"), Rc::new(move |a: &mut H, _, _, cx| a.open_server_profile(gid, cx))));
-        } else if app.has_permission(Some(gid), MANAGE_NICKNAMES) {
+        } else if app.has_permission(Some(gid), MANAGE_NICKNAMES) && app.can_manage_user(gid, u) {
             items.push(act(&e, phoenix_i18n::t!("menu.change_nickname"), Rc::new(move |a: &mut H, _, _, cx| a.open_nickname(gid, Some(u), cx))));
         }
         let apps = app.app_command_items(&e, u, gid, dismiss.clone(), cx);
@@ -174,6 +181,7 @@ pub fn render<H: UserMenuHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElemen
             }));
         }
     }
+    let mut roles_shown = false;
     if let Some(gid) = g {
         let manage = app.has_permission(Some(gid), MANAGE_ROLES);
         let has = app.member_roles(gid, u);
@@ -196,7 +204,14 @@ pub fn render<H: UserMenuHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElemen
         if !rows.is_empty() {
             items.push(MenuItem::Separator);
             items.push(MenuItem::submenu(phoenix_i18n::t!("menu.roles"), rows));
+            roles_shown = true;
         }
+    }
+    if let Some(m) = voice.moves {
+        if !roles_shown {
+            items.push(MenuItem::Separator);
+        }
+        items.push(m);
     }
     let mut moderation = app.moderation_items(u, g, &e);
     if !voice.mods.is_empty() {

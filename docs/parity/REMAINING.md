@@ -28,8 +28,8 @@ Catégories :
 | call-view : aperçus d'appel, pièce jointe | `V` du module 448368 (en cache, `73d5fba3085633c7.js`) : textes bloqué / ignoré / épinglé / autocollant / commande / vocal / composants v2 / « Clique pour voir les pièces jointes », icônes de fin et de transfert | dcc9aa26 |
 | call-view : poignée de redimensionnement de l'appel MP | tracée : module 587837 → `resizeHandle_poo5Jt` (module 50031), géométrie déjà juste | dcc9aa26 |
 | settings : logo Nitro hors Nitro Squad | wordmark du module 224016 extrait au runtime (`settings/nitro-wordmark`, `fill-rule` du `<g>` conservé), 160×40 mb 4 | 270492c4 |
-| settings : popout de couleur du tag | `NW`/`VN` (saturation, teinte, hex, colonne Secondaire si `C9` ≥ 2) ; ⚠ PATCH à la fermeture, hex en lecture seule, pipette inerte | 5083ea27, 0873b032 |
-| settings : A2F, clés de sécurité | liste en GET, « Ajouter » = POST refusé par la garde + toast `xSCvBf` ; ⚠ menu « … » d'une clé non construit | b3b2ad43 |
+| settings : popout de couleur du tag | `NW`/`VN` (saturation, teinte, hex, colonne Secondaire si `C9` ≥ 2) ; ✅ hex éditable et pipette branchée (11/12) | 5083ea27, 0873b032 |
+| settings : A2F, clés de sécurité | liste en GET, « Ajouter » = POST refusé par la garde + toast `xSCvBf` ; ✅ menu « … » d'une clé construit (11/12) | b3b2ad43 |
 | settings : recherche dans les pages personnalisées | haut de Voix & Vidéo filtré ; ⚠ termes cachés des `useSearchTerms` non mappés | 61804d8f, 3781b244 |
 | popouts : puce de tag de la Mod View | déjà faite (a8bb91f1), doc corrigé | 9a2d37de |
 | report : `share_with_parents` / `settings_upsells` | tracés (conditions, textes) mais non construits : ado + Centre familial, et sous-type du signalement absent du nœud | a07df836 (doc) |
@@ -118,7 +118,7 @@ Reste :
 | modale des réactions : couleur de l'effet Super | `getEmojiColors` : image de l'émoji 32 px (perso `emojis/{id}.png?size=32`, Unicode : twemoji), 1 pixel sur 10, alpha ≥ 125, sans le quasi-blanc, MMCQ 5 couleurs (`avatar_color::palette`), la première sert d'accent ; l'émoji reste masqué pendant le calcul | `853bbaf8e88952d2.js` (`er`, `K.D_` → `673375.getEmojiColors` → `515718.S4` / `u(i,5,10)`) |
 
 Reste :
-- infobulle des pilules normales (« X a réagi avec… », 500 ms) : même mécanisme, pas encore branchée ;
+- ✅ (11/12) infobulle des pilules normales (« X a réagi avec… », 500 ms) : branchée ;
 - secousse : le compteur et l'image de l'effet ne pivotent pas ;
 - couleur de l'en-tête pour un émoji Unicode : le client échantillonne le SVG twemoji (canvas 128 px si l'image n'a pas de taille), Phoenix le PNG 72 px ; les teintes sont plates, la couleur dominante est la même.
 

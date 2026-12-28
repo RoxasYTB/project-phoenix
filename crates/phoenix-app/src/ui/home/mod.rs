@@ -32,12 +32,24 @@ pub fn main_pane(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Pho
     page
 }
 
+fn framed_top(page: AnyElement) -> AnyElement {
+    div()
+        .size_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .border_t(crate::theme::z(phoenix_ui_kit::viewport::hairline_css()))
+        .border_color(crate::theme::c(crate::theme::tok(crate::theme::generated::idx::APP_FRAME_BORDER)))
+        .child(page)
+        .into_any_element()
+}
+
 fn page_content(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp>) -> AnyElement {
     if let Some(call) = crate::ui::call_view::render(app, window, cx) {
         return call;
     }
     if crate::ui::discovery::current().is_some() {
-        return crate::ui::discovery::page(app, window, cx);
+        return framed_top(crate::ui::discovery::page(app, window, cx));
     }
     if let Some(page) = crate::ui::guide::render(app, cx) {
         return page;
@@ -56,13 +68,13 @@ fn page_content(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Phoe
             .into_any_element();
     }
     if app.sel.guild.is_none() && app.nav.home == HomeView::Shop {
-        return crate::ui::shop_page::render(app, window, cx);
+        return framed_top(crate::ui::shop_page::render(app, window, cx));
     }
     if app.sel.guild.is_none() && app.nav.home == HomeView::Quests {
-        return crate::ui::quests_page::render(app, window, cx);
+        return framed_top(crate::ui::quests_page::render(app, window, cx));
     }
     if app.sel.guild.is_none() && app.nav.home == HomeView::Nitro {
-        return nitro::render(app, window, cx);
+        return framed_top(nitro::render(app, window, cx));
     }
     if app.side.favorites_view && app.sel.channel.is_none() {
         return crate::ui::favorites::empty_page(cx);
@@ -93,7 +105,11 @@ pub fn overlay(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Phoen
 
 impl PhoenixApp {
     pub fn on_nav_event(&mut self, ev: NavEvent, _cx: &mut Context<Self>) {
-        let threads_changed = matches!(ev, NavEvent::Snapshot { .. } | NavEvent::ThreadUpsert(_) | NavEvent::ThreadDelete(_));
+        let threads_changed = match &ev {
+            NavEvent::Snapshot { .. } | NavEvent::ThreadUpsert(_) | NavEvent::ThreadDelete(_) => true,
+            NavEvent::ThreadActive(t) => self.sel.channel == Some(t.id),
+            _ => false,
+        };
         let extras = matches!(ev, NavEvent::Extras(_) | NavEvent::Snapshot { .. });
         self.nav.apply(ev);
         if threads_changed || extras {
@@ -156,6 +172,9 @@ impl PhoenixApp {
             self.select_guild(None, cx);
         }
         self.remember_chat_position();
+        if view == HomeView::Shop {
+            phoenix_shop_ui::game_shop::close_game_shop();
+        }
         self.nav.home = view;
         self.chat.create_thread = None;
         self.sel.channel = None;

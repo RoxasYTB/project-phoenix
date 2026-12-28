@@ -26,6 +26,7 @@ use crate::{
     PinchEvent, Pixels, Point, Render, ScrollEvent, SharedString, Size, Style, StyleRefinement,
     Styled, Task, TooltipId, TouchPhase, Visibility, Window, WindowControlArea, point, px, size,
 };
+use crate::window::HitboxMouseListener;
 use collections::HashMap;
 use gpui_util::ResultExt;
 use refineable::Refineable;
@@ -60,7 +61,7 @@ pub struct GroupStyle {
 
     /// The specific style refinement that this group would apply
     /// to its children.
-    pub style: Box<StyleRefinement>,
+    pub style: PooledStyle,
 }
 
 /// An event for when a drag is moving over this element, with the given state type.
@@ -129,7 +130,7 @@ impl Interactivity {
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_down_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseDownEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && event.button == button
                     && hitbox.is_hovered(window)
@@ -148,7 +149,7 @@ impl Interactivity {
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_down_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseDownEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Capture && hitbox.is_hovered(window) {
                     (listener)(event, window, cx)
                 }
@@ -164,7 +165,7 @@ impl Interactivity {
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_down_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseDownEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
                     (listener)(event, window, cx)
                 }
@@ -180,7 +181,7 @@ impl Interactivity {
         listener: impl Fn(&MousePressureEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_pressure_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MousePressureEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
                     (listener)(event, window, cx)
                 }
@@ -196,7 +197,7 @@ impl Interactivity {
         listener: impl Fn(&MousePressureEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_pressure_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MousePressureEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Capture && hitbox.is_hovered(window) {
                     (listener)(event, window, cx)
                 }
@@ -213,7 +214,7 @@ impl Interactivity {
         listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_up_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseUpEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && event.button == button
                     && hitbox.is_hovered(window)
@@ -232,7 +233,7 @@ impl Interactivity {
         listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_up_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseUpEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Capture && hitbox.is_hovered(window) {
                     (listener)(event, window, cx)
                 }
@@ -248,7 +249,7 @@ impl Interactivity {
         listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_up_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseUpEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
                     (listener)(event, window, cx)
                 }
@@ -265,7 +266,7 @@ impl Interactivity {
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_down_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseDownEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Capture
                     && !window.has_active_prompt()
                     && !hitbox.contains(&window.mouse_position())
@@ -286,7 +287,7 @@ impl Interactivity {
         listener: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_up_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseUpEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Capture
                     && event.button == button
                     && !hitbox.is_hovered(window)
@@ -305,7 +306,7 @@ impl Interactivity {
         listener: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_move_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseMoveEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
                     (listener)(event, window, cx);
                 }
@@ -321,7 +322,7 @@ impl Interactivity {
         listener: impl Fn(&MouseExitEvent, &mut Window, &mut App) + 'static,
     ) {
         self.mouse_exit_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseExitEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
                     (listener)(event, window, cx);
                 }
@@ -340,7 +341,7 @@ impl Interactivity {
         listener: impl Fn(&FileDropEvent, &mut Window, &mut App) + 'static,
     ) {
         self.file_drop_exit_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<FileDropEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && matches!(event, FileDropEvent::Exited)
                     && hitbox.id.is_hovered_ignoring_last_input(window)
@@ -364,7 +365,7 @@ impl Interactivity {
         T: 'static,
     {
         self.mouse_move_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<MouseMoveEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Capture
                     && let Some(drag) = &cx.active_drag
                     && drag.value.as_ref().type_id() == TypeId::of::<T>()
@@ -389,7 +390,7 @@ impl Interactivity {
     /// See [`Context::listener`](crate::Context::listener) to get access to a view's state from this callback.
     pub fn on_scroll(&mut self, listener: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static) {
         self.scroll_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<ScrollEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     (listener)(event, window, cx);
                 }
@@ -410,7 +411,7 @@ impl Interactivity {
     /// See [`Context::listener`](crate::Context::listener) to get access to a view's state from this callback.
     pub fn on_pinch(&mut self, listener: impl Fn(&PinchEvent, &mut Window, &mut App) + 'static) {
         self.pinch_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<PinchEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
                     (listener)(event, window, cx);
                 }
@@ -426,7 +427,7 @@ impl Interactivity {
         listener: impl Fn(&BackGestureEvent, &mut Window, &mut App) + 'static,
     ) {
         self.back_gesture_listeners
-            .push(Box::new(move |event, phase, hitbox, window, cx| {
+            .push(hitbox_listener::<BackGestureEvent>(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
                     (listener)(event, window, cx);
                     window.prevent_default();
@@ -443,7 +444,7 @@ impl Interactivity {
         listener: impl Fn(&PinchEvent, &mut Window, &mut App) + 'static,
     ) {
         self.pinch_listeners
-            .push(Box::new(move |event, phase, _hitbox, window, cx| {
+            .push(hitbox_listener::<PinchEvent>(move |event, phase, _hitbox, window, cx| {
                 if phase == DispatchPhase::Capture {
                     (listener)(event, window, cx);
                 } else {
@@ -868,7 +869,7 @@ pub trait InteractiveElement: Sized {
             self.interactivity().hover_style.is_none(),
             "hover style already set"
         );
-        self.interactivity().hover_style = Some(Box::new(f(StyleRefinement::default())));
+        self.interactivity().hover_style = Some(f(StyleRefinement::default()).into());
         self
     }
 
@@ -880,7 +881,7 @@ pub trait InteractiveElement: Sized {
     ) -> Self {
         self.interactivity().group_hover_style = Some(GroupStyle {
             group: group_name.into(),
-            style: Box::new(f(StyleRefinement::default())),
+            style: f(StyleRefinement::default()).into(),
         });
         self
     }
@@ -1263,7 +1264,7 @@ pub trait InteractiveElement: Sized {
             TypeId::of::<S>(),
             GroupStyle {
                 group: group_name.into(),
-                style: Box::new(f(StyleRefinement::default())),
+                style: f(StyleRefinement::default()).into(),
             },
         ));
         self
@@ -1321,7 +1322,7 @@ pub trait InteractiveElement: Sized {
     where
         Self: Sized,
     {
-        self.interactivity().focus_style = Some(Box::new(f(StyleRefinement::default())));
+        self.interactivity().focus_style = Some(f(StyleRefinement::default()).into());
         self
     }
 
@@ -1331,7 +1332,7 @@ pub trait InteractiveElement: Sized {
     where
         Self: Sized,
     {
-        self.interactivity().in_focus_style = Some(Box::new(f(StyleRefinement::default())));
+        self.interactivity().in_focus_style = Some(f(StyleRefinement::default()).into());
         self
     }
 
@@ -1343,7 +1344,7 @@ pub trait InteractiveElement: Sized {
     where
         Self: Sized,
     {
-        self.interactivity().focus_visible_style = Some(Box::new(f(StyleRefinement::default())));
+        self.interactivity().focus_visible_style = Some(f(StyleRefinement::default()).into());
         self
     }
 }
@@ -1609,7 +1610,7 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     where
         Self: Sized,
     {
-        self.interactivity().active_style = Some(Box::new(f(StyleRefinement::default())));
+        self.interactivity().active_style = Some(f(StyleRefinement::default()).into());
         self
     }
 
@@ -1624,7 +1625,7 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     {
         self.interactivity().group_active_style = Some(GroupStyle {
             group: group_name.into(),
-            style: Box::new(f(StyleRefinement::default())),
+            style: f(StyleRefinement::default()).into(),
         });
         self
     }
@@ -1761,28 +1762,33 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     }
 }
 
-pub(crate) type MouseDownListener =
-    Box<dyn Fn(&MouseDownEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
-pub(crate) type MouseUpListener =
-    Box<dyn Fn(&MouseUpEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
-pub(crate) type MousePressureListener =
-    Box<dyn Fn(&MousePressureEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
-pub(crate) type MouseMoveListener =
-    Box<dyn Fn(&MouseMoveEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
-pub(crate) type MouseExitListener =
-    Box<dyn Fn(&MouseExitEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+pub(crate) type MouseDownListener = HitboxMouseListener;
+pub(crate) type MouseUpListener = HitboxMouseListener;
+pub(crate) type MousePressureListener = HitboxMouseListener;
+pub(crate) type MouseMoveListener = HitboxMouseListener;
+pub(crate) type MouseExitListener = HitboxMouseListener;
+pub(crate) type FileDropExitListener = HitboxMouseListener;
+pub(crate) type ScrollListener = HitboxMouseListener;
+pub(crate) type PinchListener = HitboxMouseListener;
+pub(crate) type BackGestureListener = HitboxMouseListener;
 
-pub(crate) type FileDropExitListener =
-    Box<dyn Fn(&FileDropEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
-
-pub(crate) type ScrollListener =
-    Box<dyn Fn(&ScrollEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
-
-pub(crate) type PinchListener =
-    Box<dyn Fn(&PinchEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
-
-pub(crate) type BackGestureListener =
-    Box<dyn Fn(&BackGestureEvent, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static>;
+// PHOENIX PATCH (hitbox mouse listeners): the listener is boxed once, already erased to the
+// window's `&dyn Any` form, so paint hands it to the window with its hitbox as is.
+fn hitbox_listener<E: 'static>(
+    listener: impl Fn(&E, DispatchPhase, &Hitbox, &mut Window, &mut App) + 'static,
+) -> HitboxMouseListener {
+    Box::new(
+        move |event: &dyn Any,
+              phase: DispatchPhase,
+              hitbox: &Hitbox,
+              window: &mut Window,
+              cx: &mut App| {
+            if let Some(event) = event.downcast_ref::<E>() {
+                listener(event, phase, hitbox, window, cx)
+            }
+        },
+    )
+}
 
 pub(crate) type ClickListener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -2196,6 +2202,74 @@ pub(crate) struct AriaProperties {
     pub(crate) column_count: Option<usize>,
 }
 
+// PHOENIX PATCH (pooled styles): every element boxes its base style (and its hover, focus
+// and active styles), and the whole tree is rebuilt each frame. The boxes of dropped
+// elements are reset and kept for the next elements built on the same thread instead of
+// going back to the allocator.
+const BASE_STYLE_POOL_CAP: usize = 4096;
+
+thread_local! {
+    static BASE_STYLE_POOL: RefCell<Vec<Box<StyleRefinement>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A boxed style of an element, taken from and given back to a per-thread pool.
+pub struct PooledStyle(mem::ManuallyDrop<Box<StyleRefinement>>);
+
+impl Default for PooledStyle {
+    fn default() -> Self {
+        let pooled = BASE_STYLE_POOL
+            .try_with(|pool| pool.borrow_mut().pop())
+            .ok()
+            .flatten();
+        Self(mem::ManuallyDrop::new(
+            pooled.unwrap_or_else(|| Box::new(StyleRefinement::default())),
+        ))
+    }
+}
+
+impl From<StyleRefinement> for PooledStyle {
+    fn from(style: StyleRefinement) -> Self {
+        let mut base = Self::default();
+        *base = style;
+        base
+    }
+}
+
+impl Clone for PooledStyle {
+    fn clone(&self) -> Self {
+        Self::from((**self).clone())
+    }
+}
+
+impl std::ops::Deref for PooledStyle {
+    type Target = StyleRefinement;
+
+    fn deref(&self) -> &StyleRefinement {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for PooledStyle {
+    fn deref_mut(&mut self) -> &mut StyleRefinement {
+        &mut self.0
+    }
+}
+
+impl Drop for PooledStyle {
+    fn drop(&mut self) {
+        // SAFETY: the box is taken once, here, and `self` is not used afterwards.
+        let mut style = unsafe { mem::ManuallyDrop::take(&mut self.0) };
+        *style = StyleRefinement::default();
+        let _ = BASE_STYLE_POOL.try_with(|pool| {
+            if let Ok(mut pool) = pool.try_borrow_mut()
+                && pool.len() < BASE_STYLE_POOL_CAP
+            {
+                pool.push(style);
+            }
+        });
+    }
+}
+
 /// The interactivity struct. Powers all of the general-purpose
 /// interactivity in the `Div` element.
 #[derive(Default)]
@@ -2219,13 +2293,13 @@ pub struct Interactivity {
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
     /// by focus, active, etc.
-    pub base_style: Box<StyleRefinement>,
-    pub(crate) focus_style: Option<Box<StyleRefinement>>,
-    pub(crate) in_focus_style: Option<Box<StyleRefinement>>,
-    pub(crate) focus_visible_style: Option<Box<StyleRefinement>>,
-    pub(crate) hover_style: Option<Box<StyleRefinement>>,
+    pub base_style: PooledStyle,
+    pub(crate) focus_style: Option<PooledStyle>,
+    pub(crate) in_focus_style: Option<PooledStyle>,
+    pub(crate) focus_visible_style: Option<PooledStyle>,
+    pub(crate) hover_style: Option<PooledStyle>,
     pub(crate) group_hover_style: Option<GroupStyle>,
-    pub(crate) active_style: Option<Box<StyleRefinement>>,
+    pub(crate) active_style: Option<PooledStyle>,
     pub(crate) group_active_style: Option<GroupStyle>,
     pub(crate) drag_over_styles: Vec<(
         TypeId,
@@ -2290,10 +2364,10 @@ impl Interactivity {
             cx,
             |inspector_state: &mut Option<DivInspectorState>, _window| {
                 if let Some(inspector_state) = inspector_state {
-                    self.base_style = inspector_state.base_style.clone();
+                    *self.base_style = (*inspector_state.base_style).clone();
                 } else {
                     *inspector_state = Some(DivInspectorState {
-                        base_style: self.base_style.clone(),
+                        base_style: Box::new((*self.base_style).clone()),
                         bounds: Default::default(),
                         content_size: Default::default(),
                     })
@@ -2864,66 +2938,39 @@ impl Interactivity {
         }
 
         for listener in self.mouse_down_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         for listener in self.mouse_up_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         for listener in self.mouse_pressure_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &MousePressureEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         for listener in self.mouse_move_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         for listener in self.mouse_exit_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &MouseExitEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         for listener in self.file_drop_exit_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &FileDropEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         for listener in self.scroll_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         for listener in self.pinch_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         for listener in self.back_gesture_listeners.drain(..) {
-            let hitbox = hitbox.clone();
-            window.on_mouse_event(move |event: &BackGestureEvent, phase, window, cx| {
-                listener(event, phase, &hitbox, window, cx);
-            })
+            window.on_hitbox_mouse_event(hitbox.clone(), listener);
         }
 
         if self.hover_style.is_some()
@@ -2976,7 +3023,7 @@ impl Interactivity {
             }
         }
 
-        let drag_cursor_style = self.base_style.as_ref().mouse_cursor;
+        let drag_cursor_style = self.base_style.mouse_cursor;
 
         let mut drag_listener = mem::take(&mut self.drag_listener);
         let drop_listeners = mem::take(&mut self.drop_listeners);

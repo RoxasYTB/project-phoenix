@@ -18,8 +18,8 @@ impl MosaicHost for PhoenixApp {
     fn favorite_in_media(id: SharedString, gif: NewFavoriteGif, group: SharedString, cx: &App) -> AnyElement {
         gpui::IntoElement::into_any_element(super::gif_favorite::in_media(id, gif, group, cx))
     }
-    fn media_bar(a: &Attachment, group: SharedString, width: f32, visual: bool) -> Option<AnyElement> {
-        super::media_actions::bar(a, group, width, visual)
+    fn media_bar(a: &Attachment, group: SharedString, width: f32, visual: bool, single: bool) -> Option<AnyElement> {
+        super::media_actions::bar(a, group, width, visual, single)
     }
 }
 

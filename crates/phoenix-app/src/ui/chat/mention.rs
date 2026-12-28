@@ -27,6 +27,6 @@ pub fn click(entity: &Entity<PhoenixApp>, m: &Mention, window: &mut Window, cx: 
             entity.update(cx, |a, cx| crate::deeplink::open_channel_link(a, guild, channel, message, cx));
             window.refresh();
         }
-        Mention::Role(_) | Mention::Everyone | Mention::Here => {}
+        Mention::Role(_) | Mention::Everyone | Mention::Here | Mention::Game(_) => {}
     }
 }

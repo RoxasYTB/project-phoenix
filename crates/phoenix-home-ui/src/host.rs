@@ -26,6 +26,10 @@ pub trait FriendsHost: AppHost + phoenix_host::SharedHost + crate::slices::UiSli
     );
     fn confirm_clear_pending(&mut self, count: usize, cx: &mut Context<Self>);
     fn open_spam_requests(&mut self, cx: &mut Context<Self>);
+    fn side_panel_channel(&self) -> Option<Id>;
+    fn side_panel_replied(&self) -> bool;
+    fn request_side_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement>;
+    fn close_side_panel(&mut self, cx: &mut Context<Self>);
     fn ensure_dm_profile(&self, user: Id, cx: &mut Context<Self>);
     fn show_overlay(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
         self.nav_mut().open_overlay(overlay);

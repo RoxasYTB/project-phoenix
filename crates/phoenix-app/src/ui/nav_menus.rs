@@ -101,6 +101,23 @@ impl NavBuildHost for PhoenixApp {
         self.entrance_sound_for(channel).is_some()
     }
 
+    fn spoiler_revealed(&self, channel: Id) -> bool {
+        self.nav.extras.get(&channel).is_some_and(|e| e.spoiler) && crate::ui::join_flow::spoiler_agreed(channel)
+    }
+
+    fn rehide_spoiler(&mut self, channel: Id, cx: &mut Context<Self>) {
+        crate::ui::join_flow::set_spoiler_agreed(channel, false);
+        cx.notify();
+    }
+
+    fn voice_status_set(&self, channel: Id) -> bool {
+        crate::voice::start_time::status(channel.0).is_some_and(|s| !s.trim().is_empty())
+    }
+
+    fn clear_voice_status(&mut self, channel: Id, cx: &mut Context<Self>) {
+        self.clear_voice_channel_status(channel, cx);
+    }
+
     fn guild_tag_chip(&self, guild: Id) -> Option<AnyElement> {
         let (tag, badge) = crate::ui::modals::guild_tag::tag_of(self, guild)?;
         let chip = crate::ui::modals::guild_tag::chip(guild, &tag, badge.as_deref(), &crate::ui::modals::guild_tag::MENU_CHIP);
@@ -250,6 +267,10 @@ impl NavBuildHost for PhoenixApp {
 
     fn open_report_raid(&mut self, guild: Id, cx: &mut Context<Self>) {
         PhoenixApp::open_report_raid(self, guild, cx)
+    }
+
+    fn open_report_guild(&mut self, guild: Id, cx: &mut Context<Self>) {
+        PhoenixApp::open_report(self, phoenix_api::rest::reporting::ReportTarget::Guild { guild: phoenix_api::models::Snowflake(guild.0) }, cx)
     }
 
     fn mark_nav_read(&mut self, target: Target, cx: &mut Context<Self>) {

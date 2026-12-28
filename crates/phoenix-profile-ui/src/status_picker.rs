@@ -236,6 +236,7 @@ pub fn accounts_submenu<H: StatusHost>(app: &H, cx: &mut Context<H>) -> gpui::St
         .shadow_lg()
         .flex()
         .flex_col()
+        .node("menu", || "accounts-submenu".into())
         .on_hover(|h, w, _| {
             if !*h {
                 set_accounts_sub(false, w)
@@ -298,7 +299,7 @@ pub fn pop_group(rows: Vec<AnyElement>) -> gpui::Div {
     g
 }
 
-pub fn status_submenu<H: StatusHost>(app: &H, cx: &mut Context<H>) -> gpui::Stateful<gpui::Div> {
+pub fn status_submenu<H: StatusHost>(cx: &mut Context<H>) -> gpui::Stateful<gpui::Div> {
     let bg = c(tok(idx::BACKGROUND_SURFACE_HIGHER));
     let mut menu = div()
         .id("status-sub")
@@ -307,11 +308,12 @@ pub fn status_submenu<H: StatusHost>(app: &H, cx: &mut Context<H>) -> gpui::Stat
         .p(z(8.))
         .rounded(z(8.))
         .bg(bg)
-        .border_1()
+        .border(z(phoenix_ui_kit::viewport::hairline_css()))
         .border_color(c(tok(idx::BORDER_SUBTLE)))
         .shadow_lg()
         .flex()
         .flex_col()
+        .node("menu", || "status-submenu".into())
         .on_hover(|h, w, _| {
             if !*h {
                 set_sub(false, w)
@@ -321,29 +323,37 @@ pub fn status_submenu<H: StatusHost>(app: &H, cx: &mut Context<H>) -> gpui::Stat
         if k == 1 {
             menu = menu.child(div().h(z(1.)).my(z(8.)).bg(c(tok(idx::BORDER_SUBTLE))));
         }
-        let selected = app.self_presence() == p;
         menu = menu.child(
             div()
                 .id(("status-item", k))
                 .p(z(8.))
                 .min_h(z(36.))
-                .rounded(z(4.))
+                .rounded(z(2.))
                 .flex()
-                .items_start()
+                .items_center()
                 .cursor_pointer()
                 .text_size(z(14.))
                 .line_height(z(18.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c(tok(idx::INTERACTIVE_TEXT_HOVER)))
-                .when(selected, |d| d.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
                 .hover(|s| s.bg(c(tok(idx::INTERACTIVE_BACKGROUND_HOVER))))
+                .node("menuitem", move || {
+                    format!(
+                        "status-item-{}",
+                        match p {
+                            Presence::Online => "online",
+                            Presence::Idle => "idle",
+                            Presence::Dnd => "dnd",
+                            Presence::Offline => "invisible",
+                        }
+                    )
+                })
                 .on_click(cx.listener(move |a, _, _, cx| a.set_own_status(p, cx)))
                 .child(div().size(z(20.)).mr(z(8.)).flex_none().flex().items_center().justify_center().child(status_dot(p, 10., bg)))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .pt(z(1.))
                         .child(status_label(p))
                         .children(desc.map(|d| {
                             div()
@@ -354,7 +364,17 @@ pub fn status_submenu<H: StatusHost>(app: &H, cx: &mut Context<H>) -> gpui::Stat
                                 .text_color(c(tok(idx::TEXT_MUTED)))
                                 .child(phoenix_i18n::t!(d))
                         })),
-                ),
+                )
+                .when(k > 0, |d| {
+                    d.child(
+                        div()
+                            .ml(z(8.))
+                            .size(z(20.))
+                            .flex_none()
+                            .node("icon", move || format!("status-caret-{k}"))
+                            .child(svg().path(phoenix_theme::icons::path("chevron-right")).size(z(20.)).text_color(c(tok(idx::TEXT_MUTED)))),
+                    )
+                }),
         );
     }
     menu

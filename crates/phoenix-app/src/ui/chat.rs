@@ -63,6 +63,18 @@ pub(crate) use phoenix_chat_ui::tk;
 pub use phoenix_chat_ui::row::*;
 pub use phoenix_chat_ui::message_bits::{discovery_notice_text, edited_marker, edited_overlay, embed_player, format_time_tooltip, time_tooltip};
 
+const MIN_CHAT_W: f32 = 320.;
+
+static MEMBERS_FIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn members_fit() -> bool {
+    MEMBERS_FIT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn members_fit_in(chat_w: gpui::Pixels) -> bool {
+    chat_w - z(crate::theme::m::member_list_w()) >= z(MIN_CHAT_W)
+}
+
 pub fn render(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp>, in_voice_panel: bool) -> impl IntoElement {
     let entity = cx.entity();
     skeleton::set_window_height(f32::from(window.viewport_size().height));
@@ -81,6 +93,9 @@ pub fn render(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp
     let mod_view = crate::ui::mod_view::render(app, window, cx);
     let search_width = crate::ui::search::results_width();
     let chat_w = crate::ui::search::chat_width(window);
+    let members_fit = members_fit_in(chat_w);
+    MEMBERS_FIT.store(members_fit, std::sync::atomic::Ordering::Relaxed);
+    let show_members = show_members && members_fit;
     let (thread_width, thread_floating) = phoenix_forum_ui::thread_resize::sidebar_layout(in_voice_panel, chat_w, crate::ui::thread_resize::saved());
     let thread_max = chat_w - z(THREAD_SIDEBAR_RESERVED_W);
     let thread_sidebar = if search_results {
@@ -107,7 +122,11 @@ pub fn render(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp
             if crate::ui::call_view::private_split(app) {
                 d.children(crate::ui::call_view::render_private(app, phoenix_chat_ui::header::header(app, cx, false), window, cx))
             } else {
-                d.child(phoenix_chat_ui::header::header(app, cx, in_voice_panel)).children(crate::ui::dm_call::render(app, cx))
+                let header = match app.regions.as_ref().filter(|_| !in_voice_panel) {
+                    Some(r) => r.header(),
+                    None => phoenix_chat_ui::header::header(app, cx, in_voice_panel).into_any_element(),
+                };
+                d.child(header).children(crate::ui::dm_call::render(app, cx))
             }
         })
         .child(
@@ -132,31 +151,31 @@ pub fn render(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp
                         .children(thread_banner::render(app, cx))
                         .children(crate::ui::join_flow::verification_banner(app, cx))
                         .children(phoenix_chat_ui::header::discovery_notice(app, cx))
-                        .children(crate::ui::join_flow::nsfw_gate(app, cx))
                         .child(
                             crate::ui::a11y::named(div().id("chat-messages"), gpui::Role::List, || crate::t!("a11y.messages_in", name = a11y_channel()))
                                 .flex_1()
                                 .min_h_0()
                                 .relative()
-                                .pr(z(16.))
                                 .mb(z(-16.))
                                 .on_mouse_down(gpui::MouseButton::Left, selection::on_down)
-                                .child(rows::keep_anchor(entity.clone(), row))
-                                .child(rows::measure_ahead(entity.clone(), row))
-                                .child(
-                                    list(app.lists.message_list.clone(), move |ix, _w, cx| row(&entity, ix, cx))
-                                        .size_full()
-                                        .pb(z(16.)),
-                                )
+                                .map(|d| match app.regions.as_ref() {
+                                    Some(r) => d.child(r.messages()),
+                                    None => d.children(message_list_parts(entity.clone(), app.lists.message_list.clone())),
+                                })
                                 .child(rows::load_when_visible(cx.entity()))
                                 .child(selection::listener(app.lists.message_list.clone()))
                                 .children(scrollbar::auto_scrollbar(&app.lists.message_list, app.sel.channel.map_or(0, |c| c.0)))
                                 .children(panels::new_messages_bar(app, cx))
                                 .children(panels::jump_bar(app, cx)),
                         )
-                        .child(composer::render(app, window, cx))
+                        .child(match app.regions.as_ref().filter(|_| !in_voice_panel) {
+                            Some(r) => r.composer(),
+                            None => composer::render(app, window, cx),
+                        })
                         .children(panels::drop_overlay(app, file_drop::Zone::Chat, app.sel.channel, cx))
-                        .children(crate::ui::forum::render(app, cx)),
+                        .children(crate::ui::forum::render(app, cx))
+                        .children(crate::ui::join_flow::nsfw_gate(app, cx))
+                        .children(crate::ui::join_flow::spoiler_gate(app, cx)),
                 )
                 .when(search_results && !has_split, |d| d.child(div().flex_none().w(search_width)))
                 .when(show_members && !search_results, |d| match app.regions.as_ref() {
@@ -214,6 +233,18 @@ pub fn render(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp
     } else {
         main.into_any_element()
     }
+}
+
+fn message_list_parts(entity: Entity<PhoenixApp>, state: gpui::ListState) -> [AnyElement; 3] {
+    [
+        rows::keep_anchor(entity.clone(), row),
+        rows::measure_ahead(entity.clone(), row),
+        list(state, move |ix, _w, cx| row(&entity, ix, cx)).size_full().pr(z(16.)).pb(z(16.)).into_any_element(),
+    ]
+}
+
+pub(crate) fn message_list(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
+    div().size_full().children(message_list_parts(cx.entity(), app.lists.message_list.clone())).into_any_element()
 }
 
 fn row(entity: &Entity<PhoenixApp>, ix: usize, cx: &mut App) -> AnyElement {

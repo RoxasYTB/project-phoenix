@@ -1,4 +1,6 @@
-use gpui::{InteractiveElement, SharedString, Styled, img, px};
+use gpui::{InteractiveElement, SharedString, Styled, div, img, px};
+
+use crate::tag::Tag as _;
 pub use phoenix_model::deco::{url};
 
 pub const RATIO: f32 = 1.2;
@@ -11,6 +13,11 @@ pub fn geometry(size: f32) -> (f32, f32) {
 pub fn layer(src: SharedString, size: f32) -> gpui::Stateful<gpui::Img> {
     let (off, side) = geometry(size);
     img(src.clone()).id(phoenix_media::anim_id(&src)).absolute().left(px(off)).top(px(off)).size(px(side))
+}
+
+pub fn marker(size: f32, id: String) -> gpui::Div {
+    let (off, side) = geometry(size);
+    div().absolute().left(px(off)).top(px(off)).size(px(side)).node("decoration", move || id)
 }
 
 pub fn animated(url: &str) -> Option<SharedString> {

@@ -1,6 +1,10 @@
 use crate::ui::chat::state::ChatActionsHost;
 use super::*;
 
+thread_local! {
+    static COUNTED: std::cell::RefCell<std::collections::VecDeque<crate::model::Id>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
 impl PhoenixApp {
     pub(crate) fn render_msg(&self, m: &Message, prev: Option<&Message>) -> RenderedMessage {
         let revealed = |i: usize| self.view.revealed.contains(&(m.id, i));
@@ -74,24 +78,30 @@ impl PhoenixApp {
 
     pub fn append_message(&mut self, m: Message, cx: &mut Context<Self>) {
         crate::tts::on_message(self, &m);
+        self.count_thread_message(&m, cx);
         if self.take_echo(&m, cx) {
             return;
         }
         ui::chat::welcome::record_message(self, &m);
         let ch = m.channel;
         let selected = self.sel.channel == Some(ch);
-        let mention = m.content.contains(&format!("<@{}>", self.me.id.0)) && !self.nav.is_blocked(m.author);
+        let mention = phoenix_backend::reducers::events::pings_me(&m, self.me.id) && !self.nav.is_blocked(m.author);
         if let Some(t) = self.composing.typing.get_mut(&ch) {
             t.retain(|(u, _)| *u != m.author);
         }
         if self.messages.get(&ch).is_some_and(|e| e.detached) {
             if selected {
-                self.chat_note_incoming(false, m.timestamp);
+                let own = m.author == self.me.id;
+                self.chat_note_incoming(ch, m.id, own, m.timestamp);
+                if !own {
+                    self.note_selected_unread(ch, m.author, mention);
+                }
             }
             cx.notify();
             return;
         }
-        let Some(mut entry) = self.messages.remove(&ch) else {
+        let in_open_thread = self.chat.thread.as_ref().is_some_and(|t| t.thread.id == ch);
+        let Some(mut entry) = self.messages.remove(&ch).or_else(|| in_open_thread.then(ChannelMessages::default)) else {
             if let Some(c) = self.channels.get_mut(&ch) {
                 c.unread = true;
                 if mention {
@@ -105,7 +115,7 @@ impl PhoenixApp {
             return;
         }
         let r = self.render_msg(&m, entry.msgs.last());
-        let (own, ts) = (m.author == self.me.id, m.timestamp);
+        let (own, ts, msg_id, author) = (m.author == self.me.id, m.timestamp, m.id, m.author);
         entry.msgs.push(m);
         entry.rendered.push(r);
         if !selected && entry.msgs.len() > phoenix_chat_ui::history_cache::MAX_BG_CHANNEL_MSGS {
@@ -118,8 +128,13 @@ impl PhoenixApp {
         self.messages.insert(ch, entry);
         if selected {
             ui::chat::rows::insert(&self.lists.message_list, len, 1);
-            self.chat_note_incoming(own, ts);
-        } else if let Some(c) = self.channels.get_mut(&ch) {
+            self.chat_note_incoming(ch, msg_id, own, ts);
+            if !own && !self.is_reading_channel(ch) {
+                self.note_selected_unread(ch, author, mention);
+            }
+        } else if (!in_open_thread || !self.window_focused)
+            && let Some(c) = self.channels.get_mut(&ch)
+        {
             c.unread = true;
         }
         self.update_typing_label();
@@ -148,6 +163,61 @@ impl PhoenixApp {
             return;
         };
         self.replace_message(m, cx);
+    }
+
+    pub(crate) fn count_thread_message(&mut self, m: &crate::model::Message, cx: &mut Context<Self>) {
+        let thread = m.channel;
+        if m.id == thread {
+            return;
+        }
+        let parent = match self.channels.get(&thread) {
+            Some(c) => c.parent,
+            None => self.messages.iter().find(|(_, e)| e.index_of(thread).is_some()).map(|(ch, _)| *ch),
+        };
+        let in_forum = self.parity.forums.values().any(|v| v.posts.iter().chain(v.archived.iter()).any(|p| p.thread == thread));
+        let starter_at = parent
+            .and_then(|p| self.messages.get(&p))
+            .and_then(|e| e.msgs.iter().position(|s| s.thread.as_ref().is_some_and(|t| t.id == thread)));
+        if starter_at.is_none() && !in_forum {
+            return;
+        }
+        let fresh = COUNTED.with_borrow_mut(|seen| {
+            if seen.contains(&m.id) {
+                return false;
+            }
+            if seen.len() >= 256 {
+                seen.pop_front();
+            }
+            seen.push_back(m.id);
+            true
+        });
+        if !fresh {
+            return;
+        }
+        if in_forum {
+            for v in self.parity.forums.values_mut() {
+                for p in v.posts.iter_mut().chain(v.archived.iter_mut()).filter(|p| p.thread == thread) {
+                    p.message_count += 1;
+                    p.last_message = Some(m.id);
+                }
+            }
+            cx.notify();
+        }
+        let (Some(p), Some(ix)) = (parent, starter_at) else { return };
+        let Some(starter) = self.messages.get_mut(&p).and_then(|e| e.msgs.get_mut(ix)) else { return };
+        if let Some(t) = starter.thread.as_mut() {
+            t.message_count += 1;
+        }
+        let starter = starter.clone();
+        let user = self.users.get(&m.author);
+        let name = m
+            .author_nick
+            .clone()
+            .or_else(|| user.map(|u| if u.display_name.is_empty() { u.name.clone() } else { u.display_name.clone() }))
+            .unwrap_or_default();
+        let avatar = user.map(|u| u.avatar.clone()).unwrap_or(crate::model::ImageRef::Default(0));
+        crate::thread_recent::set(thread, crate::thread_recent::Recent { author: m.author, name, avatar, content: m.content.clone(), ts: m.timestamp });
+        self.replace_message(starter, cx);
     }
 
     pub(crate) fn rerender_mentions_of(&mut self, users: &[u64]) {

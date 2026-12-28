@@ -399,6 +399,8 @@ pub struct Message {
     pub sticker_items: Vec<StickerItem>,
     #[serde(default, deserialize_with = "null_default")]
     pub soundboard_sounds: Vec<MessageSoundboardSound>,
+    #[serde(default, deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
+    pub mention_games: Vec<MentionGame>,
     #[serde(default)]
     pub thread: Option<Box<Channel>>,
     #[serde(default, deserialize_with = "null_default", skip_serializing_if = "Vec::is_empty")]
@@ -425,6 +427,13 @@ pub struct Message {
     pub purchase_notification: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<User>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct MentionGame {
+    pub id: Snowflake,
+    #[serde(default, deserialize_with = "null_default")]
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

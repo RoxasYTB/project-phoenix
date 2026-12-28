@@ -29,6 +29,10 @@ pub trait DmProfileHost: DmPanelHost + HeaderHost + ToolbarHost + VoiceCardHost 
     fn answer_game_request(&mut self, user: Id, app: Id, accept: bool, cx: &mut Context<Self>);
     fn panel_fx_clock(&self) -> &fx::PlaybackClock;
     fn dm_banner_buttons(&self, user: Id, cx: &mut Context<Self>) -> Div;
+    fn open_activity_link(&mut self, label: SharedString, url: String, window: &mut gpui::Window, cx: &mut Context<Self>);
+    fn popular_commands(&self, user: Id, cx: &mut Context<Self>) -> Vec<(SharedString, SharedString, SharedString)>;
+    fn pick_popular_command(&mut self, id: SharedString, window: &mut gpui::Window, cx: &mut Context<Self>);
+    fn open_wishlist_item(&mut self, owner: Id, sku: SharedString, cx: &mut Context<Self>);
 }
 
 const HIDDEN_PREVIEW: &str = "https://discord.com/assets/5682f76b7c3741bd.svg";
@@ -85,11 +89,76 @@ pub fn activity_card<H: DmProfileHost>(app: &H, a: &Activity, n: usize, bot: boo
     let spotify = a.is_spotify();
     let heading = if spotify || a.kind == ActivityKind::Streaming { a.details.clone().or_else(|| Some(a.name.clone())) } else { Some(a.name.clone()) };
     let mut lines: Vec<SharedString> = Vec::new();
+    let mut party = None;
     if spotify {
         lines.extend(a.state.as_ref().map(|s| SharedString::from(s.split("; ").collect::<Vec<_>>().join(", "))));
     } else {
         lines.extend(a.details.clone().filter(|_| a.kind != ActivityKind::Streaming));
-        lines.extend(a.state.clone());
+        party = party_text(a);
+        if party.is_none() {
+            lines.extend(a.state.clone());
+        }
+    }
+    let key = uid.0.wrapping_mul(16).wrapping_add(n as u64);
+    let others = !bot && uid != app.me().id;
+    let state_row = party.map(|p| {
+        let line = |t: SharedString| div().text_size(z(12.)).line_height(z(16.)).text_color(c(tok(idx::TEXT_DEFAULT))).whitespace_nowrap().child(t);
+        div().flex().gap(z(4.)).min_w_0().overflow_hidden().children(a.state.clone().map(|st| line(st).min_w_0().text_ellipsis())).child(line(p).flex_none())
+    });
+    let progress_bar = progress(a, chrono::Utc::now().timestamp_millis()).map(|(elapsed, duration, frac)| {
+        phoenix_ui_kit::ticker::keep_ticking(cx);
+        let label = |secs: i64| div().text_size(z(12.)).line_height(z(16.)).font_family(phoenix_text::fonts::mono_family()).text_color(c(tok(idx::TEXT_DEFAULT))).flex_none().child(timer_text(secs));
+        div()
+            .flex()
+            .items_center()
+            .gap(z(8.))
+            .w_full()
+            .child(label(elapsed))
+            .child(
+                div()
+                    .flex_1()
+                    .h(z(2.))
+                    .rounded(z(2.))
+                    .bg(c(tok(idx::BACKGROUND_MOD_NORMAL)))
+                    .child(div().h_full().rounded(z(2.)).min_w(z(4.)).w(gpui::relative(frac)).bg(c(tok(idx::INTERACTIVE_TEXT_ACTIVE)))),
+            )
+            .child(label(duration))
+    });
+    let mut buttons: Vec<gpui::Stateful<Div>> = Vec::new();
+    if others {
+        if spotify {
+            if let Some(url) = spotify_track_url(a).filter(|_| spotify_can_play(a)) {
+                buttons.push(mana_button(("profile-activity-spotify", key), t!("activity.play_on_spotify"), false, false).w_full().on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    cx.open_url(&url);
+                }));
+            }
+        } else if !a.buttons.is_empty() {
+            for (bi, label) in a.buttons.iter().enumerate() {
+                let path = button_metadata_path(uid, a);
+                let e = cx.entity();
+                let shown = label.clone();
+                buttons.push(mana_button(("profile-activity-button", key.wrapping_mul(4).wrapping_add(bi as u64)), label.clone(), false, false).w_full().on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let Some(path) = path.clone() else { return };
+                    let shown = shown.clone();
+                    let e = e.clone();
+                    let req = e.read(cx).backend().directory_get(path);
+                    let handle = window.window_handle();
+                    cx.spawn(async move |cx| {
+                        let Ok(meta) = req.await else { return };
+                        let Some(url) = button_url(&meta, bi) else { return };
+                        let _ = handle.update(cx, |_, window, cx| e.update(cx, |a, cx| a.open_activity_link(shown, url, window, cx)));
+                    })
+                    .detach();
+                }));
+            }
+        } else if let Some(url) = watch_url(a) {
+            buttons.push(mana_button(("profile-activity-watch", key), t!("call.watch_short"), false, false).w_full().on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                cx.open_url(&url);
+            }));
+        }
     }
     let timer = a.start.filter(|_| !bot && !spotify && a.kind != ActivityKind::Streaming).map(|start| {
         phoenix_ui_kit::ticker::keep_ticking(cx);
@@ -133,10 +202,12 @@ pub fn activity_card<H: DmProfileHost>(app: &H, a: &Activity, n: usize, bot: boo
                 .when_some(heading, |d, h| {
                     d.child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::SEMIBOLD).text_color(text_default).text_ellipsis().whitespace_nowrap().child(h))
                 })
-                .children(lines.into_iter().map(|l| div().text_size(z(12.)).line_height(z(16.)).text_color(text_default).text_ellipsis().whitespace_nowrap().child(l))),
+                .children(lines.into_iter().map(|l| div().text_size(z(12.)).line_height(z(16.)).text_color(text_default).text_ellipsis().whitespace_nowrap().child(l)))
+                .children(state_row),
         )
-        .children(timer.map(|t| div().flex().flex_wrap().items_center().gap_x(z(8.)).child(t)));
-    let card = overlay_card(("dm-panel-activity", uid.0.wrapping_mul(16).wrapping_add(n as u64)))
+        .children(timer.map(|t| div().flex().flex_wrap().items_center().gap_x(z(8.)).child(t)))
+        .children(progress_bar);
+    let card = overlay_card(("dm-panel-activity", key))
         .gap(z(8.))
         .p(z(8.))
         .cursor_pointer()
@@ -156,7 +227,7 @@ pub fn activity_card<H: DmProfileHost>(app: &H, a: &Activity, n: usize, bot: boo
                 .child(div().min_w_0().text_ellipsis().whitespace_nowrap().child(title))
                 .child(
                     div()
-                        .id(("profile-activity-more", uid.0.wrapping_mul(16).wrapping_add(n as u64)))
+                        .id(("profile-activity-more", key))
                         .flex()
                         .flex_none()
                         .mr(z(4.))
@@ -170,7 +241,8 @@ pub fn activity_card<H: DmProfileHost>(app: &H, a: &Activity, n: usize, bot: boo
                 ),
         )
         .child(div().flex().gap(z(8.)).children(art).child(details))
-        .children(app_info.steam.filter(|_| !bot && uid != app.me().id).map(|url| steam_button(uid, n, url)));
+        .when(!buttons.is_empty(), |d| d.child(div().flex().flex_col().gap(z(8.)).children(buttons)))
+        .children(app_info.steam.filter(|_| others).map(|url| steam_button(uid, n, url)));
     Some(card.into_any_element())
 }
 
@@ -194,6 +266,106 @@ fn activity_cards<H: DmProfileHost>(app: &H, i: &Info, uid: Id, cx: &mut Context
         cards.extend(voice::card(app, uid, voice::Colors::sidebar(themed), e.clone()));
     }
     stack(cards, uid, e)
+}
+
+fn commands_card<H: DmProfileHost>(app: &H, i: &Info, uid: Id, cx: &mut Context<H>) -> Option<AnyElement> {
+    if !i.user.as_deref().is_some_and(|u| u.bot) {
+        return None;
+    }
+    let list = app.popular_commands(uid, cx);
+    if list.is_empty() {
+        return None;
+    }
+    let e = cx.entity();
+    let rows = list.into_iter().enumerate().map(|(n, (id, name, desc))| {
+        let e = e.clone();
+        div()
+            .id(("dm-panel-command", uid.0.wrapping_mul(64).wrapping_add(n as u64)))
+            .flex()
+            .flex_col()
+            .px(z(8.))
+            .py(z(4.))
+            .rounded(z(8.))
+            .cursor_pointer()
+            .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
+            .on_click(move |_, window, cx| e.update(cx, |a, cx| a.pick_popular_command(id.clone(), window, cx)))
+            .child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(tok(idx::TEXT_STRONG))).text_ellipsis().whitespace_nowrap().child(SharedString::from(format!("/{name}"))))
+            .when(!desc.is_empty(), |d| d.child(div().text_size(z(12.)).line_height(z(16.)).text_color(c(tok(idx::TEXT_MUTED))).text_ellipsis().whitespace_nowrap().child(desc)))
+    });
+    Some(div().flex().flex_col().gap(z(8.)).child(section_title(t!("launcher.commands")).mb(z(0.))).child(div().flex().flex_col().children(rows)).into_any_element())
+}
+
+fn wishlist_card<H: DmProfileHost>(app: &H, i: &Info, uid: Id, cx: &mut Context<H>) -> Option<AnyElement> {
+    if i.user.as_deref().is_some_and(|u| u.bot) {
+        return None;
+    }
+    let board = board::get(app, uid, cx);
+    if board.wishlist.is_empty() {
+        return None;
+    }
+    let fresh = if uid == app.me().id { 0 } else { board.new_wishlist_items() };
+    let e = cx.entity();
+    let open = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| e.update(cx, |a, cx| a.open_profile_modal_at(uid, crate::card::TAB_WISHLIST, cx));
+    let badge = (fresh > 0).then(|| {
+        let label = if fresh == 1 { t!("wishlist.new_one", n = fresh) } else { t!("wishlist.new_other", n = fresh) };
+        div()
+            .px(z(6.))
+            .rounded(z(8.))
+            .bg(c(tok(idx::BADGE_PRIMARY_BACKGROUND)))
+            .text_size(z(12.))
+            .line_height(z(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c(tok(idx::WHITE)))
+            .child(label)
+    });
+    let view_all = (board.wishlist.len() > 3 || fresh > 0).then(|| {
+        div()
+            .id(("dm-panel-wishlist-all", uid.0))
+            .px(z(8.))
+            .h(z(24.))
+            .flex()
+            .items_center()
+            .rounded(z(8.))
+            .cursor_pointer()
+            .bg(c(tok(idx::CONTROL_SECONDARY_BACKGROUND_DEFAULT)))
+            .hover(|s| s.bg(c(tok(idx::CONTROL_SECONDARY_BACKGROUND_HOVER))))
+            .text_size(z(12.))
+            .line_height(z(16.))
+            .text_color(c(tok(idx::CONTROL_SECONDARY_TEXT_DEFAULT)))
+            .on_click(open)
+            .child(t!("wishlist.view_all"))
+    });
+    let tiles = board.wishlist.iter().take(3).enumerate().map(|(n, it)| {
+        let e = cx.entity();
+        let sku = it.sku.clone();
+        div()
+            .id(("dm-panel-wishlist-item", uid.0.wrapping_mul(4).wrapping_add(n as u64)))
+            .size(z(78.))
+            .flex_none()
+            .rounded(z(8.))
+            .overflow_hidden()
+            .cursor_pointer()
+            .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
+            .on_click(move |_, _, cx| e.update(cx, |a, cx| a.open_wishlist_item(uid, sku.clone(), cx)))
+            .tooltip(tip(it.name.clone()))
+            .children(it.image.clone().map(|u| img(u).size_full().object_fit(gpui::ObjectFit::Contain)))
+    });
+    Some(
+        overlay_card(("dm-panel-wishlist", uid.0))
+            .p(z(12.))
+            .gap(z(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(z(8.))
+                    .child(div().flex().items_center().gap(z(8.)).child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_DEFAULT))).child(t!("pe.tab.wishlist"))).children(badge))
+                    .children(view_all),
+            )
+            .child(div().flex().gap(z(8.)).children(tiles))
+            .into_any_element(),
+    )
 }
 
 fn widget_card<H: DmProfileHost>(app: &H, uid: Id, themed: bool, cx: &mut Context<H>) -> Option<AnyElement> {
@@ -603,6 +775,8 @@ fn panel<H: DmProfileHost>(app: &H, uid: Id, cx: &mut Context<H>) -> AnyElement 
         let cards: Vec<AnyElement> = widget_card(app, uid, theme.is_some(), cx)
             .into_iter()
             .chain(activity_cards(app, &i, uid, cx).map(IntoElement::into_any_element))
+            .chain(commands_card(app, &i, uid, cx))
+            .chain(wishlist_card(app, &i, uid, cx))
             .collect();
         if !cards.is_empty() {
             body = body.child(div().flex().flex_col().gap(z(8.)).children(cards));

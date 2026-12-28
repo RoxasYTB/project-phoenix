@@ -8,6 +8,7 @@ pub mod channel_overview;
 pub mod channel_perms;
 pub mod channel_perms_data;
 pub mod channel_settings;
+pub mod color_popout;
 pub mod countries;
 pub mod create_event;
 pub mod create_channel;

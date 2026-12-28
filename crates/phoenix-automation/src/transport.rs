@@ -2,7 +2,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -33,14 +34,18 @@ struct Lease {
 }
 
 pub struct Server {
-    rx: Receiver<Request>,
+    rx: UnboundedReceiver<Request>,
     pub socket: PathBuf,
     token_file: PathBuf,
 }
 
 impl Server {
-    pub fn try_next(&self) -> Option<Request> {
+    pub fn try_next(&mut self) -> Option<Request> {
         self.rx.try_recv().ok()
+    }
+
+    pub async fn next(&mut self) -> Option<Request> {
+        futures::StreamExt::next(&mut self.rx).await
     }
 }
 
@@ -93,7 +98,7 @@ pub fn start_at(socket: PathBuf) -> std::io::Result<Server> {
     std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&token_file)?.write_all(token.as_bytes())?;
     let listener = UnixListener::bind(&socket)?;
     std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
-    let (tx, rx) = channel();
+    let (tx, rx) = unbounded();
     let lease = Arc::new(Mutex::new(None::<Lease>));
     std::thread::Builder::new().name("automation-listen".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -136,7 +141,7 @@ fn claim_at(lease: &Mutex<Option<Lease>>, session: &str, tool: &str, now: Instan
     }
 }
 
-fn serve(stream: UnixStream, tx: &Sender<Request>, token: &str, lease: &Mutex<Option<Lease>>) {
+fn serve(stream: UnixStream, tx: &UnboundedSender<Request>, token: &str, lease: &Mutex<Option<Lease>>) {
     let Ok(mut out) = stream.try_clone() else { return };
     let mut reader = BufReader::new(stream.take(u64::MAX));
     let mut line = String::new();
@@ -164,7 +169,7 @@ fn serve(stream: UnixStream, tx: &Sender<Request>, token: &str, lease: &Mutex<Op
 
 pub const OFF: &str = "automation is turned off: enable it in User Settings > Developer, or start Phoenix with PHX_AUTOMATION=1";
 
-fn handle(msg: &Value, tx: &Sender<Request>, token: &str, lease: &Mutex<Option<Lease>>) -> Result<Value, String> {
+fn handle(msg: &Value, tx: &UnboundedSender<Request>, token: &str, lease: &Mutex<Option<Lease>>) -> Result<Value, String> {
     if !crate::allowed() {
         return Err(OFF.into());
     }
@@ -180,7 +185,7 @@ fn handle(msg: &Value, tx: &Sender<Request>, token: &str, lease: &Mutex<Option<L
     }
     let args = msg.get("args").cloned().unwrap_or_else(|| json!({}));
     let (reply, wait) = channel();
-    tx.send(Request { tool, args, reply }).map_err(|_| "Phoenix is shutting down".to_string())?;
+    tx.unbounded_send(Request { tool, args, reply }).map_err(|_| "Phoenix is shutting down".to_string())?;
     wait.recv_timeout(REPLY_TIMEOUT).map_err(|_| "Phoenix did not answer in time".to_string())?
 }
 
@@ -202,7 +207,7 @@ mod tests {
             return;
         }
         crate::set_allowed(false);
-        let (tx, _rx) = channel();
+        let (tx, _rx) = unbounded();
         let l = Mutex::new(None);
         let msg = json!({ "token": "t", "tool": "state" });
         assert_eq!(handle(&msg, &tx, "t", &l), Err(OFF.to_string()));

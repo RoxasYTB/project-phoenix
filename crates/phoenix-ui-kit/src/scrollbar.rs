@@ -195,9 +195,10 @@ fn estimated_geometry(key: &'static str, state: &ListState) -> Option<(f32, f32,
     let top = state.logical_scroll_top();
     ESTIMATES.with_borrow_mut(|all| {
         let e = all.entry(key).or_default();
-        let shown = (top.item_ix..n).map_while(|ix| state.bounds_for_item(ix).map(|b| (ix, f32::from(b.size.height))));
+        let mut shown = Vec::new();
+        state.visit_item_heights(top.item_ix..n, |ix, h| h.map(|h| shown.push((ix, f32::from(h)))).is_some());
         let at_end = -f32::from(state.scroll_px_offset_for_scrollbar().y) >= measured_max - 0.5;
-        e.observe(n, top.item_ix, shown.collect::<Vec<_>>());
+        e.observe(n, top.item_ix, shown);
         e.geometry(vh, top.item_ix, f32::from(top.offset_in_item), at_end)
     })
 }

@@ -107,6 +107,7 @@ pub fn rich_with_emoji_scaled<H: RichEmojiHost>(entity: &Entity<H>, msg: Id, bi:
     let pill_bg: Vec<Option<gpui::Hsla>> = mentions.iter().map(|(r, _)| run_bg_at(&runs, r.start)).collect();
     clear_bg(&mut runs, mentions.iter().map(|(r, _)| r.clone()));
     let runs = &runs;
+    let probes = std::cell::RefCell::new(Vec::new());
     let pill = |child: AnyElement, range: &std::ops::Range<usize>, part: u64| -> AnyElement {
         let Some(i) = mentions.iter().position(|(r, _)| r.start <= range.start && range.end <= r.end) else {
             return child;
@@ -159,8 +160,8 @@ pub fn rich_with_emoji_scaled<H: RichEmojiHost>(entity: &Entity<H>, msg: Id, bi:
         };
         if ranges.is_empty() {
             let st = gpui::StyledText::new(text).with_runs(seg_runs);
-            let probe = selection::probe(st.layout().clone(), msg.0, sel_bi, range.start, range.len());
-            let el = cell(div().child(st).child(probe).into_any_element()).into_any_element();
+            probes.borrow_mut().push((st.layout().clone(), range.start, range.len()));
+            let el = cell(st.into_any_element()).into_any_element();
             return row.item(range.clone(), pill(el, &range, part));
         }
         let sd = *seg as u64;
@@ -178,7 +179,7 @@ pub fn rich_with_emoji_scaled<H: RichEmojiHost>(entity: &Entity<H>, msg: Id, bi:
             .collect();
         let full = t.text.clone();
         let styled = gpui::StyledText::new(text).with_runs(seg_runs);
-        let probe = selection::probe(styled.layout().clone(), msg.0, sel_bi, range.start, range.len());
+        probes.borrow_mut().push((styled.layout().clone(), range.start, range.len()));
         let e = entity.clone();
         let te = entity.clone();
         let (hr, ht) = (ranges.clone(), targets.clone());
@@ -205,7 +206,7 @@ pub fn rich_with_emoji_scaled<H: RichEmojiHost>(entity: &Entity<H>, msg: Id, bi:
                 },
             );
         let guarded = H::leave_guard(("rte-leave", rte).into(), msg, bi, Some(sd), range.clone(), inner.into_any_element());
-        let el = cell(div().child(guarded).child(probe).into_any_element()).into_any_element();
+        let el = cell(guarded.into_any_element()).into_any_element();
         row.item(range.clone(), pill(el, &range, part))
     };
     let bounds: Vec<usize> = mentions.iter().flat_map(|(r, _)| [r.start, r.end]).collect();
@@ -290,7 +291,8 @@ pub fn rich_with_emoji_scaled<H: RichEmojiHost>(entity: &Entity<H>, msg: Id, bi:
     row = push_lines(row, last..t.text.len(), &mut seg);
     let neutral: Vec<std::ops::Range<usize>> = t.emoji.iter().map(|(r, _)| r.clone()).collect();
     let base = || div().flex_wrap().items_center();
-    row.into_row(&t.text, &neutral, div().flex().flex_wrap().items_center().text_size(z(16. * k)).line_height(z(22. * k)), &base).into_any_element()
+    let probes = selection::probe_all(msg.0, sel_bi, probes.into_inner());
+    row.into_row(&t.text, &neutral, div().flex().flex_wrap().items_center().text_size(z(16. * k)).line_height(z(22. * k)), &base).child(probes).into_any_element()
 }
 
 pub fn mention_box(child: AnyElement, bg: Option<gpui::Hsla>, first: bool, last: bool, k: f32) -> Div {
@@ -312,6 +314,11 @@ pub fn link_icon(icon: &phoenix_text::markdown::LinkIcon, em: f32, fg: gpui::Hsl
         LinkIcon::Channel(name) => {
             div().flex_none().mr(z(4.)).child(gpui::svg().path(phoenix_theme::icons::path(name)).size(z(em)).text_color(fg)).into_any_element()
         }
+        LinkIcon::Attachment => div()
+            .flex_none()
+            .mr(z(2.))
+            .child(gpui::svg().path(phoenix_theme::icons::path("search/attachment")).size(z(em * 0.75)).text_color(fg))
+            .into_any_element(),
         LinkIcon::Chevron => div()
             .flex_none()
             .ml(z(4.))

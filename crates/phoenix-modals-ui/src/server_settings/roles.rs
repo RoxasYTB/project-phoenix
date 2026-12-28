@@ -110,6 +110,7 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(r: &Value, everyone: bool) -> Self {
+        crate::color_popout::close();
         let colors = colors_of(r);
         let perms = kit::n(r, "permissions");
         let hoist = r.get("hoist").and_then(Value::as_bool).unwrap_or(false);
@@ -400,15 +401,7 @@ fn set_icon(d: IconDraft) {
 }
 
 fn download_png(url: String) -> Option<Vec<u8>> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-    rt.block_on(async {
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().ok()?;
-        let r = client.get(url).send().await.ok()?;
-        if !r.status().is_success() {
-            return None;
-        }
-        Some(r.bytes().await.ok()?.to_vec())
-    })
+    phoenix_base::net::get(&url, Some(std::time::Duration::from_secs(20)))
 }
 
 pub fn custom_emoji_png(id: u64) -> String {
@@ -1602,17 +1595,55 @@ fn color_picker<H: ModalsHost>(e: &Editor, cx: &mut Cx<H>) -> AnyElement {
         Style::Gradient => gpui::linear_gradient(90., gpui::linear_color_stop(c(e.colors.primary), 0.), gpui::linear_color_stop(c(e.colors.secondary.unwrap_or(e.colors.primary)), 1.)),
         _ => c(if e.colors.primary == 0 { 0x99AAB5 } else { e.colors.primary }).into(),
     };
-    let dropper = |col: u32| {
+    let gradient = style == Style::Gradient;
+    let colors = e.colors;
+    let open = move |i: usize, window: &mut gpui::Window, cx: &mut gpui::App| {
+        let key = if i == 0 { "role-0" } else { "role-1" };
+        let cur = if i == 0 { colors.primary } else { colors.secondary.unwrap_or(colors.primary) };
+        crate::color_popout::toggle(
+            key,
+            cur,
+            false,
+            move |v, cx| {
+                with_state(|s| {
+                    if let Some(e) = s.role.as_mut() {
+                        e.colors = match (gradient, i) {
+                            (false, _) => RoleColors { primary: v, secondary: None, tertiary: None },
+                            (true, 0) => RoleColors { primary: v, ..e.colors },
+                            (true, _) => RoleColors { secondary: Some(v), ..e.colors },
+                        };
+                    }
+                });
+                cx.refresh_windows();
+            },
+            window,
+            cx,
+        );
+    };
+    let dropper = |i: usize, col: u32, cx: &mut Cx<H>| {
+        let key = if i == 0 { "role-0" } else { "role-1" };
         div()
+            .id(("ss-role-dropper", i))
+            .relative()
             .size(z(34.))
             .rounded_full()
             .bg(gpui::white())
             .flex()
             .items_center()
             .justify_center()
+            .when(gradient, |d| {
+                d.cursor_pointer().on_click(cx.listener(move |_, _, window, cx| {
+                    cx.stop_propagation();
+                    open(i, window, cx);
+                    cx.notify();
+                }))
+            })
             .child(div().size(z(32.)).rounded_full().bg(c(col)).flex().items_center().justify_center().child(gpui::svg().path(phoenix_theme::icons::path("server/dropper")).size(z(14.)).text_color(gpui::white())))
+            .when(gradient, |d| d.children(crate::color_popout::render(key, (34., 34.))))
     };
     let custom = div()
+        .id("ss-role-custom")
+        .relative()
         .w(z(154.))
         .h(z(50.))
         .flex_none()
@@ -1622,8 +1653,16 @@ fn color_picker<H: ModalsHost>(e: &Editor, cx: &mut Cx<H>) -> AnyElement {
         .flex()
         .items_center()
         .justify_between()
-        .child(dropper(e.colors.primary))
-        .when(style == Style::Gradient, |d| d.child(dropper(e.colors.secondary.unwrap_or(e.colors.primary))));
+        .child(dropper(0, e.colors.primary, cx))
+        .when(gradient, |d| d.child(dropper(1, e.colors.secondary.unwrap_or(e.colors.primary), cx)))
+        .when(!gradient, |d| {
+            d.cursor_pointer()
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    open(0, window, cx);
+                    cx.notify();
+                }))
+                .children(crate::color_popout::render("role-0", (154., 50.)))
+        });
     let mut rows = div().flex().flex_col().gap(z(10.));
     match style {
         Style::Gradient => {

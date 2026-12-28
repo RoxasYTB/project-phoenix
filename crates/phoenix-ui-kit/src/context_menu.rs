@@ -14,8 +14,9 @@ pub type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 type ActiveMenu = (Rc<Vec<Nav>>, Point<Pixels>, Dismiss);
 
 pub enum MenuItem {
-    Action { label: SharedString, icon: Option<SharedString>, subtext: Option<SharedString>, danger: bool, on_click: Handler },
+    Action { label: SharedString, icon: Option<SharedString>, subtext: Option<SharedString>, danger: bool, trailing: Option<SharedString>, on_click: Handler },
     Separator,
+    Label(SharedString),
     Custom(AnyElement),
     Submenu { label: SharedString, items: Vec<MenuItem>, icon: Option<SharedString>, subtext: Option<SharedString>, danger: bool, on_click: Option<Handler> },
     Check {
@@ -117,7 +118,7 @@ pub fn reset_state() {
     OPEN_SUB.with(|c| c.set(None));
     HL_ROOT.with(|c| c.set(None));
     HL_SUB.with(|c| c.set(None));
-    FLIP_REFRESHES.with(|c| c.set(0));
+    FLIP_REFRESHES.with(|r| r.borrow_mut().clear());
     PLACED.with(|m| {
         for p in m.borrow_mut().values_mut() {
             p.sub = [0.; 4];
@@ -267,7 +268,6 @@ fn handle_key(key: &str, nav: &[Nav], pos: Point<Pixels>, dismiss: &Dismiss, w: 
 
 fn set_open_sub(v: Option<usize>, w: &mut Window) {
     if OPEN_SUB.with(|c| c.replace(v)) != v {
-        FLIP_REFRESHES.with(|c| c.set(0));
         w.refresh();
     }
 }
@@ -278,7 +278,7 @@ impl MenuItem {
         icon: Option<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self::Action { label: label.into(), icon, subtext: None, danger: false, on_click: Rc::new(on_click) }
+        Self::Action { label: label.into(), icon, subtext: None, danger: false, trailing: None, on_click: Rc::new(on_click) }
     }
 
     pub fn disabled(label: impl Into<SharedString>, icon: Option<SharedString>) -> Self {
@@ -290,7 +290,7 @@ impl MenuItem {
         icon: Option<SharedString>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self::Action { label: label.into(), icon, subtext: None, danger: true, on_click: Rc::new(on_click) }
+        Self::Action { label: label.into(), icon, subtext: None, danger: true, trailing: None, on_click: Rc::new(on_click) }
     }
 
     pub fn check(
@@ -344,6 +344,13 @@ impl MenuItem {
         self
     }
 
+    pub fn with_trailing(mut self, name: &str) -> Self {
+        if let Self::Action { trailing, .. } = &mut self {
+            *trailing = Some(phoenix_theme::icons::path(name));
+        }
+        self
+    }
+
     pub fn with_shortcut(mut self, keys: &str) -> Self {
         if let Self::Action { icon, .. } = &mut self {
             *icon = Some(format!("{KBD}{keys}").into());
@@ -371,8 +378,34 @@ impl MenuItem {
 
 pub const MENU_W: f32 = 220.;
 const MENU_MIN_W: f32 = 188.;
+const MANA_MIN_W: f32 = 144.;
+const MANA_VIEWPORT_PAD: f32 = 48.;
+const VIEWPORT_MAX_PAD: f32 = 16.;
+const MANA_SUB_SHIFT: f32 = 8.;
+pub const MANA_EXPERIMENT: &str = "2025-11-mana-context-menu";
+static MANA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_mana(on: bool) {
+    MANA.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn mana() -> bool {
+    MANA.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn min_w(depth: u8) -> f32 {
+    if depth == 0 && mana() { MANA_MIN_W } else { MENU_MIN_W }
+}
+
+fn max_h_pad() -> f32 {
+    if mana() { MANA_VIEWPORT_PAD } else { VIEWPORT_MAX_PAD }
+}
+
+fn sub_overlap() -> f32 {
+    if mana() { SUB_OVERLAP } else { SUB_OVERLAP - MANA_SUB_SHIFT }
+}
 const MENU_MAX_W: f32 = 320.;
-const VIEWPORT_PAD: f32 = 12.;
+const VIEWPORT_PAD: f32 = 8.;
 pub const EMOJI_ICON: &str = "emoji:";
 pub const KBD: &str = "kbd:";
 const SUB_OVERLAP: f32 = 5.;
@@ -380,12 +413,15 @@ const CHEVRON: &str = "chevron-right";
 const CHECK: &str = "check";
 
 const FLIP_PAD: f32 = 48.;
+const SUB_MAX_H: f32 = 360.;
 
 thread_local! {
     static VIEW_H: std::cell::Cell<f32> = const { std::cell::Cell::new(700.) };
+    static VIEWPORT: std::cell::Cell<Option<gpui::Size<Pixels>>> = const { std::cell::Cell::new(None) };
     static HAIRLINE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
     static PLACED: std::cell::RefCell<std::collections::HashMap<&'static str, Placed>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    static FLIP_REFRESHES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static FLIP_REFRESHES: std::cell::RefCell<Vec<(Option<usize>, u8)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CURSOR_X: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
 }
 
 #[derive(Clone, Copy, Default)]
@@ -395,11 +431,39 @@ struct Placed {
     view_w: f32,
 }
 
+const FLIP_REFRESHES_PER_SUB: u8 = 2;
+const FLIP_REFRESHES_PER_MENU: usize = 16;
+
+fn take_flip_refresh(sub: Option<usize>) -> bool {
+    FLIP_REFRESHES.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.iter().map(|&(_, n)| usize::from(n)).sum::<usize>() >= FLIP_REFRESHES_PER_MENU {
+            return false;
+        }
+        match r.iter_mut().find(|(k, _)| *k == sub) {
+            Some((_, n)) if *n >= FLIP_REFRESHES_PER_SUB => false,
+            Some((_, n)) => {
+                *n += 1;
+                true
+            }
+            None => {
+                r.push((sub, 1));
+                true
+            }
+        }
+    })
+}
+
 fn sub_flips(p: Placed) -> bool {
-    let w = if p.sub[2] > p.sub[0] { p.sub[2] - p.sub[0] } else { MENU_MIN_W };
-    let right = p.view_w - FLIP_PAD - (p.root[2] - SUB_OVERLAP);
-    let left = p.root[0] + SUB_OVERLAP - FLIP_PAD;
+    let w = if p.sub[2] > p.sub[0] { p.sub[2] - p.sub[0] } else { min_w(1) };
+    let right = p.view_w - FLIP_PAD - (p.root[2] - sub_overlap());
+    let left = p.root[0] + sub_overlap() - FLIP_PAD;
     p.view_w > 0. && w > right && left > right
+}
+
+fn root_flips(p: Placed, x: f32) -> bool {
+    let w = p.root[2] - p.root[0];
+    p.view_w > 0. && w > 0. && x + w > p.view_w - VIEWPORT_PAD && x - w >= VIEWPORT_PAD
 }
 
 fn measure(id: &'static str, depth: u8) -> impl IntoElement {
@@ -419,18 +483,9 @@ fn measure(id: &'static str, depth: u8) -> impl IntoElement {
                 }
                 (before, *entry)
             });
-            if OPEN_SUB.with(std::cell::Cell::get).is_some()
-                && sub_flips(p) != sub_flips(before)
-                && FLIP_REFRESHES.with(|c| {
-                    let n = c.get();
-                    if n < 2 {
-                        c.set(n + 1);
-                        true
-                    } else {
-                        false
-                    }
-                })
-            {
+            let root_changed = depth == 0 && CURSOR_X.get().is_some_and(|x| root_flips(p, x) != root_flips(before, x));
+            let sub_changed = OPEN_SUB.with(std::cell::Cell::get).is_some() && sub_flips(p) != sub_flips(before);
+            if (root_changed || sub_changed) && take_flip_refresh(OPEN_SUB.with(std::cell::Cell::get)) {
                 w.on_next_frame(|w, _| w.refresh());
             }
         },
@@ -438,6 +493,10 @@ fn measure(id: &'static str, depth: u8) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
+}
+
+pub fn root_bounds() -> Option<[f32; 4]> {
+    is_open().then(|| PLACED.with(|m| m.borrow().get("context-menu").map(|p| p.root))).flatten()
 }
 
 #[doc(hidden)]
@@ -451,7 +510,8 @@ pub fn debug_panels() -> ([f32; 4], [f32; 4], f32) {
 
 fn row_h(item: &MenuItem) -> f32 {
     match item {
-        MenuItem::Separator => 17.,
+        MenuItem::Separator => 16. + crate::viewport::hairline_css(),
+        MenuItem::Label(_) => 36.,
         MenuItem::Disabled { icon, .. } => if icon.is_some() { 36. } else { 34. },
         MenuItem::Leading { subtext, .. } => if subtext.is_some() { 52. } else { 36. },
         MenuItem::Custom(_) => 60.,
@@ -469,6 +529,10 @@ pub fn panel(id: &'static str, items: Vec<MenuItem>, dismiss: Dismiss) -> gpui::
 }
 
 fn row(depth: u8, id: (&'static str, usize), label: Option<SharedString>, lit: bool, danger: bool) -> gpui::Stateful<gpui::Div> {
+    row_with(depth, id, label, lit, danger, true)
+}
+
+fn row_with(depth: u8, id: (&'static str, usize), label: Option<SharedString>, lit: bool, danger: bool, live: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex_none()
@@ -492,8 +556,8 @@ fn row(depth: u8, id: (&'static str, usize), label: Option<SharedString>, lit: b
             }
             tag
         })
-        .when(!lit, |d| d.hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))))
-        .active(move |s| s.bg(c(tok(if danger { idx::BACKGROUND_FEEDBACK_MOD_CRITICAL } else { idx::BACKGROUND_MOD_SUBTLE }))))
+        .when(live && !lit, |d| d.hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))))
+        .when(live, |d| d.active(move |s| s.bg(c(tok(if danger { idx::BACKGROUND_FEEDBACK_MOD_CRITICAL } else { idx::BACKGROUND_MOD_SUBTLE })))))
 }
 
 fn label_box(label: SharedString) -> gpui::Div {
@@ -503,7 +567,8 @@ fn label_box(label: SharedString) -> gpui::Div {
 fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuItem>, dismiss: Dismiss) -> gpui::Stateful<gpui::Div> {
     let hl = if depth == 0 { HL_ROOT.with(|c| c.get()) } else { HL_SUB.with(|c| c.get()) };
     let open_sub = if depth == 0 { OPEN_SUB.with(|c| c.get()) } else { None };
-    let max_h = VIEW_H.with(|v| v.get()) - VIEWPORT_PAD * 2.;
+    let view_max = (VIEW_H.with(|v| v.get()) - 2. * max_h_pad()).max(160.);
+    let max_h = if depth == 0 { view_max } else { view_max.min(SUB_MAX_H) };
     let scroll = crate::scrollbar::handle(id);
     let mut list = div()
         .id(SharedString::from(format!("{id}-scroller")))
@@ -511,7 +576,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
         .flex_col()
         .py(z(8.))
         .px(z(8.))
-        .max_h(z(max_h - 2.))
+        .max_h(z(max_h - 1.))
         .overflow_y_scroll()
         .track_scroll(&scroll);
     let mut sub_panel = None;
@@ -525,11 +590,25 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 div()
                     .flex_none()
                     .my(z(8.))
-                    .h(z(1.))
+                    .when(!mana(), |d| d.mx(z(8.)))
+                    .h(z(crate::viewport::hairline_css()))
                     .bg(c(tok(idx::BORDER_SUBTLE)))
                     .node("separator", || format!("menu-separator-{id}-{ix}"))
                     .into_any_element()
             }
+            MenuItem::Label(label) => div()
+                .flex_none()
+                .min_h(z(32.))
+                .p(z(8.))
+                .flex()
+                .items_center()
+                .text_size(z(14.))
+                .line_height(z(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c(tok(idx::TEXT_MUTED)))
+                .child(label_box(label))
+                .node("menu-label", move || format!("menu-label-{id}-{ix}"))
+                .into_any_element(),
             MenuItem::Custom(el) => el,
             MenuItem::Submenu { label, items, icon, subtext, danger, on_click } => {
                 let open = open_sub == Some(ix);
@@ -539,12 +618,12 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                         div()
                             .absolute()
                             .top(z(top) + scroll.offset().y)
-                            .map(|d| if flip { d.right(gpui::relative(1.)).mr(z(-SUB_OVERLAP)) } else { d.left_full().ml(z(-SUB_OVERLAP)) })
+                            .map(|d| if flip { d.right(gpui::relative(1.)).mr(z(-sub_overlap())) } else { d.left_full().ml(z(-sub_overlap())) })
                             .child(
                                 gpui::anchored()
                                     .anchor(if flip { gpui::Anchor::TopRight } else { gpui::Anchor::TopLeft })
                                     .snap_to_window_with_margin(z(VIEWPORT_PAD))
-                                    .child(panel_at("context-submenu", root_id, 1, items, dismiss.clone())),
+                                    .child(panel_at("context-submenu", root_id, 1, items, dismiss.clone()).tag(|| "menu-sub".into())),
                             ),
                     );
                 }
@@ -625,8 +704,8 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                         })
                 };
                 let lit = lit && !disabled;
-                row(depth, ("menu-check", ix), Some(label.clone()), lit, danger)
-                    .when(disabled, |d| d.opacity(0.5).cursor_default().hover(|s| s.bg(gpui::transparent_black())))
+                row_with(depth, ("menu-check", ix), Some(label.clone()), lit, danger, !disabled)
+                    .when(disabled, |d| d.opacity(0.5).cursor_default())
                     .on_hover(move |h, w, cx| {
                         if *h && !disabled {
                             hover_item(depth, ix, false, w, cx);
@@ -700,6 +779,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
             MenuItem::Leading { label, leading, subtext, on_click } => {
                 let dismiss = dismiss.clone();
                 let enabled = on_click.is_some();
+                let tag_label = label.clone();
                 let body = div().flex_1().min_w_0().flex().flex_col().child(label_box(label)).when_some(subtext, |d, s| {
                     d.child(
                         div()
@@ -711,7 +791,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                             .child(s),
                     )
                 });
-                let el = if enabled { row(depth, ("menu-lead", ix), None, lit, false) } else { row(depth, ("menu-lead", ix), None, false, false).cursor_default().opacity(0.5) };
+                let el = if enabled { row(depth, ("menu-lead", ix), Some(tag_label), lit, false) } else { row_with(depth, ("menu-lead", ix), Some(tag_label), false, false, false).cursor_default().opacity(0.5) };
                 el.when(enabled, |d| {
                     d.on_hover(move |h, w, cx| {
                         if *h {
@@ -721,7 +801,6 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                         }
                     })
                 })
-                .when(!enabled, |d| d.hover(|s| s.bg(gpui::transparent_black())).active(|s| s.bg(gpui::transparent_black())))
                 .child(div().mr(z(8.)).min_w(z(20.)).h(z(20.)).flex_none().flex().items_center().justify_center().child(leading))
                 .child(body)
                 .when_some(on_click, |d, f| {
@@ -732,7 +811,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 })
                 .into_any_element()
             }
-            MenuItem::Action { label, icon, subtext, danger, on_click } => {
+            MenuItem::Action { label, icon, subtext, danger, trailing, on_click } => {
                 let dismiss = dismiss.clone();
                 let icon_fg = if danger {
                     c(tok(idx::TEXT_FEEDBACK_CRITICAL))
@@ -773,6 +852,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                         }),
                     )
                     .when_some(shortcut, |d, k| d.child(div().flex_none().ml(z(8.)).max_h(z(18.)).text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT))).child(k)))
+                    .when_some(trailing, |d, path| d.child(svg().path(path).ml(z(8.)).size(z(20.)).flex_none().text_color(icon_fg)))
                     .on_click(move |ev, w, cx| {
                         on_click(ev, w, cx);
                         dismiss(w, cx);
@@ -784,7 +864,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
     div()
         .id(id)
         .relative()
-        .min_w(z(MENU_MIN_W))
+        .min_w(z(min_w(depth)))
         .max_w(z(MENU_MAX_W))
         .rounded(z(8.))
         .p(gpui::px(HAIRLINE.with(|h| h.get())))
@@ -817,7 +897,12 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
 }
 
 pub fn render(pos: Point<Pixels>, items: Vec<MenuItem>, dismiss: Dismiss) -> AnyElement {
-    render_anchored(pos, gpui::Anchor::TopLeft, items, dismiss)
+    let x = f32::from(pos.x) / f32::from(z(1.)).max(0.01);
+    let flip = PLACED.with(|m| m.borrow().get("context-menu").copied()).is_some_and(|p| root_flips(p, x));
+    let corner = if flip { gpui::Anchor::TopRight } else { gpui::Anchor::TopLeft };
+    let menu = place_at(pos, corner, items, dismiss, 10);
+    CURSOR_X.set(Some(x));
+    menu
 }
 
 pub fn render_anchored(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss) -> AnyElement {
@@ -825,6 +910,12 @@ pub fn render_anchored(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<Menu
 }
 
 pub fn render_anchored_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss, priority: usize) -> AnyElement {
+    let menu = place_at(pos, corner, items, dismiss, priority);
+    CURSOR_X.set(None);
+    menu
+}
+
+fn place_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss, priority: usize) -> AnyElement {
     let inner = dismiss;
     let dismiss: Dismiss = Rc::new(move |w, cx| {
         reset_state();
@@ -837,6 +928,7 @@ pub fn render_anchored_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<M
         |_, _, _| (),
         move |_, _, w, _| {
             VIEW_H.with(|v| v.set(f32::from(w.viewport_size().height) / f32::from(z(1.))));
+            VIEWPORT.with(|v| v.set(Some(w.viewport_size())));
             HAIRLINE.with(|h| h.set(1. / w.scale_factor().max(1.)));
             ACTIVE.with(|a| *a.borrow_mut() = Some((nav, pos, kd)));
             ACTIVE_VIEW.set(Some(w.current_view()));
@@ -846,32 +938,44 @@ pub fn render_anchored_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<M
     .size_0();
     let d1 = dismiss.clone();
     let d2 = dismiss.clone();
-    phoenix_media::lru::deferred_full(
-        div()
-            .id("context-menu-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, move |_, w, cx| d1(w, cx))
-            .on_mouse_down(MouseButton::Right, move |_, w, cx| d2(w, cx))
-            .child(keys)
-            .child(
-                anchored()
-                    .anchor(corner)
-                    .position(pos)
-                    .snap_to_window_with_margin(z(VIEWPORT_PAD))
-                    .child(panel("context-menu", items, dismiss).tag(|| "menu".into())),
-            ),
-    )
-    .with_priority(priority)
-    .into_any_element()
+    let viewport = VIEWPORT.with(|v| v.get());
+    let backdrop = div().id("context-menu-backdrop");
+    let backdrop = match viewport {
+        Some(vp) => backdrop.w(vp.width).h(vp.height),
+        None => backdrop.absolute().top_0().left_0().size_full(),
+    };
+    let backdrop = backdrop
+        .occlude()
+        .on_mouse_down(MouseButton::Left, move |_, w, cx| d1(w, cx))
+        .on_mouse_down(MouseButton::Right, move |_, w, cx| d2(w, cx))
+        .child(keys)
+        .child(
+            anchored()
+                .anchor(corner)
+                .position(pos)
+                .snap_to_window_with_margin(z(VIEWPORT_PAD))
+                .child(panel("context-menu", items, dismiss).tag(|| "menu".into())),
+        );
+    let layer = match viewport {
+        Some(_) => anchored().position(gpui::point(Pixels::ZERO, Pixels::ZERO)).child(backdrop).into_any_element(),
+        None => backdrop.into_any_element(),
+    };
+    phoenix_media::lru::deferred_full(layer).with_priority(priority).into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mana_menu_experiment_switches_the_menu_metrics() {
+        set_mana(true);
+        assert!(mana());
+        assert_eq!((min_w(0), min_w(1), max_h_pad(), sub_overlap()), (144., 188., 48., 5.));
+        set_mana(false);
+        assert!(!mana());
+        assert_eq!((min_w(0), min_w(1), max_h_pad(), sub_overlap()), (188., 188., 16., -3.));
+    }
 
     struct TestMenu;
 
@@ -898,6 +1002,112 @@ mod tests {
 
             assert!(handle_key("escape", &nav, Point::default(), &dismiss, window, cx));
             assert!(dismissed.get());
+            reset_state();
+        }).unwrap();
+    }
+
+    #[test]
+    fn flip_refreshes_are_capped_per_submenu_and_per_menu() {
+        reset_state();
+        assert!(take_flip_refresh(Some(0)));
+        assert!(take_flip_refresh(Some(0)));
+        assert!(!take_flip_refresh(Some(0)));
+        assert!(take_flip_refresh(Some(1)));
+        assert!(take_flip_refresh(Some(1)));
+        assert!(!take_flip_refresh(Some(1)));
+        assert!(!take_flip_refresh(Some(0)));
+        let granted = (2..200).map(|ix| (0..4).filter(|_| take_flip_refresh(Some(ix))).count()).sum::<usize>();
+        assert_eq!(granted + 4, FLIP_REFRESHES_PER_MENU);
+        reset_state();
+        assert!(take_flip_refresh(Some(0)));
+        reset_state();
+    }
+
+    struct HoverMenu;
+
+    impl gpui::Render for HoverMenu {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let leaf = || MenuItem::action("Leaf", None, |_, _, _| {});
+            let items = vec![
+                MenuItem::submenu("First", vec![leaf(), leaf()]),
+                MenuItem::action("Plain", None, |_, _, _| {}),
+                MenuItem::submenu("Second", vec![leaf(), leaf()]),
+            ];
+            div().size_full().child(render(gpui::point(gpui::px(40.), gpui::px(40.)), items, Rc::new(|_, _| {})))
+        }
+    }
+
+    #[gpui::test]
+    fn hovering_another_root_item_switches_the_open_submenu(cx: &mut gpui::TestAppContext) {
+        crate::tag::set_enabled(|| true);
+        reset_state();
+        let (_, cx) = cx.add_window_view(|_, _| HoverMenu);
+        let center = |cx: &mut gpui::VisualTestContext, id: &str| {
+            crate::tag::clear();
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            crate::tag::nodes().into_iter().rev().find(|n| n.id == id).map(|n| n.bounds.center()).unwrap_or_else(|| panic!("no {id}"))
+        };
+        let first = center(cx, "menu-item-menu-sub-0");
+        cx.simulate_mouse_move(first, None, gpui::Modifiers::default());
+        assert_eq!(OPEN_SUB.with(std::cell::Cell::get), Some(0));
+        let second = center(cx, "menu-item-menu-sub-2");
+        cx.simulate_mouse_move(second, None, gpui::Modifiers::default());
+        cx.executor().advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        assert_eq!(OPEN_SUB.with(std::cell::Cell::get), Some(2));
+        let plain = center(cx, "menu-item-menu-item-1");
+        cx.simulate_mouse_move(plain, None, gpui::Modifiers::default());
+        cx.executor().advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        assert_eq!(OPEN_SUB.with(std::cell::Cell::get), None);
+        reset_state();
+    }
+
+    thread_local! {
+        static NESTED_DISMISSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    struct NestedMenu;
+
+    impl gpui::Render for NestedMenu {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let items = vec![MenuItem::action("Plain", None, |_, _, _| {})];
+            let dismiss: Dismiss = Rc::new(|_, _| NESTED_DISMISSED.with(|d| d.set(true)));
+            div().size_full().child(div().relative().w(gpui::px(60.)).h(gpui::px(40.)).child(render(gpui::point(gpui::px(40.), gpui::px(40.)), items, dismiss)))
+        }
+    }
+
+    #[gpui::test]
+    fn a_menu_rendered_in_a_small_container_closes_on_a_click_anywhere_in_the_window(cx: &mut gpui::TestAppContext) {
+        reset_state();
+        NESTED_DISMISSED.with(|d| d.set(false));
+        let (_, cx) = cx.add_window_view(|_, _| NestedMenu);
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        cx.simulate_click(gpui::point(gpui::px(300.), gpui::px(300.)), gpui::Modifiers::default());
+        assert!(NESTED_DISMISSED.with(std::cell::Cell::get));
+        reset_state();
+    }
+
+    #[gpui::test]
+    fn switching_submenus_back_and_forth_does_not_reset_the_flip_cap(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| TestMenu);
+        window.update(cx, |_, window, _| {
+            reset_state();
+            set_open_sub(Some(0), window);
+            assert!(take_flip_refresh(Some(0)));
+            assert!(take_flip_refresh(Some(0)));
+            for _ in 0..50 {
+                set_open_sub(Some(1), window);
+                set_open_sub(Some(0), window);
+                assert!(!take_flip_refresh(Some(0)));
+            }
+            let sub_one = (0..50).filter(|_| {
+                set_open_sub(Some(1), window);
+                take_flip_refresh(Some(1))
+            }).count();
+            assert_eq!(sub_one, usize::from(FLIP_REFRESHES_PER_SUB));
             reset_state();
         }).unwrap();
     }

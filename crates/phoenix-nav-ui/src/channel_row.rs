@@ -48,15 +48,24 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
     let ChannelRowParts { kind, guild, mentions, voice_users, selected, is_dm, unread, guild_dim, dm_dim, fg, lead, .. } = p;
     let e = entity.clone();
     let group = SharedString::from(format!("chrow{}", id.0));
-    let action = |i: Icon, path: Option<&'static str>| {
+    let action = move |i: Icon, path: Option<&'static str>| {
         let col = t(if selected { idx::ICON_STRONG } else { idx::INTERACTIVE_TEXT_DEFAULT });
         let hov = move |s: gpui::StyleRefinement| s.text_color(t(if selected { idx::ICON_STRONG } else { idx::INTERACTIVE_TEXT_HOVER }));
         let act = |s: gpui::StyleRefinement| s.text_color(t(idx::INTERACTIVE_TEXT_ACTIVE)).mt(z(0.5));
-        div().id(gpui::ElementId::Name(format!("ch-act-{}", path.unwrap_or("gear")).into())).size(z(24.)).p(z(4.)).flex_none().group("ch-action").child(match path {
-            Some(p) => gpui::svg().path(phoenix_theme::icons::path(p)).size(z(16.)).text_color(col).group_hover("ch-action", hov).id("g").group_active("ch-action", act).into_any_element(),
-            None => icon(i, 16., col).group_hover("ch-action", hov).id("g").group_active("ch-action", act).into_any_element(),
-        })
+        div()
+            .id(gpui::ElementId::Name(format!("ch-act-{}", path.unwrap_or("gear")).into()))
+            .size(z(24.))
+            .p(z(4.))
+            .flex_none()
+            .group("ch-action")
+            .tag(move || format!("channel-action-{}-{}", path.unwrap_or("gear"), id.0))
+            .child(match path {
+                Some(p) => gpui::svg().path(phoenix_theme::icons::path(p)).size(z(16.)).text_color(col).group_hover("ch-action", hov).id("g").group_active("ch-action", act).into_any_element(),
+                None => icon(i, 16., col).group_hover("ch-action", hov).id("g").group_active("ch-action", act).into_any_element(),
+            })
     };
+    let more_threads = !is_dm && matches!(kind, ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Forum) && app.nav().other_threads.get(&id).is_some_and(|v| !v.is_empty());
+    let more_popout = more_threads.then(|| crate::thread_more::popout_for(app, entity, id)).flatten();
     let can_set_status = p.can_set_status;
     let status_line = p.has_status || can_set_status;
     let timer = (matches!(kind, ChannelKind::Voice | ChannelKind::Stage) && voice_users > 0)
@@ -64,6 +73,7 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
         .flatten()
         .map(|st| {
             div()
+                .id(("ch-timer", id.0))
                 .flex_none()
                 .group_hover(group.clone(), |s| s.hidden())
                 .ml(z(12.))
@@ -79,7 +89,7 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
     let limit_pill = (timer.is_none() && kind == ChannelKind::Voice)
         .then_some(p.user_limit)
         .flatten()
-        .map(|limit| div().flex_none().group_hover(group.clone(), |s| s.hidden()).child(user_limit_pill(voice_users, limit)));
+        .map(|limit| div().id(("ch-limit", id.0)).flex_none().group_hover(group.clone(), |s| s.hidden()).child(user_limit_pill(voice_users, limit)));
     let has_info = timer.is_some() || limit_pill.is_some();
     let is_voice = matches!(kind, ChannelKind::Voice | ChannelKind::Stage);
     let chat_entity = entity.clone();
@@ -87,6 +97,7 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
     let can_edit = p.can_edit;
     let invite_hover = (!is_dm).then(|| {
         div()
+            .id(("ch-actions", id.0))
             .flex()
             .flex_none()
             .my(z(-4.))
@@ -139,7 +150,7 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
     div()
         .id(("ch", id.0))
         .relative()
-        .pl(z(if is_dm { 8. } else { 10. }))
+        .pl(z(if is_dm { 8. } else { space::xs() }))
         .pr(z(8.))
         .py(z(1.))
         .child(
@@ -153,19 +164,22 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
                 .when(unread && !selected, |d| d.bg(t(idx::INTERACTIVE_TEXT_ACTIVE))),
         )
         .child(
-            a11y::named(div().id(("chrow", id.0)).tag(move || if is_dm { format!("private-channels___{}", id.0) } else { format!("channels___{}", id.0) }), if is_voice { gpui::Role::Button } else { gpui::Role::Link }, || label)
+            a11y::named(div().id(("chrow", id.0)), if is_voice { gpui::Role::Button } else { gpui::Role::Link }, || label)
                 .when(a11y::on(), |d| d.aria_selected(selected))
                 .group(group)
                 .h(z(if is_dm { dm_row_h() } else if status_line { space::channels_name_lh() + 24. } else { space::channels_name_lh() + 8. }))
-                .pl(z(10.))
-                .pr(z(if is_dm { 0. } else { 10. }))
+                .pl(z(if is_dm { 10. } else { space::xs() }))
+                .pr(z(if is_dm { 0. } else { space::xs() }))
                 .rounded(z(ROW_RADIUS))
                 .flex()
                 .items_center()
-                .gap(z(if is_dm { 12. } else { 10. }))
+                .gap(z(if is_dm { 12. } else { space::xs() }))
                 .cursor_pointer()
+                .text_size(z(16.))
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(fg)
                 .when(selected, |d| d.bg(t(idx::INTERACTIVE_BACKGROUND_SELECTED)))
+                .tag(move || if is_dm { format!("private-channels___{}", id.0) } else { format!("channels___{}", id.0) })
                 .when(!selected, |d| {
                     d.hover(|s| s.bg(t(idx::INTERACTIVE_BACKGROUND_HOVER)).text_color(t(idx::INTERACTIVE_TEXT_HOVER)))
                     .active(|s| s.bg(t(idx::INTERACTIVE_BACKGROUND_ACTIVE)))
@@ -173,18 +187,26 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
                 .children(p.deco_guard)
                 .on_hover({
                     let e = e.clone();
-                    move |hovered: &bool, _, cx| {
-                        if *hovered {
-                            e.update(cx, |a, cx| a.hover_channel(id, cx));
-                        }
+                    move |hovered: &bool, window, cx| {
                         if is_dm && H::set_row_avatar_hover(id, *hovered, cx) {
                             e.update(cx, |_, cx| cx.notify());
+                        }
+                        if more_threads {
+                            crate::thread_more::row_hover(&e, id, *hovered, window, cx);
                         }
                     }
                 })
                 .on_mouse_down(gpui::MouseButton::Left, {
                     let e = e.clone();
-                    move |_, _, cx| e.update(cx, |a, cx| a.preload_channel(id, cx))
+                    move |_, _, cx| {
+                        let closed = crate::thread_more::close();
+                        e.update(cx, |a, cx| {
+                            a.preload_channel(id, cx);
+                            if closed {
+                                cx.notify();
+                            }
+                        })
+                    }
                 })
                 .on_click(move |_, _, cx| e.update(cx, |a, cx| a.select_channel(id, cx)))
                 .on_mouse_down(gpui::MouseButton::Right, move |ev, w, cx| {
@@ -192,6 +214,7 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
                     H::open_rail_menu(RailMenu::Channel(id), ev.position, w)
                 })
                 .relative()
+                .children(more_popout)
                 .children(p.nameplate)
                 .child(
                     if guild_dim {
@@ -219,6 +242,7 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
                                 .text_size(z(16.))
                                 .line_height(z(if is_dm { 20. } else { space::channels_name_lh() }))
                                 .font_weight(FontWeight::MEDIUM)
+                                .when(is_dm, |d| d.node("text", move || format!("dm-row-name-{}", id.0)))
                                 .flex()
                                 .items_center()
                                 .child(

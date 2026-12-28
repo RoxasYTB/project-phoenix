@@ -277,6 +277,23 @@ impl ListItem {
         }
     }
 
+    fn same_measurement(&self, other: &Self) -> bool {
+        let same_focus = |a: &Option<FocusHandle>, b: &Option<FocusHandle>| {
+            a.as_ref().map(|handle| handle.id) == b.as_ref().map(|handle| handle.id)
+        };
+        match (self, other) {
+            (
+                ListItem::Measured { size: a, focus_handle: fa },
+                ListItem::Measured { size: b, focus_handle: fb },
+            ) => a == b && same_focus(fa, fb),
+            (
+                ListItem::Unmeasured { size_hint: a, focus_handle: fa },
+                ListItem::Unmeasured { size_hint: b, focus_handle: fb },
+            ) => a == b && same_focus(fa, fb),
+            _ => false,
+        }
+    }
+
     fn contains_focused(&self, window: &Window, cx: &App) -> bool {
         match self {
             ListItem::Unmeasured { focus_handle, .. } | ListItem::Measured { focus_handle, .. } => {
@@ -574,7 +591,9 @@ impl ListState {
         let max_top = (state.items.summary().height - viewport).max(px(0.));
         let start_pixel_offset = (cursor.start().height + current_offset.offset_in_item).min(max_top);
         let new_pixel_offset = (start_pixel_offset + distance).max(px(0.));
-        if new_pixel_offset > start_pixel_offset {
+        // PHOENIX PATCH (page scroll): the clamped start can sit above the cursor, so only
+        // seek forward from the cursor when the target is past it.
+        if new_pixel_offset > cursor.start().height {
             cursor.seek_forward(&Height(new_pixel_offset), Bias::Right);
         } else {
             cursor.seek(&Height(new_pixel_offset), Bias::Right);
@@ -779,6 +798,32 @@ impl ListState {
             }
         }
         None
+    }
+
+    /// Visits the items of `range` in order with their measured height, or `None` when the
+    /// item is not measured, in one pass over the item tree. Stops when `f` returns false.
+    pub fn visit_item_heights(
+        &self,
+        range: Range<usize>,
+        mut f: impl FnMut(usize, Option<Pixels>) -> bool,
+    ) {
+        let state = &*self.0.borrow();
+        let mut cursor = state.items.cursor::<Count>(());
+        cursor.seek(&Count(range.start), Bias::Right);
+        while let Some(item) = cursor.item() {
+            let ix = cursor.start().0;
+            if ix >= range.end {
+                break;
+            }
+            let height = match item {
+                ListItem::Measured { size, .. } => Some(size.height),
+                ListItem::Unmeasured { .. } => None,
+            };
+            if !f(ix, height) {
+                break;
+            }
+            cursor.next();
+        }
     }
 
     /// Call this method when the user starts dragging the scrollbar.
@@ -1314,12 +1359,23 @@ impl StateInner {
         }
 
         let measured_range = cursor.start().0..(cursor.start().0 + measured_items.len());
-        let mut cursor = old_items.cursor::<Count>(());
-        let mut new_items = cursor.slice(&Count(measured_range.start), Bias::Right);
-        new_items.extend(measured_items, ());
-        cursor.seek(&Count(measured_range.end), Bias::Right);
-        new_items.append(cursor.suffix(), ());
-        self.items = new_items;
+        // PHOENIX PATCH (unchanged list items): most frames measure the visible items at the
+        // sizes they already had, so only rebuild the item tree when one of them changed.
+        let mut old = old_items.cursor::<Count>(());
+        old.seek(&Count(measured_range.start), Bias::Right);
+        let unchanged = measured_items.iter().all(|item| {
+            let same = old.item().is_some_and(|old_item| old_item.same_measurement(item));
+            old.next();
+            same
+        });
+        if !unchanged {
+            let mut cursor = old_items.cursor::<Count>(());
+            let mut new_items = cursor.slice(&Count(measured_range.start), Bias::Right);
+            new_items.extend(measured_items, ());
+            cursor.seek(&Count(measured_range.end), Bias::Right);
+            new_items.append(cursor.suffix(), ());
+            self.items = new_items;
+        }
 
         // If follow_tail mode is on but the user scrolled away
         // (is_following is false), check whether the current scroll
@@ -2005,6 +2061,35 @@ mod test {
         state.scroll_by(px(-30.));
         let offset = state.logical_scroll_top();
         assert_eq!(offset.item_ix, 3);
+        assert_eq!(offset.offset_in_item, px(10.));
+    }
+
+    #[gpui::test]
+    fn test_scroll_by_down_from_past_the_end_of_a_bottom_aligned_list(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+
+        let state = ListState::new(10, crate::ListAlignment::Bottom, px(10.)).measure_all();
+
+        struct TestView(ListState);
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                list(self.0.clone(), |_, _, _| {
+                    div().h(px(20.)).w_full().into_any()
+                })
+                .w_full()
+                .h_full()
+            }
+        }
+
+        cx.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, cx| {
+            cx.new(|_| TestView(state.clone())).into_any_element()
+        });
+
+        // PHOENIX PATCH (page scroll): the past-the-end anchor is 200px down but the clamped
+        // top is 100px, so a 30px scroll down targets 130px, behind the cursor.
+        state.scroll_by(px(30.));
+        let offset = state.logical_scroll_top();
+        assert_eq!(offset.item_ix, 6);
         assert_eq!(offset.offset_in_item, px(10.));
     }
 

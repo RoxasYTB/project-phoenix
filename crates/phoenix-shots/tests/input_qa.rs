@@ -79,7 +79,8 @@ fn right_click_on_a_message_opens_its_menu_and_escape_closes_it(cx: &mut TestApp
     let mut qa = setup(cx);
     let chat = qa.read(|a| a.lists.message_list.viewport_bounds());
     assert!(f32::from(chat.size.height) > 0., "the message list is laid out");
-    qa.press_at(point(chat.center().x, chat.bottom() - px(36.)), MouseButton::Right);
+    let below_last_message = px(16. + 24.);
+    qa.press_at(point(chat.center().x, chat.bottom() - below_last_message - px(12.)), MouseButton::Right);
     assert!(qa.read(|a| a.chat.menu.is_some()), "a right click on a message did not open its menu");
     qa.keys("escape");
     assert!(qa.read(|a| a.chat.menu.is_none()), "Esc did not close the message menu");
@@ -108,6 +109,10 @@ fn ctrl_k_opens_the_switcher_and_escape_closes_it(cx: &mut TestAppContext) {
     assert!(qa.read(|a| a.switcher.is_some()), "Ctrl+K did not open the quick switcher");
     qa.keys("escape");
     assert!(qa.read(|a| a.switcher.is_none()), "Esc did not close the quick switcher");
+    qa.keys("ctrl-k");
+    assert!(qa.read(|a| a.switcher.is_some()), "Ctrl+K did not reopen the quick switcher");
+    qa.keys("ctrl-k");
+    assert!(qa.read(|a| a.switcher.is_none()), "a second Ctrl+K did not close the quick switcher");
 }
 
 #[gpui::test]
@@ -126,20 +131,23 @@ fn typing_a_mention_opens_the_autocomplete(cx: &mut TestAppContext) {
 fn a_member_menu_submenu_at_the_right_edge_opens_on_the_left_of_the_menu(cx: &mut TestAppContext) {
     let mut qa = setup(cx);
     let n = qa.read(|a| a.lists.member_list.item_count());
-    let mut opened = false;
+    let mut clicked = None;
     for i in 0..n {
         let Some(row) = qa.read(|a| a.lists.member_list.bounds_for_item(i)) else { continue };
         qa.press(row, MouseButton::Right);
         if phoenix_app::ui::user_menu::is_open() {
-            opened = true;
+            clicked = Some(f32::from(row.center().x));
             break;
         }
     }
-    assert!(opened, "a right click on the member list opened no user menu");
-    qa.vcx.refresh().unwrap();
-    qa.vcx.run_until_parked();
+    let click_x = clicked.expect("a right click on the member list opened no user menu");
+    for _ in 0..2 {
+        qa.vcx.refresh().unwrap();
+        qa.vcx.run_until_parked();
+    }
     let (root, _, view_w) = phoenix_app::ui::context_menu::debug_panels();
     assert!(root[2] > view_w - 320., "the member menu is not at the right edge: {root:?} in {view_w}");
+    assert!((root[2] - click_x).abs() <= 1., "the member menu {root:?} did not open on the left of the click at {click_x}");
     let mut sub = None;
     let mut y = root[1] + 12.;
     while y < root[3] - 8. && sub.is_none() {

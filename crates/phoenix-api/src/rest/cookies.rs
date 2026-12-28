@@ -249,6 +249,35 @@ impl CookieJar {
     pub fn names(&self) -> Vec<String> {
         self.cookies.read().iter().map(|c| c.name.clone()).collect()
     }
+
+    pub fn set_session(&self, host: &str, name: &str, value: &str) {
+        let host = host.to_ascii_lowercase();
+        if host.is_empty() || !valid_token(name) || !valid_value(value) {
+            return;
+        }
+        let cookie = Cookie {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            domain: host,
+            host_only: true,
+            path: "/".into(),
+            expires: None,
+            secure: false,
+        };
+        let mut jar = self.cookies.write();
+        match jar.iter().position(|o| o.same_slot(&cookie)) {
+            Some(i) => jar[i] = cookie,
+            None if jar.len() < MAX_COOKIES => jar.push(cookie),
+            None => {}
+        }
+    }
+
+    pub fn has_discord_cookies(&self, host: &str, now: u64) -> bool {
+        let host = host.to_ascii_lowercase();
+        let jar = self.cookies.read();
+        let has = |name: &str| jar.iter().any(|c| c.name == name && c.matches(&host, "/", now));
+        has("__dcfduid") && has("__sdcfduid")
+    }
 }
 
 #[cfg(unix)]
@@ -355,5 +384,27 @@ mod tests {
         let again = CookieJar::persistent(file);
         assert_eq!(again.names(), ["__dcfduid"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn session_cookie_and_bootstrap_detection() {
+        let jar = CookieJar::default();
+        assert!(!jar.has_discord_cookies("discord.com", NOW));
+        jar.set_session("discord.com", "locale", "fr");
+        assert_eq!(jar.crumbs_at("discord.com", "/api/v9/users/@me", true, NOW), ["locale=fr"]);
+        jar.set_session("discord.com", "locale", "en-US");
+        assert_eq!(jar.crumbs_at("discord.com", "/api/v9/users/@me", true, NOW), ["locale=en-US"]);
+        assert!(!jar.has_discord_cookies("discord.com", NOW));
+        jar.store_at(
+            "discord.com",
+            "/api/v9/experiments",
+            &headers(&[
+                "__dcfduid=d1; Max-Age=3600; Path=/; Secure",
+                "__sdcfduid=s1; Max-Age=3600; Path=/; Secure",
+            ]),
+            NOW,
+        );
+        assert!(jar.has_discord_cookies("discord.com", NOW));
+        assert!(!jar.has_discord_cookies("discord.com", NOW + 7200));
     }
 }

@@ -108,6 +108,19 @@ fn escape_works_after_the_focused_field_goes_away(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn escape_closes_the_shortcuts_modal_over_an_open_inbox(cx: &mut TestAppContext) {
+    let mut h = keyed(cx);
+    h.act(|a, _, cx| {
+        a.parity.inbox.open = false;
+        a.toggle_inbox(cx);
+    });
+    h.keys("ctrl-/");
+    assert!(phoenix_app::shortcuts::help_open());
+    h.keys("escape");
+    assert!(!phoenix_app::shortcuts::help_open(), "Esc closed the hidden inbox instead of the shortcuts modal");
+}
+
+#[gpui::test]
 fn shift_escape_only_acks_an_unread_server(cx: &mut TestAppContext) {
     let mut h = keyed(cx);
     h.act(|a, _, _| {
@@ -163,6 +176,17 @@ fn ctrl_t_opens_the_quick_switcher_from_the_composer(cx: &mut TestAppContext) {
     assert!(h.read(|a| a.switcher.is_some()), "Ctrl+T did not open the quick switcher");
     h.keys("escape");
     assert!(h.read(|a| a.switcher.is_none()));
+}
+
+#[gpui::test]
+fn ctrl_k_closes_an_open_profile_popout(cx: &mut TestAppContext) {
+    let mut h = keyed(cx);
+    let other = h.read(|a| a.users.keys().copied().find(|u| *u != a.me.id).unwrap());
+    h.act(|a, w, cx| a.open_profile(other, None, gpui::point(gpui::px(900.), gpui::px(200.)), w, cx));
+    assert!(h.read(|a| a.people.popout.is_some()));
+    h.keys("ctrl-k");
+    assert!(h.read(|a| a.switcher.is_some()), "Ctrl+K did not open the quick switcher");
+    assert!(h.read(|a| a.people.popout.is_none()), "profile popout stayed open over the quick switcher");
 }
 
 #[gpui::test]

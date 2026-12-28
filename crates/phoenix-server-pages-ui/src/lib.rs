@@ -113,6 +113,8 @@ pub struct Store {
     pub menu: Option<(Id, AutomodMenu)>,
     pub inputs: HashMap<(Id, String), Entity<InputState>>,
     pub want: Vec<(Id, String, String)>,
+    pub seeded: HashMap<(Id, String), String>,
+    pub reseed: Vec<(Id, String, String)>,
     pub areas: HashMap<(Id, String), Entity<TextareaState>>,
     pub want_area: Vec<(Id, String, String, usize)>,
     pub subs: Vec<gpui::Subscription>,
@@ -141,6 +143,20 @@ pub fn set_sub(guild: Id, section: &'static str, v: Sub) {
 pub fn input<H: crate::Host>(guild: Id, key: &str, initial: &str, cx: &mut Context<H>) -> Option<Entity<InputState>> {
     let k = (guild, key.to_owned());
     if let Some(e) = with(|s| s.inputs.get(&k).cloned()) {
+        let old = with(|s| s.seeded.get(&k).cloned()).filter(|old| old != initial);
+        if let Some(old) = old {
+            let current = e.read(cx).value().to_string();
+            if current == old {
+                with(|s| {
+                    if !s.reseed.iter().any(|(g, kk, _)| *g == guild && kk == key) {
+                        s.reseed.push((guild, key.to_owned(), initial.to_owned()));
+                    }
+                });
+                cx.notify();
+            } else if current == initial {
+                with(|s| s.seeded.insert(k, initial.to_owned()));
+            }
+        }
         return Some(e);
     }
     with(|s| {
@@ -173,6 +189,7 @@ pub fn area_value(guild: Id, key: &str, cx: &App) -> Option<String> {
 pub fn forget_prefix(guild: Id, prefix: &str) {
     with(|s| {
         s.inputs.retain(|(g, k), _| !(*g == guild && k.starts_with(prefix)));
+        s.seeded.retain(|(g, k), _| !(*g == guild && k.starts_with(prefix)));
         s.areas.retain(|(g, k), _| !(*g == guild && k.starts_with(prefix)));
     });
 }
@@ -214,6 +231,7 @@ pub fn value(guild: Id, key: &str, cx: &App) -> Option<String> {
 
 pub fn forget_input(guild: Id, key: &str) {
     with(|s| {
+        s.seeded.remove(&(guild, key.to_owned()));
         s.inputs.remove(&(guild, key.to_owned()));
     });
 }

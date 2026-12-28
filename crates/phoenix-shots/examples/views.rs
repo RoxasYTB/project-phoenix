@@ -178,6 +178,12 @@ fn main() -> anyhow::Result<()> {
                     "gif" => pickers::open(app, pickers::Tab::Gif, pickers::EmojiTarget::Composer, window, cx),
                     "sticker" => pickers::open(app, pickers::Tab::Sticker, pickers::EmojiTarget::Composer, window, cx),
                     "friends" => app.select_guild(None, cx),
+                    "requests" | "requests-spam" => {
+                        app.select_guild(None, cx);
+                        app.nav.home = phoenix_app::ui::home::data::HomeView::MessageRequests;
+                        app.nav.requests_spam_tab = scene.as_str() == "requests-spam";
+                        app.sel.channel = None;
+                    }
                     "friends-all" | "friends-pending" | "friends-add" => {
                         app.select_guild(None, cx);
                         app.nav.friends_tab = match scene.as_str() {
@@ -195,6 +201,39 @@ fn main() -> anyhow::Result<()> {
                             "pins" => app.toggle_pins(cx),
                             "threads" => app.toggle_threads_popout(cx),
                             _ => phoenix_app::ui::search::open(app, window, cx),
+                        }
+                    }
+                    "thread-more" => {
+                        let g = app.guilds.first().map(|g| g.id);
+                        app.select_guild(g, cx);
+                        let parent = g
+                            .and_then(|g| app.guild_channels.get(&g))
+                            .into_iter()
+                            .flatten()
+                            .copied()
+                            .find(|c| app.channels.get(c).is_some_and(|c| c.kind == phoenix_app::model::ChannelKind::Text));
+                        if let Some(parent) = parent {
+                            let base = (1_764_590_400_000u64 - 1_420_070_400_000) << 22;
+                            let names = ["release notes draft", "bug triage for the voice panel", "weekend game night", "screenshots"];
+                            let threads = names
+                                .iter()
+                                .enumerate()
+                                .map(|(i, n)| phoenix_app::model::Channel {
+                                    id: phoenix_app::model::Id(base - (((i as u64 + 1) * 2_700_000) << 22)),
+                                    guild: g,
+                                    parent: Some(parent),
+                                    name: (*n).into(),
+                                    topic: None,
+                                    kind: phoenix_app::model::ChannelKind::Text,
+                                    position: 0,
+                                    unread: false,
+                                    muted: false,
+                                    mentions: 0,
+                                    voice_users: Vec::new(),
+                                })
+                                .collect();
+                            app.nav.other_threads.insert(parent, threads);
+                            phoenix_app::ui::thread_more::show(parent);
                         }
                     }
                     "pin-confirm" | "unpin-confirm" => {
@@ -297,6 +336,10 @@ fn main() -> anyhow::Result<()> {
                                 if let Some(ch) = ch {
                                     modals::follow::open(ch, window);
                                 }
+                            }
+                            "folder" => {
+                                let id = app.nav.folders.iter().find_map(|f| f.id).unwrap_or(1);
+                                app.open_folder_settings(id, cx);
                             }
                             "ignore" => {
                                 if let Some(u) = user {
@@ -482,6 +525,7 @@ fn main() -> anyhow::Result<()> {
                                             party: None,
                                             platform: None,
                                             flags: 0,
+                                            ..Default::default()
                                         }],
                                     );
                                 }
@@ -788,6 +832,19 @@ fn main() -> anyhow::Result<()> {
         std::thread::sleep(Duration::from_millis(delay));
         cx.update_window(win.into(), |_, window, _| window.refresh())?;
         pump(&mut cx, 1);
+        if scene == "gs-tag-changed" {
+            let key = (phoenix_app::model::Id(100), "tag".to_owned());
+            for _ in 0..20 {
+                if let Some(e) = phoenix_app::ui::server_pages::with(|s| s.inputs.get(&key).cloned()) {
+                    cx.update_window(win.into(), |_, window, cx| e.update(cx, |s, cx| s.set_value("RUST", window, cx)))?;
+                    break;
+                }
+                pump(&mut cx, 5);
+            }
+            pump(&mut cx, 5);
+            cx.update_window(win.into(), |_, window, _| window.refresh())?;
+            pump(&mut cx, 1);
+        }
     }
     if scene.starts_with("gs-role-") {
         use phoenix_app::ui::modals::server_settings as ss;

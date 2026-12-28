@@ -14,10 +14,9 @@ pub fn is_mobile_only(status: &str, client_status: Option<&Value>) -> bool {
 pub fn note(user: u64, status: &str, client_status: Option<&Value>) {
     let m = is_mobile_only(status, client_status);
     if let Ok(mut s) = MOBILE.write() {
-        if m {
-            s.insert(user);
-        } else {
-            s.remove(&user);
+        let changed = if m { s.insert(user) } else { s.remove(&user) };
+        if changed {
+            crate::live_revision::bump();
         }
     }
 }

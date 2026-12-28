@@ -10,6 +10,7 @@ pub mod gateway;
 pub mod hotkey;
 #[cfg(windows)]
 pub mod win_hotkey;
+pub mod keystroke;
 pub mod leb128;
 pub mod media;
 pub mod rtp;

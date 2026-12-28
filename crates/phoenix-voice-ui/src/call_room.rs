@@ -162,6 +162,18 @@ pub fn stream_menu<H: CallRoomHost>(app: &H, cx: &mut Context<H>) -> Option<AnyE
             w.toggle_fullscreen();
         }));
     }
+    if let Some(channel) = app.voice_channel().filter(|_| own) {
+        let shown = !crate::call_menus::self_stream_hidden(channel);
+        let e = cx.entity();
+        items.push(MenuItem::Separator);
+        items.push(MenuItem::check(t!("call.show_my_stream"), shown, move |_, _, cx| {
+            crate::call_menus::set_self_stream_hidden(channel, shown);
+            if shown && matches!(crate::call::focus(), Focus::Tile(u, true) if u == owner) {
+                set_focus(Focus::Auto);
+            }
+            e.update(cx, |_, cx| cx.notify());
+        }));
+    }
     Some(context_menu::render(pos, items, dismiss))
 }
 

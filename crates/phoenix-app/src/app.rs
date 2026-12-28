@@ -32,6 +32,7 @@ mod resolver;
 mod frame;
 mod render;
 mod session;
+mod tick;
 mod shell;
 mod shell_host;
 
@@ -65,6 +66,7 @@ pub struct PhoenixApp {
     pub backend: Arc<dyn Backend>,
     pub screen: Screen,
     pub focus: FocusHandle,
+    pub window_focused: bool,
     pub(crate) profile_fx_clock: ui::profile_fx::PlaybackClock,
 
     pub login: crate::auth::LoginForm,
@@ -127,9 +129,12 @@ impl PhoenixApp {
             let p = crate::voice::prefs::prefs().lock();
             (p.self_mute, p.self_deaf)
         };
+        let window_focused = window.is_window_active();
+        backend.set_activity(window_focused, false);
         Self {
             backend,
-            profile_fx_clock: ui::profile_fx::PlaybackClock::new(window.is_window_active()),
+            window_focused,
+            profile_fx_clock: ui::profile_fx::PlaybackClock::new(window_focused),
             screen: Screen::Login,
             focus: cx.focus_handle(),
             login,
@@ -257,6 +262,14 @@ impl PhoenixApp {
         let first = self.guilds.first().map(|g| g.id);
         self.select_guild(first, cx);
         ui::settings::on_ready(self, cx);
+        let experiments = self.backend.user_experiments();
+        cx.spawn(async move |_, _| {
+            if let Ok(list) = experiments.await {
+                let menu = phoenix_ui_kit::context_menu::MANA_EXPERIMENT;
+                phoenix_ui_kit::context_menu::set_mana(phoenix_api::rest::experiments::bucket(&list, menu) == 1);
+            }
+        })
+        .detach();
     }
 
     pub fn select_guild(&mut self, guild: Option<Id>, cx: &mut Context<Self>) {
@@ -300,7 +313,7 @@ impl PhoenixApp {
         }
     }
 
-    fn refresh_guild_mentions(&mut self, guild: Option<Id>) {
+    pub(crate) fn refresh_guild_mentions(&mut self, guild: Option<Id>) {
         let Some(g) = guild else { return };
         let n = self.guild_channels.get(&g).map_or(0, |l| l.iter().filter_map(|c| self.channels.get(c)).map(|c| c.mentions).sum());
         if let Some(gg) = self.guilds.iter_mut().find(|x| x.id == g) {
@@ -348,6 +361,18 @@ impl PhoenixApp {
         cx.notify();
     }
 
+    fn unload_left_channels(&mut self, current: Id) {
+        let shown = [Some(current), self.chat.thread.as_ref().map(|t| t.thread.id)];
+        let shown: Vec<Id> = shown.into_iter().flatten().collect();
+        let (backend, positions) = (&self.backend, &self.nav.scroll_positions);
+        phoenix_chat_ui::history_cache::unload_left(&mut self.messages, &shown, |k, e| {
+            let near_end = |p: &phoenix_home_ui::state::ScrollPosition| {
+                e.index_of(p.message).is_some_and(|i| i + phoenix_chat_ui::history_cache::PAGE_LEN >= e.msgs.len())
+            };
+            positions.get(&k).is_none_or(near_end) && backend.page_is_fresh(k)
+        });
+    }
+
     pub fn open_channel_chat(&mut self, id: Id, cx: &mut Context<Self>) {
         self.refuse_trap_in_agent_session(id);
         self.remember_chat_position();
@@ -355,10 +380,14 @@ impl PhoenixApp {
         crate::ui::favorites::on_channel_opened(self, id);
         crate::commands::state::remember_read_mark(self, id);
         let Some(ch) = self.channels.get_mut(&id) else { return };
-        ch.unread = false;
-        ch.mentions = 0;
+        if self.window_focused {
+            ch.unread = false;
+            ch.mentions = 0;
+        }
         let guild = ch.guild;
-        self.refresh_guild_mentions(guild);
+        if self.window_focused {
+            self.refresh_guild_mentions(guild);
+        }
         if guild != self.sel.guild {
             self.sel.guild = guild;
             self.rebuild_sidebar();
@@ -385,9 +414,13 @@ impl PhoenixApp {
         let entry = self.messages.entry(id).or_default();
         entry.last_used = tick;
         self.lists.message_list.reset(entry.msgs.len() + 1);
+        self.unload_left_channels(id);
         phoenix_chat_ui::history_cache::trim(&mut self.messages, id);
-        let entry = self.messages.entry(id).or_default();
         crate::perf::channel_opened(id.0);
+        if !self.messages.get(&id).is_some_and(|e| e.loaded_once) {
+            phoenix_chat_ui::history::fill_from_page(self, id, cx);
+        }
+        let entry = self.messages.entry(id).or_default();
         let cached = entry.loaded_once;
         let now = chrono::Utc::now().timestamp();
         let exp = |u: &SharedString| crate::media::signed_url_expired(u, now);
@@ -428,7 +461,10 @@ impl PhoenixApp {
 
 
     pub fn apply_voice_state(&mut self, guild: Option<Id>, channel: Option<Id>, user: Id, own: bool) {
-        let guild = guild.or_else(|| channel.and_then(|c| self.channels.get(&c)).and_then(|c| c.guild));
+        let in_dm_call = self.parity.call_users.values().any(|users| users.contains(&user));
+        let guild = guild
+            .or_else(|| channel.and_then(|c| self.channels.get(&c)).and_then(|c| c.guild))
+            .or_else(|| (channel.is_none() && !in_dm_call).then(|| self.channels.values().find(|c| c.voice_users.contains(&user)).and_then(|c| c.guild)).flatten());
         let call_guild = self.vc.voice_channel.and_then(|c| self.channels.get(&c)).map(|c| c.guild);
         if guild.is_none() {
             let dm = channel.filter(|c| self.channels.get(c).is_some_and(|x| x.guild.is_none()));
@@ -488,7 +524,7 @@ impl PhoenixApp {
                 self.lists.message_list.reset(0);
             }
         }
-        self.rebuild_sidebar();
+        ui::sidebar::refresh_rows(self);
     }
 
     fn set_guild_channels(&mut self, guild: Id, channels: Vec<crate::model::Channel>) {
@@ -518,8 +554,29 @@ impl PhoenixApp {
     }
 
 
+    pub fn close_popouts(&mut self) {
+        self.people.close_overlays();
+        self.chat.menu = None;
+        self.chat.emoji_target = None;
+        self.chat.attach_menu = false;
+        self.nav.guild_menu = false;
+        phoenix_menus_ui::nav_view::close();
+        phoenix_menus_ui::user_menu::close();
+        phoenix_chat_ui::emoji_popout::close();
+        ui::voice_panel::close_popout();
+    }
+
     pub fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_popouts();
         ui::switcher::open(self, window, cx);
+    }
+
+    pub fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switcher.is_some() {
+            self.close_switcher(window, cx);
+        } else {
+            self.open_switcher(window, cx);
+        }
     }
 
     pub fn close_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -570,6 +627,22 @@ mod trap_tests {
                 assert_ne!(app.guild_target(Some(g)), Some(text[0]));
                 app.select_guild(Some(g), cx);
                 assert!(app.sel.channel.is_none_or(|c| !app.is_trap_channel(c)));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn an_empty_token_is_refused_before_any_request(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, w, cx| {
+                app.login.with_token = true;
+                app.login.token.update(cx, |s, cx| s.set_value("   ", w, cx));
+                app.submit_login(w, cx);
+                assert!(!app.login.busy);
+                assert_eq!(app.login.error.clone(), Some(crate::t!("login.required")));
             })
             .unwrap();
     }

@@ -2,8 +2,11 @@ pub mod actions_mock;
 pub mod admin_mock;
 pub mod captcha_mock;
 pub mod profile_mock;
+pub mod register_mock;
 pub mod demo_account;
+pub mod demo_commands;
 pub mod demo_media;
+pub mod forum_mock;
 pub mod parity;
 pub mod server_mock;
 pub mod showcase;
@@ -70,6 +73,8 @@ const LINES: &[&str] = &[
 struct Inner {
     sink: Option<EventSink>,
     next_id: u64,
+    last_live: u64,
+    reminders: Vec<(Id, Id)>,
     history: HashMap<Id, Vec<Message>>,
     users: Vec<User>,
     guilds: Vec<Guild>,
@@ -77,11 +82,22 @@ struct Inner {
     members: HashMap<Id, Vec<Member>>,
     roles: Vec<(Id, Vec<Role>)>,
     sent_uploads: Vec<Vec<Upload>>,
+    posts: HashMap<Id, Vec<phoenix_backend::types::commands::ForumPost>>,
+    archived: HashMap<Id, Vec<phoenix_backend::types::commands::ForumPost>>,
+    saved: Vec<(Id, Id)>,
+    acked_channels: Vec<Id>,
     captcha_replays: Vec<Vec<(&'static str, String)>>,
     mfa: Option<phoenix_backend::types::auth::MfaOptions>,
     ip_authorized: bool,
     suspended: Option<String>,
     settings: phoenix_backend::types::synced::SyncedSettings,
+}
+
+impl Inner {
+    fn live_id(&mut self) -> Id {
+        self.last_live = (self.last_live + 1).max(forum_mock::snowflake(now()));
+        Id(self.last_live)
+    }
 }
 
 #[derive(Clone)]
@@ -96,11 +112,28 @@ impl Default for MockBackend {
     }
 }
 
+pub const REQUEST_DM: Id = Id(960);
+pub const SPAM_DM: Id = Id(961);
+
+fn mock_requests() -> bool {
+    std::env::var_os("PHX_MOCK_REQUESTS").is_some()
+}
+
 fn mock_unreads() -> bool {
     std::env::var_os("PHX_MOCK_UNREADS").is_some() || std::env::var_os("PHX_AUTOMATION").is_some()
 }
 
 pub use phoenix_i18n::stamps::fixed_now;
+
+fn with_reply_preview(history: &[Message], id: Id) -> Option<Message> {
+    let mut m = history.iter().find(|x| x.id == id)?.clone();
+    if m.reply_preview.is_none()
+        && let Some(r) = m.reply_to.and_then(|r| history.iter().find(|x| x.id == r))
+    {
+        m.reply_preview = Some((r.author, r.author_nick.clone(), r.content.clone()));
+    }
+    Some(m)
+}
 
 pub fn now() -> i64 {
     fixed_now().unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0))
@@ -113,19 +146,25 @@ fn dm_peer_state() -> Option<String> {
 pub const GROUP_DM: Id = Id(950);
 
 fn group_dm_extra() -> Option<(Id, phoenix_backend::types::home::ChannelExtra)> {
-    std::env::var_os("PHX_MOCK_GROUP_DM")?;
-    let members = vec![Id(2), Id(5), Id(4), Id(16), Id(18), Id(19)];
+    let mode = std::env::var("PHX_MOCK_GROUP_DM").ok().or_else(|| parity::group_call().then(String::new))?;
+    let own = mode == "own";
+    let call = mode.is_empty();
+    let members = if call { parity::call_members() } else { vec![Id(2), Id(5), Id(4), Id(16), Id(18), Id(19)] };
     Some((
         GROUP_DM,
         phoenix_backend::types::home::ChannelExtra {
             recipients: members.len(),
-            group_name: Some("Weekend crew".into()),
-            group_named: true,
-            owner: Some(Id(2)),
+            group_name: (!call).then(|| "Weekend crew".into()),
+            group_named: !call,
+            owner: Some(if own { ME } else { Id(2) }),
             members,
             ..Default::default()
         },
     ))
+}
+
+fn spoiler_extra() -> Option<(Id, phoenix_backend::types::home::ChannelExtra)> {
+    std::env::var_os("PHX_MOCK_SPOILER").map(|_| (Id(1010), phoenix_backend::types::home::ChannelExtra { spoiler: true, ..Default::default() }))
 }
 
 pub(crate) fn user(i: usize) -> User {
@@ -186,7 +225,7 @@ impl MockBackend {
                 unread: gi % 3 == 1,
                 mentions: if gi == 3 { 4 } else if gi == 5 { 1 } else { 0 },
                 banner_color: *banner,
-                owner: Some(if gi == 1 { ME } else { Id(2) }),
+                owner: Some(if gi == 1 && !parity::not_owned(gid) { ME } else { Id(2) }),
                 discoverable: gi == 0,
                 community: true,
                 boosts: [18, 3, 0, 7, 1, 14][gi % 6],
@@ -249,7 +288,7 @@ impl MockBackend {
                 for (cn, kind) in chans.iter() {
                     cid += 1;
                     let voice_users = if *cn == "Lounge" && gi == 0 {
-                        vec![Id(3), Id(4), Id(7)]
+                        LOUNGE.to_vec()
                     } else if *cn == "Pair Programming" && gi == 0 {
                         vec![Id(6)]
                     } else if *cn == "Stage" && gi == 0 && crate::stage::enabled() {
@@ -280,6 +319,10 @@ impl MockBackend {
             if gi == 0
                 && let Some(parent) = channels.iter().find(|c| c.guild == Some(gid) && c.name.as_ref() == "Text Channels").map(|c| c.id)
             {
+                let at = channels.iter().find(|c| c.guild == Some(gid) && c.name.as_ref() == "memes").map(|c| c.position).unwrap_or(pos);
+                for c in channels.iter_mut().filter(|c| c.guild == Some(gid) && c.position > at) {
+                    c.position += 1;
+                }
                 channels.push(Channel {
                     id: MEDIA_CHANNEL,
                     guild: Some(gid),
@@ -287,7 +330,7 @@ impl MockBackend {
                     name: "gallery".into(),
                     topic: Some("Share your screenshots and art".into()),
                     kind: ChannelKind::Forum,
-                    position: pos,
+                    position: at + 1,
                     unread: false,
                     muted: false,
                     mentions: 0,
@@ -340,14 +383,28 @@ impl MockBackend {
         }
         let mut users = users;
         let mut settings = phoenix_backend::types::synced::SyncedSettings::default();
+        if let Some(d) = std::env::var("PHX_MOCK_DENSITY").ok().and_then(|d| phoenix_theme::Density::from_key(&d)) {
+            settings.density = d;
+        }
         if let Some(p) = parity::load() {
-            parity::apply(p, &mut users, &mut guilds, &mut channels, &mut roles, &mut settings);
+            parity::apply(p, &mut users, &mut guilds, &mut channels, &mut roles, &mut members, &mut settings);
+            if parity::streaming() {
+                parity::add_streamer(&mut users, &mut roles, &mut members);
+            }
+            if let Some(u) = parity::above() {
+                parity::raise(u, &mut roles, &mut members);
+            }
+            if parity::layout_wanted() {
+                parity::add_layout(&mut channels);
+            }
         }
 
         Self {
             inner: Arc::new(Mutex::new(Inner {
                 sink: None,
                 next_id: 10_000_000,
+                last_live: 0,
+                reminders: Vec::new(),
                 history: HashMap::new(),
                 users,
                 guilds,
@@ -355,6 +412,10 @@ impl MockBackend {
                 members,
                 roles,
                 sent_uploads: Vec::new(),
+                posts: HashMap::new(),
+                archived: HashMap::new(),
+                saved: Vec::new(),
+                acked_channels: Vec::new(),
                 captcha_replays: Vec::new(),
                 mfa: None,
                 ip_authorized: false,
@@ -378,15 +439,18 @@ impl MockBackend {
         self.inner.lock().map(|i| i.sent_uploads.clone()).unwrap_or_default()
     }
 
+    pub fn acked_channels(&self) -> Vec<Id> {
+        self.inner.lock().map(|i| i.acked_channels.clone()).unwrap_or_default()
+    }
+
     fn send_message_now(&self, channel: Id, content: String, reply_to: Option<Id>) -> BoxFuture<Message> {
         let inner = self.inner.clone();
         let msg = {
             let Ok(mut i) = inner.lock() else {
                 return Box::pin(async { Err(BackendError("poisoned".into())) });
             };
-            i.next_id += 1;
             let m = Message {
-                id: Id(i.next_id),
+                id: i.live_id(),
                 channel,
                 author: ME,
                 timestamp: now(),
@@ -406,12 +470,9 @@ impl MockBackend {
             let inner2 = self.inner.clone();
             let reply_to = msg.id;
             self.emit_later(Duration::from_millis(2600), move || {
-                let id = inner2.lock().map(|mut i| {
-                    i.next_id += 1;
-                    i.next_id
-                });
+                let id = inner2.lock().map(|mut i| i.live_id());
                 AppEvent::MessageCreate(Message {
-                    id: Id(id.unwrap_or(1)),
+                    id: id.unwrap_or(Id(1)),
                     channel,
                     author: Id(2),
                     timestamp: now(),
@@ -442,7 +503,10 @@ impl MockBackend {
             let media = media_posts(&users).into_iter().find(|p| p.thread == channel).and_then(|p| p.first_message);
             let mut h = match media {
                 Some(first) => vec![first],
-                None => Self::generate_history(inner, channel),
+                None => match forum_mock::thread_history(&users, channel) {
+                    Some(h) => h,
+                    None => Self::generate_history(inner, channel),
+                },
             };
             if inner.channels.iter().any(|c| c.id == channel && c.guild == Some(Id(101)) && c.name.as_ref() == "off-topic")
                 && let Some(m) = h.last_mut()
@@ -470,11 +534,15 @@ impl MockBackend {
             .unwrap_or(120 + (rng.next() % 200) as usize);
         let mut ts = now() - n as i64 * 150 - 86_400;
         let mut out: Vec<Message> = Vec::with_capacity(n);
-        let mut author = Id(2);
+        let peer = (900..907).contains(&channel.0).then(|| Id(channel.0 - 898));
+        let mut author = peer.unwrap_or(Id(2));
         for i in 0..n {
             ts += (rng.next() % 300) as i64 + 5;
             if rng.next().is_multiple_of(3) {
-                author = rng.pick(&inner.users).id;
+                author = match peer {
+                    Some(p) => if rng.next().is_multiple_of(2) { ME } else { p },
+                    None => rng.pick(&inner.users).id,
+                };
             }
             inner.next_id += 1;
             let mut m = Message {
@@ -556,6 +624,9 @@ impl MockBackend {
                 phoenix_discord::message_store::record(&m);
             }
         }
+        if channel == SAFETY_DM {
+            out.extend(safety_samples(channel, &mut inner.next_id, ts));
+        }
         if channel == Id(900) {
             for a in crate::demo_media::viewer_samples() {
                 ts += 60;
@@ -630,6 +701,64 @@ impl MockBackend {
         });
     }
 }
+
+pub const SAFETY_DM: Id = Id(906);
+pub fn safety_classification() -> u64 {
+    static ID: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| (((now() - 3 * 86_400) * 1000 - 1_420_070_400_000).max(0) as u64) << 22)
+}
+
+fn safety_samples(channel: Id, next_id: &mut u64, ts: i64) -> Vec<Message> {
+    let embed = |kind: &str, fields: &[(&str, String)]| Embed {
+        kind: Some(kind.to_owned().into()),
+        fields: fields.iter().map(|(n, v)| phoenix_model::EmbedField { name: (*n).into(), value: v.clone().into(), inline: false }).collect(),
+        ..Default::default()
+    };
+    let secs = (ts - 3 * 86_400) as f64;
+    let cards = [
+        embed(
+            "safety_system_notification",
+            &[
+                ("icon_type", "danger".into()),
+                ("header", "We took action on your account".into()),
+                ("body", "One of your messages broke the Community Guidelines.".into()),
+                ("timestamp", format!("{secs}")),
+                ("theme", "danger".into()),
+                ("ctas", "policy_violation_detail,learn_more_link".into()),
+                ("learn_more_link", "https://support.discord.com/hc/articles/18210965981847".into()),
+                ("classification_id", safety_classification().to_string()),
+            ],
+        ),
+        embed("safety_policy_notice", &[("classification_id", safety_classification().to_string()), ("incident_time", format!("{secs}"))]),
+    ];
+    cards
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| {
+            *next_id += 1;
+            Message { id: Id(*next_id), channel, author: Id(8), timestamp: ts + 60 * (i as i64 + 1), embeds: vec![e], ..Default::default() }
+        })
+        .collect()
+}
+
+pub fn mock_safety_hub(now: chrono::DateTime<chrono::Utc>) -> phoenix_backend::backend::SuspendedHub {
+    phoenix_backend::backend::SuspendedHub {
+        state: 200,
+        violations: vec![phoenix_backend::backend::Violation {
+            id: safety_classification(),
+            description: "Spam".into(),
+            expires: Some(now + chrono::Duration::days(87)),
+            explainer_link: Some("https://discord.com/safety/platform-manipulation-policy-explainer".to_owned()),
+            flagged: Some(phoenix_backend::backend::FlaggedMessage { content: "Free Nitro for everyone, claim it here before it runs out!".into(), attachments: Vec::new() }),
+            ..Default::default()
+        }],
+        appeal_eligible: true,
+        username: "phoenix".into(),
+        ..Default::default()
+    }
+}
+
+pub const LOUNGE: [Id; 3] = [Id(3), Id(4), Id(7)];
 
 pub fn mock_suspended_hub(who: &str, now: chrono::DateTime<chrono::Utc>) -> Option<phoenix_backend::backend::SuspendedHub> {
     let snowflake = |at: chrono::DateTime<chrono::Utc>| ((at.timestamp_millis() - 1_420_070_400_000).max(0) as u64) << 22;
@@ -727,7 +856,8 @@ fn media_posts(users: &[Id]) -> Vec<phoenix_backend::types::commands::ForumPost>
         .iter()
         .enumerate()
         .map(|(k, (title, imgs, tags, count))| {
-            let thread = Id(9_160_200 + k as u64);
+            let at = forum_mock::epoch() - 3_600 * (k as i64 * 7 + 2);
+            let thread = Id(forum_mock::snowflake(at) + 2 + k as u64);
             let author = users.get(k % users.len().max(1) + 1).copied().unwrap_or(ME);
             phoenix_backend::types::commands::ForumPost {
                 thread,
@@ -738,7 +868,7 @@ fn media_posts(users: &[Id]) -> Vec<phoenix_backend::types::commands::ForumPost>
                     id: thread,
                     channel: thread,
                     author,
-                    timestamp: now() - 3_600 * (k as i64 * 7 + 2),
+                    timestamp: at,
                     attachments: imgs.iter().map(|i| image(*i)).collect(),
                     ..Default::default()
                 }),
@@ -748,13 +878,68 @@ fn media_posts(users: &[Id]) -> Vec<phoenix_backend::types::commands::ForumPost>
                 member_count: 3,
                 pinned: k == 0,
                 archived: false,
-                locked: false,
+                locked: k == 0 && parity::load().is_some(),
             }
         })
         .collect()
 }
 
+pub const DEMO_THREAD: Id = Id(9_170_000);
+
+fn demo_thread(channels: &[Channel]) -> Option<Channel> {
+    std::env::var_os("PHX_MOCK_THREAD")?;
+    let parent = channels.iter().find(|c| c.id == Id(1006) && c.kind == ChannelKind::Text)?;
+    Some(Channel { id: DEMO_THREAD, parent: Some(parent.id), name: "Build notes".into(), topic: None, position: 0, unread: false, muted: false, mentions: 0, voice_users: vec![], ..parent.clone() })
+}
+
+fn other_active_threads(parent: &Channel) -> Vec<Channel> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    ["release notes draft", "bug triage for the voice panel", "weekend game night", "screenshots"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| Channel {
+            id: Id((now.saturating_sub(1_420_070_400_000 + (i as u64 + 1) * 2_700_000)) << 22),
+            parent: Some(parent.id),
+            name: (*name).into(),
+            topic: None,
+            position: 0,
+            unread: false,
+            muted: false,
+            mentions: 0,
+            voice_users: vec![],
+            ..parent.clone()
+        })
+        .collect()
+}
+
 const DEMO_INVITE: &str = "phoenix-demo";
+
+const DEMO_WISHLIST: [(&str, &str, &str); 3] = [("3", "Fall Leaves", "2026-10-02T12:00:00+00:00"), ("5", "Ramen", "2026-11-25T12:00:00+00:00"), ("6", "Koi Pond", "2026-11-27T12:00:00+00:00")];
+
+const DEMO_EMOJIS: [(u64, &str); 3] = [(1572196395941892188, "a_Kanna1"), (1572196427612815391, "a_Kanna2"), (1572196459565158461, "a_Kanna3")];
+
+const DEMO_GIF_CATEGORIES: [&str; 6] = ["Happy", "Thumbs Up", "Excited", "Dance", "Thank You", "Hello"];
+
+fn demo_gifs() -> Vec<phoenix_backend::types::pickers::GifItem> {
+    let item = |url: String| {
+        let url: gpui::SharedString = url.into();
+        phoenix_backend::types::pickers::GifItem { url: url.clone(), preview: url, width: 160, height: 160 }
+    };
+    DEMO_EMOJIS
+        .iter()
+        .map(|(id, _)| item(format!("{}/emojis/{id}.webp?size=160&animated=true", phoenix_api::models::CDN_BASE)))
+        .chain(NAMES.iter().filter(|p| p.avatar.1.starts_with("a_")).map(|p| item(p.avatar_url())))
+        .collect()
+}
+
+fn demo_gif_search(query: &str) -> Vec<phoenix_backend::types::pickers::GifItem> {
+    let mut gifs = demo_gifs();
+    if !gifs.is_empty() {
+        let shift = query.trim().chars().map(|c| c as usize).sum::<usize>() % gifs.len();
+        gifs.rotate_left(shift);
+    }
+    gifs
+}
 
 impl Backend for MockBackend {
     fn shop_storefront(&self) -> BoxFuture<serde_json::Value> {
@@ -762,7 +947,15 @@ impl Backend for MockBackend {
         Box::pin(async move { Ok(v) })
     }
     fn shop_home(&self) -> BoxFuture<serde_json::Value> {
-        let v = parity::shop("home");
+        let v = parity::shop_home();
+        Box::pin(async move { Ok(v) })
+    }
+    fn storefront_promotions(&self) -> BoxFuture<serde_json::Value> {
+        let v = parity::shop_promo("promotions");
+        Box::pin(async move { Ok(v) })
+    }
+    fn sequenced_offers(&self) -> BoxFuture<serde_json::Value> {
+        let v = parity::shop_promo("sequenced_offers");
         Box::pin(async move { Ok(v) })
     }
     fn game_shops(&self) -> BoxFuture<serde_json::Value> {
@@ -775,6 +968,41 @@ impl Backend for MockBackend {
     }
     fn guild_permissions(&self, guild: Id) -> u64 {
         parity::guild_permissions(guild)
+    }
+    fn guild_emojis(&self, guild: Id) -> Vec<phoenix_backend::types::pickers::GuildEmoji> {
+        if guild != Id(100) {
+            return Vec::new();
+        }
+        DEMO_EMOJIS
+            .iter()
+            .map(|&(id, name)| phoenix_backend::types::pickers::GuildEmoji { id: Id(id), name: name.into(), animated: true, guild, available: true })
+            .chain(parity::reaction_emojis(guild))
+            .collect()
+    }
+    fn expression_frecency(&self) -> BoxFuture<phoenix_backend::types::pickers::Frecency> {
+        let emojis = DEMO_EMOJIS.iter().rev().map(|(id, _)| id.to_string().into()).collect();
+        let reactions = parity::reaction_keys().into_iter().map(Into::into).collect();
+        Box::pin(async move { Ok(phoenix_backend::types::pickers::Frecency { emojis, reactions, ..Default::default() }) })
+    }
+    fn gif_trending(&self) -> BoxFuture<phoenix_backend::types::pickers::GifHome> {
+        let gifs = demo_gifs();
+        let home = phoenix_backend::types::pickers::GifHome {
+            trending_preview: gifs.first().map(|g| g.preview.clone()),
+            categories: DEMO_GIF_CATEGORIES
+                .iter()
+                .zip(gifs.iter().cycle())
+                .map(|(name, g)| phoenix_backend::types::pickers::GifCategoryTile { name: (*name).into(), preview: g.preview.clone() })
+                .collect(),
+        };
+        Box::pin(async move { Ok(home) })
+    }
+    fn gif_trending_gifs(&self) -> BoxFuture<Vec<phoenix_backend::types::pickers::GifItem>> {
+        let gifs = demo_gifs();
+        Box::pin(async move { Ok(gifs) })
+    }
+    fn gif_search(&self, query: String) -> BoxFuture<Vec<phoenix_backend::types::pickers::GifItem>> {
+        let gifs = demo_gif_search(&query);
+        Box::pin(async move { Ok(gifs) })
     }
 
     fn nav(&self, req: phoenix_backend::types::home::NavRequest) -> BoxFuture<phoenix_backend::types::home::NavReply> {
@@ -798,16 +1026,24 @@ impl Backend for MockBackend {
                     }))
                 })
             }
+            NavRequest::MessageRequestPreviews(ids) => {
+                let inner = self.inner.clone();
+                self.delayed(move || {
+                    let Ok(mut i) = inner.lock() else { return NavReply::Previews(Vec::new()) };
+                    NavReply::Previews(ids.iter().map(|c| (*c, Self::history(&mut i, *c).last().cloned())).collect())
+                })
+            }
             _ => Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.offline").to_string())) }),
         }
     }
     fn is_media_channel(&self, channel: Id) -> bool {
-        channel == MEDIA_CHANNEL
+        channel == MEDIA_CHANNEL && parity::load().is_none()
     }
 
     fn forum_tags(&self, forum: Id) -> Vec<phoenix_backend::types::commands::ForumTag> {
         if forum != MEDIA_CHANNEL {
-            return Vec::new();
+            let forum_kind = self.inner.lock().is_ok_and(|i| i.channels.iter().any(|c| c.id == forum && c.kind == ChannelKind::Forum));
+            return if forum_kind { forum_mock::help_tags() } else { Vec::new() };
         }
         MEDIA_TAGS.iter().map(|(id, name)| phoenix_backend::types::commands::ForumTag { id: Id(*id), name: (*name).into(), emoji: None, moderated: false }).collect()
     }
@@ -824,6 +1060,10 @@ impl Backend for MockBackend {
         Box::pin(async move { Ok(settings) })
     }
 
+    fn user_experiments(&self) -> BoxFuture<Vec<(u32, i64)>> {
+        let list = parity::experiments();
+        Box::pin(async move { Ok(list) })
+    }
     fn voice_regions(&self) -> BoxFuture<Vec<(gpui::SharedString, gpui::SharedString)>> {
         let regions = ["Atlanta", "Brazil", "Hong Kong", "India", "Japan", "Rotterdam", "Russia", "Singapore", "South Africa", "Sydney", "US Central", "US East", "US South", "US West"];
         Box::pin(async move { Ok(regions.iter().map(|n| (gpui::SharedString::from(n.to_lowercase().replace(' ', "-")), gpui::SharedString::from(*n))).collect()) })
@@ -843,9 +1083,17 @@ impl Backend for MockBackend {
         });
         Box::pin(async move { Ok(v) })
     }
+    fn directory_get(&self, path: String) -> BoxFuture<serde_json::Value> {
+        let v = if path.contains("/sessions/demo-session/") {
+            serde_json::json!({"button_urls": ["https://github.com/RoxasYTB/project-phoenix", "https://github.com/RoxasYTB/project-phoenix/releases"]})
+        } else {
+            demo_directory_app(&path).unwrap_or(serde_json::Value::Null)
+        };
+        Box::pin(async move { Ok(v) })
+    }
     fn app_directory_collections(&self, _locale: String) -> BoxFuture<serde_json::Value> {
         let app = |id: u64, name: &str, desc: &str, pos: i64| {
-            serde_json::json!({"position": pos, "application": {"id": id.to_string(), "name": name, "description": desc}})
+            serde_json::json!({"type": 1, "position": pos, "application": {"id": id.to_string(), "name": name, "description": desc}})
         };
         let v = serde_json::json!([
             {"title": "Promoted", "type": 5, "position": 1, "application_directory_collection_items": [
@@ -868,25 +1116,32 @@ impl Backend for MockBackend {
         ]);
         Box::pin(async move { Ok(v) })
     }
-    fn notify_prefs(&self) -> Option<phoenix_backend::types::notify_prefs::NotifyPrefs> {
-        let mut p = phoenix_backend::types::notify_prefs::NotifyPrefs::default();
-        p.update(&serde_json::json!({
-            "guild_id": "100",
-            "message_notifications": 1,
-            "channel_overrides": [
-                {"channel_id": "1003", "message_notifications": 0, "muted": false},
-                {"channel_id": "1006", "message_notifications": 1, "muted": false},
-                {"channel_id": "1010", "message_notifications": 2, "muted": true},
-            ],
-        }));
-        if let Ok(g) = std::env::var("PHX_MOCK_OPT_IN") {
-            p.update(&serde_json::json!({"guild_id": g, "flags": phoenix_backend::types::notify_prefs::OPT_IN_CHANNELS_ON, "channel_overrides": []}));
-        }
-        Some(p)
+    fn notify_prefs(&self) -> Option<Arc<phoenix_backend::types::notify_prefs::NotifyPrefs>> {
+        static PREFS: std::sync::OnceLock<Arc<phoenix_backend::types::notify_prefs::NotifyPrefs>> = std::sync::OnceLock::new();
+        Some(PREFS.get_or_init(|| {
+            let mut p = phoenix_backend::types::notify_prefs::NotifyPrefs::default();
+            p.update(&serde_json::json!({
+                "guild_id": "100",
+                "message_notifications": 1,
+                "channel_overrides": [
+                    {"channel_id": "1003", "message_notifications": 0, "muted": false},
+                    {"channel_id": "1006", "message_notifications": 1, "muted": false},
+                    {"channel_id": "1010", "message_notifications": 2, "muted": true},
+                ],
+            }));
+            if let Ok(g) = std::env::var("PHX_MOCK_OPT_IN") {
+                p.update(&serde_json::json!({"guild_id": g, "flags": phoenix_backend::types::notify_prefs::OPT_IN_CHANNELS_ON, "channel_overrides": []}));
+            }
+            Arc::new(p)
+        }).clone())
     }
     fn games(&self, ids: Vec<u64>) -> BoxFuture<Vec<phoenix_backend::types::profile_games::Game>> {
         let games = ids.into_iter().filter(|i| *i == 50).map(|id| phoenix_backend::types::profile_games::Game { id, name: "Ferris Quest".into(), cover: None, icon: Some(NAMES[5].avatar_url().into()) }).collect();
         Box::pin(async move { Ok(games) })
+    }
+    fn profile_widgets(&self, user: Id) -> BoxFuture<Vec<phoenix_backend::types::profile_widgets::AppWidget>> {
+        let widgets: Vec<_> = (user == ME).then(parity::account_widget).flatten().into_iter().collect();
+        Box::pin(async move { Ok(widgets) })
     }
     fn game_widgets(&self, user: Id) -> BoxFuture<Vec<phoenix_backend::types::profile_games::GameWidget>> {
         use phoenix_backend::types::profile_games::Game;
@@ -923,19 +1178,31 @@ impl Backend for MockBackend {
             wishlist: "7".into(),
             added_at: parse_ms(at),
         };
-        let items = if user == Id(2) {
-            vec![
-                it("3", "Fall Leaves", "2026-10-02T12:00:00+00:00"),
-                it("5", "Ramen", "2026-11-25T12:00:00+00:00"),
-                it("6", "Koi Pond", "2026-11-27T12:00:00+00:00"),
-            ]
-        } else {
-            Vec::new()
-        };
+        let items = if user == Id(2) { DEMO_WISHLIST.iter().map(|(sku, name, at)| it(sku, name, at)).collect() } else { Vec::new() };
         Box::pin(async move { Ok(items) })
     }
+    fn storefront_skus(&self, skus: Vec<u64>) -> BoxFuture<Vec<phoenix_api::rest::collectibles::LookSku>> {
+        let found = DEMO_WISHLIST
+            .iter()
+            .filter_map(|(sku, name, _)| {
+                let id = sku.parse::<u64>().ok().filter(|id| skus.contains(id))?;
+                Some(phoenix_api::rest::collectibles::LookSku {
+                    sku: id,
+                    kind: 1,
+                    name: (*name).to_owned(),
+                    shoppable: true,
+                    item: serde_json::json!({ "staticFrameSrc": NAMES[id as usize % NAMES.len()].avatar_url() }),
+                    summary: "A demo profile effect from the wishlist.".to_owned(),
+                    background: None,
+                    prices: serde_json::Value::Null,
+                })
+            })
+            .collect();
+        Box::pin(async move { Ok(found) })
+    }
     fn wishlist_acked(&self, user: Id) -> BoxFuture<Option<i64>> {
-        let at = (user == Id(2)).then(|| phoenix_backend::types::wishlist::parse_ms("2026-11-01T00:00:00+00:00")).flatten();
+        let seen = if parity::load().is_some() { "2026-12-01T00:00:00+00:00" } else { "2026-11-01T00:00:00+00:00" };
+        let at = (user == Id(2)).then(|| phoenix_backend::types::wishlist::parse_ms(seen)).flatten();
         Box::pin(async move { Ok(at) })
     }
     fn nitro_tier(&self) -> Option<u8> {
@@ -1045,6 +1312,9 @@ impl Backend for MockBackend {
     fn premium_tier2(&self) -> bool {
         std::env::var_os("PHX_NO_PREMIUM").is_none()
     }
+    fn premium_group_member(&self) -> bool {
+        parity::boost_wanted()
+    }
     fn has_premium(&self) -> bool {
         std::env::var_os("PHX_NO_PREMIUM").is_none()
     }
@@ -1053,6 +1323,9 @@ impl Backend for MockBackend {
     }
     fn billing(&self) -> BoxFuture<Option<phoenix_backend::types::billing::Billing>> {
         let n: usize = std::env::var("PHX_MOCK_BILLING").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        if n == 0 && let Some(b) = crate::parity::billing() {
+            return Box::pin(async move { Ok(Some(b)) });
+        }
         Box::pin(async move {
             Ok((n > 0).then(|| phoenix_backend::types::billing::Billing {
                 country: Some("US".into()),
@@ -1139,6 +1412,22 @@ impl Backend for MockBackend {
         }
     }
 
+    fn safety_hub(&self) -> BoxFuture<phoenix_backend::backend::SuspendedHub> {
+        self.delayed(|| mock_safety_hub(chrono::Utc::now()))
+    }
+
+    fn request_review(&self, violation: u64, _signal: Option<u8>, _note: String) -> BoxFuture<()> {
+        let wait = self.delayed(|| ());
+        Box::pin(async move {
+            wait.await?;
+            if violation == safety_classification() { Ok(()) } else { Err(BackendError(phoenix_i18n::t!("login.appeal.error").to_string())) }
+        })
+    }
+
+    fn request_stream(&self, _channel: Id, _target: Id, _application_id: Option<String>, _party: Option<String>, _session: Option<String>) -> BoxFuture<()> {
+        self.delayed(|| ())
+    }
+
     fn request_suspended_review(&self, _violation: u64, _signal: Option<u8>, _note: String) -> BoxFuture<()> {
         let who = self.inner.lock().ok().and_then(|i| i.suspended.clone());
         let wait = self.delayed(|| ());
@@ -1149,6 +1438,18 @@ impl Backend for MockBackend {
                 _ => Err(BackendError(phoenix_i18n::t!("login.appeal.error").to_string())),
             }
         })
+    }
+
+    fn location_metadata(&self) -> BoxFuture<phoenix_backend::types::auth::LocationMetadata> {
+        self.delayed(register_mock::location_metadata)
+    }
+
+    fn register(&self, req: phoenix_backend::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, phoenix_backend::types::auth::RegisterFailure>> {
+        if let Some(fail) = register_mock::check(&req, chrono::Local::now().date_naive()) {
+            return self.delayed(move || Err(fail));
+        }
+        let fut = self.login(Credentials::Token("mock-token".into()));
+        Box::pin(async move { fut.await.map(Ok) })
     }
 
     fn send_mfa_sms(&self) -> BoxFuture<String> {
@@ -1231,8 +1532,8 @@ impl Backend for MockBackend {
                     user: Id(n + 1),
                     kind: match n {
                         1 if peer.as_deref() == Some("incoming") => phoenix_backend::types::home::RelationshipKind::Incoming,
-                        12 => phoenix_backend::types::home::RelationshipKind::Incoming,
-                        13 => phoenix_backend::types::home::RelationshipKind::Outgoing,
+                        12 if parity::load().is_none() => phoenix_backend::types::home::RelationshipKind::Incoming,
+                        12 | 13 => phoenix_backend::types::home::RelationshipKind::Outgoing,
                         _ => phoenix_backend::types::home::RelationshipKind::Friend,
                     },
                     nickname: None,
@@ -1245,28 +1546,49 @@ impl Backend for MockBackend {
             if matches!(peer.as_deref(), Some("game" | "provisional")) {
                 self.emit_later(Duration::from_millis(35), || AppEvent::Nav(phoenix_backend::types::home::NavEvent::GameRequests(vec![(Id(2), Id(50))])));
             }
+            let thread = inner.lock().ok().and_then(|i| demo_thread(&i.channels));
+            let folders = if std::env::var("PHX_MOCK_FOLDERS").is_ok_and(|v| v == "first") {
+                let rest: Vec<Id> = inner.lock().map(|i| i.guilds.iter().map(|g| g.id).filter(|g| !(100..104).contains(&g.0)).collect()).unwrap_or_default();
+                std::iter::once(phoenix_backend::types::home::GuildFolder { id: Some(1), name: None, color: None, guilds: (100..104).map(Id).collect() })
+                    .chain(rest.into_iter().map(|g| phoenix_backend::types::home::GuildFolder { id: None, name: None, color: None, guilds: vec![g] }))
+                    .collect()
+            } else if std::env::var_os("PHX_MOCK_FOLDERS").is_some() {
+                vec![
+                    phoenix_backend::types::home::GuildFolder {
+                        id: Some(1),
+                        name: Some("Desktop".into()),
+                        color: Some(0x5865F2),
+                        guilds: (104..108).map(Id).collect(),
+                    },
+                    phoenix_backend::types::home::GuildFolder { id: Some(2), name: None, color: None, guilds: vec![Id(108), Id(109)] },
+                ]
+            } else {
+                vec![]
+            };
             self.emit_later(Duration::from_millis(30), move || {
                 AppEvent::Nav(phoenix_backend::types::home::NavEvent::Snapshot {
                     relationships: rels,
-                    folders: if std::env::var_os("PHX_MOCK_FOLDERS").is_some() {
-                        vec![
-                            phoenix_backend::types::home::GuildFolder {
-                                id: Some(1),
-                                name: Some("Desktop".into()),
-                                color: Some(0x5865F2),
-                                guilds: (104..108).map(Id).collect(),
-                            },
-                            phoenix_backend::types::home::GuildFolder { id: Some(2), name: None, color: None, guilds: vec![Id(108), Id(109)] },
-                        ]
-                    } else {
-                        vec![]
-                    },
-                    threads: vec![],
-                    extras: group_dm_extra().into_iter().collect(),
-                    message_requests: vec![],
-                    spam_requests: vec![],
+                    folders,
+                    threads: thread.into_iter().collect(),
+                    extras: group_dm_extra().into_iter().chain(spoiler_extra()).collect(),
+                    message_requests: if mock_requests() { vec![REQUEST_DM] } else { vec![] },
+                    spam_requests: if mock_requests() { vec![SPAM_DM] } else { vec![] },
                 })
             });
+            let general = inner.lock().ok().and_then(|i| i.channels.iter().find(|c| c.name.as_ref() == "general" && c.guild.is_some()).cloned());
+            if let Some(general) = general.filter(|_| parity::load().is_none()) {
+                for t in other_active_threads(&general) {
+                    self.emit_later(Duration::from_millis(40), move || AppEvent::Nav(phoenix_backend::types::home::NavEvent::ThreadActive(t)));
+                }
+            }
+        }
+        if ok && parity::group_call() {
+            self.emit_later(Duration::from_millis(45), || AppEvent::VoiceStateUpdate { guild: None, channel: Some(GROUP_DM), user: ME, own: true });
+            self.emit_later(Duration::from_millis(50), || AppEvent::Voice(phoenix_backend::types::voice::VoiceUiEvent::Status(phoenix_backend::types::voice::VoiceStatus::Connected)));
+        }
+        if ok && parity::streaming() {
+            let flags = phoenix_model::VoiceFlags { stream: true, ..Default::default() };
+            self.emit_later(Duration::from_millis(40), move || AppEvent::VoiceFlags { user: parity::STREAMER, flags });
         }
         let stage = if ok && crate::stage::enabled() { self.stage_channel() } else { None };
         if let Some(stage) = stage {
@@ -1279,7 +1601,7 @@ impl Backend for MockBackend {
                 return Err(BackendError("Login or password is invalid.".into()));
             }
             let i = inner.lock().map_err(|_| BackendError("poisoned".into()))?;
-            let dm_channels = i.users[1..8]
+            let mut dm_channels: Vec<Channel> = i.users[1..8]
                 .iter()
                 .chain(i.users.get(WAVE_DM_PEER))
                 .enumerate()
@@ -1300,7 +1622,10 @@ impl Backend for MockBackend {
                     id,
                     guild: None,
                     parent: None,
-                    name: ex.group_name.clone().unwrap_or_default(),
+                    name: ex.group_name.clone().unwrap_or_else(|| {
+                        let names: Vec<&str> = ex.members.iter().filter_map(|m| i.users.iter().find(|u| u.id == *m)).map(|u| u.display_name.as_ref()).collect();
+                        names.join(", ").into()
+                    }),
                     topic: None,
                     kind: ChannelKind::Text,
                     position: -1,
@@ -1310,6 +1635,27 @@ impl Backend for MockBackend {
                     voice_users: ex.members.clone(),
                 }))
                 .collect();
+            if parity::group_call() {
+                dm_channels.sort_by_key(|c| c.id != GROUP_DM);
+            }
+            if mock_requests() {
+                for (id, u) in [(REQUEST_DM, i.users.get(12)), (SPAM_DM, i.users.get(13))] {
+                    let Some(u) = u else { continue };
+                    dm_channels.push(Channel {
+                        id,
+                        guild: None,
+                        parent: None,
+                        name: u.display_name.clone(),
+                        topic: None,
+                        kind: ChannelKind::Text,
+                        position: dm_channels.len() as i32,
+                        unread: false,
+                        muted: false,
+                        mentions: 0,
+                        voice_users: vec![u.id],
+                    });
+                }
+            }
             Ok(ReadyData {
                 me: i.users[0].clone(),
                 users: i.users.clone(),
@@ -1339,24 +1685,69 @@ impl Backend for MockBackend {
         if let Some(g) = guild {
             let members = self.inner.lock().ok().and_then(|i| i.members.get(&g).cloned());
             if let Some(members) = members {
-                let playing: Vec<Id> = members.iter().filter(|m| m.presence != Presence::Offline).map(|m| m.user).take(3).collect();
+                let playing: Vec<Id> = members.iter().filter(|m| m.presence != Presence::Offline && !(m.user == ME && crate::parity::load().is_some())).map(|m| m.user).take(3).collect();
                 self.emit_later(Duration::from_millis(60), move || AppEvent::GuildMembers { guild: g, members });
+                if let Some(text) = parity::custom_status() {
+                    let activities = vec![phoenix_backend::types::presence::Activity {
+                        kind: phoenix_backend::types::presence::ActivityKind::Custom,
+                        name: "Custom Status".into(),
+                        details: None,
+                        state: Some(text.into()),
+                        emoji: None,
+                        url: None,
+                        display_type: None,
+                        image: None,
+                        start: None,
+                        application_id: None,
+                        party: None,
+                        platform: None,
+                        flags: 0,
+                        ..Default::default()
+                    }];
+                    let user = parity::TARGET;
+                    self.emit_later(Duration::from_millis(80), move || AppEvent::Activities { user, activities });
+                    return Box::pin(async { Ok(()) });
+                }
                 let games = ["Hearts of Iron IV", "Fortnite", "VALORANT"];
                 for (k, user) in playing.into_iter().enumerate() {
+                    if k == 1 {
+                        let start = (now() - 74) * 1000;
+                        let activities = vec![phoenix_backend::types::presence::Activity {
+                            kind: phoenix_backend::types::presence::ActivityKind::Listening,
+                            name: "Spotify".into(),
+                            details: Some("Clair de Lune".into()),
+                            state: Some("Claude Debussy; Philharmonia Orchestra".into()),
+                            start: Some(start),
+                            end: Some(start + 302_000),
+                            party: Some("spotify:1".into()),
+                            sync_id: Some("4u7EnebtmKWzUH433cf5Qv".into()),
+                            flags: 48,
+                            ..Default::default()
+                        }];
+                        self.emit_later(Duration::from_millis(80), move || AppEvent::Activities { user, activities });
+                        continue;
+                    }
                     let activities = vec![phoenix_backend::types::presence::Activity {
                         kind: phoenix_backend::types::presence::ActivityKind::Playing,
                         name: games[k].into(),
                         details: None,
-                        state: None,
                         emoji: None,
                         url: None,
                         display_type: None,
                         image: None,
                         start: Some((now() - 86_400 * (2 - k as i64).max(1)) * 1000),
-                        application_id: None,
-                        party: None,
+                        application_id: LOUNGE.contains(&user).then(|| format!("{}", 1_400_000_000_000_000_000u64 + k as u64).into()),
+                        party: Some("demo-party".into()),
                         platform: None,
                         flags: 0,
+                        state: match k {
+                            0 => Some("In a campaign".into()),
+                            _ => Some("Competitive".into()),
+                        },
+                        party_size: Some(if k == 0 { (2, 4) } else { (3, 5) }),
+                        buttons: if k == 0 { vec!["Join the campaign".into(), "Mod list".into()] } else { vec!["Watch the match".into()] },
+                        session_id: Some("demo-session".into()),
+                        ..Default::default()
                     }];
                     self.emit_later(Duration::from_millis(80), move || AppEvent::Activities { user, activities });
                 }
@@ -1366,6 +1757,13 @@ impl Backend for MockBackend {
     }
 
     fn select_channel(&self, _channel: Id) -> BoxFuture<()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn mark_channel_read(&self, channel: Id) -> BoxFuture<()> {
+        if let Ok(mut i) = self.inner.lock() {
+            i.acked_channels.push(channel);
+        }
         Box::pin(async { Ok(()) })
     }
 
@@ -1488,10 +1886,14 @@ impl Backend for MockBackend {
             let mut m = fut.await?;
             m.attachments = atts;
             m.nonce = Some(nonce);
+            if phoenix_backend::silent::is_marked(nonce) {
+                m.flags |= phoenix_model::SUPPRESS_NOTIFICATIONS;
+            }
             if let Ok(mut i) = inner.lock()
                 && let Some(h) = i.history.get_mut(&channel).and_then(|h| h.iter_mut().find(|x| x.id == m.id))
             {
                 h.attachments = m.attachments.clone();
+                h.flags = m.flags;
             }
             Ok(m)
         })
@@ -1563,6 +1965,23 @@ impl Backend for MockBackend {
         })
     }
 
+    fn set_message_flags(&self, channel: Id, id: Id, flags: u64) -> BoxFuture<Message> {
+        let inner = self.inner.clone();
+        Box::pin(async move {
+            let mut i = inner.lock().map_err(|_| BackendError("poisoned".into()))?;
+            let m = i
+                .history
+                .get_mut(&channel)
+                .and_then(|h| h.iter_mut().find(|m| m.id == id))
+                .ok_or_else(|| BackendError("Unknown Message".into()))?;
+            m.flags = flags;
+            if flags & SUPPRESS_EMBEDS != 0 {
+                m.embeds.clear();
+            }
+            Ok(m.clone())
+        })
+    }
+
     fn trigger_typing(&self, _channel: Id) -> BoxFuture<()> {
         Box::pin(async { Ok(()) })
     }
@@ -1601,8 +2020,78 @@ impl Backend for MockBackend {
                 self.emit_later(Duration::from_millis(30), move || AppEvent::VoiceFlags { user, flags });
             }
         }
-        let users = self.inner.lock().unwrap().users.clone();
-        Box::pin(async move { crate::actions_mock::reply(req, users) })
+        if let phoenix_backend::types::actions::ActionRequest::CreateThread { channel, msg, .. } = &req {
+            let mut i = self.inner.lock().unwrap();
+            let starter = i.history.get(channel).and_then(|h| h.iter().find(|m| m.id == *msg)).cloned();
+            if let Some(mut s) = starter {
+                s.channel = *msg;
+                s.thread = None;
+                let h = i.history.entry(*msg).or_default();
+                if !h.iter().any(|m| m.id == s.id) {
+                    h.insert(0, s);
+                }
+            }
+        }
+        match &req {
+            phoenix_backend::types::actions::ActionRequest::Remind { channel, msg, .. } => {
+                let mut i = self.inner.lock().unwrap();
+                i.reminders.retain(|&(_, m)| m != *msg);
+                i.reminders.push((*channel, *msg));
+            }
+            phoenix_backend::types::actions::ActionRequest::Reminders => {
+                let i = self.inner.lock().unwrap();
+                let msgs = i.reminders.iter().filter_map(|(c, m)| i.history.get(c).and_then(|h| with_reply_preview(h, *m))).collect();
+                return Box::pin(async move { Ok(phoenix_backend::types::actions::ActionReply::Messages(msgs)) });
+            }
+            _ => {}
+        }
+        if let phoenix_backend::types::actions::ActionRequest::Forward { from, msg, guild, to, comment } = &req {
+            let mut created = Vec::new();
+            let mut i = self.inner.lock().unwrap();
+            let source = i.history.get(from).and_then(|h| h.iter().find(|m| m.id == *msg)).cloned();
+            if let Some(src) = source {
+                for &channel in to {
+                    Self::history(&mut i, channel);
+                    let mut sent = vec![Message {
+                        id: i.live_id(),
+                        channel,
+                        author: ME,
+                        timestamp: now(),
+                        content: src.content.clone(),
+                        embeds: src.embeds.clone(),
+                        attachments: src.attachments.clone(),
+                        forward: Some(Forward { guild: *guild, channel: *from, timestamp: src.timestamp }),
+                        ..Default::default()
+                    }];
+                    if !comment.trim().is_empty() {
+                        sent.push(Message { id: i.live_id(), channel, author: ME, timestamp: now(), content: comment.trim().to_string().into(), ..Default::default() });
+                    }
+                    i.history.entry(channel).or_default().extend(sent.iter().cloned());
+                    created.extend(sent);
+                }
+            }
+            drop(i);
+            for m in created {
+                self.emit_later(Duration::from_millis(30), move || AppEvent::MessageCreate(m));
+            }
+        }
+        let (users, guild_name) = {
+            use phoenix_api::rest::guild_manage::AdminCall as C;
+            use phoenix_backend::types::actions::ActionRequest as R;
+            let i = self.inner.lock().unwrap();
+            let guild = match &req {
+                R::Admin(C::Guild { guild } | C::GuildProfile { guild }) | R::AdminMfa(C::Guild { guild } | C::GuildProfile { guild }, _, _) => Some(guild.0),
+                _ => None,
+            };
+            (i.users.clone(), guild.and_then(|g| i.guilds.iter().find(|x| x.id.0 == g)).map(|g| g.name.to_string()))
+        };
+        Box::pin(async move {
+            let mut reply = crate::actions_mock::reply(req, users);
+            if let (Ok(phoenix_backend::types::actions::ActionReply::Json(v)), Some(name)) = (&mut reply, guild_name) {
+                v["name"] = serde_json::Value::String(name);
+            }
+            reply
+        })
     }
 
     fn channel_permissions(&self, channel: Id) -> Option<u64> {
@@ -1617,8 +2106,51 @@ impl Backend for MockBackend {
         let mut f = vec!["COMMUNITY".to_owned()];
         if guild == DEMO_TAG_GUILD {
             f.push("GUILD_TAGS".into());
+            f.push("SUMMARIES_ENABLED_GA".into());
+            f.push("SUMMARIES_ENABLED_BY_USER".into());
         }
         f
+    }
+
+    fn channel_summaries(&self, channel: Id) -> BoxFuture<serde_json::Value> {
+        let inner = self.inner.clone();
+        self.delayed(move || {
+            let Ok(mut i) = inner.lock() else { return serde_json::Value::Null };
+            let text = i.channels.iter().any(|c| c.id == channel && c.guild == Some(DEMO_TAG_GUILD) && c.kind == ChannelKind::Text);
+            if !text {
+                return serde_json::json!({ "summaries": [] });
+            }
+            let h = Self::history(&mut i, channel);
+            let topics = [
+                ("Weekend plans", "The group compares ideas for Saturday and settles on a picnic if the weather holds."),
+                ("New build feedback", "People try the latest build, report a crash when resizing and share screenshots of the fix."),
+                ("Music recommendations", "Everyone swaps albums they had on repeat this week."),
+            ];
+            let chunk = (h.len() / topics.len()).max(1);
+            let list: Vec<serde_json::Value> = h
+                .chunks(chunk)
+                .take(topics.len())
+                .zip(topics)
+                .enumerate()
+                .filter_map(|(n, (part, (topic, short)))| {
+                    let (first, last) = (part.first()?, part.last()?);
+                    let mut people: Vec<String> = part.iter().map(|m| m.author.0.to_string()).collect();
+                    people.dedup();
+                    Some(serde_json::json!({
+                        "id": (first.id.0 + n as u64).to_string(),
+                        "topic": topic,
+                        "summ_short": short,
+                        "people": people,
+                        "start_id": first.id.0.to_string(),
+                        "end_id": last.id.0.to_string(),
+                        "count": part.len(),
+                        "type": 1,
+                        "source": 0,
+                    }))
+                })
+                .collect();
+            serde_json::json!({ "summaries": list })
+        })
     }
 
     fn guild_tag(&self, guild: Id) -> Option<(String, Option<String>)> {
@@ -1648,13 +2180,7 @@ impl Backend for MockBackend {
         let inner = self.inner.clone();
         self.delayed(move || {
             let Ok(i) = inner.lock() else { return Default::default() };
-            let q = req.content.unwrap_or_default().to_lowercase();
-            let mut hits: Vec<Message> =
-                i.history.values().flatten().filter(|m| q.is_empty() || m.content.to_lowercase().contains(&q)).cloned().collect();
-            hits.sort_by_key(|m| std::cmp::Reverse(m.id.0));
-            let total = hits.len() as u32;
-            hits.truncate(25);
-            phoenix_backend::types::search::SearchPage { total, messages: hits, indexing: None, threads: Vec::new() }
+            forum_mock::search(&i.history, |c| i.channels.iter().find(|x| x.id == c).and_then(|x| x.guild), &req)
         })
     }
 
@@ -1670,11 +2196,23 @@ impl Backend for MockBackend {
                     ParityReply::ForumPosts { posts: media_posts(&users), has_more: false }
                 })
             }
+            ParityRequest::Commands { guild: None, channel } => {
+                let bot = self.inner.lock().ok().and_then(|i| channel.0.checked_sub(900).and_then(|n| i.users.get(n as usize + 1)).filter(|u| u.bot).map(|u| u.id));
+                let list = bot.map(demo_commands::list).unwrap_or_default();
+                Box::pin(async move { Ok(ParityReply::Commands(list)) })
+            }
+            ParityRequest::ContentInventory if parity::load().is_some() => {
+                let entries = parity::feed(now());
+                Box::pin(async move { Ok(ParityReply::Inventory(entries)) })
+            }
             ParityRequest::ArchivedThreads { channel } if channel == MEDIA_CHANNEL => Box::pin(async { Ok(ParityReply::ForumPosts { posts: vec![], has_more: false }) }),
-            ParityRequest::ArchivedThreads { .. } => {
+            ParityRequest::ArchivedThreads { channel } => {
                 let inner = self.inner.clone();
                 self.delayed(move || {
                     let Ok(mut i) = inner.lock() else { return ParityReply::ForumPosts { posts: vec![], has_more: false } };
+                    if let Some(posts) = i.archived.get(&channel) {
+                        return ParityReply::ForumPosts { posts: posts.clone(), has_more: false };
+                    }
                     let users: Vec<Id> = i.users.iter().map(|u| u.id).collect();
                     let titles = ["wayland fractional scaling", "release checklist", "gpui text rendering"];
                     let mut posts = Vec::new();
@@ -1695,8 +2233,92 @@ impl Backend for MockBackend {
                             locked: false,
                         });
                     }
+                    i.archived.insert(channel, posts.clone());
                     ParityReply::ForumPosts { posts, has_more: false }
                 })
+            }
+            ParityRequest::FetchThread { id } => {
+                let found = self.inner.lock().ok().and_then(|i| {
+                    let (parent, post) = i.archived.iter().find_map(|(c, posts)| posts.iter().find(|p| p.thread == id).map(|p| (*c, p.clone())))?;
+                    let guild = i.channels.iter().find(|c| c.id == parent).and_then(|c| c.guild);
+                    Some(Channel {
+                        id,
+                        guild,
+                        parent: Some(parent),
+                        name: post.title.into(),
+                        topic: None,
+                        kind: ChannelKind::Text,
+                        position: 0,
+                        unread: false,
+                        muted: false,
+                        mentions: 0,
+                        voice_users: vec![],
+                    })
+                });
+                match found {
+                    Some(ch) => self.delayed(move || ParityReply::Thread(ch)),
+                    None => Box::pin(async { Err(phoenix_backend::backend::BackendError("Not available offline.".into())) }),
+                }
+            }
+            ParityRequest::ForumPosts { forum, tags, offset, by_creation, archived: false, match_all } => {
+                let inner = self.inner.clone();
+                self.delayed(move || {
+                    let Ok(i) = inner.lock() else { return ParityReply::ForumPosts { posts: vec![], has_more: false } };
+                    let users: Vec<Id> = i.users.iter().map(|u| u.id).collect();
+                    let mut all = forum_mock::help_posts(&users);
+                    all.extend(i.posts.get(&forum).cloned().unwrap_or_default());
+                    ParityReply::ForumPosts { posts: forum_mock::list_posts(all, &tags, match_all, by_creation, offset), has_more: false }
+                })
+            }
+            ParityRequest::ForumPosts { .. } => Box::pin(async { Ok(ParityReply::ForumPosts { posts: vec![], has_more: false }) }),
+            ParityRequest::CreatePost { forum, title, content, tags, .. } => {
+                let inner = self.inner.clone();
+                self.delayed(move || {
+                    let (post, first) = forum_mock::new_post(&title, &content, tags);
+                    let thread = post.thread;
+                    if let Ok(mut i) = inner.lock() {
+                        i.history.insert(thread, vec![first]);
+                        i.posts.entry(forum).or_default().push(post);
+                    }
+                    ParityReply::Channel(thread)
+                })
+            }
+            ParityRequest::Mentions { before, guild, everyone, .. } => {
+                let inner = self.inner.clone();
+                self.delayed(move || {
+                    let Ok(i) = inner.lock() else { return ParityReply::Messages(vec![]) };
+                    ParityReply::Messages(forum_mock::mentions(&i.history, |c| i.channels.iter().find(|x| x.id == c).and_then(|x| x.guild), before, guild, everyone))
+                })
+            }
+            ParityRequest::SetSaved { channel, message, saved } => {
+                let Ok(mut i) = self.inner.lock() else { return Box::pin(async { Err(BackendError("poisoned".into())) }) };
+                i.saved.retain(|&(_, m)| m != message);
+                if !saved {
+                    i.reminders.retain(|&(_, m)| m != message);
+                }
+                if saved {
+                    i.saved.insert(0, (channel, message));
+                }
+                Box::pin(async { Ok(ParityReply::Done) })
+            }
+            ParityRequest::SavedMessages => {
+                let inner = self.inner.clone();
+                self.delayed(move || {
+                    let Ok(i) = inner.lock() else { return ParityReply::Messages(vec![]) };
+                    let msgs = i.saved.iter().filter_map(|(c, m)| i.history.get(c).and_then(|h| with_reply_preview(h, *m))).collect();
+                    ParityReply::Messages(msgs)
+                })
+            }
+            ParityRequest::ScheduledMessages => Box::pin(async { Ok(ParityReply::Messages(vec![])) }),
+            ParityRequest::CreateGroupDm(picked) => {
+                let Ok(mut i) = self.inner.lock() else { return Box::pin(async { Err(BackendError("poisoned".into())) }) };
+                let (ch, extra) = forum_mock::group_dm(&i.users, &picked);
+                let id = ch.id;
+                i.history.insert(id, Vec::new());
+                drop(i);
+                self.emit_later(Duration::from_millis(20), move || AppEvent::Nav(phoenix_backend::types::home::NavEvent::Extras(vec![(id, extra)])));
+                self.emit_later(Duration::from_millis(40), move || AppEvent::DmUpsert(ch));
+                Box::pin(async move { Ok(ParityReply::Channel(id)) })
             }
             ParityRequest::ScheduledEvents { .. } => Box::pin(async {
                 let now = now();
@@ -1752,6 +2374,24 @@ impl Backend for MockBackend {
                         ..Default::default()
                     })))
                 })
+            }
+            ParityRequest::CreatePoll { channel, question, answers, hours, multi } => {
+                use phoenix_discord::message_store::{self as store, Parts, PollAnswer, PollView};
+                let Ok(mut i) = self.inner.lock() else { return Box::pin(async { Err(BackendError("poisoned".into())) }) };
+                let m = Message { id: i.live_id(), channel, author: ME, timestamp: now(), ..Default::default() };
+                i.history.entry(channel).or_default().push(m.clone());
+                drop(i);
+                let answers = answers.into_iter().enumerate().map(|(n, (text, emoji))| PollAnswer { id: n as u32 + 1, text, emoji: emoji.map(|(id, name)| store::Emoji { name, id: id.map(|i| i.0), animated: false }), count: 0, me: false }).collect();
+                let poll = PollView { question, answers, multi, expiry: Some(now() + i64::from(hours) * 3600), finalized: false };
+                store::insert(m.id, Parts { app: Id(0), flags: 0, components: vec![], poll: Some(poll) });
+                let out = m.clone();
+                self.emit_later(Duration::from_millis(20), move || AppEvent::MessageCreate(out));
+                Box::pin(async move { Ok(ParityReply::Messages(vec![m])) })
+            }
+            ParityRequest::VotePoll { .. } => Box::pin(async { Ok(ParityReply::Done) }),
+            ParityRequest::EndPoll { message, .. } => {
+                phoenix_discord::message_store::update_poll(message, |p| p.finalized = true);
+                Box::pin(async { Ok(ParityReply::Done) })
             }
             _ => Box::pin(async { Err(phoenix_backend::backend::BackendError("Not available offline.".into())) }),
         }
@@ -1823,6 +2463,32 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
     }
     arm_before_main
 };
+
+fn demo_directory_app(path: &str) -> Option<serde_json::Value> {
+    let rest = path.strip_prefix("/application-directory-static/applications/")?;
+    let id = rest.split_once('?').map_or(rest, |(id, _)| id);
+    if let Some(id) = id.strip_suffix("/similar") {
+        id.parse::<u64>().ok()?;
+        return Some(serde_json::json!([]));
+    }
+    let (name, desc) = match id.parse::<u64>().ok()? {
+        9001 => ("Pixel Garden", "Grow a shared garden with friends."),
+        9002 => ("Word Ladder", "One daily word puzzle for the whole server."),
+        9003 => ("Tiny Racers", "Quick races for up to eight players."),
+        9004 => ("Watch Party", "Watch videos together in sync."),
+        9005 => ("Hex Tiles", "Slide hexagons into place."),
+        9006 => ("Sudoku Club", "Solve the daily grid together."),
+        9007 => ("Block Drop", "Clear lines before the stack fills."),
+        _ => return None,
+    };
+    Some(serde_json::json!({
+        "id": id,
+        "name": name,
+        "description": desc,
+        "categories": [{"id": 2, "name": "Games"}],
+        "directory_entry": {"short_description": desc, "guild_count": 12400, "supported_locales": ["en-US", "fr"]},
+    }))
+}
 
 #[cfg(test)]
 mod tests {

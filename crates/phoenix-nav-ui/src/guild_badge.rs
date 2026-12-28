@@ -106,6 +106,17 @@ thread_local! {
     static CACHE: RefCell<HashMap<(Kind, bool, bool), Arc<gpui::Image>>> = RefCell::new(HashMap::new());
 }
 
+pub fn discovery(size: f32) -> AnyElement {
+    let layer = |name: &str, color: usize| gpui::svg().path(phoenix_theme::icons::path(name)).absolute().size(z(size)).text_color(c(tok(color)));
+    div()
+        .relative()
+        .size(z(size))
+        .flex_none()
+        .child(layer("discovery-badge", idx::BADGE_INVERTED_BACKGROUND))
+        .child(layer("discovery-badge-fg", idx::BADGE_INVERTED_TEXT))
+        .into_any_element()
+}
+
 pub fn element(kind: Kind, premium: bool, size: f32) -> Option<AnyElement> {
     let dark = !phoenix_theme::is_light();
     let look = look(kind, premium, dark, size)?;

@@ -48,19 +48,21 @@ pub enum Action {
     Download,
 }
 
-pub fn actions(a: &Attachment, own: bool, removable: bool, hide_media_options: bool) -> Vec<Action> {
+pub fn actions(a: &Attachment, own: bool, removable: bool, hide_media_options: bool, single: bool) -> Vec<Action> {
+    let solo_clip = a.clip && single;
     let mut out = Vec::new();
-    if own {
+    if own && !solo_clip {
         out.push(Action::Edit);
-        if removable {
-            out.push(Action::Remove);
-        }
     }
-    let download = match a.kind {
-        AttachmentKind::Video | AttachmentKind::Audio => !hide_media_options,
-        AttachmentKind::File => true,
-        _ => false,
-    };
+    if own && removable {
+        out.push(Action::Remove);
+    }
+    let download = !solo_clip
+        && match a.kind {
+            AttachmentKind::Video | AttachmentKind::Audio => !hide_media_options,
+            AttachmentKind::File => true,
+            _ => false,
+        };
     if download {
         out.push(Action::Download);
     }
@@ -73,12 +75,12 @@ pub fn fit(n: usize, width: f32) -> usize {
 }
 
 fn removable(o: &Owner) -> bool {
-    o.attachments.len() > 1 || o.has_content
+    o.attachments.iter().filter(|a| !a.thumbnail).count() > 1 || o.has_content
 }
 
-pub fn bar<H: MediaActionsHost>(a: &Attachment, group: SharedString, width: f32, visual: bool) -> Option<AnyElement> {
+pub fn bar<H: MediaActionsHost>(a: &Attachment, group: SharedString, width: f32, visual: bool, single: bool) -> Option<AnyElement> {
     let owner = owner_of(a);
-    let list = actions(a, owner.is_some(), owner.as_deref().is_some_and(removable), false);
+    let list = actions(a, owner.is_some(), owner.as_deref().is_some_and(removable), false, single);
     let keep = fit(list.len(), width);
     if keep == 0 {
         return None;
@@ -183,12 +185,27 @@ mod tests {
         let img = at(1, AttachmentKind::Image);
         let vid = at(2, AttachmentKind::Video);
         let file = at(3, AttachmentKind::File);
-        assert_eq!(actions(&img, true, true, false), vec![Action::Edit, Action::Remove]);
-        assert_eq!(actions(&img, true, false, false), vec![Action::Edit]);
-        assert!(actions(&img, false, false, false).is_empty());
-        assert_eq!(actions(&vid, false, false, false), vec![Action::Download]);
-        assert!(actions(&vid, false, false, true).is_empty());
-        assert_eq!(actions(&file, true, true, true), vec![Action::Edit, Action::Remove, Action::Download]);
+        assert_eq!(actions(&img, true, true, false, true), vec![Action::Edit, Action::Remove]);
+        assert_eq!(actions(&img, true, false, false, true), vec![Action::Edit]);
+        assert!(actions(&img, false, false, false, true).is_empty());
+        assert_eq!(actions(&vid, false, false, false, true), vec![Action::Download]);
+        assert!(actions(&vid, false, false, true, true).is_empty());
+        assert_eq!(actions(&file, true, true, true, false), vec![Action::Edit, Action::Remove, Action::Download]);
+    }
+
+    #[test]
+    fn a_clip_alone_keeps_only_remove() {
+        let clip = Attachment { clip: true, ..at(4, AttachmentKind::Video) };
+        assert_eq!(actions(&clip, true, true, false, true), vec![Action::Remove]);
+        assert!(actions(&clip, false, false, false, true).is_empty());
+        assert_eq!(actions(&clip, true, true, false, false), vec![Action::Edit, Action::Remove, Action::Download]);
+    }
+
+    #[test]
+    fn thumbnails_do_not_count_as_a_second_attachment() {
+        let thumb = Attachment { thumbnail: true, ..at(6, AttachmentKind::Image) };
+        let o = Owner { attachments: vec![at(5, AttachmentKind::Video), thumb], ..Default::default() };
+        assert!(!removable(&o));
     }
 
     #[test]

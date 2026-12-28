@@ -31,7 +31,13 @@ pub struct Tracker {
     inputs: Vec<String>,
     outputs: Vec<String>,
     last: BTreeMap<String, DeviceType>,
+    default_in: Option<String>,
+    default_out: Option<String>,
+    in_changed: bool,
+    out_changed: bool,
 }
+
+const IGNORED_NAMES: [&str; 1] = ["DisplayPort"];
 
 fn merge(prev: Option<DeviceType>, t: DeviceType) -> DeviceType {
     match (prev, t) {
@@ -43,6 +49,13 @@ fn merge(prev: Option<DeviceType>, t: DeviceType) -> DeviceType {
 
 impl Tracker {
     pub fn on_devices(&mut self, inputs: Vec<String>, outputs: Vec<String>, connected: bool) -> bool {
+        if !self.initialized || self.inputs != inputs || self.outputs != outputs {
+            let (din, dout) = (inputs.first().cloned(), outputs.first().cloned());
+            self.in_changed = din != self.default_in;
+            self.out_changed = dout != self.default_out;
+            self.default_in = din;
+            self.default_out = dout;
+        }
         if !self.initialized {
             self.inputs = inputs;
             self.outputs = outputs;
@@ -77,7 +90,10 @@ impl Tracker {
         if never || self.last.is_empty() {
             return None;
         }
-        if self.last.keys().any(|n| Some(n.as_str()) == current_in || Some(n.as_str()) == current_out) {
+        if self.last.keys().any(|n| IGNORED_NAMES.contains(&n.as_str()) || Some(n.as_str()) == current_in || Some(n.as_str()) == current_out) {
+            return None;
+        }
+        if (current_in.is_none() && self.in_changed) || (current_out.is_none() && self.out_changed) {
             return None;
         }
         self.last.iter().find(|(n, _)| !ignored(n)).map(|(n, t)| (n.clone(), *t))
@@ -86,6 +102,7 @@ impl Tracker {
 
 thread_local! {
     static TRACKER: std::cell::RefCell<Tracker> = std::cell::RefCell::new(Tracker::default());
+    static WATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,14 +138,16 @@ pub fn on_devices<H: AppHost>(app: &H, inputs: Vec<String>, outputs: Vec<String>
 }
 
 pub fn watch<H: DeviceSuggestHost>(app: WeakEntity<H>, cx: &mut gpui::App) {
+    if WATCHING.with(|w| w.replace(true)) {
+        return;
+    }
     cx.spawn(async move |cx| {
         let mut was_live = false;
         loop {
             cx.background_executor().timer(POLL).await;
             let Ok(live) = app.read_with(cx, |a, _| connected(a)) else { break };
             if !live {
-                was_live = false;
-                continue;
+                break;
             }
             if !was_live {
                 TRACKER.with_borrow_mut(|t| *t = Tracker::default());
@@ -146,6 +165,7 @@ pub fn watch<H: DeviceSuggestHost>(app: WeakEntity<H>, cx: &mut gpui::App) {
                 break;
             };
         }
+        WATCHING.with(|w| w.set(false));
     })
     .detach();
 }
@@ -247,6 +267,25 @@ mod tests {
         assert_eq!(t.pick(false, &|_| false, Some("Headset"), None), None);
         t.on_devices(v(&["Mic", "Headset"]), v(&["Headset"]), true);
         assert_eq!(t.pick(false, &|_| false, None, None), None, "a removed device resets the suggestion like the client");
+    }
+
+    #[test]
+    fn no_suggestion_when_the_system_default_just_moved_to_it() {
+        let mut t = Tracker::default();
+        t.on_devices(v(&["Mic"]), v(&["Speakers"]), true);
+        t.on_devices(v(&["Headset", "Mic"]), v(&["Speakers"]), true);
+        assert_eq!(t.pick(false, &|_| false, None, Some("Speakers")), None, "the default input followed the new device");
+        assert_eq!(t.pick(false, &|_| false, Some("Mic"), Some("Speakers")), Some(("Headset".into(), DeviceType::Input)));
+        t.on_devices(v(&["Headset", "Mic"]), v(&["Speakers"]), true);
+        assert_eq!(t.pick(false, &|_| false, None, Some("Speakers")), None, "polling the same list keeps the flag like a single device event");
+    }
+
+    #[test]
+    fn display_port_is_never_suggested() {
+        let mut t = Tracker::default();
+        t.on_devices(v(&[]), v(&["Speakers"]), true);
+        t.on_devices(v(&[]), v(&["Speakers", "DisplayPort"]), true);
+        assert_eq!(t.pick(false, &|_| false, None, None), None);
     }
 
     #[test]

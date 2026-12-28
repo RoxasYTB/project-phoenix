@@ -22,6 +22,10 @@ pub fn is_open() -> bool {
     with_modal(|m| matches!(m, Some(Modal::BurstUpsell)))
 }
 
+pub fn holds_art() -> bool {
+    phoenix_modals_ui::burst_upsell::holds_art()
+}
+
 pub fn release_art() {
     phoenix_modals_ui::burst_upsell::release_art(is_open());
 }

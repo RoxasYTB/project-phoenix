@@ -3,7 +3,13 @@ use phoenix_shell_ui::main_window::{Regions, ShellHost};
 
 impl ShellHost for PhoenixApp {
     fn shell_title(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        ui::title_bar::render(self, window, cx).into_any_element()
+        match self.regions.as_ref() {
+            Some(r) => {
+                ui::title_bar::record_viewport(window);
+                r.title()
+            }
+            None => ui::title_bar::render(self, window, cx).into_any_element(),
+        }
     }
 
     fn shell_regions(&mut self, cx: &mut Context<Self>) -> Regions {
@@ -23,6 +29,9 @@ impl ShellHost for PhoenixApp {
     }
 
     fn shell_panels(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        ui::sidebar::panels(self, cx).into_any_element()
+        match self.regions.as_ref() {
+            Some(r) => r.panels(),
+            None => ui::sidebar::panels(self, cx).into_any_element(),
+        }
     }
 }

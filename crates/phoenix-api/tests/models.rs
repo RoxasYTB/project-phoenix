@@ -12,6 +12,7 @@ fn ready_user_account_shape() {
     assert_eq!(r.user.display_name(), "Phoenix");
     assert_eq!(r.user.mfa_enabled, Some(true));
     assert_eq!(r.session_id, "6e1a7b5f0c9d4e2f");
+    assert_eq!(r.analytics_token.as_deref(), Some("xyz"));
     assert_eq!(r.resume_gateway_url.as_deref(), Some("wss://gateway-us-east1-b.discord.gg"));
     assert_eq!(r.users.len(), 2);
     assert_eq!(r.users[1].tag(), "bob#4242");

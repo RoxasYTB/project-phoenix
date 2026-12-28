@@ -229,8 +229,26 @@ pub fn favorite_gif_entry(g: &NewFavoriteGif, order: u32) -> FavoriteGif {
     FavoriteGif { format, src, width: g.width, height: g.height, order }
 }
 
+pub fn favorite_gif_preview(src: &str) -> String {
+    if let Some(rest) = src.strip_prefix("https://media.tenor.com/")
+        && let Some((seg, file)) = rest.split_once('/')
+        && seg.len() > 5
+        && file.ends_with(".mp4")
+    {
+        let stem = file.trim_end_matches(".mp4");
+        return format!("https://media.tenor.com/{}AAAAM/{stem}.gif", &seg[..seg.len() - 5]);
+    }
+    src.to_owned()
+}
+
 pub fn decode_favorite_gifs(raw: &[u8]) -> FavoriteGifs {
-    last_field(raw, FAVORITE_GIFS_TAG).and_then(|b| prost::Message::decode(b).ok()).unwrap_or_default()
+    let mut fav = FavoriteGifs::default();
+    for (tag, wire, _, data) in super::settings::fields(raw) {
+        if tag == FAVORITE_GIFS_TAG && wire == 2 {
+            let _ = prost::Message::merge(&mut fav, data);
+        }
+    }
+    fav
 }
 
 pub fn with_favorite_gif(raw: &[u8], url: &str, add: Option<&NewFavoriteGif>) -> Vec<u8> {
@@ -573,6 +591,8 @@ struct ProtoBody {
     settings: String,
 }
 
+static FRECENCY_WRITE_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+
 impl RestClient {
     pub async fn get_frecency_settings(&self) -> Result<FrecencyUserSettings> {
         let b: ProtoBody = self.call(Method::GET, "/users/@me/settings-proto/2", Body::None).await?;
@@ -580,6 +600,7 @@ impl RestClient {
     }
 
     pub async fn edit_frecency_proto(&self, edit: impl FnOnce(Vec<u8>) -> Vec<u8>) -> Result<Vec<u8>> {
+        let _guard = FRECENCY_WRITE_LOCK.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
         let b: ProtoBody = self.call(Method::GET, "/users/@me/settings-proto/2", Body::None).await?;
         let before = STANDARD.decode(b.settings.trim()).map_err(|e| Error::Protocol(format!("frecency base64: {e}")))?;
         let after = edit(before.clone());
@@ -842,5 +863,42 @@ mod tests {
         assert_eq!(r[0], "100");
         assert_eq!(r[1], "thumbsup");
         assert_eq!(r.len(), 10);
+    }
+
+    #[test]
+    fn decode_favorite_gifs_merges_repeated_tag_chunks() {
+        let a = FrecencyUserSettings {
+            favorite_gifs: Some(FavoriteGifs {
+                gifs: HashMap::from([("https://tenor.com/view/a-1".into(), FavoriteGif { format: GIF_FORMAT_VIDEO, src: "https://media.tenor.com/a.mp4".into(), width: 100, height: 80, order: 1 })]),
+                hide_tooltip: false,
+            }),
+            ..Default::default()
+        };
+        let b = FrecencyUserSettings {
+            favorite_gifs: Some(FavoriteGifs {
+                gifs: HashMap::from([("https://tenor.com/view/b-2".into(), FavoriteGif { format: GIF_FORMAT_VIDEO, src: "https://media.tenor.com/b.mp4".into(), width: 120, height: 90, order: 2 })]),
+                hide_tooltip: true,
+            }),
+            ..Default::default()
+        };
+        let mut combined = prost::Message::encode_to_vec(&a);
+        combined.extend(prost::Message::encode_to_vec(&b));
+        let fav = decode_favorite_gifs(&combined);
+        assert_eq!(fav.gifs.len(), 2);
+        assert!(fav.hide_tooltip);
+        assert_eq!(fav.gifs["https://tenor.com/view/a-1"].order, 1);
+        assert_eq!(fav.gifs["https://tenor.com/view/b-2"].order, 2);
+    }
+
+    #[test]
+    fn favorite_gif_preview_converts_tenor_mp4_to_gif() {
+        assert_eq!(
+            favorite_gif_preview("https://media.tenor.com/abcdefAAAPo/cat.mp4"),
+            "https://media.tenor.com/abcdefAAAAM/cat.gif"
+        );
+        assert_eq!(
+            favorite_gif_preview("https://images-ext-1.discordapp.net/external/y/https/static.klipy.com/a.webp?animated=true"),
+            "https://images-ext-1.discordapp.net/external/y/https/static.klipy.com/a.webp?animated=true"
+        );
     }
 }

@@ -8,6 +8,7 @@ pub enum LinkIcon {
     Chevron,
     Guild(String),
     GuildText(String),
+    Attachment,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

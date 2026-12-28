@@ -8,6 +8,7 @@ use phoenix_i18n::t;
 use phoenix_media::fit;
 use phoenix_theme::z;
 use phoenix_ui_kit::controls::{BtnKind, button, checkbox_option, radio_option};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::{
     card::{area_box, card, close_action, input_box},
@@ -201,13 +202,13 @@ pub fn render<H: FormHost>(f: &Form<H>, cx: &mut Context<H>) -> AnyElement {
         .flex()
         .gap(z(8.))
         .when(!alert, |d| {
-            d.child(button("aform-cancel", t!("common.cancel"), BtnKind::Secondary).on_click({
+            d.child(button("aform-cancel", t!("common.cancel"), BtnKind::Secondary).node("button", || "modal-secondary-btn".into()).on_click({
                 let close = close_action(cx);
                 move |_, w, cx| close(w, cx)
             }))
         })
         .child(
-            button("aform-submit", f.submit.clone(), if f.danger { BtnKind::Critical } else { BtnKind::Primary }).on_click(cx.listener(|a, _, _, cx| {
+            button("aform-submit", f.submit.clone(), if f.danger { BtnKind::Critical } else { BtnKind::Primary }).node("button", || "modal-primary-btn".into()).on_click(cx.listener(|a, _, _, cx| {
                 if let Some(f) = H::take_form() {
                     let vals = values(&f, cx);
                     (f.on_submit)(a, vals, f.choice, cx);

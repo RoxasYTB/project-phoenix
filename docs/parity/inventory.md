@@ -105,7 +105,7 @@ Menus réservés au personnel, aux propriétaires d'applications ou à des fonct
 | Créer un groupe privé | « + » des MP | `open_group_dm_picker` | ✅ |
 | Modifier le groupe | menu groupe, intro du groupe | `modals/gdm.rs render_edit_group` | ✅ ce lot (icône 120 px + crayon, « Supprimer l'icône », nom ≤ 100, Annuler / Enregistrer pleine largeur) |
 | Invitations du groupe | menu groupe (propriétaire) | `gdm.rs render_invites` | ✅ wt/inv-home : tableau mana du module 300615 (`574bd6d93b9fb3c0.js`, CSS `876400.b91ed4ba54fa1222.css`) : cadre `--background-mod-muted`, bordure 1 px `--border-subtle`, rayon `--radius-sm`, colonnes égales (`table-layout:fixed`), en-têtes body-sm/medium padding 16 (`EgHyKy` / `LBlFEN` / `1aM27d`), cellules padding 16, séparateurs sauf la dernière ligne, survol `--interactive-background-hover` ; tri par `inviter.username` ; ⚠ l'état vide n'a pas l'illustration 256×130 et le chargement n'a pas le cercle tournant |
-| Paramètres du dossier | menu dossier | `gdm.rs render_folder` | ✅ ce lot (nom ≤ 32, « Dossier du serveur », 2 grandes pastilles + 20 couleurs de rôle) ; ⚠ la pastille personnalisée n'ouvre pas encore la pipette |
+| Paramètres du dossier | menu dossier | `gdm.rs render_folder` | ✅ ce lot (nom ≤ 32, « Dossier du serveur », 2 grandes pastilles + 20 couleurs de rôle) ; ✅ la pastille personnalisée ouvre le sélecteur du client (`CustomColorPicker` 220 px, saturation 150, teinte 8, champ hex, module 148259), partagé avec les pipettes de couleur des rôles (`color_popout.rs`) ; ⚠ pas de pipette d'écran dans ce sélecteur |
 | Nettoyage des Groupes privés | « … » des MP | `modals/gdm_cleanup.rs` | ✅ inventory2 (module 877760 : groupes dont le dernier message a plus de 180 jours, du plus ancien au plus récent, 5000 listés / 1000 présélectionnés, Trier (Plus récents / Date, libellés FR du client), Tout (dé)sélectionner, ligne icône 32 + nom + « N membres » + case, « Quitter N Groupes privés silencieusement » → `POST /users/@me/channels/bulk-leave` `{channel_ids}` testé, jamais exécuté ; état vide du client) |
 | Statut personnalisé | popout du compte | `modals/custom_status.rs` | ✅ wt/discover2 : la durée par défaut relit l'expiration en cours comme le client (chunk 748370, module 431273, `useState` initial : réglage absent → « 24 h », `expiresAtMs` à 0 → « Ne pas supprimer », autre jour → « 24 h », sinon la première durée de `[30 min, 1 h, 4 h]` qui couvre le temps restant, à défaut « 24 h »). L'expiration est lue dans `settings-proto/1` › champ 11 › champ 2 › champ 4 (`custom_status_expires_ms`, testé) et mise à jour à l'enregistrement. Avant : inventory2 (modale, aperçu 300 px, champ 128 caractères, sélecteur d'émoji, enregistrement testé jamais envoyé) |
 | Changer de compte | popout du compte | `modals/accounts.rs` | ✅ inventory2 (UI seulement : « Gérer les comptes » du module 623161 / 970573, CSS `xu8B3s`, carte du compte actif « Compte actif », menu « … » → Déconnexion et « Ajouter un compte » inertes) |
@@ -205,3 +205,22 @@ Reste, par ordre de visibilité (après wt/inventory2) :
 | Bandeau programmé | non capturé (cliquer un créneau modifie le brouillon du client) | `phx-schedbar.png` | — |
 
 Captures privées dans `/mnt/windata/project-phoenix/compare/inventory/`.
+
+## Captures still needed (2026-12-09)
+
+Taken 2026-12-10 (read only, no voice call): `vanilla-boost-modal.json` (server name menu › Boost de serveur on a guild without boosts, purchase unavailable on the account) and `vanilla-schedule-modal.json` (opened from a DM composer, calendar open on December 2026). Both are in `dump_map.json` with notes and no pairs yet. `vanilla-announcement-send-menu.json` is still missing (no announcement composer open).
+
+The ⚠ rows of this page have no reference dump that `compare_dumps.py` can pair one-to-one with the Phoenix `ui_tree`. Each capture is a DOM dump (`.json` + `.png`, same dumper as the `vanilla-*` files) at 1280×700, dpr 1.5, client zoom 125 %, saved to `/mnt/windata/project-phoenix/dumps`. Read-only: open, dump, close with Escape, never confirm or save. Captures that need no navigation come first.
+
+Taken 2026-12-09: `vanilla-quests-home.json`, `vanilla-quests-claimed.json`, `vanilla-discovery-home.json`, `vanilla-discovery-category.json` (Gaming), `vanilla-app-directory.json`, `vanilla-app-profile.json`. Opening a game shop sends `POST /partner-sdk/applications/{id}/storefront/skus/{sku}/eligibility` (a check, no account change).
+
+| File | Rows | Client state and steps |
+|---|---|---|
+| `vanilla-boost-modal.json` | Boost du serveur | On the guild the client already shows: server name menu › « Boosts de serveur », dump the boost page at scroll 0 with the pointer outside the tiers, then Escape. Never press a purchase button. |
+| `vanilla-schedule-modal.json` | Programmer un message | Only when a text channel with a composer is already open: composer « + » › Programmer › « Personnalisé... », dump the Date / Heure modal with the calendar open on the current month, then Escape twice. Never submit. |
+| `vanilla-quests-home.json` | Quêtes | No-ack route: Discover › Quêtes (`/quest-home`), first tab, scroll 0. Second dump `vanilla-quests-claimed.json` on the « Quêtes récupérées » tab. |
+| `vanilla-discovery-home.json` | Découvrir | No-ack route `/discovery`, Serveurs tab, scroll 0, pointer outside the cards. Second dump `vanilla-discovery-category.json` after clicking the first category of the side list. |
+| `vanilla-app-directory.json` | Annuaire d'applications | No-ack route `/discovery/applications`, scroll 0; second dump `vanilla-app-profile.json` with the first featured application's page open. Never press « Ajouter l'application ». |
+| `vanilla-announcement-send-menu.json` | `send-announcement-options` | Needs an announcement channel open with a post composer (`CREATE_ANNOUNCEMENT_POST`); only if the user already has one open, never navigate there (read ack). Open the send options menu, dump, Escape. |
+
+`failed menu` in chat.md stays ⚠ on purpose (Phoenix keeps only the items that work on a local id) and needs no capture.
