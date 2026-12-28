@@ -347,3 +347,42 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
     }
     arm_before_main
 };
+
+#[gpui::test]
+fn joining_saves_the_switches_and_sends_the_nickname_after_the_rules(cx: &mut TestAppContext) {
+    use phoenix_app::backend::AppEvent;
+    use phoenix_app::ui::modals::accept_invite::{self, AcceptInviteHost as _, JoinEdit};
+    use phoenix_app::ui::home::data::{NavReply, NavRequest};
+
+    let mock = MockBackend::synchronous();
+    let guild = phoenix_app::mock::writes_mock::JOIN_GUILD;
+    mock.require_rules(guild);
+    let ready = futures::executor::block_on(mock.login(Credentials::Token("x".into()))).unwrap();
+    cx.update(gpui_component::init);
+    let backend: Arc<dyn Backend> = Arc::new(mock.clone());
+    let window = cx.add_window(|w, cx| PhoenixApp::new(backend, w, cx));
+    window.update(cx, |app, _, cx| app.apply_ready(ready, cx)).unwrap();
+    let vcx = VisualTestContext::from_window(window.into(), cx);
+    let mut h = Harness { window, vcx, channels: Vec::new() };
+    h.vcx.run_until_parked();
+    let code = phoenix_app::mock::writes_mock::JOIN_INVITE;
+    let NavReply::Invite(preview) = futures::executor::block_on(mock.nav(NavRequest::FetchInvite(code.into()))).unwrap() else { panic!("no preview") };
+    h.act(|a, _, cx| {
+        accept_invite::open_loading(code);
+        accept_invite::show(code, Ok(*preview));
+        accept_invite::set_nickname("Al".into());
+        a.edit_join_settings(JoinEdit::AllowDms(false), cx);
+        a.accept_invite(cx);
+    });
+    let nick = |a: &PhoenixApp| a.members.get(&guild).and_then(|m| m.iter().find(|m| m.user == a.me.id)).and_then(|m| m.nick.clone());
+    assert!(phoenix_app::ui::settings::account::dm_restricted().contains(&guild.0));
+    assert!(h.act(|a, _, _| a.pending_nicks.len() == 1 && nick(a).is_none()));
+    futures::executor::block_on(mock.nav(NavRequest::SubmitMemberVerification { guild, version: "v".into(), form_fields: Vec::new() })).unwrap();
+    h.act(|a, _, cx| {
+        let channels = a.channels.values().filter(|c| c.guild == Some(guild)).cloned().collect();
+        a.handle_event(AppEvent::GuildChannels { guild, channels }, cx);
+        assert!(a.pending_nicks.is_empty());
+    });
+    h.vcx.run_until_parked();
+    assert_eq!(h.act(|a, _, _| nick(a)), Some("Al".into()));
+}

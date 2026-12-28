@@ -62,6 +62,16 @@ pub fn dm_restricted() -> Vec<u64> {
     DM_RESTRICTED.read().clone()
 }
 
+pub fn restrict_guild(guild: u64, dms: bool, activity: bool) {
+    for (list, allowed) in [(&DM_RESTRICTED, dms), (&ACTIVITY_RESTRICTED, activity)] {
+        let mut ids = list.write();
+        ids.retain(|id| *id != guild);
+        if !allowed {
+            ids.push(guild);
+        }
+    }
+}
+
 static CONNECTIONS: RwLock<Option<usize>> = RwLock::new(None);
 
 pub fn set_connections(n: usize) {

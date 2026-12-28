@@ -3,6 +3,7 @@ use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, 
 use gpui_component::input::{InputEvent, InputState};
 
 use phoenix_backend::types::home::{InviteKind, InvitePreview};
+use phoenix_backend::types::synced::SyncedSettings;
 use phoenix_host::AppHost;
 use phoenix_i18n::t;
 use phoenix_model::ImageRef;
@@ -53,16 +54,17 @@ impl JoinSettings {
         }
     }
 
-    pub fn values(&self, allow_server_dms: bool, members: u32) -> (bool, bool) {
-        (self.allow_dms.unwrap_or(allow_server_dms), self.show_activity.unwrap_or(members <= LARGE_GUILD))
+    pub fn values(&self, allow_server_dms: bool, activity_where: usize, members: u32) -> (bool, bool) {
+        let shown = match activity_where {
+            0 => true,
+            1 => members <= LARGE_GUILD,
+            _ => false,
+        };
+        (self.allow_dms.unwrap_or(allow_server_dms), self.show_activity.unwrap_or(shown))
     }
 
     pub fn chosen_nickname(&self, p: &InvitePreview) -> Option<&str> {
         Some(self.nickname.trim()).filter(|n| !n.is_empty() && offers_join_settings(p) && p.nickname_changeable)
-    }
-
-    pub fn changed(&self, allow_server_dms: bool, members: u32) -> bool {
-        self.values(allow_server_dms, members) != JoinSettings::default().values(allow_server_dms, members)
     }
 }
 
@@ -78,6 +80,10 @@ pub fn splash_width(viewport: f32) -> Option<f32> {
 
 pub fn offers_join_settings(p: &InvitePreview) -> bool {
     p.kind == InviteKind::Guild && !p.guest
+}
+
+pub fn offers_activity_switch(synced: &SyncedSettings) -> bool {
+    synced.flag("act-share")
 }
 
 pub struct State {
@@ -159,6 +165,9 @@ fn name(p: &InvitePreview) -> SharedString {
 }
 
 fn lead(p: &InvitePreview) -> SharedString {
+    if p.kind == InviteKind::Guild {
+        return t!("invite.accept.invited_to_join");
+    }
     let unnamed_group = p.kind == InviteKind::GroupDm && p.channel_name.as_ref().is_none_or(|n| n.is_empty());
     match &p.inviter {
         _ if unnamed_group => t!("invite.accept.invited_group"),
@@ -196,7 +205,9 @@ fn join_row<H: AcceptInviteHost>(id: &'static str, label: SharedString, on: bool
 
 fn join_settings<H: AcceptInviteHost>(app: &H, s: &State, p: &InvitePreview, cx: &mut Context<H>) -> gpui::Div {
     let open = s.join.open;
-    let (dms, activity) = s.join.values(app.synced().allow_server_dms, p.members);
+    let synced = app.synced();
+    let (dms, activity) = s.join.values(synced.allow_server_dms, synced.pick("act-where"), p.members);
+    let share = offers_activity_switch(synced);
     let header = div()
         .id("accept-invite-settings")
         .flex()
@@ -252,8 +263,7 @@ fn join_settings<H: AcceptInviteHost>(app: &H, s: &State, p: &InvitePreview, cx:
                     .child(separator())
                 })
                 .child(join_row("accept-invite-dms", t!("invite.join.allow_dms"), dms, JoinEdit::AllowDms, cx))
-                .child(separator())
-                .child(join_row("accept-invite-activity", t!("invite.join.show_activity"), activity, JoinEdit::ShowActivity, cx)),
+                .when(share, |d| d.child(separator()).child(join_row("accept-invite-activity", t!("invite.join.show_activity"), activity, JoinEdit::ShowActivity, cx))),
         )
     })
 }
@@ -359,16 +369,21 @@ mod tests {
     #[test]
     fn join_settings_follow_the_client_defaults_until_edited() {
         let mut j = JoinSettings::default();
-        assert_eq!(j.values(false, 10), (false, true));
-        assert_eq!(j.values(true, 201), (true, false));
+        assert_eq!([0, 1, 2].map(|w| j.values(false, w, 200)), [(false, true), (false, true), (false, false)]);
+        assert_eq!([0, 1, 2].map(|w| j.values(true, w, 201)), [(true, true), (true, false), (true, false)]);
         j.apply(JoinEdit::Toggle);
-        assert!(j.open && !j.changed(true, 10));
         j.apply(JoinEdit::AllowDms(false));
-        assert!(j.changed(true, 10));
-        j.apply(JoinEdit::AllowDms(true));
-        assert!(!j.changed(true, 10));
-        j.apply(JoinEdit::ShowActivity(false));
-        assert!(j.changed(true, 10));
+        j.apply(JoinEdit::ShowActivity(true));
+        assert!(j.open);
+        assert_eq!(j.values(true, 2, 500), (false, true));
+    }
+
+    #[test]
+    fn activity_switch_follows_the_current_game_setting() {
+        let mut synced = SyncedSettings::default();
+        assert!(offers_activity_switch(&synced));
+        synced.proto.insert("act-share", phoenix_backend::types::synced_map::bool_wire(&synced.proto, "act-share", false));
+        assert!(!offers_activity_switch(&synced));
     }
 
     #[test]

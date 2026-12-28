@@ -143,6 +143,12 @@ pub struct MockBackend {
 }
 
 impl MockBackend {
+    pub fn require_rules(&self, guild: Id) {
+        if let Ok(mut i) = self.inner.lock() {
+            i.arrivals.insert(guild, phoenix_backend::types::home::Membership { user: ME, pending: true, ..Default::default() });
+        }
+    }
+
     pub fn authorizations(&self) -> Vec<(u64, serde_json::Value)> {
         self.inner.lock().map(|i| i.writes.authorizations.clone()).unwrap_or_default()
     }
@@ -1369,9 +1375,13 @@ impl Backend for MockBackend {
                 NavReply::Json(v)
             }),
             NavRequest::SubmitMemberVerification { guild, .. } => {
-                if let Some(m) = self.inner.lock().unwrap().arrivals.get_mut(&guild) {
-                    m.pending = false;
-                }
+                let event = self.inner.lock().ok().map(|mut i| {
+                    if let Some(m) = i.arrivals.get_mut(&guild) {
+                        m.pending = false;
+                    }
+                    writes_mock::channels_event(&mut i, guild)
+                });
+                self.emit_all(event.into_iter().collect());
                 self.delayed(|| NavReply::Done)
             }
             NavRequest::SubmitOnboarding { guild, .. } => {

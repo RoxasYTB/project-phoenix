@@ -1,5 +1,8 @@
 use gpui::Context;
+use phoenix_backend::backend::BackendError;
 use phoenix_backend::state::Slices as _;
+use phoenix_backend::types::home::Membership;
+use phoenix_backend::types::synced::SettingsPatch;
 
 pub use phoenix_modals_ui::accept_invite::*;
 
@@ -8,6 +11,7 @@ use crate::{
     actions::{close_modal, open_modal, with_modal},
     app::PhoenixApp,
     deeplink::Target,
+    model::Id,
     ui::home::data::{InvitePreview, NavRequest},
 };
 
@@ -84,7 +88,8 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
         Some((s.code.clone(), p, s.join.clone()))
     });
     let Some((code, preview, join)) = taken else { return };
-    let dms = app.synced().allow_server_dms;
+    let synced = app.synced();
+    let (dms, activity) = join.values(synced.allow_server_dms, synced.pick("act-where"), preview.members);
     if let Some(t) = member_route(app, &preview) {
         close_modal();
         crate::deeplink::route_when_ready(app, t, cx);
@@ -94,17 +99,14 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     app.nav_request(NavRequest::AcceptInvite(code.clone(), "Desktop Invite Modal"), cx, move |this, res, cx| match res {
         Ok(_) => {
             close_if(&code);
-            if offers_join_settings(&preview) && join.changed(dms, preview.members) {
-                this.parity_toast(crate::t!("invite.join.not_saved"), cx);
-            }
-            if let Some((guild, nick)) = preview.guild.zip(join.chosen_nickname(&preview)) {
-                let write = this.backend.guarded_write(crate::actions::guard::GuardedWrite::join_nickname(guild.0, nick));
-                cx.spawn(async move |this, cx| {
-                    if write.await.is_err() {
-                        let _ = this.update(cx, |app, cx| app.parity_toast(crate::t!("invite.join.not_saved"), cx));
-                    }
-                })
-                .detach();
+            if let Some(guild) = preview.guild {
+                let write = this.backend.save_settings(SettingsPatch::GuildPrivacy { guild: guild.0, dms, activity });
+                not_saved_on_error(write, cx);
+                if let Some(nick) = join.chosen_nickname(&preview) {
+                    this.pending_nicks.retain(|p| p.guild != guild);
+                    this.pending_nicks.push(PendingNick { account: this.me.id, guild, nick: nick.to_owned(), seen: false });
+                    send_pending_nicks(this, cx);
+                }
             }
             if let Some(t) = joined_route(&preview) {
                 crate::deeplink::route_when_ready(this, t, cx);
@@ -122,10 +124,60 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     cx.notify();
 }
 
+fn not_saved_on_error<T: 'static>(write: impl std::future::Future<Output = Result<T, BackendError>> + 'static, cx: &mut Context<PhoenixApp>) {
+    cx.spawn(async move |this, cx| {
+        if write.await.is_err() {
+            let _ = this.update(cx, |app, cx| app.parity_toast(crate::t!("invite.join.not_saved"), cx));
+        }
+    })
+    .detach();
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingNick {
+    pub account: Id,
+    pub guild: Id,
+    pub nick: String,
+    pub seen: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NickStep {
+    Wait,
+    Send,
+    Drop,
+}
+
+pub fn nick_step(p: &PendingNick, account: Id, joined: bool, membership: Option<Membership>) -> NickStep {
+    if p.account != account || (p.seen && !joined) {
+        NickStep::Drop
+    } else if joined && membership.is_some_and(|m| !m.pending) {
+        NickStep::Send
+    } else {
+        NickStep::Wait
+    }
+}
+
+pub fn send_pending_nicks(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
+    for mut p in std::mem::take(&mut app.pending_nicks) {
+        let joined = app.guilds.iter().any(|g| g.id == p.guild);
+        match nick_step(&p, app.me.id, joined, app.backend.my_membership(p.guild)) {
+            NickStep::Wait => {
+                p.seen |= joined;
+                app.pending_nicks.push(p);
+            }
+            NickStep::Send => {
+                let write = app.backend.guarded_write(crate::actions::guard::GuardedWrite::join_nickname(p.guild.0, &p.nick));
+                not_saved_on_error(write, cx);
+            }
+            NickStep::Drop => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Id;
 
     fn preview(guild: Option<u64>, channel: Option<u64>) -> InvitePreview {
         InvitePreview { code: "abc".into(), guild: guild.map(Id), channel_id: channel.map(Id), ..Default::default() }
@@ -137,6 +189,19 @@ mod tests {
         assert_eq!(joined_route(&preview(Some(1), None)), Some(Target::Channel { guild: Some(Id(1)), channel: None, message: None }));
         assert_eq!(joined_route(&preview(None, Some(5))), Some(Target::Channel { guild: None, channel: Some(Id(5)), message: None }));
         assert_eq!(joined_route(&preview(None, None)), None);
+    }
+
+    #[test]
+    fn a_nickname_waits_for_the_screening_and_is_dropped_when_stale() {
+        let mut p = PendingNick { account: Id(1), guild: Id(2), nick: "Al".into(), seen: false };
+        let member = |pending| Some(Membership { user: Id(1), pending, ..Default::default() });
+        assert_eq!(nick_step(&p, Id(1), false, None), NickStep::Wait);
+        assert_eq!(nick_step(&p, Id(1), true, None), NickStep::Wait);
+        assert_eq!(nick_step(&p, Id(1), true, member(true)), NickStep::Wait);
+        assert_eq!(nick_step(&p, Id(1), true, member(false)), NickStep::Send);
+        assert_eq!(nick_step(&p, Id(3), true, member(false)), NickStep::Drop);
+        p.seen = true;
+        assert_eq!(nick_step(&p, Id(1), false, None), NickStep::Drop);
     }
 
     #[test]

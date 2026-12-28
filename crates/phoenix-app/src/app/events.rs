@@ -184,6 +184,7 @@ impl PhoenixApp {
                 self.set_guild_channels(guild, channels);
                 self.pull_server_collapse();
                 self.refresh_selected_guild_channels(guild, cx);
+                ui::modals::accept_invite::send_pending_nicks(self, cx);
             }
             AppEvent::GuildRoles { guild, roles } => {
                 self.roles.insert(guild, roles);
@@ -213,11 +214,13 @@ impl PhoenixApp {
                 if self.sel.guild == Some(gid) {
                     ui::join_flow::offer_onboarding(self, cx);
                 }
+                ui::modals::accept_invite::send_pending_nicks(self, cx);
             }
             AppEvent::GuildDelete(gid) => {
                 let was_preview = ui::join_flow::is_lurking(gid);
                 ui::join_flow::clear_lurking(gid);
                 ui::join_flow::forget_guild(gid);
+                self.pending_nicks.retain(|p| p.guild != gid);
                 self.guilds.retain(|g| g.id != gid);
                 self.lists.guild_list.reset(self.guilds.len() + 5);
                 self.set_guild_channels(gid, Vec::new());

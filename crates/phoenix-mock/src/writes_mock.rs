@@ -162,6 +162,10 @@ fn move_channels(i: &mut Inner, guild: Id, body: &Value) -> Option<AppEvent> {
     Some(AppEvent::GuildChannels { guild, channels: display_order(i, guild) })
 }
 
+pub(crate) fn channels_event(i: &mut Inner, guild: Id) -> AppEvent {
+    AppEvent::GuildChannels { guild, channels: display_order(i, guild) }
+}
+
 fn display_order(i: &mut Inner, guild: Id) -> Vec<Channel> {
     let mine: Vec<Channel> = i.channels.iter().filter(|c| c.guild == Some(guild)).cloned().collect();
     let children = |parent: Option<Id>| {
@@ -652,6 +656,7 @@ pub(crate) fn join(i: &mut Inner, code: &str) -> Option<(Value, Vec<AppEvent>)> 
         premium_since: None,
     };
     i.history.insert(channel.id, Vec::new());
+    i.arrivals.entry(gid).or_insert(phoenix_backend::types::home::Membership { user: ME, ..Default::default() });
     i.guilds.insert(0, guild.clone());
     i.channels.push(channel.clone());
     i.members.insert(gid, vec![me]);
