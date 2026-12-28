@@ -87,6 +87,27 @@ pub fn alias(url: &str) -> Option<String> {
     })
 }
 
+pub const QUEST_BANNERS: u32 = 40;
+pub const DEMO_PATH: &str = "/phx-demo/";
+
+pub fn quest_banner_url(index: u32) -> String {
+    format!("{}{DEMO_PATH}quest/{index}.jpg", phoenix_api::models::CDN_BASE)
+}
+
+fn quest_banner(path: &str) -> Option<Vec<u8>> {
+    let index: u32 = path.strip_prefix(DEMO_PATH)?.strip_prefix("quest/")?.strip_suffix(".jpg")?.parse().ok()?;
+    if index >= QUEST_BANNERS {
+        return None;
+    }
+    let img = image::RgbImage::from_fn(1920, 1080, |x, y| {
+        let band = ((x + y * (1 + index % 5)) / (48 + index * 3)) % 2;
+        image::Rgb([(x * 200 / 1920 + index * 37 % 56) as u8, (y * 200 / 1080 + index * 91 % 56) as u8, (band * 120 + index * 6) as u8])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
+    Some(out.into_inner())
+}
+
 pub const QUEST_VIDEO_URL: &str = "https://quest.invalid/phoenix.mp4";
 
 fn quest_video() -> Vec<u8> {
@@ -100,6 +121,20 @@ fn quest_video() -> Vec<u8> {
     let bytes = if ok { std::fs::read(&path).unwrap_or_default() } else { Vec::new() };
     let _ = std::fs::remove_file(&path);
     bytes
+}
+
+pub(crate) fn volume_quests() -> serde_json::Value {
+    let quests: Vec<_> = (0..QUEST_BANNERS)
+        .map(|i| {
+            serde_json::json!({"id": (100 + i).to_string(), "config": {"expires_at": "2999-01-01T00:00:00+00:00",
+                "messages": {"quest_name": format!("Phoenix {}", i + 1), "game_title": "Ferris Quest", "game_publisher": "Phoenix"},
+                "assets": {"hero": quest_banner_url(i)},
+                "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700, "messages": {"name": "700 Orbs"}}]},
+                "task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 900}}}},
+                "user_status": null})
+        })
+        .collect();
+    serde_json::json!({ "quests": quests })
 }
 
 struct AliasClient(Arc<dyn HttpClient>);
@@ -121,6 +156,15 @@ impl HttpClient for AliasClient {
             && let Some(bytes) = req.uri().host().and_then(|host| crate::stickers::gif_media(host, req.uri().path()))
         {
             return Box::pin(async move { Ok(Response::builder().header("Content-Type", "image/gif").body(AsyncBody::from(bytes))?) });
+        }
+        if req.uri().path().starts_with(DEMO_PATH) {
+            let path = req.uri().path().to_owned();
+            return Box::pin(async move {
+                Ok(match quest_banner(&path) {
+                    Some(bytes) => Response::builder().header("Content-Type", "image/jpeg").body(AsyncBody::from(bytes))?,
+                    None => Response::builder().status(404).body(AsyncBody::empty())?,
+                })
+            });
         }
         if *req.uri() == QUEST_VIDEO_URL || *req.uri() == phoenix_backend::rest::discovery::BOOST_VIDEO_URL {
             return Box::pin(async { Ok(Response::builder().header("Content-Type", "video/mp4").body(AsyncBody::from(quest_video()))?) });
@@ -340,6 +384,30 @@ mod tests {
         let bytes = img.as_bytes(0).expect("frame");
         assert!(bytes.chunks(4).all(|p| p[3] == 255));
         assert!(bytes.chunks(4).any(|p| p[..3] != bytes[..3]));
+    }
+
+    #[test]
+    fn volume_quests_serve_distinct_full_size_banners_locally() {
+        let client = AliasClient(gpui::http_client::FakeHttpClient::with_404_response());
+        let fetch = |url: &str| {
+            let mut response = futures::executor::block_on(client.get(url, Default::default(), true)).unwrap();
+            let mut bytes = Vec::new();
+            futures::executor::block_on(response.body_mut().read_to_end(&mut bytes)).unwrap();
+            (response.status().as_u16(), bytes)
+        };
+        let quests = volume_quests();
+        let list = quests["quests"].as_array().unwrap();
+        assert_eq!(list.len(), QUEST_BANNERS as usize);
+        let mut seen = std::collections::HashSet::new();
+        for quest in [&list[0], &list[1], &list[39]] {
+            let (status, bytes) = fetch(quest["config"]["assets"]["hero"].as_str().unwrap());
+            let banner = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+            assert_eq!((status, banner.width(), banner.height()), (200, 1920, 1080));
+            assert!(seen.insert(bytes));
+        }
+        let urls: std::collections::HashSet<&str> = list.iter().filter_map(|q| q["config"]["assets"]["hero"].as_str()).collect();
+        assert_eq!(urls.len(), list.len());
+        assert_eq!(fetch(&quest_banner_url(QUEST_BANNERS)).0, 404);
     }
 
     #[test]

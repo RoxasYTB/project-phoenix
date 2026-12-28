@@ -181,6 +181,12 @@ impl RenderImage {
         }
     }
 
+    #[expect(missing_docs)]
+    pub fn resident_bytes(&self) -> u64 {
+        let held = self.pinned.get().cloned().or_else(|| self.resident.lock().pixels.clone());
+        held.map_or(0, |frames| frames.iter().map(|frame| frame.buffer().as_raw().len() as u64).sum())
+    }
+
     // PHOENIX PATCH: decoded size, used by the bounded image asset cache.
     pub(crate) fn byte_len(&self) -> u64 {
         self.byte_len

@@ -1848,6 +1848,10 @@ impl Backend for MockBackend {
             let v = writes_mock::video_quest(i.writes.quest.get_or_insert(serde_json::Value::Null));
             return Box::pin(async move { Ok(v) });
         }
+        if std::env::var("PHX_MOCK_QUEST").as_deref() == Ok("volume") {
+            let v = demo_media::volume_quests();
+            return Box::pin(async move { Ok(v) });
+        }
         let v = std::env::var("PHX_MOCK_QUEST").ok().and_then(|p| p.parse::<f64>().ok()).map_or(serde_json::Value::Null, |p| {
             serde_json::json!({"quests": [{"id": "1", "config": {"expires_at": "2999-01-01T00:00:00+00:00",
                 "messages": {"quest_name": "Phoenix", "game_title": "Ferris Quest", "game_publisher": "Phoenix"},

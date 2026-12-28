@@ -55,13 +55,13 @@ device pixels at paint, so they close with no drift.
 
 ## How the patch is wired (shared build cache)
 
-`Cargo.toml` patches `gpui-pre`, `gpui-pre-linux` and `gpui-pre-windows` with the **path** of their copy in
-`vendor/`, and `gpui-pre-wgpu` and `gpui-base` with a git rev of the upstream repository. Cargo gives a path
+`Cargo.toml` patches `gpui-pre`, `gpui-pre-wgpu`, `gpui-pre-linux` and `gpui-pre-windows` with the **path** of their copy in
+`vendor/`, and `gpui-base` with a git rev of the upstream repository. Cargo gives a path
 dependency a different package id in every checkout or worktree, so GPUI and everything above it
 (gpui-component, the platform crates…) is compiled again in each copy of the repository, even with a shared
 target directory.
 
-A change in one of the three path crates is built as it is. A path crate also loses Cargo's `--cap-lints`:
+A change in one of the four path crates is built as it is. A path crate also loses Cargo's `--cap-lints`:
 its warnings are shown.
 
 After changing a crate taken from a git rev: commit and push it, then set `rev` in `Cargo.toml` to that
@@ -157,11 +157,8 @@ Unit tests: `cluster_goes_to_the_first_font_covering_every_mark`,
 ## Wiring of `gpui-pre-wgpu`
 
 `vendor/gpui-pre-wgpu` is the crates.io 0.3.12 source (bench table and `benches/` removed),
-patched like `gpui-pre` through a git rev of this repository in `[patch.crates-io]`. Both
-crates point at the same rev, kept on the `gpui-marks` branch of origin (it is
-`gpui-ellipsis` + `vendor/gpui-pre-wgpu`). Only the two `[[package]]` entries of
-`Cargo.lock` change when the rev moves: edit them by hand, because `cargo update -p` also
-re-resolves unrelated crates (itertools, windows-sys).
+patched like `gpui-pre` through its path in `[patch.crates-io]`. It was taken from a git rev of
+the upstream repository until its atlas counters (patch 38): this fork does not push there.
 
 ## 7. Text box width (`src/elements/text.rs`, `ceil_to_layout_unit`)
 
@@ -890,6 +887,12 @@ Tests: `image_blur::tests` (factor rule, mass kept, padding, cache identity, bri
 saturate matrices), `backdrop_blur::tests` (region rounding and clamping), wgpu
 `headless_renderer_blurs_the_backdrop_inside_its_rounded_bounds` and
 `blur_shader_is_valid_wgsl`.
+
+## 38. Memory counters (`src/platform.rs` `AtlasStats` / `PlatformAtlas::stats`, `src/window.rs` `Window::atlas_stats`, `src/app.rs` `App::image_asset_bytes`, `src/assets.rs` `RenderImage::resident_bytes`, wgpu `wgpu_atlas.rs`)
+
+- **Why.** The memory of the app could not be split between textures, decoded images and the rest.
+- **What.** Read-only counters, published by the `state` tool of the automation under `memory`. Atlas: bytes of the existing textures and bytes the allocator counts as taken, per kind, plus pending uploads. The bucketed allocator frees space only when a whole bucket empties, so `used` can exceed the live tiles. Image assets: nominal decoded size and the pixels still in memory. The DirectX atlas reports zero.
+- **Tests.** `stats_follow_textures_tiles_and_pending_uploads` in `wgpu_atlas.rs`.
 
 ## Running the vendored tests
 

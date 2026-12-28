@@ -397,6 +397,10 @@ impl LruImageCache {
         (shown, left, packed)
     }
 
+    pub fn resident_bytes(&self) -> u64 {
+        self.items.values().filter_map(Entry::held).map(|(img, _)| img.resident_bytes()).sum()
+    }
+
     fn sweep(&mut self, cx: &mut App) -> bool {
         self.evict(None, None, cx)
     }

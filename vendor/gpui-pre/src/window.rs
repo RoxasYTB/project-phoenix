@@ -1297,6 +1297,10 @@ impl PlatformAtlas for TrackedAtlas {
         self.atlas.remove(key);
     }
 
+    fn stats(&self) -> crate::AtlasStats {
+        self.atlas.stats()
+    }
+
     fn get_or_replace_stream<'a>(
         &self,
         stream: u64,
@@ -7990,6 +7994,11 @@ impl Window {
                 .dispatch_tree
                 .on_action(action_type, Rc::new(listener));
         }
+    }
+
+    #[expect(missing_docs)]
+    pub fn atlas_stats(&self) -> crate::AtlasStats {
+        self.sprite_atlas.stats()
     }
 
     /// Read information about the GPU backing this window.

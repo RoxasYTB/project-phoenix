@@ -2,8 +2,8 @@
 use anyhow::{Context as _, Result};
 use etagere::{BucketedAtlasAllocator, size2};
 use gpui::{
-    AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
-    AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
+    AtlasBackend, AtlasKey, AtlasState, AtlasStats, AtlasTextureId, AtlasTextureKind,
+    AtlasTextureList, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
 };
 use parking_lot::Mutex;
 use std::{borrow::Cow, ops, sync::Arc};
@@ -124,6 +124,10 @@ impl PlatformAtlas for WgpuAtlas {
         self.0.lock().remove(key);
     }
 
+    fn stats(&self) -> AtlasStats {
+        self.0.lock().backend.stats()
+    }
+
     fn get_or_replace_stream<'a>(
         &self,
         stream: u64,
@@ -195,6 +199,24 @@ impl AtlasBackend for WgpuAtlasTextures {
 }
 
 impl WgpuAtlasTextures {
+    fn stats(&self) -> AtlasStats {
+        let mut stats = AtlasStats {
+            pending_uploads: self.pending_uploads.len() as u64,
+            pending_bytes: self.pending_uploads.iter().map(|upload| upload.data.len() as u64).sum(),
+            ..AtlasStats::default()
+        };
+        let lists = [&self.storage.monochrome_textures, &self.storage.subpixel_textures, &self.storage.polychrome_textures];
+        for (kind, list) in lists.into_iter().enumerate() {
+            for texture in list.textures.iter().flatten() {
+                let bpp = u64::from(texture.bytes_per_pixel());
+                let size = texture.texture.size();
+                stats.allocated[kind] += u64::from(size.width) * u64::from(size.height) * bpp;
+                stats.used[kind] += texture.allocator.allocated_space().max(0) as u64 * bpp;
+            }
+        }
+        stats
+    }
+
     fn allocate(
         &mut self,
         size: Size<DevicePixels>,
@@ -541,6 +563,26 @@ mod tests {
             .expect("tile should be created");
         atlas.remove(&key);
         atlas.before_frame();
+        Ok(())
+    }
+
+    #[test]
+    fn stats_follow_textures_tiles_and_pending_uploads() -> anyhow::Result<()> {
+        let (device, queue) = test_device_and_queue()?;
+        let atlas = WgpuAtlas::new(device, queue, wgpu::TextureFormat::Bgra8Unorm);
+        assert_eq!(atlas.stats(), AtlasStats::default());
+        let key = AtlasKey::Image(RenderImageParams { image_id: ImageId(1), frame_index: 0 });
+        let size = Size { width: DevicePixels(62), height: DevicePixels(62) };
+        atlas.get_or_insert_with(key.clone(), &mut || Ok(Some((size, Cow::Owned(vec![255; 62 * 62 * 4])))))?;
+        let stats = atlas.stats();
+        assert_eq!(stats.allocated, [0, 0, 1024 * 1024 * 4]);
+        assert_eq!(stats.used[..2], [0, 0]);
+        assert!(stats.used[2] >= 64 * 64 * 4 && stats.used[2] <= stats.allocated[2]);
+        assert_eq!((stats.pending_uploads, stats.pending_bytes), (1, 64 * 64 * 4));
+        atlas.before_frame();
+        assert_eq!((atlas.stats().pending_uploads, atlas.stats().pending_bytes), (0, 0));
+        atlas.remove(&key);
+        assert_eq!(atlas.stats(), AtlasStats::default());
         Ok(())
     }
 

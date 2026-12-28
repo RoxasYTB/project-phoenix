@@ -1799,6 +1799,15 @@ impl From<RenderImageParams> for AtlasKey {
 }
 
 #[expect(missing_docs)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AtlasStats {
+    pub allocated: [u64; 3],
+    pub used: [u64; 3],
+    pub pending_uploads: u64,
+    pub pending_bytes: u64,
+}
+
+#[expect(missing_docs)]
 pub trait PlatformAtlas {
     /// The builder runs with the atlas locked and must not re-enter the same atlas.
     fn get_or_insert_with<'a>(
@@ -1807,6 +1816,11 @@ pub trait PlatformAtlas {
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>>;
     fn remove(&self, key: &AtlasKey);
+
+    #[expect(missing_docs)]
+    fn stats(&self) -> AtlasStats {
+        AtlasStats::default()
+    }
 
     fn get_or_replace_stream<'a>(
         &self,

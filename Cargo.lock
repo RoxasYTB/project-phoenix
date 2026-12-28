@@ -4009,7 +4009,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "anyhow",
  "bytemuck",

@@ -3933,6 +3933,13 @@ mod test {
     }
 }
 
+impl App {
+    #[expect(missing_docs)]
+    pub fn image_asset_bytes(&self) -> (u64, u64) {
+        (self.image_assets.bytes, self.image_assets.resident_bytes())
+    }
+}
+
 // PHOENIX PATCH: bounded cache of the images GPUI decodes for `img` sources that
 // have no image cache of their own.
 const IMAGE_ASSET_BUDGET: u64 = 64 * 1024 * 1024;
@@ -3959,6 +3966,10 @@ impl ImageAssetLru {
             }
         }
         self.bytes > IMAGE_ASSET_BUDGET && self.next_sweep.is_none_or(|t| now >= t)
+    }
+
+    fn resident_bytes(&self) -> u64 {
+        self.entries.values().map(|entry| entry.2.resident_bytes()).sum()
     }
 
     fn forget(&mut self, id: &(TypeId, u64)) {
