@@ -2,7 +2,7 @@ use gpui::Context;
 
 use crate::app::PhoenixApp;
 
-pub use phoenix_shell_ui::easter::{arrows, arrows_animating, demon_active, preload, render_demon, shake_offset};
+pub use phoenix_shell_ui::easter::{arrows, arrows_animating, close_lofi, demon_active, lofi_open, preload, render_demon, render_lofi, shake_offset};
 
 impl phoenix_shell_ui::easter::EasterHost for PhoenixApp {
     fn help_open() -> bool {

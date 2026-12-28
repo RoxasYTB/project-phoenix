@@ -59,7 +59,7 @@ impl EscapeHost for PhoenixApp {
             },
             Step::ForumGuidelines => app.sel.channel.and_then(|c| app.parity.forums.get_mut(&c)).is_some_and(|f| std::mem::take(&mut f.guidelines_modal)),
             Step::Overlay => app.nav.overlay.take().is_some(),
-            Step::ShortcutHelp => crate::shortcuts::on_escape(),
+            Step::ShortcutHelp => ui::easter::close_lofi() || crate::shortcuts::on_escape(),
             Step::Boost => ui::boost_layer::is_open() && {
                 ui::boost_layer::dismiss(cx);
                 true

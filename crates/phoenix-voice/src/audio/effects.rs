@@ -67,6 +67,7 @@ impl Pcm {
 pub struct Handle {
     stopped: Arc<AtomicBool>,
     volume: Arc<AtomicU32>,
+    paused: Arc<AtomicBool>,
 }
 
 impl Handle {
@@ -78,6 +79,15 @@ impl Handle {
     }
     pub fn set_volume(&self, v: f32) {
         self.volume.store(v.clamp(0., 1.).to_bits(), Ordering::Relaxed);
+    }
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Relaxed))
+    }
+    pub fn set_paused(&self, p: bool) {
+        self.paused.store(p, Ordering::Relaxed);
+    }
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
     }
 }
 
@@ -118,7 +128,7 @@ fn worker() -> &'static mpsc::Sender<Cmd> {
 
 impl Handle {
     pub fn new(volume: f32) -> Self {
-        Handle { stopped: Arc::new(AtomicBool::new(false)), volume: Arc::new(AtomicU32::new(volume.clamp(0., 1.).to_bits())) }
+        Handle { stopped: Arc::new(AtomicBool::new(false)), volume: Arc::new(AtomicU32::new(volume.clamp(0., 1.).to_bits())), paused: Arc::default() }
     }
 }
 
@@ -152,7 +162,7 @@ fn mix_voices(out: &mut [f32], format: (u32, u16)) {
     }
     let (rate, ch) = format;
     for v in &mut s.voices {
-        if v.handle.is_stopped() {
+        if v.handle.is_stopped() || v.handle.is_paused() {
             continue;
         }
         let Some((_, _, buf)) = v.buf.clone().filter(|(r, c, _)| (*r, *c) == (rate, ch)) else { continue };

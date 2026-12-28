@@ -367,6 +367,9 @@ pub fn handlers(app: &PhoenixApp, root: Stateful<gpui::Div>, window: &gpui::Wind
 }
 
 pub fn render_help(_app: &PhoenixApp, window: &mut gpui::Window, cx: &mut Context<PhoenixApp>) -> Option<gpui::AnyElement> {
+    if crate::ui::easter::lofi_open() {
+        return crate::ui::easter::render_lofi();
+    }
     if !help_open() {
         return None;
     }

@@ -293,6 +293,10 @@ pub fn asset_file(file: &str) -> Option<PathBuf> {
     }
     let file = file.to_owned();
     let _ = std::thread::Builder::new().name("asset-fetch".into()).spawn(move || {
+        if file == WUMPUS_LOTTIE {
+            extract_wumpus(&dir);
+            return;
+        }
         let ext = file.rsplit_once('.').map_or(String::new(), |(_, e)| format!(".{e}"));
         let bytes = cached_with(&ext)
             .get(&file)
@@ -305,6 +309,62 @@ pub fn asset_file(file: &str) -> Option<PathBuf> {
         }
     });
     None
+}
+
+const WUMPUS_LOTTIE: &str = "vibing_wumpus.lottiejson";
+const WUMPUS_CHUNK: &str = "0cf9adc2d574106d.js";
+const MAX_CHUNK: usize = 512 * 1024;
+
+fn extract_wumpus(dir: &Path) {
+    let local = std::fs::read(dir.join(WUMPUS_CHUNK)).ok();
+    let chunk = local
+        .or_else(|| cached_with(".js").get(WUMPUS_CHUNK).and_then(|p| std::fs::read(p).ok()).and_then(|b| entry_body_any(&b)))
+        .or_else(|| download_any(WUMPUS_CHUNK));
+    let Some(json) = chunk.as_deref().and_then(json_literal) else { return };
+    let _ = std::fs::create_dir_all(dir);
+    let part = dir.join(format!("{WUMPUS_LOTTIE}.part"));
+    if std::fs::write(&part, json).is_ok() {
+        let _ = std::fs::rename(&part, dir.join(WUMPUS_LOTTIE));
+    }
+}
+
+fn json_literal(chunk: &[u8]) -> Option<String> {
+    if chunk.len() > MAX_CHUNK {
+        return None;
+    }
+    let src = std::str::from_utf8(chunk).ok()?;
+    let mut it = src.split_once("JSON.parse('")?.1.chars();
+    let hex = |it: &mut std::str::Chars, n: usize| (0..n).try_fold(0u32, |v, _| Some(v * 16 + it.next()?.to_digit(16)?));
+    let mut out = String::new();
+    loop {
+        match it.next()? {
+            '\'' => break,
+            '\\' => match it.next()? {
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'b' => out.push('\u{8}'),
+                'f' => out.push('\u{c}'),
+                'v' => out.push('\u{b}'),
+                '0' => out.push('\0'),
+                'x' => out.push(char::from_u32(hex(&mut it, 2)?)?),
+                'u' => {
+                    let mut unit = hex(&mut it, 4)?;
+                    if (0xd800..0xdc00).contains(&unit) {
+                        (it.next()? == '\\' && it.next()? == 'u').then_some(())?;
+                        let low = hex(&mut it, 4)?.checked_sub(0xdc00).filter(|l| *l < 0x400)?;
+                        unit = 0x10000 + ((unit - 0xd800) << 10) + low;
+                    }
+                    out.push(char::from_u32(unit)?);
+                }
+                '\n' => {}
+                c => out.push(c),
+            },
+            c => out.push(c),
+        }
+    }
+    it.as_str().starts_with(')').then_some(())?;
+    serde_json::from_str::<serde_json::Value>(&out).ok()?.is_object().then_some(out)
 }
 
 fn entry_body_any(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -378,6 +438,16 @@ pub fn decode(bytes: &[u8]) -> Option<Pcm> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extracts_the_lottie_literal_without_running_it() {
+        let chunk = br#"x={718074(i){i.exports=JSON.parse('{"nm":"it\'s \\n \x41\u00e9\ud83d\ude00","w":245}')}}"#;
+        assert_eq!(json_literal(chunk).unwrap(), "{\"nm\":\"it's \\n A\u{e9}\u{1f600}\",\"w\":245}");
+        for bad in ["nothing", "JSON.parse('{\"a\":1}", "JSON.parse('{\"a\":1}'+x)", "JSON.parse('not json')", "JSON.parse('[1]')", "JSON.parse('\\u{41}')"] {
+            assert!(json_literal(bad.as_bytes()).is_none(), "{bad}");
+        }
+        assert!(json_literal(&vec![b' '; MAX_CHUNK + 1]).is_none());
+    }
 
     #[test]
     fn bundle_table_and_sparse_entries() {
