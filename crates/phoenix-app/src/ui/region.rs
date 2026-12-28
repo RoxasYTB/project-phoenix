@@ -124,7 +124,7 @@ impl Regions {
     }
 
     pub fn panels(&self) -> AnyElement {
-        place_with(&self.panels, crate::ui::sidebar::panels_frame(StyleRefinement::default()), Entity::cached_fit)
+        place_panels(&self.panels)
     }
 
     pub fn picker(&self) -> AnyElement {
@@ -158,6 +158,12 @@ fn fit_style<S: Styled>(s: S) -> S {
 
 fn place(view: &Entity<Region>, style: StyleRefinement) -> AnyElement {
     place_with(view, style, Entity::cached)
+}
+
+fn place_panels<V: Render>(view: &Entity<V>) -> AnyElement {
+    crate::ui::sidebar::panels_frame(div())
+        .child(place_with(view, fit_style(StyleRefinement::default()), Entity::cached_fit))
+        .into_any_element()
 }
 
 fn a11y_on() -> bool {
@@ -225,11 +231,9 @@ pub fn kept(view: EntityId) -> bool {
 }
 
 fn panels_content(body: AnyElement) -> AnyElement {
-    match (a11y_on(), crate::media::lru::chat()) {
-        (true, Some(cache)) => fit_style(gpui::image_cache(cache)).child(body).into_any_element(),
-        (true, None) => body,
-        (false, Some(cache)) => crate::ui::sidebar::panels_frame(gpui::image_cache(cache)).child(body).into_any_element(),
-        (false, None) => crate::ui::sidebar::panels_frame(div()).child(body).into_any_element(),
+    match crate::media::lru::chat() {
+        Some(cache) => fit_style(gpui::image_cache(cache)).child(body).into_any_element(),
+        None => fit_style(div()).child(body).into_any_element(),
     }
 }
 
@@ -302,8 +306,7 @@ mod tests {
 
     impl Render for PanelsLayout {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let frame = crate::ui::sidebar::panels_frame(StyleRefinement::default());
-            div().size_full().flex().flex_col().justify_end().child(place_with(&self.0, frame, Entity::cached_fit))
+            div().size_full().flex().flex_col().justify_end().child(place_panels(&self.0))
         }
     }
 
@@ -317,6 +320,50 @@ mod tests {
         });
         FORCE_A11Y.set(false);
         assert_eq!(accessible, cached);
+    }
+
+    thread_local! {
+        static CARD: Cell<Option<gpui::Bounds<gpui::Pixels>>> = const { Cell::new(None) };
+    }
+
+    struct RecordedPanel;
+
+    impl Render for RecordedPanel {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let card = gpui::canvas(|bounds, _, _| CARD.set(Some(bounds)), |_, _, _, _| {}).m(px(8.)).h(px(48.));
+            panels_content(div().relative().w_full().child(card).into_any_element())
+        }
+    }
+
+    struct MovingLayout {
+        panel: Entity<RecordedPanel>,
+        above: f32,
+    }
+
+    impl Render for MovingLayout {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().flex_col()
+                .child(div().flex_none().h(px(self.above)))
+                .child(place_panels(&self.panel))
+        }
+    }
+
+    #[gpui::test]
+    fn panels_do_not_jump_between_a_replayed_layout_and_a_full_render(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::media::lru::init);
+        let (root, window) = cx.add_window_view(|_, cx| MovingLayout { panel: cx.new(|_| RecordedPanel), above: 100. });
+        window.run_until_parked();
+        CARD.set(None);
+        root.update(window, |root, cx| {
+            root.above = 120.;
+            cx.notify();
+        });
+        window.run_until_parked();
+        let replayed = CARD.take().expect("moved panel rendered again");
+        root.update(window, |root, cx| root.panel.update(cx, |_, cx| cx.notify()));
+        window.run_until_parked();
+        let full = CARD.take().expect("notified panel rendered again");
+        assert_eq!(replayed, full);
     }
 
     #[gpui::test]
