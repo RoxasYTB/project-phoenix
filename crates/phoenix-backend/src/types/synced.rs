@@ -5,6 +5,7 @@ use super::synced_map;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SyncedSettings {
     pub loaded: bool,
+    pub partial: bool,
     pub theme: AppTheme,
     pub compact: bool,
     pub developer_mode: bool,
@@ -24,6 +25,7 @@ impl Default for SyncedSettings {
     fn default() -> Self {
         Self {
             loaded: false,
+            partial: false,
             theme: AppTheme::Dark,
             compact: false,
             developer_mode: false,
@@ -103,6 +105,9 @@ impl SyncedSettings {
             }
             SettingsPatch::GuildPrivacy { guild, dms, activity } => super::account::restrict_guild(*guild, *dms, *activity),
         }
+    }
+    pub fn favorites_writable(&self) -> bool {
+        self.loaded && !self.partial
     }
     pub fn flag(&self, id: &str) -> bool {
         if let Some((_, d)) = synced_map::rest(id) {

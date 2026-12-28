@@ -61,6 +61,9 @@ pub(super) fn start_removal(a: &mut PhoenixApp, delete: bool, window: &mut gpui:
     cx.spawn_in(window, async move |this, cx| {
         let teams = fut.await.unwrap_or(serde_json::Value::Null);
         let _ = this.update_in(cx, |a, window, cx| {
+            if a.me.id != me {
+                return;
+            }
             if owns_team(&teams, me.0) {
                 removal_alert(crate::t!("acct.owns_teams_title"), crate::t!("acct.owns_teams_body"), window);
             } else {

@@ -35,3 +35,14 @@ pub mod view;
 pub mod voice_sounds;
 pub mod voice_video;
 pub mod widgets;
+
+pub fn drop_account_data() {
+    authorized_apps::drop_account_data();
+    billing::drop_account_data();
+    blocks::drop_account_data();
+    boost::drop_account_data();
+    connections::drop_account_data();
+    nested::drop_account_data();
+    sessions::drop_account_data();
+    subscriptions::drop_account_data();
+}

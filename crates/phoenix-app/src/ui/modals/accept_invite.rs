@@ -95,7 +95,9 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
         cx.notify();
         return;
     }
+    let account = app.me.id;
     app.nav_request(NavRequest::AcceptInvite(code.clone(), "Desktop Invite Modal"), cx, move |this, res, cx| match res {
+        _ if this.me.id != account => close_if(&code),
         Ok(_) => {
             close_if(&code);
             if let Some(guild) = preview.guild {

@@ -38,13 +38,19 @@ pub fn account_standing() -> Standing {
 pub fn fetch_sessions<H: SettingsHost>(app: &H, cx: &mut Context<H>) {
     crate::sessions::fetch(app, cx);
     let fut = app.backend().account_standing();
-    cx.spawn(async move |this, cx| {
-        if let Ok(Some(n)) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(Some(n)) = res {
             *STANDING.write() = Some(n);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *STANDING.write() = None;
+    KEYS.with_borrow_mut(|k| *k = None);
+    KEYS_LOADING.with(|l| l.set(false));
+    FAMILY.with_borrow_mut(FamilyCache::clear);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -783,15 +789,12 @@ fn security_keys<H: NestedHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
         if !KEYS_LOADING.with(std::cell::Cell::get) {
             KEYS_LOADING.with(|l| l.set(true));
             let fut = app.backend().webauthn_credentials();
-            cx.spawn(async move |this, cx| {
-                let keys = fut.await.map(|v| parse_keys(&v)).unwrap_or_default();
-                let _ = this.update(cx, |_, cx| {
-                    KEYS.with_borrow_mut(|k| *k = Some(keys));
-                    KEYS_LOADING.with(|l| l.set(false));
-                    cx.notify();
-                });
-            })
-            .detach();
+            phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+                let keys = res.map(|v| parse_keys(&v)).unwrap_or_default();
+                KEYS.with_borrow_mut(|k| *k = Some(keys));
+                KEYS_LOADING.with(|l| l.set(false));
+                cx.notify();
+            });
         }
         return div().h(z(48.)).into_any_element();
     };

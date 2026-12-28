@@ -143,13 +143,16 @@ pub fn fetch<H: AppHost>(app: &H, cx: &mut Context<H>) {
         return;
     }
     let fut = app.backend().guild_affinities();
-    cx.spawn(async move |this, cx| {
-        if let Ok(ids) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(ids) = res {
             *AFFINITIES.write() = Some(ids);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *AFFINITIES.write() = None;
 }
 
 fn suggested(affinities: &[phoenix_model::Id], rail: &[phoenix_model::Id]) -> Vec<phoenix_model::Id> {

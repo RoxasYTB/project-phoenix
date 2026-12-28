@@ -26,13 +26,16 @@ pub fn fetch<H: SettingsHost>(app: &H, cx: &mut Context<H>) {
         return;
     }
     let fut = app.backend().user_connections();
-    cx.spawn(async move |this, cx| {
-        if let Ok(Some(v)) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(Some(v)) = res {
             set(v);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *LIST.write() = None;
 }
 
 pub fn connect<H: NestedHost>(app: &mut H, kind: &str, cx: &mut Context<H>) {

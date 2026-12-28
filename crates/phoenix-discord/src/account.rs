@@ -447,16 +447,20 @@ impl DiscordBackend {
     }
 
     pub(super) fn load_settings_impl(&self) -> BoxFuture<SyncedSettings> {
-        self.with_session(move |_, s| async move {
-            let mut out = match s.rest.get_settings_proto_raw().await {
-                Ok(raw) => synced_raw(&raw)?,
-                Err(_) => {
-                    let v = s.rest.get_settings_json().await.map_err(api_err)?;
-                    synced(&api_settings::from_json(&v))
-                }
+        self.with_session(move |inner, s| async move {
+            let raw = s.rest.get_settings_proto_raw().await;
+            let json = match raw {
+                Ok(_) => None,
+                Err(_) => Some(s.rest.get_settings_json().await.map_err(api_err)?),
+            };
+            same_account(&inner, &s)?;
+            let mut out = match json {
+                Some(v) => synced_json(&v),
+                None => synced_raw(&raw.map_err(api_err)?)?,
             };
             s.rest.set_locale(&out.locale);
             let consent = s.rest.get_consent().await.ok();
+            same_account(&inner, &s)?;
             super::science::apply_consents(consent.as_ref());
             let email = s.rest.get_email_settings().await.ok();
             out.rest = phoenix_backend::types::synced_map::read_rest(consent.as_ref(), email.as_ref());
@@ -465,13 +469,18 @@ impl DiscordBackend {
     }
 
     pub(super) fn save_settings_impl(&self, patch: SettingsPatch) -> BoxFuture<SyncedSettings> {
-        self.with_session(move |_, s| async move {
+        self.with_session(move |inner, s| async move {
+            let read = |raw: &[u8]| {
+                same_account(&inner, &s)?;
+                synced_raw(raw)
+            };
             if let SettingsPatch::Rest(id, v) = &patch {
                 use phoenix_backend::types::synced_map::Rest;
                 use phoenix_backend::types::synced_map::rest;
                 match rest(id).map(|r| r.0) {
                     Some(Rest::Consent(k)) => {
                         s.rest.set_consent(k, *v).await.map_err(api_err)?;
+                        same_account(&inner, &s)?;
                         if k == "usage_statistics" {
                             phoenix_api::rest::science::set_usage_statistics(*v);
                         }
@@ -480,7 +489,7 @@ impl DiscordBackend {
                     None => return Err(err(format!("unknown setting {id}"))),
                 }
                 let raw = s.rest.get_settings_proto_raw().await.map_err(api_err)?;
-                let mut out = synced_raw(&raw)?;
+                let mut out = read(&raw)?;
                 out.rest.insert(*id, *v);
                 return Ok(out);
             }
@@ -489,7 +498,7 @@ impl DiscordBackend {
                 use phoenix_backend::types::synced_map::marketing_categories;
                 s.rest.unsubscribe_marketing_emails(&marketing_categories()).await.map_err(api_err)?;
                 let raw = s.rest.get_settings_proto_raw().await.map_err(api_err)?;
-                let mut out = synced_raw(&raw)?;
+                let mut out = read(&raw)?;
                 for id in MARKETING_EMAILS {
                     out.rest.insert(id, false);
                 }
@@ -497,19 +506,19 @@ impl DiscordBackend {
             }
             if let SettingsPatch::JoinSound(guild, sound) = patch {
                 let raw = s.rest.edit_settings_proto(move |raw| api_settings::with_guild_join_sound(&raw, guild, sound)).await.map_err(api_err)?;
-                return synced_raw(&raw);
+                return read(&raw);
             }
             if let SettingsPatch::GuildPrivacy { guild, dms, activity } = patch {
                 let raw = s.rest.edit_settings_proto(move |raw| api_settings::with_guild_restrictions(&raw, guild, dms, activity)).await.map_err(api_err)?;
-                return synced_raw(&raw);
+                return read(&raw);
             }
             if let SettingsPatch::RaidAlerts(g, a) = &patch {
                 let raw = s.rest.save_guild_raid_alerts(*g, *a).await.map_err(api_err)?;
-                return synced_raw(&raw);
+                return read(&raw);
             }
             if let SettingsPatch::Favorites(f) = &patch {
                 let raw = s.rest.patch_favorites(f).await.map_err(api_err)?;
-                return synced_raw(&raw);
+                return read(&raw);
             }
             let change = match &patch {
                 SettingsPatch::Theme(t) => SettingChange::Theme(theme_to_api(*t)),
@@ -524,13 +533,22 @@ impl DiscordBackend {
                 SettingsPatch::Density(d) => SettingChange::UiDensity(density_to_proto(*d)),
             };
             let raw = s.rest.patch_setting_raw(&change).await.map_err(api_err)?;
-            let r = synced_raw(&raw);
+            let r = read(&raw);
             if let Ok(set) = &r {
                 s.rest.set_locale(&set.locale);
             }
             r
         })
     }
+}
+
+fn same_account(inner: &Inner, s: &std::sync::Arc<Session>) -> Result<(), phoenix_backend::backend::BackendError> {
+    let now = inner.session()?;
+    if std::sync::Arc::ptr_eq(&now, s) {
+        return Ok(());
+    }
+    let (now, asked) = (now.adapter.lock().me, s.adapter.lock().me);
+    if now == asked { Ok(()) } else { Err(err("")) }
 }
 
 fn short(e: &phoenix_api::Error) -> String {
@@ -561,12 +579,17 @@ fn synced_raw(raw: &[u8]) -> Result<SyncedSettings, phoenix_backend::backend::Ba
     Ok(s)
 }
 
+fn synced_json(v: &serde_json::Value) -> SyncedSettings {
+    SyncedSettings { partial: true, ..synced(&api_settings::from_json(v)) }
+}
+
 pub fn synced(p: &PreloadedUserSettings) -> SyncedSettings {
     let d = SyncedSettings::default();
     phoenix_backend::types::account::set_activity_restricted(p.privacy.as_ref().map(|x| x.activity_restricted_guild_ids.clone()).unwrap_or_default());
     phoenix_backend::types::account::set_dm_restricted(p.privacy.as_ref().map(|x| x.restricted_guild_ids.clone()).unwrap_or_default());
     SyncedSettings {
         loaded: true,
+        partial: false,
         theme: match p.theme() {
             Theme::Dark => AppTheme::Dark,
             Theme::Light => AppTheme::Light,
@@ -1035,5 +1058,15 @@ mod age_tests {
         let hub = |codes: &str| suspended_hub(serde_json::from_str(&format!(r#"{{"appeal_eligibility":{codes}}}"#)).unwrap());
         assert!(hub("[3]").age_verify && !hub("[3]").age_verify_global);
         assert!(hub("[4]").age_verify && hub("[4]").age_verify_global);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn settings_read_from_the_json_fallback_are_marked_partial() {
+        let s = super::synced_json(&serde_json::json!({"default_guilds_restricted": true}));
+        assert!(s.loaded && s.partial && !s.allow_server_dms);
+        assert!(!super::synced_raw(&[]).unwrap().partial);
     }
 }

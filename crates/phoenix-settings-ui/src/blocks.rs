@@ -21,36 +21,35 @@ pub fn update_local<H: SettingsHost>(app: &mut H, f: impl FnOnce(&mut LocalPrefs
 }
 
 pub fn save<H: SettingsHost>(app: &mut H, patch: SettingsPatch, cx: &mut Context<H>) {
+    if matches!(patch, SettingsPatch::Favorites(_)) && !app.prefs().synced.favorites_writable() {
+        return;
+    }
     let before = app.prefs().synced.clone();
     app.prefs_mut().synced.apply(&patch);
     let fut = phoenix_backend::backend::Backend::save_settings(&**app.backend(), patch);
     cx.notify();
-    cx.spawn(async move |this, cx| {
-        let res = fut.await;
-        let _ = this.update(cx, |this, cx| {
-            match res {
-                Ok(mut s) => {
-                    for (k, v) in &this.prefs().synced.proto {
-                        s.proto.entry(*k).or_insert(*v);
-                    }
-                    for (k, v) in &this.prefs().synced.rest {
-                        s.rest.entry(*k).or_insert(*v);
-                    }
-                    phoenix_i18n::set_locale(&s.locale);
-                    this.prefs_mut().synced = s
+    phoenix_host::for_account(app, fut, cx, |this, res, cx| {
+        match res {
+            Ok(mut s) => {
+                for (k, v) in &this.prefs().synced.proto {
+                    s.proto.entry(*k).or_insert(*v);
                 }
-                Err(e) => {
-                    phoenix_i18n::set_locale(&before.locale);
-                    this.prefs_mut().synced = before;
-                    if let Some(st) = this.settings_mut() {
-                        st.error = Some(e.0.into());
-                    }
+                for (k, v) in &this.prefs().synced.rest {
+                    s.rest.entry(*k).or_insert(*v);
+                }
+                phoenix_i18n::set_locale(&s.locale);
+                this.prefs_mut().synced = s
+            }
+            Err(e) => {
+                phoenix_i18n::set_locale(&before.locale);
+                this.prefs_mut().synced = before;
+                if let Some(st) = this.settings_mut() {
+                    st.error = Some(e.0.into());
                 }
             }
-            cx.notify();
-        });
-    })
-    .detach();
+        }
+        cx.notify();
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -637,14 +636,17 @@ fn shown<H: SettingsHost>(app: &H, b: &B<H>, cx: &mut Context<H>) -> bool {
     let on = EXPERIMENTS.with(|e| e.borrow().as_ref().map(|l| phoenix_api::rest::experiments::bucket(l, name) == 1));
     if on.is_none() && !FETCHING.with(|f| f.replace(true)) {
         let fut = phoenix_backend::backend::Backend::user_experiments(app.backend().as_ref());
-        cx.spawn(async move |this, cx| {
-            let list = fut.await.unwrap_or_default();
-            EXPERIMENTS.with(|e| *e.borrow_mut() = Some(list));
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+        phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+            EXPERIMENTS.with(|e| *e.borrow_mut() = Some(res.unwrap_or_default()));
+            cx.notify();
+        });
     }
     on.unwrap_or(false)
+}
+
+pub(crate) fn drop_account_data() {
+    EXPERIMENTS.with(|e| *e.borrow_mut() = None);
+    FETCHING.with(|f| f.set(false));
 }
 
 fn title_block(t: SharedString, lead: Option<AnyElement>) -> AnyElement {

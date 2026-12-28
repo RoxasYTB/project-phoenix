@@ -68,7 +68,7 @@ impl JoinSettings {
             return (self.allow_dms, self.show_activity);
         }
         let (dms, activity) = self.values(synced.allow_server_dms, synced.pick("act-where"), members);
-        (Some(dms), Some(activity))
+        (Some(dms), if synced.partial { self.show_activity } else { Some(activity) })
     }
 
     pub fn chosen_nickname(&self, p: &InvitePreview) -> Option<&str> {
@@ -395,6 +395,10 @@ mod tests {
         assert_eq!(j.writes(&synced, 10), (Some(false), None));
         synced.loaded = true;
         assert_eq!(j.writes(&synced, 10), (Some(false), Some(true)));
+        synced.partial = true;
+        assert_eq!(j.writes(&synced, 10), (Some(false), None));
+        j.apply(JoinEdit::ShowActivity(false));
+        assert_eq!(j.writes(&synced, 10), (Some(false), Some(false)));
     }
 
     #[test]

@@ -195,11 +195,11 @@ fn save<H: FavoritesHost>(app: &mut H, fav: Favorites, cx: &mut Context<H>) {
 
 fn added<H: FavoritesHost>(app: &mut H, fav: Favorites, res: Result<bool, usize>, cx: &mut Context<H>) {
     match res {
-        Ok(true) => {
+        Ok(true) if app.synced().favorites_writable() => {
             save(app, fav, cx);
             app.parity_toast(t!("fav.added"), cx);
         }
-        Ok(false) => {}
+        Ok(_) => {}
         Err(limit) => app.parity_toast(t!("fav.limit", count = limit), cx),
     }
 }

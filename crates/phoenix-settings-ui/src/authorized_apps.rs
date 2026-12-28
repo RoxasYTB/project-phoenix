@@ -93,13 +93,17 @@ pub fn fetch<H: SettingsHost>(app: &H, cx: &mut Context<H>) {
         return;
     }
     let fut = app.backend().authorized_apps();
-    cx.spawn(async move |this, cx| {
-        if let Ok(Some(v)) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(Some(v)) = res {
             set(v);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *APPS.write() = None;
+    *CONFIRM.write() = None;
 }
 
 fn scope_key(s: &str) -> Option<&'static str> {

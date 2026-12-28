@@ -29,13 +29,19 @@ pub fn fetch<H: AppHost>(app: &H, cx: &mut gpui::Context<H>) {
         return;
     }
     let fut = app.backend().billing();
-    cx.spawn(async move |this, cx| {
-        if let Ok(Some(b)) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(Some(b)) = res {
             set(b);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *DATA.write() = None;
+    *OPEN.write() = None;
+    PAGE.store(0, std::sync::atomic::Ordering::Relaxed);
+    LOADING.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn parse_payments(v: &Value) -> Vec<Payment> {
@@ -82,18 +88,16 @@ pub fn go_to<H: AppHost>(i: usize, app: &H, cx: &mut gpui::Context<H>) {
     let Some(cursor) = b.cursor.clone() else { return };
     LOADING.store(true, Ordering::Relaxed);
     let fut = app.backend().billing_history(Some(cursor), NEXT_PAGE);
-    cx.spawn(async move |this, cx| {
-        let res = fut.await;
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
         LOADING.store(false, Ordering::Relaxed);
         if let Ok(Some(h)) = res {
             if let Some(b) = DATA.write().as_mut() {
                 b.payments.extend(h.receipts);
                 b.cursor = h.cursor;
             }
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
 }
 
 #[cfg(test)]

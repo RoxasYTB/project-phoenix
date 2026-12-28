@@ -93,6 +93,24 @@ fn on_query<H: PickerHost>(app: &mut H, cx: &mut Context<H>) {
     cx.notify();
 }
 
+pub fn drop_account_data(cx: &mut App) {
+    if !cx.has_global::<Pickers>() {
+        return;
+    }
+    let p = cx.global_mut::<Pickers>();
+    p.frecency = None;
+    p.frecency_loading = false;
+    p.top_emojis.clear();
+    p.top_loading.clear();
+    let label = phoenix_i18n::t!("picker.favorites").to_string();
+    if cx.has_global::<GifState>() {
+        let g = cx.global_mut::<GifState>();
+        if g.shown.as_deref() == Some(label.as_str()) {
+            g.results = Default::default();
+        }
+    }
+}
+
 pub fn reload_frecency<H: PickerHost>(app: &mut H, cx: &mut Context<H>) {
     if !cx.has_global::<Pickers>() {
         return;
@@ -103,26 +121,22 @@ pub fn reload_frecency<H: PickerHost>(app: &mut H, cx: &mut Context<H>) {
     }
     p.frecency_loading = true;
     let fut = app.backend().expression_frecency();
-    cx.spawn(async move |this, cx| {
-        let res = fut.await;
-        let _ = this.update(cx, |app: &mut H, cx| {
-            let label = phoenix_i18n::t!("picker.favorites").to_string();
-            let p = cx.global_mut::<Pickers>();
-            p.frecency_loading = false;
-            if let Ok(f) = res {
-                let tone = p.prefs.tone;
-                let favs = f.favorite_gifs.clone();
-                app.picker_frecency_loaded(&f, tone);
-                cx.global_mut::<Pickers>().frecency = Some(f);
-                let g = cx.global_mut::<GifState>();
-                if g.shown.as_deref() == Some(label.as_str()) {
-                    g.results = favs;
-                }
+    phoenix_host::for_account(app, fut, cx, |app, res, cx| {
+        let label = phoenix_i18n::t!("picker.favorites").to_string();
+        let p = cx.global_mut::<Pickers>();
+        p.frecency_loading = false;
+        if let Ok(f) = res {
+            let tone = p.prefs.tone;
+            let favs = f.favorite_gifs.clone();
+            app.picker_frecency_loaded(&f, tone);
+            cx.global_mut::<Pickers>().frecency = Some(f);
+            let g = cx.global_mut::<GifState>();
+            if g.shown.as_deref() == Some(label.as_str()) {
+                g.results = favs;
             }
-            cx.notify();
-        });
-    })
-    .detach();
+        }
+        cx.notify();
+    });
 }
 
 pub fn load_frecency<H: PickerHost>(app: &mut H, cx: &mut Context<H>) {
@@ -132,22 +146,18 @@ pub fn load_frecency<H: PickerHost>(app: &mut H, cx: &mut Context<H>) {
     }
     p.frecency_loading = true;
     let fut = app.backend().expression_frecency();
-    cx.spawn(async move |this, cx| {
-        let res = fut.await;
-        let _ = this.update(cx, |app: &mut H, cx| {
-            let p = cx.global_mut::<Pickers>();
-            p.frecency_loading = false;
-            let Ok(f) = res else { return };
-            let tone = p.prefs.tone;
-            app.picker_frecency_loaded(&f, tone);
-            cx.global_mut::<Pickers>().frecency = Some(f);
-            if matches!(open_tab(cx), Some((Tab::Emoji, _))) {
-                on_query(app, cx);
-            }
-            cx.notify();
-        });
-    })
-    .detach();
+    phoenix_host::for_account(app, fut, cx, |app, res, cx| {
+        let p = cx.global_mut::<Pickers>();
+        p.frecency_loading = false;
+        let Ok(f) = res else { return };
+        let tone = p.prefs.tone;
+        app.picker_frecency_loaded(&f, tone);
+        cx.global_mut::<Pickers>().frecency = Some(f);
+        if matches!(open_tab(cx), Some((Tab::Emoji, _))) {
+            on_query(app, cx);
+        }
+        cx.notify();
+    });
 }
 
 pub fn load_top_emojis<H: PickerHost>(app: &mut H, cx: &mut Context<H>) {
