@@ -37,6 +37,7 @@ pub(crate) type PlatformScreenCaptureFrame =
     objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
 
 use crate::{
+    Encoded, STREAMED_FRAMES_HELD, StreamFrame,
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
     FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
@@ -1982,6 +1983,10 @@ impl AtlasBackend for HeadlessAtlasBackend {
     }
 
     fn remove(&mut self, _tile: AtlasTile) {}
+
+    fn update(&mut self, tile: &AtlasTile, size: Size<DevicePixels>, _bytes: &[u8]) -> bool {
+        tile.bounds.size == size
+    }
 }
 
 impl PlatformAtlas for HeadlessAtlas {
@@ -1995,6 +2000,15 @@ impl PlatformAtlas for HeadlessAtlas {
 
     fn remove(&self, key: &AtlasKey) {
         self.0.lock().remove(key);
+    }
+
+    fn get_or_replace_stream<'a>(
+        &self,
+        stream: u64,
+        key: AtlasKey,
+        build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+    ) -> Result<Option<AtlasTile>> {
+        self.0.lock().get_or_replace_stream(stream, key, build)
     }
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -3507,22 +3521,44 @@ fn with_extra_delay(frame: Frame, extra_ms: f64) -> Frame {
     Frame::from_parts(frame.into_buffer(), left, top, delay)
 }
 
-fn decode_animated_frames<'a>(
+struct Kept {
+    source: usize,
+    dimensions: (u32, u32),
+    frame: Frame,
+}
+
+impl Kept {
+    fn byte_len(&self) -> usize {
+        self.dimensions.0 as usize * self.dimensions.1 as usize * 4
+    }
+
+    fn drop_pixels(&mut self) {
+        let (left, top, delay) = (self.frame.left(), self.frame.top(), self.frame.delay());
+        self.frame = Frame::from_parts(image::RgbaImage::new(0, 0), left, top, delay);
+    }
+}
+
+// PHOENIX PATCH: past `keep_limit` decoded bytes, an animation worth streaming
+// keeps the pixels of its first frame only.
+fn collect_animated_frames<'a>(
     decoder: impl image::AnimationDecoder<'a>,
     format_name: &str,
-) -> Result<SmallVec<[Frame; 1]>> {
-    let mut frames: SmallVec<[Frame; 1]> = SmallVec::new();
+    keep_limit: usize,
+) -> Result<(Vec<Kept>, bool)> {
+    let mut frames: Vec<Kept> = Vec::new();
     let mut stride = 1usize;
     let mut seen = 0usize;
     let mut bytes = 0usize;
+    let mut dropped = false;
 
     for frame in decoder.into_frames() {
         match frame {
             Ok(mut frame) => {
                 seen += 1;
                 if !(seen - 1).is_multiple_of(stride) {
-                    if let Some(last) = frames.pop() {
-                        frames.push(with_extra_delay(last, frame_ms(&frame)));
+                    if let Some(mut last) = frames.pop() {
+                        last.frame = with_extra_delay(last.frame, frame_ms(&frame));
+                        frames.push(last);
                     }
                     continue;
                 }
@@ -3530,13 +3566,12 @@ fn decode_animated_frames<'a>(
                 while bytes + size > ANIMATION_BYTE_BUDGET && frames.len() > 1 {
                     let mut kept = std::mem::take(&mut frames).into_iter();
                     bytes = 0;
-                    while let Some(first) = kept.next() {
-                        let merged = match kept.next() {
-                            Some(second) => with_extra_delay(first, frame_ms(&second)),
-                            None => first,
-                        };
-                        bytes += merged.buffer().len();
-                        frames.push(merged);
+                    while let Some(mut first) = kept.next() {
+                        if let Some(second) = kept.next() {
+                            first.frame = with_extra_delay(first.frame, frame_ms(&second.frame));
+                        }
+                        bytes += first.byte_len();
+                        frames.push(first);
                     }
                     stride *= 2;
                 }
@@ -3544,7 +3579,22 @@ fn decode_animated_frames<'a>(
                     pixel.swap(0, 2);
                 }
                 bytes += size;
-                frames.push(frame);
+                let dimensions = frame.buffer().dimensions();
+                frames.push(Kept {
+                    source: seen - 1,
+                    dimensions,
+                    frame,
+                });
+                if !dropped
+                    && bytes > keep_limit
+                    && size <= STREAM_MAX_FRAME_BYTES
+                    && frames.len() as u64 > STREAMED_FRAMES_HELD
+                {
+                    dropped = true;
+                    frames.iter_mut().skip(1).for_each(Kept::drop_pixels);
+                } else if dropped && let Some(last) = frames.last_mut() {
+                    last.drop_pixels();
+                }
             }
             Err(err) => {
                 log::debug!("Skipping {format_name} frame due to decode error: {err}");
@@ -3556,7 +3606,89 @@ fn decode_animated_frames<'a>(
         anyhow::bail!("{format_name} could not be decoded: all frames failed");
     }
 
-    Ok(frames)
+    Ok((frames, dropped))
+}
+
+fn decode_animated_frames<'a>(
+    decoder: impl image::AnimationDecoder<'a>,
+    format_name: &str,
+) -> Result<SmallVec<[Frame; 1]>> {
+    let (frames, _) = collect_animated_frames(decoder, format_name, usize::MAX)?;
+    Ok(frames.into_iter().map(|kept| kept.frame).collect())
+}
+
+const STREAM_ABOVE_BYTES: usize = 1 << 20;
+const STREAM_MAX_FRAME_BYTES: usize = 4 << 20;
+
+enum Displayed {
+    Full(SmallVec<[Frame; 1]>),
+    Streamed(Frame, Vec<StreamFrame>),
+}
+
+fn decode_displayed_frames(bytes: &[u8], format: image::ImageFormat) -> Result<Displayed> {
+    let collected = match format {
+        _ if cfg!(target_family = "wasm") => None,
+        image::ImageFormat::Gif => Some(collect_animated_frames(
+            GifDecoder::new(Cursor::new(bytes))?,
+            "GIF",
+            STREAM_ABOVE_BYTES,
+        )?),
+        image::ImageFormat::WebP => {
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
+            if decoder.has_animation() {
+                let _ = decoder.set_background_color(Rgba([0, 0, 0, 0]));
+                Some(collect_animated_frames(decoder, "WebP", STREAM_ABOVE_BYTES)?)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    let Some((frames, streamed)) = collected else {
+        return decode_raster_image(bytes, format).map(Displayed::Full);
+    };
+    if !streamed {
+        return Ok(Displayed::Full(
+            frames.into_iter().map(|kept| kept.frame).collect(),
+        ));
+    }
+    let dimensions = frames[0].dimensions;
+    if frames.iter().any(|kept| kept.dimensions != dimensions) {
+        return decode_raster_image(bytes, format).map(Displayed::Full);
+    }
+    let timing = frames
+        .iter()
+        .map(|kept| StreamFrame {
+            source: kept.source,
+            delay: kept.frame.delay(),
+        })
+        .collect();
+    let first = frames.into_iter().next().context("no frame")?.frame;
+    Ok(Displayed::Streamed(first, timing))
+}
+
+pub(crate) fn releasable_image(bytes: Encoded, format: image::ImageFormat) -> Result<RenderImage> {
+    let decoded = decode_displayed_frames(bytes.as_ref(), format)?;
+    let source = bytes.clone();
+    let redecode = move || decode_raster_image(source.as_ref(), format).ok();
+    Ok(match decoded {
+        Displayed::Full(frames) => RenderImage::new(frames)
+            .with_redecode(redecode)
+            .with_first_frame_redecode(move || {
+                decode_first_raster_frame(bytes.as_ref(), format).ok()
+            }),
+        Displayed::Streamed(first, timing) => {
+            RenderImage::streamed(first, timing, bytes, format).with_redecode(redecode)
+        }
+    })
+}
+
+struct ImageBytes(Arc<Image>);
+
+impl AsRef<[u8]> for ImageBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.bytes
+    }
 }
 
 // PHOENIX PATCH: one decode path for the first decode and for the ones that
@@ -3703,16 +3835,8 @@ impl Image {
             ImageFormat::Pnm => image::ImageFormat::Pnm,
             ImageFormat::Svg => return self.to_image_data(svg_renderer),
         };
-        let frames = decode_raster_image(&self.bytes, format)?;
-        let source = self.clone();
-        let first = self.clone();
-        Ok(Arc::new(
-            RenderImage::new(frames)
-                .with_redecode(move || decode_raster_image(&source.bytes, format).ok())
-                .with_first_frame_redecode(move || {
-                    decode_first_raster_frame(&first.bytes, format).ok()
-                }),
-        ))
+        let bytes = Encoded(Arc::new(ImageBytes(self.clone())));
+        Ok(Arc::new(releasable_image(bytes, format)?))
     }
 
     /// Convert the clipboard image to an `ImageData` object.

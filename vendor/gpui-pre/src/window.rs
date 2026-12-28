@@ -17,7 +17,7 @@ use crate::{
     MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
     PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
-    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, STILL_FRAME, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
@@ -5870,14 +5870,23 @@ impl Window {
             return Ok(());
         }
 
+        let streamed = data.streamed_frame(frame_index);
+        let frame_index = streamed.as_ref().map_or(frame_index, |(index, _)| *index);
         let params = RenderImageParams {
             image_id: data.id,
             frame_index,
         };
 
         let pixels = std::cell::OnceCell::new();
-        let (pixels_ref, image) = (&pixels, &data);
+        let (pixels_ref, image, streamed_ref) = (&pixels, &data, &streamed);
         let mut build = move || {
+            if let Some((_, frame)) = streamed_ref {
+                let (width, height) = frame.buffer().dimensions();
+                return Ok(Some((
+                    size(width.into(), height.into()),
+                    Cow::Borrowed(frame.buffer().as_raw().as_slice()),
+                )));
+            }
             let frames = pixels_ref.get_or_init(|| image.upload_pixels());
             Ok(Some((
                 image.size(frame_index),
@@ -5891,7 +5900,10 @@ impl Window {
                 ),
             )))
         };
-        let tile = match data.stream {
+        let stream = data.stream.or_else(|| {
+            (data.is_streamed() && frame_index != STILL_FRAME).then(|| 1 << 63 | data.id.0 as u64)
+        });
+        let tile = match stream {
             Some(stream) => self.sprite_atlas.get_or_replace_stream(stream, params.into(), &mut build)?,
             None => self.sprite_atlas.get_or_insert_with(params.into(), &mut build)?,
         }
@@ -6169,6 +6181,37 @@ impl Window {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_atlas_frame(&self, data: &RenderImage, frame_index: usize) -> bool {
+        self.sprite_atlas.contains(
+            &RenderImageParams {
+                image_id: data.id,
+                frame_index,
+            }
+            .into(),
+        )
+    }
+
+    // PHOENIX PATCH: the clock of a streamed animation lives in the image and
+    // only runs while something paints it where it can be seen.
+    pub(crate) fn play_image(&mut self, data: &RenderImage, bounds: Bounds<Pixels>, cx: &mut App) {
+        let Some(player) = data.player() else {
+            return;
+        };
+        let window = self.handle.window_id().as_u64();
+        if !self.is_window_active() || cx.reduce_motion() {
+            player.pause(window);
+            return;
+        }
+        let visible = bounds.intersect(&self.content_mask().bounds);
+        if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
+            return;
+        }
+        if let Some(at) = player.tick(Instant::now(), (window, self.draw_count)) {
+            self.request_animation_frame_at(at, cx);
+        }
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
         for frame_index in 0..data.frame_count() {
@@ -6179,6 +6222,16 @@ impl Window {
 
             self.sprite_atlas.remove(&params.clone().into());
         }
+        if let Some(player) = data.player() {
+            player.close();
+            self.sprite_atlas.remove(
+                &RenderImageParams {
+                    image_id: data.id,
+                    frame_index: STILL_FRAME,
+                }
+                .into(),
+            );
+        }
 
         Ok(())
     }
@@ -6186,16 +6239,19 @@ impl Window {
     /// Returns whether every frame of an image is present in the sprite atlas.
     #[cfg(any(test, feature = "test-support"))]
     pub fn has_image_atlas_entry(&self, data: &RenderImage) -> bool {
-        data.frame_count() > 0
-            && (0..data.frame_count()).all(|frame_index| {
-                self.sprite_atlas.contains(
-                    &RenderImageParams {
-                        image_id: data.id,
-                        frame_index,
-                    }
-                    .into(),
-                )
-            })
+        let contains = |frame_index| {
+            self.sprite_atlas.contains(
+                &RenderImageParams {
+                    image_id: data.id,
+                    frame_index,
+                }
+                .into(),
+            )
+        };
+        if data.is_streamed() {
+            return (0..data.frame_count()).chain([STILL_FRAME]).any(contains);
+        }
+        data.frame_count() > 0 && (0..data.frame_count()).all(contains)
     }
 
     /// Add a node to the layout tree for the current frame. Takes the `Style` of the element for which

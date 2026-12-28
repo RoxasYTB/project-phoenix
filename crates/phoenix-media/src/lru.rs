@@ -409,12 +409,7 @@ fn still_of(img: &RenderImage) -> Option<Arc<RenderImage>> {
 }
 
 fn bytes_of(img: &RenderImage) -> u64 {
-    (0..img.frame_count())
-        .map(|i| {
-            let s = img.size(i);
-            s.width.0.max(0) as u64 * s.height.0.max(0) as u64 * 4
-        })
-        .sum()
+    img.memory_len()
 }
 
 impl LruImageCache {
@@ -1011,5 +1006,19 @@ mod tests {
     fn keeps_everything_under_budget() {
         let mut e = vec![c(Tier::Old, 1, 10, 40), c(Tier::Old, 2, 20, 40)];
         assert!(select_evictions(&mut e, 100, 0).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_large_gif_costs_the_cache_a_few_frames(cx: &mut gpui::TestAppContext) {
+        let path = std::env::temp_dir().join(format!("phoenix-lru-stream-{}.gif", std::process::id()));
+        let frames = (0..40u8).map(|i| image::Frame::new(image::RgbaImage::from_pixel(128, 128, image::Rgba([i * 6, 0, 0, 255]))));
+        image::codecs::gif::GifEncoder::new_with_speed(std::fs::File::create(&path).unwrap(), 30).encode_frames(frames).unwrap();
+        let source = Resource::Path(path.as_path().into());
+        cx.update(|cx| cx.fetch_asset::<gpui::ImageAssetLoader>(&source));
+        cx.run_until_parked();
+        let img = cx.update(|cx| cx.fetch_asset::<gpui::ImageAssetLoader>(&source)).expect("loaded").expect("decoded");
+        std::fs::remove_file(path).ok();
+        assert_eq!(img.frame_count(), 40);
+        assert!(bytes_of(&img) <= 4 * 128 * 128 * 4);
     }
 }

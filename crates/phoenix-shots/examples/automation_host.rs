@@ -2,6 +2,9 @@
 #[path = "common/test_account.rs"]
 mod test_account;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[cfg(unix)]
 mod imp {
     use std::{cell::RefCell, io::Cursor, rc::Rc, sync::Arc, time::Duration};
@@ -158,6 +161,10 @@ mod imp {
         if let Some(scale) = std::env::var("PHX_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|s| *s > 0.) {
             cx.update_window(win, |_, window, _| window.set_scale_factor(scale))?;
         }
+        let active = std::env::var_os("PHX_DEMO_ACTIVE").is_some_and(|v| v == "1");
+        if active {
+            cx.update_window(win, |_, window, _| window.activate_window())?;
+        }
         pump(&mut cx, win, 2);
         if qa {
             let mut ready = false;
@@ -200,6 +207,10 @@ mod imp {
                 std::thread::sleep(Duration::from_millis(15));
                 sync_clock(&cx);
                 cx.run_until_parked();
+                if active {
+                    cx.simulate_frame_request(win);
+                    cx.run_until_parked();
+                }
                 continue;
             };
             last = std::time::Instant::now();

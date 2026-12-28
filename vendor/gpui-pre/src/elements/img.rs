@@ -2,8 +2,8 @@ use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
-    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_first_raster_frame,
-    decode_raster_image, px,
+    Encoded, SharedString, SharedUri, STILL_FRAME, StyleRefinement, Styled, Task, Window, px,
+    releasable_image,
 };
 use anyhow::Result;
 
@@ -343,7 +343,7 @@ impl Element for Img {
 
                             if let Some(state) = &mut state {
                                 state.frame_index = state.frame_index.min(max_frame_index);
-                                if frame_count > 1 && !cx.reduce_motion() {
+                                if frame_count > 1 && !data.is_streamed() && !cx.reduce_motion() {
                                     if window.is_window_active() {
                                         let current_time = Instant::now();
                                         if let Some(last_frame_time) = state.last_frame_time {
@@ -409,6 +409,7 @@ impl Element for Img {
 
                             if global_id.is_some()
                                 && data.frame_count() > 1
+                                && !data.is_streamed()
                                 && window.is_window_active()
                                 && !cx.reduce_motion()
                             {
@@ -522,13 +523,21 @@ impl Element for Img {
                         .style
                         .object_fit
                         .get_bounds(bounds, data.size(layout_state.frame_index));
+                    let mut frame_index = layout_state.frame_index;
+                    if data.is_streamed() {
+                        if global_id.is_none() {
+                            frame_index = STILL_FRAME;
+                        } else {
+                            window.play_image(&data, bounds, cx);
+                        }
+                    }
                     if let Some(filter) = self.style.filter {
                         window
                             .paint_image_filtered(
                                 bounds,
                                 new_bounds,
                                 data,
-                                layout_state.frame_index,
+                                frame_index,
                                 self.style.grayscale,
                                 filter,
                                 &self.style.mask_x,
@@ -543,7 +552,7 @@ impl Element for Img {
                             new_bounds,
                             corner_radii,
                             data,
-                            layout_state.frame_index,
+                            frame_index,
                             self.style.grayscale,
                         )
                         .log_err();
@@ -736,16 +745,7 @@ impl Asset for ImageAssetLoader {
             };
 
             if let Ok(format) = image::guess_format(&bytes) {
-                let data = decode_raster_image(&bytes, format)?;
-                let bytes: Arc<[u8]> = bytes.into();
-                let first = bytes.clone();
-                Ok(Arc::new(
-                    RenderImage::new(data)
-                        .with_redecode(move || decode_raster_image(&bytes, format).ok())
-                        .with_first_frame_redecode(move || {
-                            decode_first_raster_frame(&first, format).ok()
-                        }),
-                ))
+                Ok(Arc::new(releasable_image(Encoded(Arc::new(bytes)), format)?))
             } else {
                 svg_renderer
                     .render_single_frame(&bytes, 1.0)
