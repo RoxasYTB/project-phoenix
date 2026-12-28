@@ -14,7 +14,7 @@ Recount of 02/12: every "present, not verified" feature was checked against the 
 
 Update of 28/11 (overnight QA): the #phoenix test channel, deleted on 27/11, was recreated identically (`1576039645127385188`). The whole input QA in `docs/qa.md` passes again (39/39), and seven features move to "verified for real" through real writes in that channel, checked with GET: polls (creation and vote), GIFs, forwarding, threads, polls and scheduled messages, pins, voice message (generated tone) and keyboard shortcuts.
 
-<!-- real-progress {"score":98.6,"low":97.9,"high":99.3,"features":122,"verified":119,"unverified":3,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3310,"parity_done":3285,"at":"2026-12-28"} -->
+<!-- real-progress {"score":99.0,"low":98.4,"high":99.5,"features":122,"verified":120,"unverified":2,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3310,"parity_done":3285,"at":"2026-12-28"} -->
 
 ## Result
 
@@ -87,7 +87,7 @@ The work backlog drawn from this list is kept outside the repository.
 |---|---|---|---|---|
 | 1 | Cached session, token in the keyring | critical | verified for real | 22 real startups from 25/11 to 27/11 in phoenix.log, no 4004 error |
 | 2 | Email, password and 2FA login (TOTP, SMS, WebAuthn) | critical | verified for real | 24/12/2026: the user signed in to a test account with e-mail, password and an authenticator code (TOTP) in the `discord-phoenix` binary (db9ae535): MFA screen shown, gateway ready. Limits: TOTP only; SMS, WebAuthn and backup codes not tried; token not kept (no keyring on the machine) |
-| 3 | QR code login (remote auth) | important | present, not verified | `auth::QrState`; never traced for real |
+| 3 | QR code login (remote auth) | important | verified for real | 28/12/2026, real app (release build `4f99dba3`, Linux/X11): the login screen QR code approved from the mobile app (link decoded from the code), "look at your phone" state with the account shown, captcha solved in the browser page, ticket exchange ok, gateway ready |
 | 4 | Captcha on login or send | important | verified for real | 27/12/2026, real Discord from the Linux build: the challenge was shown, solved by the user in the browser page and accepted on `POST /auth/register` (Discord then answered with field errors) and on `POST /users/@me/remote-auth/login` (Discord then refused the ticket, a separate QR issue); captcha on sending a message not triggered |
 | 5 | Gateway resume after a network drop | critical | verified for real | phoenix.log 26/11: two drops resumed (`resume=true`) in under 0.1 s |
 | 6 | Multiple accounts (switch account) | detail | verified for real | 28/12/2026, real application: a second account added with credentials and two-factor authentication, both listed in Manage Accounts, switching in both directions, session restored after a restart. The add-account window stayed open after two-factor authentication; fixed and proven by a mock-backend test, not replayed for real |
