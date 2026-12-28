@@ -341,6 +341,11 @@ mod tests {
         assert!(!ok(Method::POST, "/auth/register"));
     }
 
+    #[test]
+    fn an_agent_cannot_log_out() {
+        assert!(!ok(Method::POST, "/auth/logout"));
+    }
+
     fn obj(pairs: &[(&str, Value)]) -> Value {
         Value::Object(pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
     }

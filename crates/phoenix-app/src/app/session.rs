@@ -125,6 +125,11 @@ impl PhoenixApp {
         self.persist_chat_position();
         self.activity_stop(cx);
         self.backend.set_game(None);
+        let forgotten = self.backend.forget_account(self.me.id.0);
+        cx.spawn(async move |_, _| {
+            let _ = forgotten.await;
+        })
+        .detach();
         let fut = self.backend.logout();
         cx.spawn(async move |_, _| {
             let _ = fut.await;

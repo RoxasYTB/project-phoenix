@@ -341,4 +341,18 @@ mod tests {
                 .unwrap();
         }
     }
+
+    #[gpui::test]
+    fn logging_out_forgets_the_saved_account(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        window
+            .update(cx, |app, _, cx| {
+                let me = app.me.id.0;
+                assert!(app.backend.saved_accounts().iter().any(|a| a.id == me));
+                app.logout(cx);
+                assert!(!app.backend.saved_accounts().iter().any(|a| a.id == me));
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
 }

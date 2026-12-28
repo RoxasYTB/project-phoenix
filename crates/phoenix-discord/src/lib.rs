@@ -1366,21 +1366,35 @@ impl Backend for DiscordBackend {
 
     fn logout(&self) -> BoxFuture<()> {
         self.inner.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let revoke = !phoenix_api::rest::agent_scope::scoped(phoenix_api::rest::guard::agent_session(), &self.inner.api_base);
         self.spawn(move |inner| async move {
             inner.saved_token.lock().take();
             inner.mfa_ticket.lock().take();
             inner.mfa_instance.lock().take();
             inner.suspended_token.lock().take();
             inner.pre_rest.lock().take();
-            if let Some(s) = inner.session.lock().take() {
-                s.gateway.shutdown();
-            }
-            let _ = tokio::task::spawn_blocking(|| {
-                snapshot::clear();
-                msg_cache::clear();
-            })
-            .await;
-            store_op(&inner.store, |s| s.clear()).await.map_err(err)
+            let session = inner.session.lock().take();
+            let rest = match session {
+                Some(s) => {
+                    s.science.shutdown();
+                    s.gateway.shutdown();
+                    Some(s.rest.clone())
+                }
+                None if revoke => store_op(&inner.store, |s| s.load()).await.ok().flatten().map(|t| inner.rest(&t)),
+                None => None,
+            };
+            let erase = async {
+                forget_cached_account().await;
+                store_op(&inner.store, |s| s.clear()).await.map_err(err)
+            };
+            let revocation = async {
+                if let Some(rest) = rest.filter(|_| revoke)
+                    && !matches!(tokio::time::timeout(Duration::from_secs(10), rest.logout()).await, Ok(Ok(())))
+                {
+                    tracing_warn("could not close the session on the server");
+                }
+            };
+            tokio::join!(erase, revocation).0
         })
     }
 

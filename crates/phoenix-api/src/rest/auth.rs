@@ -178,6 +178,10 @@ impl RestClient {
         serde_json::from_slice::<TokenBody>(&bytes).map(|t| t.token).map_err(|_| Error::Protocol("registration reply has no token".into()))
     }
 
+    pub async fn logout(&self) -> Result<()> {
+        self.call_empty(Method::POST, "/auth/logout", Body::Json(json!({ "provider": null, "voip_provider": null }))).await
+    }
+
     pub async fn location_metadata(&self) -> Result<LocationMetadataReply> {
         self.call(Method::GET, "/auth/location-metadata", Body::None).await
     }

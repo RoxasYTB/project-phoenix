@@ -516,7 +516,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `JOIN_REQUEST` | `/join-requests/{}` | Account / auth | P2 | missing |
 | `JOIN_REQUEST_INTERVIEW` | `/join-requests/{}/interview` | Account / auth | P2 | missing |
 | `LOGIN_GENERATED_USER` | `/auth/login/generated-user/{}` | Account / auth | P2 | missing |
-| `LOGOUT` | `/auth/logout` | Account / auth | P2 | missing |
+| `LOGOUT` | `/auth/logout` | Account / auth | P2 | done (local server only, never sent for real) |
 | `MFA_CODES_VERIFICATION` | `/users/@me/mfa/codes-verification` | Account / auth | P2 | missing |
 | `MFA_SMS_ENABLE` | `/users/@me/mfa/sms/enable` | Account / auth | P2 | missing |
 | `MFA_TOTP_ENABLE` | `/users/@me/mfa/totp/enable` | Account / auth | P2 | missing |

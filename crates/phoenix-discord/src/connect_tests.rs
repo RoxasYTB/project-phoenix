@@ -446,3 +446,65 @@ async fn a_suspended_account_writes_nothing_while_the_guard_is_closed() {
     }
     assert!(tokio::time::timeout(Duration::from_millis(200), listener.accept()).await.is_err(), "a refused write opened a connection");
 }
+
+fn logouts(requests: &Requests) -> Vec<(String, String)> {
+    requests.lock().iter().filter(|r| r.0.starts_with("post /auth/logout ")).cloned().collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn logging_out_revokes_the_session_then_forgets_it() {
+    let store = Arc::new(Accounts::default());
+    let (rest, requests) = register_rest("200 OK").await;
+    let b = backend(rest, ready_gateway().await, store.clone());
+    tokio::time::timeout(Duration::from_secs(20), b.login(Credentials::Token("valid-token".into()))).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(20), b.logout()).await.unwrap().unwrap();
+    let posts = logouts(&requests);
+    assert_eq!(posts.len(), 1);
+    assert!(posts[0].0.contains("authorization: valid-token\r\n"));
+    let body: serde_json::Value = serde_json::from_str(&posts[0].1).unwrap();
+    assert_eq!(body, serde_json::json!({ "provider": null, "voip_provider": null }));
+    assert_eq!(value(&store.main), None);
+    assert!(b.inner.session.lock().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unreachable_server_still_logs_out_locally() {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let connections = Arc::new(AtomicUsize::new(0));
+    let count = connections.clone();
+    tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((s, _)) = l.accept().await {
+            count.fetch_add(1, Ordering::SeqCst);
+            open.push(s);
+        }
+    });
+    let store = accounts();
+    let b = backend(base, "ws://127.0.0.1:1".into(), store.clone());
+    let done = b.logout();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while value(&store.main).is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the token is erased without waiting for the server");
+    tokio::time::timeout(Duration::from_secs(12), done).await.expect("bounded").unwrap();
+    assert_eq!(connections.load(Ordering::SeqCst), 1, "the saved token is revoked without a session");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_accounts_never_revokes() {
+    let store = Arc::new(Accounts::default());
+    let (rest, requests) = register_rest("200 OK").await;
+    let b = backend(rest, ready_gateway().await, store.clone());
+    for token in ["first-token", "second-token"] {
+        tokio::time::timeout(Duration::from_secs(20), b.login(Credentials::Token(token.into()))).await.unwrap().unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    store.account.save(&Secret::new("first-token")).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), b.switch_account(2)).await.unwrap().unwrap();
+    assert!(logouts(&requests).is_empty());
+    b.shutdown();
+}
