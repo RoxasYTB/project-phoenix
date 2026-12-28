@@ -543,7 +543,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
             {
                 out.push(
                     div()
-                        .pt(z(12.))
+                        .pt(z(8.))
                         .pb(z(2.))
                         .text_size(z(16.))
                         .line_height(z(20.))

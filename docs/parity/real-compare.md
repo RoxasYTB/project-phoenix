@@ -1062,4 +1062,4 @@ Phoenix demo instance (int-bin `cad54fe4`, window 1280×800, zoom 1) compared wi
 | Members list | vanilla-members `membersWrap`, `member_` | x 1012, w 268, rows 44 / 42 | x 1012, w 268, rows 44 / 42 | 0 | ✅ measured 2026-12-02: against reference dump |
 | Message context menu items | vanilla-menu-message `item_` | h 36, group separator step 52 | h 36, step 52.5 | 0.5 | ✅ measured 2026-12-02: against reference dump |
 | Message context menu width | vanilla-menu-message `menu_` | 293 (items 276) | 221 (items 204) | 72 | ⚠ 72 px narrower; the reference is French with longer labels and the quick-reaction row, so the width cannot be settled from this dump |
-| Member row width | vanilla-members `member_` | 252 at x 1020 | 260 at x 1012 (outer element) | 8 | ⚠ 8 px, Phoenix exposes the row without the 8 px inner margin; the inner box was not measurable through ui_tree |
+| Member row width | vanilla-members `member_` | 252 at x 1020 | 252 at x 1020 | 0 | ✅ measured 2026-12-28: private demo 1280×700 at 1.5×, ui_tree `member-row-*` (inner box, inside the 8 px margin) is 252 wide at x 1020 |

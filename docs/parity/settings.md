@@ -443,7 +443,7 @@ Phoenix demo instance (int-bin `cad54fe4`, window 1280×800, English locale) aga
 | 12 Registered Games | Current Game card | y 220 h 77 | y 220 h 76 | 1 | ✅ measured 2026-12-02: against reference dump |
 | 12 Registered Games | divider and Added Games | divider 358, title box 409 | divider 356, title 2.7 px higher | 2–3 | ✅ measured 2026-12-02: private demo, Added Games title box 408 (dump 409) |
 | 13 Activity Privacy | switches | 220 / 310 / 382 | 220 / 310 / 382 | 0 | ✅ measured 2026-12-02: against reference dump |
-| 13 Activity Privacy | Related Settings block | header box 470, item 514 | header ink 478, icon 518 | 4 | ⚠ close enough (11/12): 4 px lower, same layout (French wrap of the streaming description not ruled out) |
+| 13 Activity Privacy | Related Settings block | header box 470, item 514 | header ink 478, icon 518 | 4 | ⚠ close enough (11/12): 4 px lower, same layout (French wrap of the streaming description not ruled out). 28/12: title padding 12 to 8, header ink now 470 in the demo (client 470); the item (514) is not proven to be the same element as the Phoenix icon tile, so the row stays open |
 | 14b Connected Apps | connection buttons | 44×44, row step 53 | 44×44, step 53 | 0 | ✅ measured 2026-12-02: against reference dump (the reference lead wraps to 3 lines, +18 px) |
 | 14b Connected Apps | Nitro Rewards header | 39 below the last button row | 10 below | 29 | ✅ measured 2026-12-02: private demo, header 39 below the last button row |
 | 14b Connected Apps | Nitro Rewards card | 44 under header, h 121, CTA 45 from top, right 1090 | 44.5, 120, 44.5, 1089 | ≤ 1 | ✅ measured 2026-12-02: against reference dump |
