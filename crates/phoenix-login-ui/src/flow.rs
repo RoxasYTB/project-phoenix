@@ -219,10 +219,16 @@ pub fn submit_mfa<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
                     this.backend().cancel_remote_auth();
                     this.finish_login(ready, cx);
                 }
-                Err(e) if this.login_ui_mut().mfa.generation == generation => {
-                    this.login_ui_mut().mfa.submitting = false;
-                    this.login_ui_mut().mfa.error = Some(e.0.into());
-                }
+                Err(e) if this.login_ui_mut().mfa.generation == generation => match e.account_status() {
+                    Some(status) => {
+                        go_back(this, cx);
+                        this.account_refused(status, cx);
+                    }
+                    None => {
+                        this.login_ui_mut().mfa.submitting = false;
+                        this.login_ui_mut().mfa.error = Some(e.user_message().to_owned().into());
+                    }
+                },
                 Err(_) => {}
             }
             cx.notify();

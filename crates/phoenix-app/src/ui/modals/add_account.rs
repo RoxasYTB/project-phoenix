@@ -238,6 +238,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_suspended_account_found_at_the_mfa_step_closes_the_modal(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        let me = window.update(cx, |app, _, _| app.me.id).unwrap();
+        window
+            .update(cx, |app, window, cx| {
+                app.add_account(cx);
+                type_login(app, "suspended-mfa@phoenix.demo", window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(app.login.mfa_step);
+                app.login.mfa.update(cx, |s, cx| s.set_value("123456", window, cx));
+                crate::auth::submit_mfa(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(!is_open());
+                assert!(!app.login_ui.adding);
+                assert!(app.screen == Screen::Main);
+                assert_eq!(app.me.id, me);
+                assert_eq!(app.login.account, Some(AccountStatus::Suspended));
+                assert!(matches!(app.login_ui.suspended.hub, crate::auth::gate::HubState::Ready(_)));
+                crate::auth::gate::close_suspended(app, window, cx);
+                assert_eq!(app.login.account, None);
+                assert!(app.screen == Screen::Main);
+            })
+            .unwrap();
+        crate::actions::close_modal();
+    }
+
+    #[gpui::test]
     fn five_saved_accounts_show_the_limit_instead_of_the_modal(cx: &mut gpui::TestAppContext) {
         use crate::ui::modals::accounts::{MAX_ACCOUNTS, limit_shown, request_add};
         let window = signed_in(cx);

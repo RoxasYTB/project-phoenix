@@ -57,18 +57,7 @@ impl PhoenixApp {
                         crate::auth::start_mfa(this, cx)
                     }
                     Err(e) => match e.account_status() {
-                        Some(status) => {
-                            if status == crate::backend::AccountStatus::Suspended && this.login_ui.adding {
-                                crate::actions::close_modal();
-                                crate::ui::modals::add_account::end(this);
-                            }
-                            let entering = this.login.account != Some(status);
-                            this.login.account = Some(status);
-                            crate::auth::retry_qr(this, cx);
-                            if entering {
-                                crate::auth::gate::enter(this, status, cx)
-                            }
-                        }
+                        Some(status) => this.account_refused(status, cx),
                         None => {
                             this.login.account = None;
                             this.login.error = Some(e.user_message().to_owned().into())
@@ -79,6 +68,19 @@ impl PhoenixApp {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn account_refused(&mut self, status: crate::backend::AccountStatus, cx: &mut Context<Self>) {
+        if status == crate::backend::AccountStatus::Suspended && self.login_ui.adding {
+            crate::actions::close_modal();
+            crate::ui::modals::add_account::end(self);
+        }
+        let entering = self.login.account != Some(status);
+        self.login.account = Some(status);
+        crate::auth::retry_qr(self, cx);
+        if entering {
+            crate::auth::gate::enter(self, status, cx)
+        }
     }
 
     pub(crate) fn clear_session(&mut self) {

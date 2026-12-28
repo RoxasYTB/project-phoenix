@@ -111,6 +111,7 @@ struct Inner {
     captcha_replays: Vec<Vec<(&'static str, String)>>,
     channel_perms: HashMap<Id, u64>,
     mfa: Option<phoenix_backend::types::auth::MfaOptions>,
+    mfa_login: Option<String>,
     ip_authorized: bool,
     suspended: Option<String>,
     age: AgeScript,
@@ -542,6 +543,7 @@ impl MockBackend {
                 captcha_replays: Vec::new(),
                 channel_perms: HashMap::new(),
                 mfa: None,
+                mfa_login: None,
                 ip_authorized: false,
                 suspended: None,
                 age: AgeScript::default(),
@@ -1122,7 +1124,7 @@ pub fn mock_suspended_hub(who: &str, now: chrono::DateTime<chrono::Utc>) -> Opti
     };
     let hub = |violations| phoenix_backend::backend::SuspendedHub { appeal_eligible: true, state: 500, violations, username: "phoenix".into(), ..Default::default() };
     match who {
-        "suspended@phoenix.demo" => {
+        "suspended@phoenix.demo" | "suspended-mfa@phoenix.demo" => {
             let mut spam = v(now - chrono::Duration::hours(3), "Spam", now + day * 90, None);
             spam.flagged = Some(phoenix_backend::backend::FlaggedMessage {
                 content: "Free Nitro for everyone, claim it here before it runs out!".into(),
@@ -1166,7 +1168,7 @@ pub fn mock_mfa(login: &str) -> Option<phoenix_backend::types::auth::MfaOptions>
     }
     match name {
         "mfa" => Some(MfaOptions { totp: true, sms: true, backup: true, webauthn: true }),
-        "totp" => Some(MfaOptions { totp: true, backup: true, ..Default::default() }),
+        "totp" | "suspended-mfa" => Some(MfaOptions { totp: true, backup: true, ..Default::default() }),
         "sms" => Some(MfaOptions { sms: true, ..Default::default() }),
         "key" => Some(MfaOptions { webauthn: true, ..Default::default() }),
         _ => None,
@@ -2023,6 +2025,7 @@ impl Backend for MockBackend {
     fn reset_mfa(&self) {
         if let Ok(mut i) = self.inner.lock() {
             i.mfa = None;
+            i.mfa_login = None;
         }
     }
 
@@ -2179,6 +2182,16 @@ impl Backend for MockBackend {
                 Err(BackendError(e))
             });
         }
+        if let Ok(mut i) = self.inner.lock()
+            && let Some(login) = i.mfa_login.clone().filter(|l| l == "suspended-mfa@phoenix.demo")
+        {
+            i.suspended = Some(login);
+            let wait = self.delayed(|| ());
+            return Box::pin(async move {
+                wait.await?;
+                Err(BackendError::account(phoenix_backend::backend::AccountStatus::Suspended))
+            });
+        }
         self.reset_mfa();
         self.login(Credentials::Token("mock-token".into()))
     }
@@ -2263,6 +2276,7 @@ impl Backend for MockBackend {
         {
             if let Ok(mut i) = inner.lock() {
                 i.mfa = Some(opts);
+                i.mfa_login = Some(login.clone());
             }
             let wait = self.delayed(|| ());
             return Box::pin(async move {
@@ -3639,6 +3653,12 @@ mod tests {
         assert_eq!(futures::executor::block_on(b.send_mfa_sms()).unwrap(), "+*******1234");
         assert!(futures::executor::block_on(b.login_mfa(MfaMethod::Backup, "abcd1234".into())).is_ok());
         assert!(!b.needs_mfa());
+        futures::executor::block_on(b.login(pw("suspended-mfa@phoenix.demo"))).err().unwrap();
+        let refused = futures::executor::block_on(b.login_mfa(MfaMethod::Totp, "123456".into())).err().unwrap();
+        assert_eq!(refused.account_status(), Some(phoenix_backend::backend::AccountStatus::Suspended));
+        assert!(b.needs_mfa());
+        assert_eq!(futures::executor::block_on(b.suspended_hub()).unwrap().state, 500);
+        b.reset_mfa();
         assert!(mock_mfa("someone@example.com").is_none());
         assert_eq!(mock_mfa("key@phoenix.demo").map(|o| o.methods()), Some(vec![MfaMethod::Webauthn]));
     }

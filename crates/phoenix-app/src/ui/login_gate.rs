@@ -131,6 +131,38 @@ mod tests {
             .unwrap();
     }
 
+    #[gpui::test]
+    fn a_suspended_account_found_at_the_mfa_step_opens_the_safety_hub(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = window_for("suspended-mfa@phoenix.demo", cx);
+        window
+            .update(cx, |app, window, cx| {
+                assert!(app.login.mfa_step);
+                app.login.mfa.update(cx, |s, cx| s.set_value("123456", window, cx));
+                crate::auth::submit_mfa(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert_eq!(app.login.account, Some(AccountStatus::Suspended));
+                assert!(matches!(app.login_ui.suspended.hub, gate::HubState::Ready(_)));
+                assert!(!app.login.mfa_step);
+                assert!(app.login_ui.mfa.error.is_none());
+                assert!(app.login.error.is_none());
+                assert!(!crate::backend::Backend::needs_mfa(backend.as_ref()));
+                gate::close_suspended(app, window, cx);
+                login(app, "invalid@phoenix.demo", window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, _, _| {
+                assert!(!app.login.mfa_step);
+                assert!(app.login.error.is_some());
+            })
+            .unwrap();
+    }
+
     fn age_status(app: &PhoenixApp) -> Option<AgeStatus> {
         app.login_ui.suspended.age.status.clone()
     }

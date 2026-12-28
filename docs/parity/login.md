@@ -183,7 +183,7 @@ the CDN. No real login: checked with phoenix-api tests on a local HTTP server, t
 
 | Point | Client | Phoenix | State |
 |---|---|---|---|
-| Trigger | any login (password, MFA, passkey) error whose body has `suspended_user_token` → `LOGIN_SUSPENDED_USER`, checked before the error code | `login_err`, `keep_suspended` (token kept in memory only) | ✅ |
+| Trigger | any login (password, MFA, passkey) error whose body has `suspended_user_token` → `LOGIN_SUSPENDED_USER`, checked before the error code | `login_err`, `keep_suspended` (token kept in memory only); at the MFA step the MFA box is left and the same path is taken (`account_refused`, simulated backend only) | ✅ |
 | Page | `container_urGCPP` (`--background-base-low`, column, centered, top padding = title bar) with the nagbar then `pageContainer_urGCPP` (max 740, padding 64 40 80, gap 32, scroll) | `suspended_page` | ✅ |
 | Nagbar | `$T` DANGER: `MG+Bzb` (body-md, `text-overlay-light`) + « Learn More » (`9JceHN`) to `support.discord.com/hc/articles/18210965981847`; hidden when the age check is `VERIFIED` | same, no close button | ✅ (verified state: demo and simulated bodies only) |
 | Standing | `37380` card: avatar 80 in the 92 circle (no current user, so the default avatar), « Your account is suspended », health bar | `settings::nested::standing_card` shared with Settings › Account Standing | ✅ |
@@ -206,9 +206,11 @@ the CDN. No real login: checked with phoenix-api tests on a local HTTP server, t
 | Request sent art | `/assets/60e9812b94a3894e.png` above the title | `SENT_ART`, loaded from discord.com at runtime, intrinsic size 258×235 | ✅ (30/11; size from the image itself, the `399839` CSS was not in the cache) |
 
 Demo: `views out.png dark login-location|login-location-partial|login-location-error|login-suspended|login-suspended-open|login-suspended-expired|login-suspended-detail|login-suspended-appeal|login-suspended-appeal-confirm|login-suspended-appeal-sent|login-suspended-appeal-note|login-suspended-appeal-confirm-note|login-suspended-too-late|login-suspended-coppa|login-suspended-coppa-appeal|login-suspended-underage|login-suspended-age-detail|login-suspended-age-methods|login-suspended-age-waiting|login-suspended-age-empty|login-suspended-age-under|login-suspended-age-fallback|login-suspended-age-pending|login-suspended-age-teen`
-(accounts `location@phoenix.demo`, code `123456`; `suspended@phoenix.demo`; `suspended-expired@phoenix.demo`; `coppa@phoenix.demo`; `underage@phoenix.demo`).
+(accounts `location@phoenix.demo`, code `123456`; `suspended@phoenix.demo`; `suspended-expired@phoenix.demo`; `coppa@phoenix.demo`; `underage@phoenix.demo`; `suspended-mfa@phoenix.demo`, refused after the MFA code `123456`).
 Tests: `rest::auth::tests::{new_location_phone_code_follows_the_client_calls, suspended_login_keeps_the_token_and_reads_the_safety_hub}`,
-`mock::tests::mock_phone_and_suspended_logins`, `auth::gate::tests`, `ui::login_gate::tests`, `ui::login_appeal::tests`.
+`mock::tests::mock_phone_and_suspended_logins`, `auth::gate::tests`, `ui::login_gate::tests`, `ui::login_appeal::tests`; suspension found at the MFA step:
+`mock::tests::mock_mfa_walks_the_login_flow`, `ui::login_gate::tests::a_suspended_account_found_at_the_mfa_step_opens_the_safety_hub`,
+`ui::modals::add_account::tests::a_suspended_account_found_at_the_mfa_step_closes_the_modal`.
 
 # Add an account (multi-account login modal, 30/11)
 

@@ -1,5 +1,5 @@
 use gpui::{AnyElement, Context, Window};
-use phoenix_backend::{backend::ReadyData, types::auth::MfaSlide};
+use phoenix_backend::{backend::{AccountStatus, ReadyData}, types::auth::MfaSlide};
 use phoenix_host::AppHost;
 
 use crate::{
@@ -59,4 +59,5 @@ pub trait LoginHost: AppHost {
     fn demo_badge(&self) -> AnyElement;
     fn on_login_screen(&self) -> bool;
     fn finish_login(&mut self, ready: ReadyData, cx: &mut Context<Self>);
+    fn account_refused(&mut self, status: AccountStatus, cx: &mut Context<Self>);
 }

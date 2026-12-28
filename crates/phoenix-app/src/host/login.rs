@@ -115,4 +115,8 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
         phoenix_login_ui::register::clear_underage();
         self.apply_ready(ready, cx);
     }
+
+    fn account_refused(&mut self, status: crate::backend::AccountStatus, cx: &mut Context<Self>) {
+        PhoenixApp::account_refused(self, status, cx);
+    }
 }
