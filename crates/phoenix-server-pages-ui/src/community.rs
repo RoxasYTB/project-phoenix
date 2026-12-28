@@ -250,6 +250,11 @@ fn apply_edit(v: &mut Value, e: &SafetyEdit) {
     }
 }
 
+fn apply_reply(v: &mut Value, e: &SafetyEdit, reply: &Value) {
+    apply_edit(v, e);
+    super::merge_object(v, reply);
+}
+
 fn row(head: SharedString, desc: SharedString, ctrl: AnyElement, hint: Option<SharedString>, last: bool) -> gpui::Div {
     div()
         .py(z(24.))
@@ -736,6 +741,29 @@ fn risky_list(g: &Value) -> AnyElement {
         .into_any_element()
 }
 
+pub const GUIDELINES_ARTICLE: u64 = 360_035_969_312;
+pub const COMMUNITY_ARTICLE: u64 = 14_078_261_239_831;
+
+pub fn link_spans(body: &str, links: &[(&str, u64)]) -> (Vec<std::ops::Range<usize>>, Vec<u64>) {
+    links.iter().filter_map(|(label, article)| body.find(label).map(|at| (at..at + label.len(), *article))).unzip()
+}
+
+fn rules_notice() -> AnyElement {
+    let body = phoenix_i18n::t!("com2.follow_d");
+    let (guidelines, learn) = (phoenix_i18n::t!("com2.guidelines_link"), phoenix_i18n::t!("com2.learn_link"));
+    let (spans, articles) = link_spans(&body, &[(&guidelines, GUIDELINES_ARTICLE), (&learn, COMMUNITY_ARTICLE)]);
+    let highlights: Vec<_> = spans.iter().map(|r| (r.clone(), gpui::HighlightStyle { color: Some(t(idx::TEXT_LINK)), ..Default::default() })).collect();
+    let styled = gpui::StyledText::new(body).with_highlights(highlights);
+    div()
+        .text_size(z(14.))
+        .line_height(z(18.))
+        .text_color(t(idx::TEXT_SUBTLE))
+        .child(gpui::InteractiveText::new("com2-rules-notice", styled).on_click(spans, move |ix, _, cx| {
+            cx.open_url(&format!("https://support.discord.com/hc/{}/articles/{}", phoenix_i18n::locale().to_lowercase(), articles[ix]));
+        }))
+        .into_any_element()
+}
+
 fn wizard_body<H: crate::Host>(app: &H, w: &Wizard, step: Step, g: &Value, cx: &mut Context<H>) -> Option<AnyElement> {
     Some(match step {
         Step::Intro => return None,
@@ -798,7 +826,7 @@ fn wizard_body<H: crate::Host>(app: &H, w: &Wizard, step: Step, g: &Value, cx: &
             .flex_col()
             .gap(z(8.))
             .child(label(phoenix_i18n::t!("com2.follow")))
-            .child(description(phoenix_i18n::t!("com2.follow_d")))
+            .child(rules_notice())
             .child(
                 phoenix_ui_kit::controls::checkbox_option("com2-agree", phoenix_i18n::t!("com2.agree"), w.agreed).on_click(cx.listener(|_, _, _, cx| {
                     wizard(|w| w.agreed = !w.agreed);
@@ -822,8 +850,8 @@ fn finish_wizard<H: crate::Host>(a: &mut H, cx: &mut Context<H>) {
         let call = AdminCall::Server(ServerCall::EditSafety { guild: sf(guild), edit: body.clone() });
         a.admin(call, cx, move |a, r, cx| {
             match r {
-                Ok(_) => {
-                    patch_cache(guild, |v| apply_edit(v, &body));
+                Ok(reply) => {
+                    patch_cache(guild, |v| apply_reply(v, &body, &reply));
                     close_wizard();
                 }
                 Err(e) => {
@@ -1029,6 +1057,32 @@ mod tests {
         assert_eq!(e.features, Some(vec!["COMMUNITY".to_owned()]));
         assert_eq!(e.rules_channel, Some(Some(phoenix_api::models::Snowflake(1))));
         assert_eq!(e.public_updates_channel, Some(None));
+        let r = phoenix_api::rest::guild_server::build(&ServerCall::EditSafety { guild: sf(Id(1)), edit: e });
+        assert_eq!((r.method.as_str(), r.path.as_str()), ("PATCH", "/guilds/1"));
+        assert_eq!(
+            r.body,
+            Some(serde_json::json!({ "features": ["COMMUNITY"], "rules_channel_id": "1", "public_updates_channel_id": null, "verification_level": 1, "explicit_content_filter": 2, "default_message_notifications": 1 }))
+        );
+    }
+
+    #[test]
+    fn saving_after_the_setup_does_not_ask_for_new_channels_again() {
+        let mut g = serde_json::json!({ "id": "1", "features": [], "roles": [{ "id": "1", "permissions": "1024" }] });
+        let mut w = wiz(&g);
+        w.updates = Some("1".into());
+        let body = enable_edit(&w, &g);
+        apply_reply(&mut g, &body, &serde_json::json!({ "rules_channel_id": "70", "public_updates_channel_id": "71" }));
+        let saved = save_edit(&Edit::default(), &g, None);
+        assert_eq!(saved.rules_channel, Some(Some(phoenix_api::models::Snowflake(70))));
+        assert_eq!(saved.public_updates_channel, Some(Some(phoenix_api::models::Snowflake(71))));
+    }
+
+    #[test]
+    fn rules_notice_links_both_articles() {
+        let body = "See our Guidelines. Learn more.";
+        let (spans, articles) = link_spans(body, &[("Guidelines", GUIDELINES_ARTICLE), ("Learn more", COMMUNITY_ARTICLE), ("absent", 1)]);
+        assert_eq!(spans.iter().map(|r| &body[r.clone()]).collect::<Vec<_>>(), vec!["Guidelines", "Learn more"]);
+        assert_eq!(articles, vec![GUIDELINES_ARTICLE, COMMUNITY_ARTICLE]);
     }
 
     #[test]

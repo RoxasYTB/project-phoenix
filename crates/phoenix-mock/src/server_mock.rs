@@ -23,9 +23,19 @@ pub fn default_rules() -> Value {
     ])
 }
 
+fn plain_guild(guild: &phoenix_api::models::Snowflake) -> Value {
+    json!({
+        "id": guild, "name": "Phoenix Demo", "verification_level": 0, "explicit_content_filter": 0, "default_message_notifications": 0, "mfa_level": 0,
+        "features": ["NEWS"], "premium_tier": 0, "rules_channel_id": null, "public_updates_channel_id": null, "safety_alerts_channel_id": null,
+        "preferred_locale": "fr", "description": null, "banner": null, "splash": null, "discovery_splash": null,
+        "roles": [{ "id": guild, "permissions": "2248473465835073" }]
+    })
+}
+
 pub fn reply(c: &ServerCall) -> Value {
     use ServerCall as S;
     match c {
+        S::Guild { guild } if std::env::var_os("PHX_MOCK_NO_COMMUNITY").is_some() => plain_guild(guild),
         S::Guild { guild } => json!({
             "id": guild, "name": "Phoenix Demo", "verification_level": 1, "explicit_content_filter": 2, "mfa_level": 1,
             "features": ["COMMUNITY", "NEWS"], "premium_tier": 2, "premium_subscription_count": 9, "premium_progress_bar_enabled": true,

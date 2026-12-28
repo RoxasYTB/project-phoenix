@@ -84,3 +84,55 @@ impl AnnounceHost for PhoenixApp {
         open(Target::AnnouncementSend { channel, can_thread, trigger }, pos, window);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::{
+        app::PhoenixApp,
+        backend::{Backend, Credentials},
+        mock::MockBackend,
+        model::{ChannelKind, Id},
+    };
+
+    #[gpui::test]
+    fn publishing_and_threading_follow_a_successful_send_only(cx: &mut gpui::TestAppContext) {
+        super::force(true);
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        let ch = window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let g = Id(101);
+                app.select_guild(Some(g), cx);
+                let ch = app.guild_channels[&g].iter().copied().find(|c| app.channels[c].kind == ChannelKind::Announcement).unwrap();
+                app.select_channel(ch, cx);
+                ch
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let send = |cx: &mut gpui::TestAppContext, text: &'static str| {
+            window
+                .update(cx, |app, window, cx| {
+                    app.composer.update(cx, |s, cx| s.set_value(text, window, cx));
+                    app.submit_composer(window, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        let touched = |cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |app, _, _| {
+                    app.messages[&ch].msgs.iter().filter(|m| m.flags & 1 != 0 || m.thread.is_some()).map(|m| (m.content.to_string(), m.flags & 1 != 0, m.thread.as_ref().map(|t| t.name.to_string()))).collect::<Vec<_>>()
+                })
+                .unwrap()
+        };
+        send(cx, "!captcha refused");
+        assert_eq!(touched(cx), Vec::new());
+        send(cx, "Release day");
+        assert_eq!(touched(cx), vec![("Release day".to_owned(), true, Some("Release day".to_owned()))]);
+    }
+}

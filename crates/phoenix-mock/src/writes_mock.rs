@@ -7,10 +7,10 @@ use phoenix_backend::backend::AppEvent;
 use phoenix_backend::types::actions::{ActionRequest, EventPlace};
 use phoenix_backend::types::commands_state::{CallRegion, ParityEvent};
 use phoenix_backend::types::events::GuildEvent;
-use phoenix_backend::types::home::{InviteApp, InviteKind, InvitePreview, InviteRole, InviteUser};
+use phoenix_backend::types::home::{InviteApp, InviteKind, InvitePreview, InviteRole, InviteUser, NavEvent};
 use phoenix_backend::types::collectibles::{Applied, Collectible, EffectLayer, Kind};
 use phoenix_backend::types::profile_editor::ProfilePatch;
-use phoenix_model::{Channel, ChannelKind, Guild, Id, ImageRef, Member, Message, Presence, Role};
+use phoenix_model::{Channel, ChannelKind, Guild, Id, ImageRef, Member, Message, Presence, Role, ThreadRef};
 use serde_json::{Value, json};
 
 use crate::{Inner, ME, moderation_mock, now};
@@ -271,8 +271,39 @@ pub(crate) fn guarded(i: &mut Inner, w: &GuardedWrite) -> Option<Vec<AppEvent>> 
             events.extend(relay(i, &published));
             Some(events)
         }
+        ("POST", ["channels", c, "messages", m, "threads"]) => start_thread(i, num(c)?, num(m)?, &body),
         _ => None,
     }
+}
+
+fn edit_safety(i: &mut Inner, call: &AdminCall, guild: Id) -> (Value, Vec<AppEvent>) {
+    let mut reply = phoenix_api::rest::guild_manage::build(call).body.unwrap_or_else(|| json!({}));
+    let mut created = false;
+    for (key, name) in [("rules_channel_id", "rules"), ("public_updates_channel_id", "moderator-only")] {
+        if reply[key] != "1" {
+            continue;
+        }
+        let id = i.live_id();
+        i.channels.push(Channel { id, guild: Some(guild), parent: None, name: name.into(), topic: None, kind: ChannelKind::Text, position: 0, unread: false, muted: false, mentions: 0, voice_users: Vec::new() });
+        reply[key] = json!(id.0.to_string());
+        created = true;
+    }
+    let events = if created { vec![channels_event(i, guild)] } else { Vec::new() };
+    (reply, events)
+}
+
+fn start_thread(i: &mut Inner, channel: Id, message: Id, body: &Value) -> Option<Vec<AppEvent>> {
+    let name = body["name"].as_str().filter(|n| !n.is_empty())?.to_owned();
+    let parent = i.channels.iter().find(|x| x.id == channel)?.clone();
+    let msg = i.history.get_mut(&channel)?.iter_mut().find(|x| x.id == message && x.thread.is_none())?;
+    msg.thread = Some(ThreadRef { id: message, name: name.clone().into(), message_count: 0 });
+    let updated = msg.clone();
+    let mut starter = updated.clone();
+    starter.channel = message;
+    starter.thread = None;
+    i.history.entry(message).or_default().insert(0, starter);
+    let thread = Channel { id: message, parent: Some(channel), name: name.into(), kind: ChannelKind::Text, topic: None, position: 0, unread: false, muted: false, mentions: 0, voice_users: Vec::new(), ..parent };
+    Some(vec![AppEvent::Nav(NavEvent::ThreadUpsert(thread)), AppEvent::MessageUpdate(updated)])
 }
 
 fn ring(i: &mut Inner, channel: Id, start: bool, body: &Value) -> Option<Vec<AppEvent>> {
@@ -542,6 +573,10 @@ pub(crate) fn action(i: &mut Inner, req: &ActionRequest) -> (Option<Value>, Vec<
         ActionRequest::Admin(call) | ActionRequest::AdminMfa(call, _, _) => match call {
             C::FollowChannel { channel, webhook_channel } => (follow(i, Id(channel.0), Id(webhook_channel.0)), Vec::new()),
             C::Server(server @ phoenix_api::rest::guild_server::ServerCall::Webhooks { guild }) => (Some(webhooks(i, server, Id(guild.0))), Vec::new()),
+            C::Server(phoenix_api::rest::guild_server::ServerCall::EditSafety { guild, .. }) => {
+                let (reply, events) = edit_safety(i, call, Id(guild.0));
+                (Some(reply), events)
+            }
             C::Roles { guild } => (Some(Value::Array(role_list(i, Id(guild.0)).clone())), Vec::new()),
             C::RoleMemberCounts { guild } => {
                 let mut counts: HashMap<String, u64> = HashMap::new();
@@ -1060,6 +1095,36 @@ mod tests {
         assert!(write(&b, GuardedWrite::crosspost(c.0, m.0)));
         assert!(!write(&b, GuardedWrite::crosspost(c.0, m.0)));
         assert!(b.inner.lock().unwrap().history[&c].iter().any(|x| x.id == m && x.flags & CROSSPOSTED != 0));
+    }
+
+    #[test]
+    fn a_thread_starts_once_on_a_sent_message() {
+        let b = MockBackend::synchronous();
+        let (c, m) = {
+            let mut i = b.inner.lock().unwrap();
+            let c = i.channels.iter().find(|c| c.kind == ChannelKind::Announcement).unwrap().id;
+            let m = MockBackend::history(&mut i, c).last().unwrap().id;
+            (c, m)
+        };
+        assert!(!write(&b, GuardedWrite::thread_from_message(c.0, u64::MAX, "Plan")));
+        assert!(write(&b, GuardedWrite::thread_from_message(c.0, m.0, "Plan")));
+        assert!(!write(&b, GuardedWrite::thread_from_message(c.0, m.0, "Plan")));
+        let i = b.inner.lock().unwrap();
+        assert!(i.history[&c].iter().any(|x| x.id == m && x.thread.as_ref().is_some_and(|t| t.name.as_ref() == "Plan")));
+        assert!(i.history[&m].iter().any(|x| x.id == m && x.channel == m));
+    }
+
+    #[test]
+    fn channels_asked_for_by_the_community_setup_get_real_ids() {
+        use phoenix_api::rest::guild_server::{SafetyEdit, ServerCall};
+        let b = MockBackend::synchronous();
+        let edit = SafetyEdit { rules_channel: Some(Some(Snowflake(1))), public_updates_channel: Some(Some(Snowflake(1))), ..Default::default() };
+        let reply = admin(&b, AdminCall::Server(ServerCall::EditSafety { guild: SG, edit }));
+        let i = b.inner.lock().unwrap();
+        for (key, name) in [("rules_channel_id", "rules"), ("public_updates_channel_id", "moderator-only")] {
+            let id: u64 = reply[key].as_str().unwrap().parse().unwrap();
+            assert!(id > 1 && i.channels.iter().any(|c| c.id == Id(id) && c.guild == Some(G) && c.name.as_ref() == name));
+        }
     }
 
     #[test]

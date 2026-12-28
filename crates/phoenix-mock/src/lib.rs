@@ -109,6 +109,7 @@ struct Inner {
     saved: Vec<(Id, Id)>,
     acked_channels: Vec<Id>,
     captcha_replays: Vec<Vec<(&'static str, String)>>,
+    channel_perms: HashMap<Id, u64>,
     mfa: Option<phoenix_backend::types::auth::MfaOptions>,
     ip_authorized: bool,
     suspended: Option<String>,
@@ -210,6 +211,12 @@ fn mock_requests() -> bool {
 
 fn mock_unreads() -> bool {
     std::env::var_os("PHX_MOCK_UNREADS").is_some() || std::env::var_os("PHX_AUTOMATION").is_some()
+}
+
+fn latest(inner: &Mutex<Inner>, event: AppEvent) -> AppEvent {
+    let AppEvent::MessageUpdate(m) = event else { return event };
+    let now = inner.lock().ok().and_then(|i| i.history.get(&m.channel).and_then(|h| h.iter().find(|x| x.id == m.id).cloned()));
+    AppEvent::MessageUpdate(now.unwrap_or(m))
 }
 
 pub use phoenix_i18n::stamps::fixed_now;
@@ -399,6 +406,8 @@ impl MockBackend {
                     cid += 1;
                     let voice_users = if *cn == "Lounge" && gi == 0 {
                         LOUNGE.to_vec()
+                    } else if *cn == "Lounge" && gi == 1 && std::env::var_os("PHX_MOCK_VOICE_PEER").is_some() {
+                        vec![Id(8)]
                     } else if *cn == "Pair Programming" && gi == 0 {
                         vec![Id(6)]
                     } else if *cn == "Stage" && gi == 0 && crate::stage::enabled() {
@@ -531,6 +540,7 @@ impl MockBackend {
                 accounts: Default::default(),
                 acked_channels: Vec::new(),
                 captcha_replays: Vec::new(),
+                channel_perms: HashMap::new(),
                 mfa: None,
                 ip_authorized: false,
                 suspended: None,
@@ -554,6 +564,12 @@ impl MockBackend {
 
     pub fn captcha_replays(&self) -> Vec<Vec<(&'static str, String)>> {
         self.inner.lock().map(|i| i.captcha_replays.clone()).unwrap_or_default()
+    }
+
+    pub fn set_channel_permissions(&self, channel: Id, permissions: u64) {
+        if let Ok(mut i) = self.inner.lock() {
+            i.channel_perms.insert(channel, permissions);
+        }
     }
 
     pub fn sent_uploads(&self) -> Vec<Vec<Upload>> {
@@ -965,7 +981,8 @@ impl MockBackend {
 
     fn emit_all(&self, events: Vec<AppEvent>) {
         for event in events {
-            self.emit_later(Duration::from_millis(30), move || event);
+            let inner = self.inner.clone();
+            self.emit_later(Duration::from_millis(30), move || latest(&inner, event));
         }
     }
 
@@ -2866,6 +2883,9 @@ impl Backend for MockBackend {
     }
 
     fn channel_permissions(&self, channel: Id) -> Option<u64> {
+        if let Some(p) = self.inner.lock().ok().and_then(|i| i.channel_perms.get(&channel).copied()) {
+            return Some(p);
+        }
         (crate::stage::enabled() && self.stage_channel() == Some(channel)).then_some(phoenix_backend::stage::STAGE_MODERATOR | phoenix_backend::stage::REQUEST_TO_SPEAK | phoenix_backend::stage::MENTION_EVERYONE)
     }
 
