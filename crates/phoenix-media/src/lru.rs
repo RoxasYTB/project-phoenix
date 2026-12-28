@@ -9,8 +9,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Element, ElementId, Entity, Global, GlobalElementId, ImageCache, ImageCacheError, ImageCacheItem, InspectorElementId, IntoElement, LayoutId,
-    ParentElement, Pixels, RenderImage, Resource, SharedString, Styled, WeakEntity, Window, hash,
+    AnyElement, App, AppContext, AvailableSpace, Bounds, Element, ElementId, Entity, Global, GlobalElementId, ImageCache, ImageCacheError, ImageCacheItem, InspectorElementId, IntoElement, LayoutId,
+    ParentElement, Pixels, Refineable, RenderImage, Resource, SharedString, Style, StyleRefinement, Styled, WeakEntity, Window, hash,
 };
 
 pub const BUDGET_BYTES: u64 = 80 * 1024 * 1024;
@@ -171,6 +171,68 @@ impl Element for Tracked {
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
         within(self.region, || self.child.paint(window, cx));
+    }
+}
+
+pub struct WhenVisible {
+    margin: Pixels,
+    style: StyleRefinement,
+    child: AnyElement,
+}
+
+pub fn when_visible(margin: Pixels, child: impl IntoElement) -> WhenVisible {
+    WhenVisible { margin, style: StyleRefinement::default(), child: child.into_any_element() }
+}
+
+impl Styled for WhenVisible {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl IntoElement for WhenVisible {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for WhenVisible {
+    type RequestLayoutState = ();
+    type PrepaintState = bool;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.refine(&self.style);
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> bool {
+        let visible = bounds.intersects(&Bounds { origin: Default::default(), size: window.viewport_size() }.dilate(self.margin));
+        if visible {
+            let child = &mut self.child;
+            window.with_image_cache(chat().map(gpui::AnyImageCache::from), |window| {
+                child.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
+                child.prepaint_at(bounds.origin, window, cx);
+            });
+        }
+        visible
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), visible: &mut bool, window: &mut Window, cx: &mut App) {
+        if *visible {
+            let child = &mut self.child;
+            window.with_image_cache(chat().map(gpui::AnyImageCache::from), |window| child.paint(window, cx));
+        }
     }
 }
 
@@ -398,7 +460,8 @@ impl LruImageCache {
     }
 
     pub fn resident_bytes(&self) -> u64 {
-        self.items.values().filter_map(Entry::held).map(|(img, _)| img.resident_bytes()).sum()
+        let retired = self.retired.iter().map(|(img, _)| img.resident_bytes()).sum::<u64>();
+        retired + self.items.values().filter_map(Entry::held).map(|(img, _)| img.resident_bytes()).sum::<u64>()
     }
 
     fn sweep(&mut self, cx: &mut App) -> bool {
@@ -867,6 +930,81 @@ mod tests {
     #[gpui::test]
     fn an_image_shared_by_two_regions_is_released_only_once_both_dropped_it(cx: &mut gpui::TestAppContext) {
         assert_eq!(close_panel("shared", 1 << 5, true, cx), (3 * 64, 3 * 64, 64));
+    }
+
+    struct Grid {
+        paths: Vec<Arc<std::path::Path>>,
+        scroll: gpui::ScrollHandle,
+        shown: bool,
+    }
+
+    impl gpui::Render for Grid {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            use gpui::{InteractiveElement, StatefulInteractiveElement};
+            let cell = |p: &Arc<std::path::Path>| {
+                let image = when_visible(gpui::px(50.), gpui::img(p.clone()).size_full()).size_full();
+                gpui::div().w(gpui::px(50.)).h(gpui::px(50.)).overflow_hidden().child(image)
+            };
+            let grid = gpui::div().w(gpui::px(200.)).flex().flex_wrap().children(self.paths.iter().filter(|_| self.shown).map(cell));
+            tracked(3, scope(gpui::div().id("grid").w(gpui::px(200.)).h(gpui::px(100.)).overflow_y_scroll().track_scroll(&self.scroll).child(grid)))
+        }
+    }
+
+    #[gpui::test]
+    fn only_images_near_the_visible_area_are_decoded(cx: &mut gpui::TestAppContext) {
+        let paths: Vec<Arc<std::path::Path>> = (0..40u8)
+            .map(|i| {
+                let path = std::env::temp_dir().join(format!("phx-lru-{}-grid-{i}.png", std::process::id()));
+                image::RgbaImage::from_pixel(4, 4, image::Rgba([i, i, i, 255])).save(&path).unwrap();
+                path.into()
+            })
+            .collect();
+        cx.executor().allow_parking();
+        cx.update(init);
+        cx.update(|cx| chat().unwrap().update(cx, |c, _| c.keep_for = Duration::ZERO));
+        let scroll = gpui::ScrollHandle::new();
+        let (grid, window) = cx.add_window_view(|_, _| Grid { paths: paths.clone(), scroll: scroll.clone(), shown: false });
+        window.simulate_resize(gpui::size(gpui::px(200.), gpui::px(100.)));
+        grid.update(window, |g, cx| {
+            g.shown = true;
+            cx.notify();
+        });
+        let decoded = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let cache = chat().unwrap();
+                let items = &cache.read(cx).items;
+                let held = |p: &Arc<std::path::Path>| items.get(&hash(&Resource::Path(p.clone()))).is_some_and(|e| e.held().is_some());
+                paths.iter().enumerate().filter(|(_, p)| held(p)).map(|(i, _)| i).collect::<Vec<_>>()
+            })
+        };
+        let settle = |cx: &mut gpui::VisualTestContext, last: usize| {
+            let started = Instant::now();
+            while !decoded(cx).contains(&last) && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(5));
+                cx.run_until_parked();
+                grid.update(cx, |_, cx| cx.notify());
+            }
+            cx.run_until_parked();
+        };
+        settle(window, 0);
+        assert!(window.update(|_, cx| chat().unwrap().read(cx).len()) <= 16);
+        assert!(decoded(window).contains(&0));
+        scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(-400.)));
+        grid.update(window, |_, cx| cx.notify());
+        settle(window, 39);
+        window.update(|_, cx| {
+            chat().unwrap().update(cx, |c, cx| {
+                c.items.values_mut().for_each(|e| e.coolable = true);
+                c.sweep(cx);
+            })
+        });
+        window.run_until_parked();
+        let held = decoded(window);
+        assert!(held.contains(&39));
+        assert!(held.iter().all(|i| *i >= 24), "still decoded: {held:?}");
+        for path in &paths {
+            std::fs::remove_file(path).ok();
+        }
     }
 
     #[test]
