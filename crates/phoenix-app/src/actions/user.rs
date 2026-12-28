@@ -187,16 +187,18 @@ fn move_items(app: &PhoenixApp, current: Id, guild: Id, user: Id, e: &Ent) -> Op
     let rows = targets
         .into_iter()
         .map(|(_, ch, name)| {
-            item(e, name, move |a, cx| {
-                if me {
-                    a.join_voice(Some(ch), cx);
-                } else {
-                    voice_moderate(a, guild, user, VoiceMod::Move(Some(sf(ch))), cx);
-                }
-            })
+            item(e, name, move |a, cx| move_member(a, guild, user, ch, cx))
         })
         .collect();
     Some(MenuItem::submenu(crate::t!("voice.move_to"), rows))
+}
+
+pub fn move_member(app: &mut PhoenixApp, guild: Id, user: Id, channel: Id, cx: &mut Context<PhoenixApp>) {
+    if user == app.me.id {
+        app.join_voice(Some(channel), cx);
+    } else {
+        voice_moderate(app, guild, user, VoiceMod::Move(Some(sf(channel))), cx);
+    }
 }
 
 fn hierarchy(app: &PhoenixApp, guild: Id) -> members::Hierarchy<'_> {

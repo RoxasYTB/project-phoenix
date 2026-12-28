@@ -281,4 +281,53 @@ impl phoenix_nav_ui::sidebar_list::SidebarListHost for PhoenixApp {
     fn voice_user_row(&self, entity: &Entity<Self>, user: Id) -> AnyElement {
         crate::ui::voice_panel::voice_user_row(self, entity, user)
     }
+
+    fn move_voice_user(&mut self, guild: Id, user: Id, target: Id, cx: &mut Context<Self>) {
+        crate::actions::user::move_member(self, guild, user, target, cx);
+    }
+}
+
+#[cfg(test)]
+mod voice_drag_tests {
+    use std::sync::Arc;
+
+    use phoenix_nav_ui::voice_dnd::{drag_of, drop_voice_user, permits_drop};
+
+    use crate::{app::PhoenixApp, backend::Backend, mock::MockBackend, model::ChannelKind};
+
+    #[gpui::test]
+    fn dropping_a_member_on_another_voice_channel_writes_once(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        let (user, target) = window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let g = app.guilds[0].id;
+                app.select_guild(Some(g), cx);
+                let ids = app.guild_channels[&g].clone();
+                let source = ids.iter().copied().find(|c| app.channels[c].name == "Lounge").unwrap();
+                let target = ids.iter().copied().find(|c| app.channels[c].name == "Pair Programming").unwrap();
+                let text = ids.iter().copied().find(|c| app.channels[c].kind == ChannelKind::Text).unwrap();
+                let user = app.channels[&source].voice_users.iter().copied().find(|u| *u != app.me.id).unwrap();
+                assert!(drag_of(app, user).is_none());
+                backend.claim_guild(g);
+                let drag = drag_of(app, user).unwrap();
+                assert_eq!(drag.source, source);
+                assert!(!permits_drop(app, &drag, source));
+                assert!(!permits_drop(app, &drag, text));
+                drop_voice_user(app, &drag, source, cx);
+                drop_voice_user(app, &drag, text, cx);
+                assert!(permits_drop(app, &drag, target));
+                drop_voice_user(app, &drag, target, cx);
+                (user, target)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(backend.voice_moves(), vec![(user, Some(target.0))]);
+        window
+            .update(cx, |app, _, _| assert!(app.channels[&target].voice_users.contains(&user)))
+            .unwrap();
+    }
 }

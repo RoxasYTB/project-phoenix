@@ -8,6 +8,7 @@ pub mod favorites;
 pub mod favorites_view;
 pub mod favorites_ops;
 pub mod user_panel;
+pub mod voice_dnd;
 pub mod header_menu;
 pub mod a11y;
 pub mod rail_host;

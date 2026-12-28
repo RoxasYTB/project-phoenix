@@ -153,6 +153,18 @@ impl MockBackend {
         self.inner.lock().map(|i| i.writes.authorizations.clone()).unwrap_or_default()
     }
 
+    pub fn claim_guild(&self, guild: Id) {
+        if let Ok(mut i) = self.inner.lock()
+            && let Some(g) = i.guilds.iter_mut().find(|g| g.id == guild)
+        {
+            g.owner = Some(ME);
+        }
+    }
+
+    pub fn voice_moves(&self) -> Vec<(Id, Option<u64>)> {
+        self.inner.lock().map(|i| i.writes.voice_moves.clone()).unwrap_or_default()
+    }
+
     pub fn activity_calls(&self) -> Vec<String> {
         self.inner.lock().map(|i| i.activity_calls.clone()).unwrap_or_default()
     }

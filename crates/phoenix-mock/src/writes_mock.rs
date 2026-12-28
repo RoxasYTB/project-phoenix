@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use phoenix_api::rest::guard::GuardedWrite;
 use phoenix_api::rest::guild_manage::AdminCall;
+use phoenix_api::rest::members::VoiceMod;
 use phoenix_backend::backend::AppEvent;
 use phoenix_backend::types::actions::{ActionRequest, EventPlace};
 use phoenix_backend::types::events::GuildEvent;
@@ -34,6 +35,7 @@ pub struct State {
     pub pronouns: Option<String>,
     pub authorizations: Vec<(u64, Value)>,
     pub quest: Option<Value>,
+    pub voice_moves: Vec<(Id, Option<u64>)>,
 }
 
 pub const VIDEO_QUEST_SECS: u32 = 33;
@@ -492,6 +494,10 @@ pub(crate) fn action(i: &mut Inner, req: &ActionRequest) -> (Option<Value>, Vec<
                 ..Default::default()
             });
             (Some(json!({ "id": id.0.to_string() })), Vec::new())
+        }
+        ActionRequest::VoiceMod { guild, user, op: VoiceMod::Move(channel) } => {
+            i.writes.voice_moves.push((*user, channel.map(|c| c.0)));
+            (None, vec![AppEvent::VoiceStateUpdate { guild: Some(*guild), channel: channel.map(|c| Id(c.0)), user: *user, own: false }])
         }
         ActionRequest::SetRole { guild, user, role, add } => {
             let role = *role;
