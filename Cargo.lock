@@ -8072,6 +8072,7 @@ dependencies = [
  "image",
  "phoenix-api",
  "phoenix-backend",
+ "phoenix-base",
  "phoenix-chat-ui",
  "phoenix-home-ui",
  "phoenix-host",

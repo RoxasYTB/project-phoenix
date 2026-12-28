@@ -88,6 +88,7 @@ pub mod toolbar;
 pub mod upload_preview;
 pub mod uploads;
 pub mod video_player;
+pub mod captions;
 pub mod voice_message;
 pub mod voice_msg_view;
 pub mod scheduled;

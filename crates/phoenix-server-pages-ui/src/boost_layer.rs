@@ -103,6 +103,9 @@ pub fn is_open() -> bool {
 pub fn dismiss(cx: &mut gpui::App) {
     if crate::boost_powerups::video_open() {
         crate::boost_powerups::close_video(cx);
+    } else if crate::boost_perk_modal::opened().is_some() {
+        crate::boost_perk_modal::close();
+        cx.refresh_windows();
     } else {
         close();
         cx.refresh_windows();
@@ -548,7 +551,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
                 .child(div().absolute().inset_0().flex().items_center().justify_center().child(div().size(z(76.)).rounded_full().bg(gpui::white()).flex().items_center().justify_center().child(gpui::svg().path(phoenix_theme::icons::path("play")).size(z(36.)).text_color(gpui::black())))),
         );
     let content_w = vw.min(CONTENT_MAX_W) - 64.;
-    let powerups = crate::boost_powerups::section(app, gid, content_w, vw <= STACK_BELOW, cx);
+    let powerups = crate::boost_powerups::section(app, gid, content_w, vw <= STACK_BELOW, window, cx);
     let content = div()
         .relative()
         .w_full()
@@ -612,10 +615,11 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
     .absolute()
     .size_0();
     let bar_icon = phoenix_ui_kit::guild_icon::guild_icon(Some(&g.icon), &g.name, f32::from(z(32.)));
-    let bar = crate::boost_powerups::sticky_bar(bar_icon, g.name.clone(), crate::boost_powerups::bar_cta(group_member, cx));
+    let bar = crate::boost_powerups::sticky_bar(bar_icon, g.name.clone(), crate::boost_powerups::bar_cta(group_member, cx), window);
     let video_modal = crate::boost_powerups::video_modal(group_member, window, cx);
+    let perk_modal = crate::boost_perk_modal::render(app, gid, window, cx);
     Some(
-        phoenix_media::lru::deferred_full(div().id("boost-layer").absolute().inset_0().occlude().tag(|| "boost-layer".into()).child(scroller).children(bar).child(close_btn).children(video_modal).child(keys))
+        phoenix_media::lru::deferred_full(div().id("boost-layer").absolute().inset_0().occlude().tag(|| "boost-layer".into()).child(scroller).children(bar).child(close_btn).children(video_modal).children(perk_modal).child(keys))
             .with_priority(5)
             .into_any_element(),
     )

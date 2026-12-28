@@ -30,6 +30,11 @@ pub fn lurk_path(guild: u64, session_id: &str) -> String {
 
 pub const BOOST_VIDEO_URL: &str = "https://cdn.discordapp.com/assets/content/f0b9a61f96ee69dc341c22c04fe6458660d9317caae3d381c05cf8348fca5b95.mp4";
 
+pub fn boost_captions_url(locale: &str) -> Option<String> {
+    let safe = !locale.is_empty() && locale.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    (safe && !locale.starts_with("en")).then(|| format!("https://cdn.discordapp.com/assets/boosting/marketing/captions/boosting_marketing_video_captions_{locale}.vtt"))
+}
+
 pub fn boost_catalog_path(guild: u64) -> String {
     format!("/store/published-listings/skus?application_id=1340102344645283891&guild_id={guild}")
 }
@@ -56,5 +61,17 @@ pub fn directory_path_allowed(path: &str) -> bool {
         ["users", "@me", "applications", a, "entitlements"] => id(a),
         ["guilds", g, "powerups"] => id(g),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boost_video_captions_exist_for_non_english_locales_only() {
+        assert!(boost_captions_url("fr").is_some_and(|u| u.ends_with("boosting_marketing_video_captions_fr.vtt")));
+        assert_eq!(boost_captions_url("en-US"), None);
+        assert_eq!(boost_captions_url("../x"), None);
     }
 }

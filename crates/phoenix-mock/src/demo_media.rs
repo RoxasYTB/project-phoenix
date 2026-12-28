@@ -137,6 +137,8 @@ pub(crate) fn volume_quests() -> serde_json::Value {
     serde_json::json!({ "quests": quests })
 }
 
+const CAPTIONS: &str = "WEBVTT\n\n00:00.000 --> 00:12.000\nLes boosts débloquent des avantages pour tout le serveur.\n\n00:12.000 --> 00:40.000\nChaque niveau en ajoute de nouveaux.\n";
+
 struct AliasClient(Arc<dyn HttpClient>);
 
 impl HttpClient for AliasClient {
@@ -165,6 +167,9 @@ impl HttpClient for AliasClient {
                     None => Response::builder().status(404).body(AsyncBody::empty())?,
                 })
             });
+        }
+        if phoenix_backend::rest::discovery::boost_captions_url("fr").is_some_and(|url| *req.uri() == url.as_str()) {
+            return Box::pin(async { Ok(Response::builder().header("Content-Type", "text/vtt").body(AsyncBody::from(CAPTIONS.as_bytes().to_vec()))?) });
         }
         if *req.uri() == QUEST_VIDEO_URL || *req.uri() == phoenix_backend::rest::discovery::BOOST_VIDEO_URL {
             return Box::pin(async { Ok(Response::builder().header("Content-Type", "video/mp4").body(AsyncBody::from(quest_video()))?) });

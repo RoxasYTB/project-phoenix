@@ -291,6 +291,10 @@ impl MotionState {
     }
 }
 
+fn text_fits(natural: Pixels, available: Pixels, scale: f32) -> bool {
+    natural <= available + px((1. / scale).max(0.5))
+}
+
 pub struct NameText {
     text: SharedString,
     spacing: Pixels,
@@ -413,7 +417,7 @@ impl Element for NameText {
     ) {
         let base = window.text_style().color;
         let natural = layout.chars.iter().fold(px(0.), |w, (_, a)| w + *a + self.spacing);
-        let fits = natural <= bounds.size.width + px(0.5);
+        let fits = text_fits(natural, bounds.size.width, window.scale_factor());
         let limit = if fits { natural } else { bounds.size.width - layout.ellipsis };
         let total = if fits { natural } else { bounds.size.width };
         let first: Option<Hsla> = self.fill.as_ref().map(|f| gpui::rgb(f.first()).into());
@@ -562,6 +566,14 @@ mod tests {
         assert_eq!(merge_ligatures(vec![v("f", 9.), v("l", 0.), v("a", 7.)]), vec![v("fl", 9.), v("a", 7.)]);
         assert_eq!(merge_ligatures(vec![v("f", 0.), v("l", 9.), v("a", 7.)]), vec![v("fl", 9.), v("a", 7.)]);
         assert_eq!(merge_ligatures(vec![v("a", 7.), v("b", 7.)]), vec![v("a", 7.), v("b", 7.)]);
+    }
+
+    #[test]
+    fn a_width_snapped_down_by_less_than_a_device_pixel_still_fits() {
+        assert!(text_fits(px(47.904), px(47.), 1.));
+        assert!(text_fits(px(47.5), px(47.), 2.));
+        assert!(!text_fits(px(48.1), px(47.), 1.));
+        assert!(!text_fits(px(47.9), px(47.), 2.));
     }
 
     #[test]

@@ -11,6 +11,8 @@ use gpui::{
 
 use phoenix_media::video_file::{self, Probe, Session, SessionSpec};
 use crate::tk;
+use crate::captions;
+use phoenix_ui_kit::tag::Tag as _;
 use crate::frac_in;
 use phoenix_theme::{generated::global, generated::idx, z};
 
@@ -1038,6 +1040,43 @@ const SEEK_DIGITS: &str = "M169.545 229.312v7.919l14.838-10.253v46.348h7.669v-55
 const SEEK_ARC: &str = "M137.108 31.459a160.22 160.22 0 0 0-30.316-2.894c-88.439 0-160.24 71.801-160.24 160.241 0 88.439 71.801 160.24 160.24 160.24 88.499 0 160.241-71.742 160.241-160.24h-31.365c0 71.176-57.699 128.876-128.876 128.876-71.128 0-128.876-57.748-128.876-128.876 0-71.129 57.748-128.877 128.876-128.877 8.183 0 16.347.78 24.382 2.328l5.934-30.798Z";
 const SEEK_HEAD: &str = "M144.616 190.007V96.608l197.822 69.184-197.822 69.185v-44.97Z";
 
+const CAPTIONS_ON: &str = "M5 2a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V5a3 3 0 0 0-3-3H5Zm2.03 13.7c.5.3 1.1.45 1.75.45.64 0 1.19-.13 1.66-.4.47-.25.85-.63 1.11-1.13l-1.14-.89a1.83 1.83 0 0 1-1.63 1.03 1.7 1.7 0 0 1-1.6-1.08 3.2 3.2 0 0 1-.25-1.3c0-.5.08-.94.24-1.3.16-.36.38-.63.67-.81a1.75 1.75 0 0 1 1.9 0c.28.18.5.43.67.75l1.14-.89c-.54-1.01-1.46-1.52-2.77-1.52-.66 0-1.24.15-1.75.46-.51.3-.91.73-1.2 1.3a4.39 4.39 0 0 0-.43 2c0 .78.14 1.45.43 2.01.29.57.69 1 1.2 1.32Zm6.74 0c.51.3 1.1.45 1.76.45.63 0 1.19-.13 1.66-.4.47-.25.84-.63 1.1-1.13l-1.14-.89a1.83 1.83 0 0 1-1.62 1.03 1.7 1.7 0 0 1-1.6-1.08 3.2 3.2 0 0 1-.25-1.3c0-.5.08-.94.24-1.3a1.7 1.7 0 0 1 1.6-1.1 1.86 1.86 0 0 1 1.63 1.03l1.15-.88c-.54-1.01-1.46-1.52-2.77-1.52-.66 0-1.25.15-1.76.46-.5.3-.9.73-1.2 1.3a4.39 4.39 0 0 0-.42 2c0 .78.14 1.45.43 2.01.28.57.68 1 1.2 1.32Z";
+const CAPTIONS_FRAME: &str = "M19 4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h14Zm0-2H5a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V5a3 3 0 0 0-3-3Z";
+const CAPTIONS_LETTERS: &str = "M8.78 16.15a3.16 3.16 0 0 1-2.95-1.76 4.39 4.39 0 0 1-.43-2.01c0-.77.14-1.44.43-2 .29-.58.69-1 1.2-1.31.5-.3 1.1-.46 1.75-.46 1.3 0 2.23.5 2.77 1.52l-1.14.9a1.86 1.86 0 0 0-.67-.76c-.3-.18-.61-.28-.96-.28a1.7 1.7 0 0 0-1.6 1.1c-.17.35-.25.78-.25 1.29 0 .5.08.94.24 1.3.16.36.38.63.67.8a1.73 1.73 0 0 0 1.89 0c.29-.17.52-.43.68-.75l1.14.9c-.26.5-.64.87-1.11 1.13-.47.26-1.02.39-1.66.39ZM15.53 16.15c-.66 0-1.25-.15-1.76-.45-.5-.31-.9-.75-1.2-1.32a4.39 4.39 0 0 1-.42-2c0-.77.14-1.44.43-2 .28-.58.68-1 1.2-1.31.5-.3 1.09-.46 1.75-.46 1.3 0 2.23.5 2.77 1.52l-1.15.9a1.86 1.86 0 0 0-.67-.76c-.28-.18-.6-.28-.95-.28a1.7 1.7 0 0 0-1.6 1.1c-.17.35-.25.78-.25 1.29 0 .5.08.94.24 1.3a1.7 1.7 0 0 0 1.6 1.08 1.83 1.83 0 0 0 1.63-1.03l1.15.9c-.27.5-.64.87-1.11 1.13-.47.26-1.03.39-1.66.39Z";
+
+fn captions_icon(on: bool) -> SharedString {
+    if on { "icons/dvp/captions-on.svg".into() } else { "icons/dvp/captions-off.svg".into() }
+}
+
+fn caption_layer(cx: &App, key: &SharedString, active: bool) -> Option<AnyElement> {
+    let p = cx.try_global::<Store>()?.players.get(key).filter(|_| active)?;
+    let text = captions::text_at(cx, key, p.current())?;
+    Some(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(z(48.))
+            .px(z(16.))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .tag(|| "video-caption".into())
+                    .px(z(8.))
+                    .py(z(2.))
+                    .rounded(z(4.))
+                    .bg(tk(idx::OPACITY_BLACK_68))
+                    .text_center()
+                    .text_size(z(16.))
+                    .line_height(z(22.))
+                    .text_color(gpui::white())
+                    .child(text),
+            )
+            .into_any_element(),
+    )
+}
+
 pub fn icon_svg(path: &str) -> Option<String> {
     let name = path.strip_prefix("icons/dvp/")?.strip_suffix(".svg")?;
     if name == "seek-back" || name == "seek-forward" {
@@ -1050,6 +1089,14 @@ pub fn icon_svg(path: &str) -> Option<String> {
         return Some(format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><path fill="white" d="{SEEK_DIGITS}" transform="translate({dx} -30.774) scale(.19361)"/><path fill="white" d="{SEEK_ARC}" transform="matrix({arc})"/><path fill="white" d="{SEEK_HEAD}" transform="matrix({head})"/></svg>"#
         ));
+    }
+    if let Some(state) = name.strip_prefix("captions-") {
+        let body = match state {
+            "on" => format!(r#"<path fill="white" fill-rule="evenodd" d="{CAPTIONS_ON}"/>"#),
+            "off" => format!(r#"<path fill="white" d="{CAPTIONS_FRAME}"/><path fill="white" d="{CAPTIONS_LETTERS}"/>"#),
+            _ => return None,
+        };
+        return Some(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">{body}</svg>"#));
     }
     let parts: Vec<u8> = name.strip_prefix("volume-")?.split('-').map(|p| p.parse().ok()).collect::<Option<Vec<u8>>>()?;
     let [a, b, cc, m] = parts.as_slice() else { return None };
@@ -1640,6 +1687,13 @@ fn controls(v: &View, cx: &App) -> AnyElement {
         .gap(z(cfg.gap))
         .when_some(cfg.trailing_w, |d, w| d.w(z(w)))
         .when(v.plan.speed, |d| d.child(speed_button(v)))
+        .when_some(captions::shown(cx, &key), |d, on| {
+            let k = key.clone();
+            d.child(button(format!("dvp-captions-{key}"), captions_icon(on), &cfg, phoenix_i18n::t!("video.captions")).on_click(move |_, window, cx| {
+                captions::toggle(cx, &k);
+                window.refresh();
+            }))
+        })
         .when_some(v.viewer.clone().filter(|_| !v.tiny && !v.fullscreen), |d, viewer| {
             let k = key.clone();
             d.child(button(format!("dvp-viewer-{key}"), phoenix_theme::icons::path("media/window-top"), &cfg, phoenix_i18n::t!("video.open_viewer")).on_click(move |_, window, cx| {
@@ -1906,6 +1960,7 @@ fn dvp_attachment(spec: Spec, cx: &App) -> AnyElement {
         .overflow_hidden()
         .bg(if active { gpui::black() } else { tk(idx::BACKGROUND_BASE_LOWER) })
         .child(frame_layer(cx, &key, (!active || p.is_none_or(|p| p.image.is_none())).then(|| spec.poster.clone()), active, spec.radius))
+        .children(caption_layer(cx, &key, active))
         .when(active, |d| d.child(scrim(ATTACHMENT.scrim_h, v.as_ref().map_or(0., |v| v.controls))))
         .when(!active, |d| d.child(inactive_button()))
         .when(active && loading, |d| d.child(spinner()))
@@ -2005,6 +2060,7 @@ fn dvp_fullscreen_layer(cx: &App) -> Option<AnyElement> {
             .bg(gpui::black())
             .child(tracker(key.clone(), src.clone(), false, None, true).absolute().inset_0())
             .child(frame_layer(cx, &key, None, true, 0.))
+            .children(caption_layer(cx, &key, true))
             .child(scrim(FULLSCREEN.scrim_h, v.as_ref().map_or(0., |v| v.controls)))
             .when(loading, |d| d.child(spinner()))
             .when_some(pop, |d, (s, t)| d.child(play_pop(s, t)))
@@ -2238,6 +2294,13 @@ fn legacy_controls(b: LegacyBar, cx: &App) -> AnyElement {
         .when(b.fullscreen || b.width > 250., |d| d.child(time))
         .child(track)
         .child(volume)
+        .when_some(captions::shown(cx, &b.key), |d, on| {
+            let k = b.key.clone();
+            d.child(legacy_button(format!("lvcc-{}", b.key), captions_icon(on), phoenix_i18n::t!("video.captions")).rounded(z(8.)).on_click(move |_, window, cx| {
+                captions::toggle(cx, &k);
+                window.refresh();
+            }))
+        })
         .when(!windowed(cx, &b.key), |d| d.child(fullscreen))
         .into_any_element()
 }
@@ -2346,6 +2409,7 @@ fn legacy_attachment(spec: Spec, cx: &App) -> AnyElement {
         .cursor_pointer()
         .child(tracker(key.clone(), spec.src.clone(), false, None, false).absolute().inset_0())
         .child(frame_layer(cx, &key, (!show_frame).then(|| spec.poster.clone()), show_frame, spec.radius))
+        .children(caption_layer(cx, &key, show_frame))
         .when(!clicked, |d| d.child(inactive_button()))
         .when_some(bar, |d, b| d.child(legacy_controls(b, cx)))
         .when_some(pop.filter(|(_, t)| clicked && *t < 450.), |d, (s, t)| d.child(legacy_pop(s, t)))
@@ -2371,6 +2435,7 @@ fn legacy_fullscreen_layer(cx: &App) -> Option<AnyElement> {
             .overflow_hidden()
             .child(tracker(key.clone(), src, false, None, true).absolute().inset_0())
             .child(frame_layer(cx, &key, None, true, 0.))
+            .children(caption_layer(cx, &key, true))
             .when_some(bar, |d, b| d.child(legacy_controls(b, cx)))
             .when_some(pop.filter(|(_, t)| *t < 450.), |d, (s, t)| d.child(legacy_pop(s, t)))
             .into_any_element(),

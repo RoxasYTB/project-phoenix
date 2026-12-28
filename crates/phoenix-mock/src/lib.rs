@@ -3288,12 +3288,14 @@ fn demo_powerups() -> serde_json::Value {
         serde_json::json!({"summary": title, "description": text, "powerup_metadata": {"category_type": "perk"},
             "sku": {"id": id, "powerup_metadata": {"boost_price": price, "static_image_url": art}}})
     };
-    serde_json::json!([
+    let mut list = serde_json::json!([
         perk("1351706802684952639", "Server Tag", "Show your community with a tag next to members' names.", 3),
         perk("1354906318279807056", "Enhanced Role Styles", "Gradient and holographic colors for your roles.", 3),
         perk("1479204648718958665", "Game Nights", "Plan game nights with your community.", 4),
         perk("1341586379779604700", "Custom Invite Link", "Pick a link that is easy to remember.", 5),
-    ])
+    ]);
+    list[1]["powerup_metadata"]["deactivation_cooldown_period_days"] = 7.into();
+    list
 }
 
 fn demo_directory_app(path: &str) -> Option<serde_json::Value> {

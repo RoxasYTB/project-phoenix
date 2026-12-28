@@ -1,6 +1,7 @@
 pub mod analytics;
 pub mod automod;
 pub mod boost_layer;
+pub mod boost_perk_modal;
 pub mod boost;
 pub mod boost_powerups;
 pub mod community;
