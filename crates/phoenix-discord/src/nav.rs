@@ -1005,7 +1005,8 @@ fn add_friend_failure(e: &phoenix_api::Error) -> phoenix_backend::rest::add_frie
 }
 
 fn create_invite_request(channel: Id, settings: InviteSettings) -> (String, Value) {
-    let body = json!({ "max_age": settings.max_age, "max_uses": settings.max_uses, "temporary": settings.temporary });
+    let role_ids: Vec<String> = settings.role_ids.iter().map(|r| r.0.to_string()).collect();
+    let body = json!({ "max_age": settings.max_age, "max_uses": settings.max_uses, "temporary": settings.temporary, "flags": settings.flags, "role_ids": role_ids });
     (format!("/channels/{}/invites", sf(channel)), body)
 }
 
@@ -1057,11 +1058,11 @@ mod rel_tests {
     #[test]
     fn create_invite_sends_every_choice_as_is() {
         let check = |settings: InviteSettings| {
-            let (path, body) = create_invite_request(Id(7), settings);
+            let (path, body) = create_invite_request(Id(7), settings.clone());
             assert_eq!(path, "/channels/7/invites");
-            assert_eq!(body, json!({ "max_age": settings.max_age, "max_uses": settings.max_uses, "temporary": settings.temporary }));
+            assert_eq!(body, json!({ "max_age": settings.max_age, "max_uses": settings.max_uses, "temporary": settings.temporary, "flags": 0, "role_ids": [] }));
         };
-        assert_eq!(create_invite_request(Id(7), InviteSettings::default()).1, json!({ "max_age": 604800, "max_uses": 0, "temporary": false }));
+        assert_eq!(create_invite_request(Id(7), InviteSettings::default()).1, json!({ "max_age": 604800, "max_uses": 0, "temporary": false, "flags": 0, "role_ids": [] }));
         assert_eq!(InviteSettings::MAX_AGES, [1800, 3600, 21600, 43200, 86400, 604800, 2592000, 0]);
         assert_eq!(InviteSettings::MAX_USES, [0, 1, 5, 10, 25, 50, 100]);
         for max_age in InviteSettings::MAX_AGES {
@@ -1071,6 +1072,8 @@ mod rel_tests {
             check(InviteSettings { max_uses, ..Default::default() });
         }
         check(InviteSettings { temporary: true, ..Default::default() });
+        let guest = InviteSettings { flags: InviteSettings::GUEST_FLAG, role_ids: vec![Id(5), Id(1_100_000_000_000_000_001)], ..Default::default() };
+        assert_eq!(create_invite_request(Id(7), guest).1, json!({ "max_age": 604800, "max_uses": 0, "temporary": false, "flags": 1, "role_ids": ["5", "1100000000000000001"] }));
     }
 
     #[test]

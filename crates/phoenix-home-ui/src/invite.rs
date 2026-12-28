@@ -3,10 +3,12 @@ use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*,
 };
+use phoenix_api::rest::experiments::{GUEST_VOICE_INVITES, GuildTraits, guild_experiment};
 use phoenix_backend::backend::Backend;
+use phoenix_backend::perms::{ADMINISTRATOR, CONNECT, CREATE_INSTANT_INVITE, MANAGE_ROLES, VIEW_CHANNEL};
 use phoenix_backend::types::home::{InvitePreview, InviteSettings, NavReply, NavRequest, RelationshipKind};
 use phoenix_i18n::t;
-use phoenix_model::{ChannelKind, Id};
+use phoenix_model::{ChannelKind, Id, Role};
 use phoenix_theme::{Palette, c, ca, generated::idx, icons, tok, z};
 use phoenix_ui_kit::controls::{self, BtnKind};
 use phoenix_ui_kit::tag::Tag as _;
@@ -27,6 +29,7 @@ pub trait InviteHost: FriendsHost {
     fn finish_lurking(&mut self, guild: Id, cx: &mut Context<Self>);
     fn guild_removed(&mut self, guild: Id, cx: &mut Context<Self>);
     fn hides_invites(&self) -> bool;
+    fn can_grant_role(&self, guild: Id, role: &Role) -> bool;
     fn render_join_server(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement;
     fn render_guild_template(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement;
 }
@@ -110,13 +113,43 @@ pub fn open_invite_to<H: InviteHost>(app: &mut H, guild: Id, channel: Option<Id>
     nav.invite_request = nav.invite_request.wrapping_add(1);
     let request = nav.invite_request;
     let error = channel.is_none().then(|| t!("invite.no_target"));
-    app.show_overlay(Overlay::InviteLink(InviteDialog::new(guild, channel, request, error)), cx);
+    let mut dialog = InviteDialog::new(guild, channel, request, error);
+    dialog.guest_toggle = channel.is_some_and(|channel| offers_guest_invites(app, guild, channel));
+    app.show_overlay(Overlay::InviteLink(Box::new(dialog)), cx);
     let Some(channel) = channel else { return };
-    generate_invite_link(app, channel, request, InviteSettings::default(), cx);
+    let settings = default_settings(&app.backend().guild_features(guild));
+    generate_invite_link(app, channel, request, settings, cx);
+}
+
+fn default_settings(features: &[String]) -> InviteSettings {
+    let settings = InviteSettings::default();
+    if features.iter().any(|f| f == "HUB") { InviteSettings { max_age: 0, ..settings } } else { settings }
+}
+
+fn guest_invites_allowed(kind: ChannelKind, permissions: Option<u64>, everyone: Option<(u64, u64, u64)>, bucket: i64) -> bool {
+    let limited = everyone.is_some_and(|(base, _, deny)| base & CONNECT == 0 || deny & VIEW_CHANNEL != 0);
+    kind == ChannelKind::Voice && permissions.is_none_or(|p| p & CREATE_INSTANT_INVITE != 0) && !limited && bucket == 1
+}
+
+fn offers_guest_invites<H: InviteHost>(app: &H, guild: Id, channel: Id) -> bool {
+    let Some(kind) = app.channel(channel).map(|c| c.kind) else { return false };
+    let features = app.backend().guild_features(guild);
+    let member_count = app.guilds().iter().find(|g| g.id == guild).and_then(|g| g.member_count);
+    let traits = GuildTraits { id: guild.0, features: &features, member_count };
+    guest_invites_allowed(kind, app.backend().channel_permissions(channel), app.backend().everyone_overwrite(channel), guild_experiment(GUEST_VOICE_INVITES, &traits))
+}
+
+fn assignable_roles(guild: Id, roles: &[Role], can_manage_roles: bool, can_manage: impl Fn(&Role) -> bool) -> Vec<Role> {
+    if !can_manage_roles {
+        return Vec::new();
+    }
+    let mut out: Vec<Role> = roles.iter().filter(|r| r.id != guild && !r.managed && !r.connection && can_manage(r)).cloned().collect();
+    out.sort_by_key(|r| std::cmp::Reverse(r.position));
+    out
 }
 
 fn generate_invite_link<H: InviteHost>(app: &mut H, channel: Id, request: u64, settings: InviteSettings, cx: &mut Context<H>) {
-    app.nav_request(NavRequest::CreateInvite(channel, settings), cx, move |this, res, _| {
+    app.nav_request(NavRequest::CreateInvite(channel, settings.clone()), cx, move |this, res, _| {
         if let Some(Overlay::InviteLink(dialog)) = &mut this.nav_mut().overlay
             && dialog.request == request
         {
@@ -129,17 +162,32 @@ fn generate_invite_link<H: InviteHost>(app: &mut H, channel: Id, request: u64, s
     });
 }
 
+fn dialog_roles<H: InviteHost>(app: &H, guild: Id) -> Vec<Role> {
+    let manages = app.backend().guild_permissions(guild) & (ADMINISTRATOR | MANAGE_ROLES) != 0;
+    assignable_roles(guild, app.guild_roles(guild), manages, |role| app.can_grant_role(guild, role))
+}
+
+fn assignable_now<H: InviteHost>(app: &H) -> Vec<Id> {
+    match &app.nav().overlay {
+        Some(Overlay::InviteLink(dialog)) => dialog_roles(app, dialog.guild).iter().map(|r| r.id).collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn update_invite<H: InviteHost>(app: &mut H, cx: &mut Context<H>, change: impl FnOnce(&mut InviteDialog)) {
+    let assignable = assignable_now(app);
     if let Some(Overlay::InviteLink(dialog)) = &mut app.nav_mut().overlay {
+        dialog.retain_roles(&assignable);
         change(dialog);
         cx.notify();
     }
 }
 
 fn generate_from_settings<H: InviteHost>(app: &mut H, cx: &mut Context<H>) {
+    let assignable = assignable_now(app);
     let Some(Overlay::InviteLink(dialog)) = &mut app.nav_mut().overlay else { return };
     let request = dialog.request;
-    let Some((channel, settings)) = dialog.begin_generate() else { return };
+    let Some((channel, settings)) = dialog.begin_generate(&assignable) else { return };
     generate_invite_link(app, channel, request, settings, cx);
     cx.notify();
 }
@@ -169,8 +217,8 @@ fn uses_label(max_uses: u32) -> SharedString {
     }
 }
 
-fn expiry_text(settings: InviteSettings) -> SharedString {
-    let InviteSettings { max_age, max_uses, .. } = settings;
+fn expiry_text(settings: &InviteSettings) -> SharedString {
+    let InviteSettings { max_age, max_uses, .. } = *settings;
     match (max_age, max_uses) {
         (0, 0) => t!("invite.link_never"),
         (0, _) => t!("invite.link_after", uses = uses_label(max_uses)),
@@ -184,12 +232,13 @@ fn setting_label(text: SharedString) -> gpui::Div {
 }
 
 fn setting_select<H: InviteHost>(
-    draft: InviteSettings,
+    draft: &InviteSettings,
     field: InviteField,
     open: bool,
     cx: &mut Context<H>,
 ) -> gpui::Div {
     let (id, title, selected, values, label): (_, _, _, &[u32], fn(u32) -> SharedString) = match field {
+        InviteField::Roles => return div(),
         InviteField::MaxAge => ("invite-max-age", t!("invite.expire_after"), draft.max_age, &InviteSettings::MAX_AGES, age_label),
         InviteField::MaxUses => ("invite-max-uses", t!("invite.max_uses"), draft.max_uses, &InviteSettings::MAX_USES, uses_label),
     };
@@ -205,17 +254,49 @@ fn setting_select<H: InviteHost>(
             }))))
 }
 
-fn invite_settings<H: InviteHost>(dialog: &InviteDialog, draft: InviteSettings, cx: &mut Context<H>) -> AnyElement {
+fn role_select<H: InviteHost>(draft: &InviteSettings, roles: &[Role], open: bool, disabled: bool, cx: &mut Context<H>) -> gpui::Div {
+    let title = t!("invite.roles");
+    let names: Vec<&str> = roles.iter().filter(|r| draft.role_ids.contains(&r.id)).map(|r| r.name.as_ref()).collect();
+    let value: SharedString = if names.is_empty() { t!("invite.select_roles") } else { names.join(", ").into() };
+    div().flex().flex_col().gap(z(6.))
+        .child(setting_label(title.clone()))
+        .child(controls::select_field("invite-roles", title, value)
+            .when(disabled, |d| d.opacity(0.5))
+            .when(!disabled, |d| d.on_click(cx.listener(|a: &mut H, _, _, cx| update_invite(a, cx, |d| d.toggle_field(InviteField::Roles))))))
+        .when(open && !disabled, |d| d.child(div().id("invite-role-list").max_h(z(160.)).overflow_y_scroll().p(z(8.)).rounded(z(8.))
+            .bg(c(Palette::BG_TERTIARY)).flex().flex_col().gap(z(6.))
+            .children(roles.iter().map(|role| {
+                let id = role.id;
+                div().flex_none().flex().items_center().gap(z(8.))
+                    .child(div().size(z(12.)).flex_none().rounded_full().bg(c(role.color.unwrap_or(Palette::GREY))))
+                    .child(controls::checkbox_option(("invite-role", id.0), role.name.clone(), draft.role_ids.contains(&id)).flex_1()
+                        .on_click(cx.listener(move |a: &mut H, _, _, cx| update_invite(a, cx, |d| d.toggle_role(id)))))
+            }))))
+}
+
+fn setting_switch<H: InviteHost>(id: &'static str, label: SharedString, sub: SharedString, on: bool, disabled: bool, change: fn(&mut InviteDialog), cx: &mut Context<H>) -> gpui::Div {
+    let name = label.clone();
+    div().flex().items_center().gap(z(12.))
+        .child(div().flex_1().min_w_0().flex().flex_col().gap(z(2.))
+            .child(setting_label(label))
+            .child(div().text_xs().text_color(c(Palette::TEXT_MUTED)).child(sub)))
+        .child(phoenix_ui_kit::a11y::named(controls::switch(id, on), gpui::Role::Switch, move || name.clone())
+            .when(disabled, |d| d.opacity(0.5))
+            .when(!disabled, |d| d.on_click(cx.listener(move |a: &mut H, _, _, cx| update_invite(a, cx, change)))))
+}
+
+fn invite_settings<H: InviteHost>(app: &H, dialog: &InviteDialog, draft: &InviteSettings, cx: &mut Context<H>) -> AnyElement {
+    let guild = dialog.guild;
+    let roles = dialog_roles(app, guild);
+    let chosen = roles.iter().any(|r| draft.role_ids.contains(&r.id));
+    let hidden = dialog.hides_temporary();
     let inner = div().p(z(18.)).flex().flex_col().gap(z(12.))
         .child(div().pr(z(28.)).text_size(z(19.)).font_weight(FontWeight::BOLD).child(t!("invite.settings_title")))
         .child(setting_select(draft, InviteField::MaxAge, dialog.open_field == Some(InviteField::MaxAge), cx))
         .child(setting_select(draft, InviteField::MaxUses, dialog.open_field == Some(InviteField::MaxUses), cx))
-        .when(!dialog.manual_approval, |d| d.child(div().flex().items_center().gap(z(12.))
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(z(2.))
-                .child(setting_label(t!("invite.temporary")))
-                .child(div().text_xs().text_color(c(Palette::TEXT_MUTED)).child(t!("invite.temporary_sub"))))
-            .child(phoenix_ui_kit::a11y::named(controls::switch("invite-temporary", draft.temporary), gpui::Role::Switch, || t!("invite.temporary"))
-                .on_click(cx.listener(|a: &mut H, _, _, cx| update_invite(a, cx, InviteDialog::toggle_temporary))))))
+        .when(!roles.is_empty(), |d| d.child(role_select(draft, &roles, dialog.open_field == Some(InviteField::Roles), draft.temporary && !hidden, cx)))
+        .when(!hidden, |d| d.child(setting_switch("invite-temporary", t!("invite.temporary"), t!("invite.temporary_sub"), draft.temporary, chosen, InviteDialog::toggle_temporary, cx)))
+        .when(dialog.guest_toggle, |d| d.child(setting_switch("invite-guest", t!("invite.guest"), t!("invite.guest_sub"), draft.flags & InviteSettings::GUEST_FLAG != 0, false, InviteDialog::toggle_guest, cx)))
         .child(div().flex().justify_end().gap(z(8.))
             .child(controls::button("invite-settings-cancel", t!("common.cancel"), BtnKind::Secondary)
                 .on_click(cx.listener(|a: &mut H, _, _, cx| update_invite(a, cx, InviteDialog::cancel_settings))))
@@ -421,8 +502,8 @@ fn invite_dialog<H: InviteHost>(app: &H, dialog: &InviteDialog, cx: &mut Context
             || rel.nickname.as_ref().is_some_and(|name| name.to_lowercase().contains(&query)))
         .collect();
     friends.sort_by_cached_key(|(rel, user)| rel.nickname.as_ref().unwrap_or(&user.display_name).to_lowercase());
-    if let Some(draft) = dialog.draft {
-        return invite_settings(dialog, draft, cx);
+    if let Some(draft) = &dialog.draft {
+        return invite_settings(app, dialog, draft, cx);
     }
     let can_send = dialog.ready_link().is_some();
     let friend_list = div().id("invite-friends-list").max_h(z(320.)).overflow_y_scroll().flex().flex_col()
@@ -472,7 +553,7 @@ fn invite_dialog<H: InviteHost>(app: &H, dialog: &InviteDialog, cx: &mut Context
                     }
                 }))).when(!can_send, |b| b.opacity(0.55))))
         .when(can_send, |d| d.child(div().flex().flex_wrap().items_center().gap(z(4.)).text_xs().text_color(c(Palette::TEXT_MUTED))
-            .child(expiry_text(dialog.settings))
+            .child(expiry_text(&dialog.settings))
             .child(phoenix_ui_kit::a11y::named(div().id("invite-edit-link"), gpui::Role::Button, || t!("invite.edit_link"))
                 .tag(|| "invite-edit-link".into())
                 .text_color(c(tok(idx::TEXT_LINK)))
@@ -529,5 +610,47 @@ pub fn render<H: InviteHost>(app: &H, ov: &Overlay, window: &mut Window, cx: &mu
             modal("stub-modal", cx, inner)
         }
         Overlay::Topic(_) => div().into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_backend::reducers::members::Hierarchy;
+
+    fn role(id: u64, position: i32, managed: bool, connection: bool) -> Role {
+        Role { id: Id(id), name: "r".into(), color: None, position, hoist: false, icon: None, managed, connection }
+    }
+
+    #[test]
+    fn only_grantable_roles_are_offered() {
+        let roles = [role(1, 0, false, false), role(2, 1, false, false), role(3, 2, true, false), role(4, 3, false, true), role(5, 9, false, false), role(6, 4, false, false)];
+        let ids = |manages| assignable_roles(Id(1), &roles, manages, |r| r.position < 5).iter().map(|r| r.id.0).collect::<Vec<_>>();
+        assert_eq!(ids(true), [6, 2]);
+        assert!(ids(false).is_empty());
+    }
+
+    #[test]
+    fn an_unloaded_member_is_offered_no_role() {
+        let roles = [role(2, 1, false, false), role(5, 9, false, false)];
+        let h = Hierarchy { me: Id(7), owner: Some(Id(9)), roles: Some(&roles), members: None };
+        assert!(assignable_roles(Id(1), &roles, true, |r| h.can_grant_role(None, r)).is_empty());
+    }
+
+    #[test]
+    fn guest_invites_need_the_experiment_and_an_open_voice_channel() {
+        let open = Some((CONNECT, 0, 0));
+        assert!(guest_invites_allowed(ChannelKind::Voice, None, open, 1));
+        assert!(!guest_invites_allowed(ChannelKind::Voice, None, open, 0));
+        assert!(!guest_invites_allowed(ChannelKind::Stage, None, open, 1));
+        assert!(!guest_invites_allowed(ChannelKind::Voice, Some(0), open, 1));
+        assert!(!guest_invites_allowed(ChannelKind::Voice, None, Some((0, 0, 0)), 1));
+        assert!(!guest_invites_allowed(ChannelKind::Voice, None, Some((CONNECT, 0, VIEW_CHANNEL)), 1));
+    }
+
+    #[test]
+    fn hub_invites_never_expire_by_default() {
+        assert_eq!(default_settings(&["HUB".into()]).max_age, 0);
+        assert_eq!(default_settings(&[]).max_age, 604800);
     }
 }

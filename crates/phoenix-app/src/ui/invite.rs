@@ -33,6 +33,10 @@ impl InviteHost for PhoenixApp {
         crate::streamer::hides_invites(&self.prefs.local)
     }
 
+    fn can_grant_role(&self, guild: Id, role: &crate::model::Role) -> bool {
+        crate::actions::user::can_grant_role(self, guild, role)
+    }
+
     fn render_join_server(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         crate::ui::add_server::render_modal(self, window, cx)
     }

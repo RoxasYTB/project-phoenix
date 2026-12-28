@@ -209,6 +209,10 @@ pub fn can_manage_user(app: &PhoenixApp, guild: Id, user: Id) -> bool {
     hierarchy(app, guild).can_manage_user(user)
 }
 
+pub fn can_grant_role(app: &PhoenixApp, guild: Id, role: &crate::model::Role) -> bool {
+    hierarchy(app, guild).can_grant_role(app.backend.my_role_ids(guild).as_deref(), role)
+}
+
 pub fn can_manage_role(app: &PhoenixApp, guild: Id, role: &crate::model::Role) -> bool {
     hierarchy(app, guild).can_manage_role(role)
 }

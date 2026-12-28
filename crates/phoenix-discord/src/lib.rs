@@ -1155,6 +1155,12 @@ impl Backend for DiscordBackend {
         Some(convert::membership(me, &*s.cache.member(sf(guild), me)?))
     }
 
+    fn my_role_ids(&self, guild: Id) -> Option<Vec<Id>> {
+        let s = self.inner.session().ok()?;
+        let me = s.cache.current_user()?.id;
+        Some(s.cache.member(sf(guild), me)?.roles.iter().map(|r| Id(r.0)).collect())
+    }
+
     fn guild_incidents(&self, guild: Id) -> Option<phoenix_api::models::IncidentsData> {
         let s = self.inner.session().ok()?;
         s.cache.guild(sf(guild))?.properties.incidents_data.clone()

@@ -40,12 +40,14 @@ pub struct InviteDialog {
     pub open_field: Option<InviteField>,
     pub generating: bool,
     pub manual_approval: bool,
+    pub guest_toggle: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InviteField {
     MaxAge,
     MaxUses,
+    Roles,
 }
 
 impl InviteDialog {
@@ -64,6 +66,7 @@ impl InviteDialog {
             open_field: None,
             generating: channel.is_some(),
             manual_approval: false,
+            guest_toggle: false,
         }
     }
 
@@ -76,7 +79,7 @@ impl InviteDialog {
 
     pub fn edit_settings(&mut self) {
         if self.ready_link().is_some() {
-            self.draft = Some(self.settings);
+            self.draft = Some(self.settings.clone());
             self.open_field = None;
             self.send_error = None;
         }
@@ -96,20 +99,55 @@ impl InviteDialog {
         match self.open_field.take() {
             Some(InviteField::MaxAge) => draft.max_age = value,
             Some(InviteField::MaxUses) => draft.max_uses = value,
-            None => {}
+            Some(InviteField::Roles) | None => {}
         }
     }
 
     pub fn toggle_temporary(&mut self) {
-        if let Some(draft) = &mut self.draft {
+        if let Some(draft) = &mut self.draft
+            && draft.role_ids.is_empty()
+        {
             draft.temporary = !draft.temporary;
         }
     }
 
-    pub fn begin_generate(&mut self) -> Option<(Id, InviteSettings)> {
+    pub fn hides_temporary(&self) -> bool {
+        self.manual_approval || self.guest_toggle
+    }
+
+    pub fn toggle_role(&mut self, role: Id) {
+        let hidden = self.hides_temporary();
+        if let Some(draft) = &mut self.draft
+            && (hidden || !draft.temporary)
+        {
+            match draft.role_ids.iter().position(|r| *r == role) {
+                Some(i) => {
+                    draft.role_ids.remove(i);
+                }
+                None => draft.role_ids.push(role),
+            }
+        }
+    }
+
+    pub fn toggle_guest(&mut self) {
+        if self.guest_toggle
+            && let Some(draft) = &mut self.draft
+        {
+            draft.flags ^= InviteSettings::GUEST_FLAG;
+        }
+    }
+
+    pub fn retain_roles(&mut self, assignable: &[Id]) {
+        if let Some(draft) = &mut self.draft {
+            draft.role_ids.retain(|r| assignable.contains(r));
+        }
+    }
+
+    pub fn begin_generate(&mut self, assignable: &[Id]) -> Option<(Id, InviteSettings)> {
         let channel = self.channel?;
+        self.retain_roles(assignable);
         let mut settings = self.draft.take()?;
-        settings.temporary &= !self.manual_approval;
+        settings.temporary &= !self.hides_temporary();
         self.open_field = None;
         self.generating = true;
         Some((channel, settings))
@@ -136,7 +174,7 @@ impl InviteDialog {
 pub enum Overlay {
     JoinServer,
     GuildTemplate,
-    InviteLink(InviteDialog),
+    InviteLink(Box<InviteDialog>),
     LeaveGuild(Id),
     Stub(SharedString),
     Topic(Id),
@@ -361,13 +399,13 @@ mod invite_dialog_tests {
         dialog.toggle_field(InviteField::MaxUses);
         dialog.choose(5);
         dialog.toggle_temporary();
-        let wanted = InviteSettings { max_age: 3600, max_uses: 5, temporary: true };
-        assert_eq!(dialog.begin_generate(), Some((Id(2), wanted)));
-        assert_eq!(dialog.begin_generate(), None);
+        let wanted = InviteSettings { max_age: 3600, max_uses: 5, temporary: true, ..Default::default() };
+        assert_eq!(dialog.begin_generate(&[]), Some((Id(2), wanted.clone())));
+        assert_eq!(dialog.begin_generate(&[]), None);
         assert_eq!(dialog.ready_link(), None);
         dialog.edit_settings();
-        assert_eq!(dialog.begin_generate(), None);
-        dialog.finish_generate(wanted, Ok(("https://discord.gg/second".into(), false)));
+        assert_eq!(dialog.begin_generate(&[]), None);
+        dialog.finish_generate(wanted.clone(), Ok(("https://discord.gg/second".into(), false)));
         assert_eq!(dialog.ready_link().map(|l| l.as_ref()), Some("https://discord.gg/second"));
         assert_eq!(dialog.settings, wanted);
         assert!(dialog.sent.is_empty());
@@ -379,10 +417,10 @@ mod invite_dialog_tests {
         dialog.edit_settings();
         dialog.toggle_temporary();
         dialog.cancel_settings();
-        assert_eq!(dialog.begin_generate(), None);
+        assert_eq!(dialog.begin_generate(&[]), None);
         dialog.edit_settings();
         dialog.toggle_temporary();
-        let (_, settings) = dialog.begin_generate().unwrap();
+        let (_, settings) = dialog.begin_generate(&[]).unwrap();
         dialog.finish_generate(settings, Err("refused".into()));
         assert_eq!(dialog.ready_link().map(|l| l.as_ref()), Some("https://discord.gg/first"));
         assert_eq!(dialog.settings, InviteSettings::default());
@@ -395,6 +433,46 @@ mod invite_dialog_tests {
         dialog.manual_approval = true;
         dialog.edit_settings();
         dialog.toggle_temporary();
-        assert!(!dialog.begin_generate().unwrap().1.temporary);
+        assert!(!dialog.begin_generate(&[]).unwrap().1.temporary);
+    }
+
+    #[test]
+    fn roles_and_temporary_membership_exclude_each_other() {
+        let mut dialog = ready();
+        dialog.edit_settings();
+        dialog.toggle_role(Id(5));
+        dialog.toggle_role(Id(6));
+        dialog.toggle_role(Id(5));
+        dialog.toggle_temporary();
+        dialog.toggle_guest();
+        let settings = dialog.begin_generate(&[Id(5), Id(6)]).unwrap().1;
+        assert_eq!((settings.role_ids, settings.temporary, settings.flags), (vec![Id(6)], false, 0));
+        let mut dialog = ready();
+        dialog.edit_settings();
+        dialog.toggle_temporary();
+        dialog.toggle_role(Id(5));
+        assert!(dialog.begin_generate(&[Id(5), Id(6)]).unwrap().1.role_ids.is_empty());
+        let mut dialog = ready();
+        dialog.guest_toggle = true;
+        dialog.edit_settings();
+        dialog.toggle_temporary();
+        dialog.toggle_guest();
+        let settings = dialog.begin_generate(&[Id(5), Id(6)]).unwrap().1;
+        assert_eq!((settings.temporary, settings.flags), (false, InviteSettings::GUEST_FLAG));
+    }
+
+    #[test]
+    fn a_role_that_became_forbidden_is_not_sent() {
+        let mut dialog = ready();
+        dialog.edit_settings();
+        dialog.toggle_role(Id(5));
+        dialog.toggle_role(Id(6));
+        assert_eq!(dialog.begin_generate(&[Id(6)]).unwrap().1.role_ids, vec![Id(6)]);
+        let mut dialog = ready();
+        dialog.edit_settings();
+        dialog.toggle_role(Id(5));
+        dialog.retain_roles(&[]);
+        dialog.toggle_temporary();
+        assert!(dialog.begin_generate(&[]).unwrap().1.temporary);
     }
 }

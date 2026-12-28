@@ -166,21 +166,24 @@ pub struct Membership {
     pub joined_at: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InviteSettings {
     pub max_age: u32,
     pub max_uses: u32,
     pub temporary: bool,
+    pub flags: u32,
+    pub role_ids: Vec<Id>,
 }
 
 impl InviteSettings {
     pub const MAX_AGES: [u32; 8] = [1800, 3600, 21600, 43200, 86400, 604800, 2_592_000, 0];
     pub const MAX_USES: [u32; 7] = [0, 1, 5, 10, 25, 50, 100];
+    pub const GUEST_FLAG: u32 = 1;
 }
 
 impl Default for InviteSettings {
     fn default() -> Self {
-        Self { max_age: 604800, max_uses: 0, temporary: false }
+        Self { max_age: 604800, max_uses: 0, temporary: false, flags: 0, role_ids: Vec::new() }
     }
 }
 

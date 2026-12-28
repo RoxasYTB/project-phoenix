@@ -1526,6 +1526,10 @@ impl Backend for MockBackend {
                 let mut link = format!("https://discord.gg/phoenix{}", channel.0);
                 if settings != Default::default() {
                     link.push_str(&format!("a{}u{}t{}", settings.max_age, settings.max_uses, u8::from(settings.temporary)));
+                    if settings.flags != 0 || !settings.role_ids.is_empty() {
+                        let roles: Vec<String> = settings.role_ids.iter().map(|r| r.0.to_string()).collect();
+                        link.push_str(&format!("f{}r{}", settings.flags, roles.join("-")));
+                    }
                 }
                 NavReply::CreatedInvite { link: link.into(), manual_approval: false }
             }),
@@ -1565,6 +1569,11 @@ impl Backend for MockBackend {
 
     fn user_experiments(&self) -> BoxFuture<Vec<(u32, i64)>> {
         let list = parity::experiments();
+        if std::env::var_os("PHX_MOCK_GUEST_INVITES").is_some() {
+            use phoenix_api::rest::experiments::{GUEST_VOICE_INVITES, murmur3, set_guild};
+            let entry = serde_json::json!([[murmur3(GUEST_VOICE_INVITES), null, 0, [[[[1, [{"s": 0, "e": 10000}]]], []]], [], [], null, null, 0, 0]]);
+            set_guild(Some(&entry));
+        }
         Box::pin(async move { Ok(list) })
     }
     fn voice_regions(&self) -> BoxFuture<Vec<(gpui::SharedString, gpui::SharedString)>> {
