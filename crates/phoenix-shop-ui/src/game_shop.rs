@@ -190,6 +190,10 @@ pub fn parse_storefront(v: &Value) -> Option<Storefront> {
     })
 }
 
+fn top_cover(url: SharedString, width: f32, height: f32) -> gpui::Img {
+    img(url).absolute().top_0().left_0().w(z(width)).min_h(z(height)).object_fit(gpui::ObjectFit::Cover)
+}
+
 pub fn store_asset(app: u64, asset: u64, size: u32) -> SharedString {
     format!("https://cdn.discordapp.com/app-assets/{app}/store/{asset}.webp?size={size}").into()
 }
@@ -342,7 +346,7 @@ fn shop_items(shops: &[GameShop], current: Option<u64>) -> Vec<phoenix_ui_kit::c
                 None => div().size(z(20.)).flex_none().into_any_element(),
             };
             let label: SharedString = g.name.clone();
-            MenuItem::Leading { label, leading, subtext: None, trailing: (current == Some(id)).then(|| phoenix_theme::icons::path("check")), on_click: Some(on_click) }
+            MenuItem::Leading { label, leading, subtext: None, trailing: (current == Some(id)).then(|| phoenix_theme::icons::path("check-small")), on_click: Some(on_click) }
         })
         .collect()
 }
@@ -751,8 +755,9 @@ pub fn render<H: ShopHost>(app: &mut H, shops: &[GameShop], orbs: Option<u64>, w
             .left_0()
             .right(z(GUTTER))
             .h(z(HERO_H))
+            .overflow_hidden()
             .node("image", || "game-shop-background".into())
-            .child(img(store_asset(front.app, a, 2048)).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover))
+            .child(top_cover(store_asset(front.app, a, 2048), width, HERO_H))
             .child(fade(0., 0.6, 0.4, 0.4))
             .child(fade(0.6, 0.2, 0.4, 0.6))
             .child(fade(0.8, 0.2, 0.6, 1.))
@@ -764,7 +769,8 @@ pub fn render<H: ShopHost>(app: &mut H, shops: &[GameShop], orbs: Option<u64>, w
             .left_0()
             .right(z(GUTTER))
             .h(z(BG_MAX_H))
-            .child(img(store_asset(front.app, a, 2048)).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover).opacity(0.5))
+            .overflow_hidden()
+            .child(top_cover(store_asset(front.app, a, 2048), width, BG_MAX_H).opacity(0.5))
             .child(div().absolute().top_0().left_0().right_0().h(z(BG_FADE)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(bg_color.opacity(0.), 0.), gpui::linear_color_stop(bg_color, 1.))))
             .child(div().absolute().top(z(BG_FADE)).left_0().right_0().bottom_0().bg(bg_color))
     }));
@@ -827,7 +833,7 @@ mod tests {
         let marks = |current| {
             shop_items(&[shop(1), shop(2)], current)
                 .into_iter()
-                .map(|i| matches!(i, MenuItem::Leading { trailing: Some(t), .. } if t == phoenix_theme::icons::path("check")))
+                .map(|i| matches!(i, MenuItem::Leading { trailing: Some(t), .. } if t == phoenix_theme::icons::path("check-small")))
                 .collect::<Vec<_>>()
         };
         assert_eq!(marks(Some(2)), vec![false, true]);

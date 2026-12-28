@@ -171,7 +171,7 @@ pub fn shift_month(d: NaiveDate, by: i32) -> NaiveDate {
 }
 
 pub fn week_starts_sunday() -> bool {
-    phoenix_i18n::locale() == "en"
+    phoenix_i18n::week_starts_sunday(phoenix_i18n::locale())
 }
 
 pub fn month_grid(month: NaiveDate, sunday: bool) -> Vec<Vec<NaiveDate>> {

@@ -133,6 +133,10 @@ pub fn locale() -> &'static str {
     languages::LANGUAGES[current().load(Ordering::Relaxed)].code
 }
 
+pub fn week_starts_sunday(code: &str) -> bool {
+    matches!(code, "en-US" | "hi" | "ja" | "ko" | "pt-BR" | "th")
+}
+
 pub fn is_rtl() -> bool {
     intl::data(locale()).rtl
 }
@@ -266,6 +270,16 @@ pub fn ago_short(secs: i64) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weeks_start_like_the_client_date_locales() {
+        for code in ["en-US", "hi", "ja", "ko", "pt-BR", "th"] {
+            assert!(super::week_starts_sunday(code), "{code}");
+        }
+        for code in ["en-GB", "fr", "de", "es-ES", "zh-CN", "zh-TW", "ru", "en"] {
+            assert!(!super::week_starts_sunday(code), "{code}");
+        }
+    }
 
     #[test]
     fn every_english_key_exists_in_french() {

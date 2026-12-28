@@ -894,6 +894,12 @@ saturate matrices), `backdrop_blur::tests` (region rounding and clamping), wgpu
 - **What.** Read-only counters, published by the `state` tool of the automation under `memory`. Atlas: bytes of the existing textures and bytes the allocator counts as taken, per kind, plus pending uploads. The bucketed allocator frees space only when a whole bucket empties, so `used` can exceed the live tiles. Image assets: nominal decoded size and the pixels still in memory. The DirectX atlas reports zero.
 - **Tests.** `stats_follow_textures_tiles_and_pending_uploads` in `wgpu_atlas.rs`.
 
+## 40. Spelling squiggle shaped like Chromium (`src/window.rs` `Window::underline_bounds`, wgpu `shaders.wgsl` `fs_underline`, Windows `shaders.hlsl` `underline_fragment`)
+
+- **Why.** The wavy underline tied its period and amplitude to a box of 3 × the thickness: a 1 px line waved every 9 px and stayed flatter than in the client.
+- **What.** Outside macOS the box is 6 × the thickness and starts one thickness higher, in the gap under the baseline. The shaders draw a period of 7.2 × the thickness and an amplitude of 2.1 × the thickness, so a 1 px squiggle inks from 0.4 to 5.6 px under the baseline. The Metal shader is not vendored: macOS keeps the previous geometry. Straight underlines do not change.
+- **Tests.** `test_underline_exclusions_preserve_device_geometry` in `window.rs`.
+
 ## Running the vendored tests
 
 The lib tests of both crates run from a small test-only workspace, `vendor/Cargo.toml`
@@ -1049,6 +1055,6 @@ Rev: `5ca1e8fb8` (`gpui-svg-blur` branch of origin), on top of `e3a3b9087`.
 - **What.** `first_frame` copies frame 0 from the resident pixels, or decodes it alone from the encoded bytes (`with_first_frame_redecode`), without keeping anything. Without such a source, or if it fails or gives another size, the full decode is used.
 - **Tests.** `first_frame_of_freed_pixels_decodes_only_that_frame`, `the_first_frame_of_a_gif_matches_the_full_decode` and `first_frame_falls_back_to_a_full_decode` in `assets.rs`, `a_still_of_freed_pixels_decodes_one_frame` in `lru.rs`.
 
-## 38. Large animations are decoded as they play (`src/image_stream.rs`, `src/platform.rs` `releasable_image`, `src/assets.rs` `RenderImage::streamed`, `src/elements/img.rs`, `src/window.rs` `Window::play_image`)
+## 39. Large animations are decoded as they play (`src/image_stream.rs`, `src/platform.rs` `releasable_image`, `src/assets.rs` `RenderImage::streamed`, `src/elements/img.rs`, `src/window.rs` `Window::play_image`)
 
 A GIF or animated WebP whose full decode passes 1 MiB, with more than 4 frames of at most 4 MiB each, keeps its first, shown and next frames only. One thread, `phoenix-anim`, owns the decoders (`image::Frames` is not `Send`) and decodes one frame ahead; nothing is decoded on the paint path. The clock lives in the image: it moves when an `img` with an id paints it in sight, in an active window, without reduced motion, so every element of one image shows the same frame. An `img` without an id paints the first frame. A frame that is not ready keeps the current one and looks again 10 ms later: the decoder thread wakes nothing, which the test scheduler would refuse. Every frame reuses one atlas tile (`get_or_replace_stream`); an atlas without `update` keeps one tile per frame as before. `RenderImage::as_bytes` still decodes every frame. `RenderImage::new` never streams, and wasm keeps the full decode.

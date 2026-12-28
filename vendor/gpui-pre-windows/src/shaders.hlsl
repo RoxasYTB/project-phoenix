@@ -1105,8 +1105,8 @@ UnderlineVertexOutput underline_vertex(uint vertex_id: SV_VertexID, uint instanc
 }
 
 float4 underline_fragment(UnderlineFragmentInput input): SV_Target {
-    const float WAVE_FREQUENCY = 2.0;
-    const float WAVE_HEIGHT_RATIO = 0.8;
+    const float WAVE_PERIOD_RATIO = 7.2;
+    const float WAVE_HEIGHT_RATIO = 2.1;
 
     Underline underline = underlines[input.underline_id];
     if (underline.wavy) {
@@ -1114,7 +1114,7 @@ float4 underline_fragment(UnderlineFragmentInput input): SV_Target {
         float2 origin = underline.bounds.origin;
 
         float2 st = ((input.position.xy - origin) / underline.bounds.size.y) - float2(0., 0.5);
-        float frequency = (M_PI_F * WAVE_FREQUENCY * underline.thickness) / underline.bounds.size.y;
+        float frequency = (M_PI_F * 2.0 * underline.bounds.size.y) / (underline.thickness * WAVE_PERIOD_RATIO);
         float amplitude = (underline.thickness * WAVE_HEIGHT_RATIO) / underline.bounds.size.y;
 
         float sine = sin(st.x * frequency) * amplitude;

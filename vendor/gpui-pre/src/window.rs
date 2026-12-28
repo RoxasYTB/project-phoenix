@@ -3712,13 +3712,17 @@ impl Window {
     ) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
         let thickness = self.snap_stroke(style.thickness);
-        let height = if style.wavy {
-            ScaledPixels(thickness.0 * 3.)
+        let (height, rise) = if !style.wavy {
+            (thickness, ScaledPixels(0.))
+        } else if cfg!(target_os = "macos") {
+            (ScaledPixels(thickness.0 * 3.), ScaledPixels(0.))
         } else {
-            thickness
+            (ScaledPixels(thickness.0 * 6.), thickness)
         };
+        let mut origin = origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor)));
+        origin.y -= rise;
         Bounds {
-            origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
+            origin,
             size: size(self.snap_stroke(width), height),
         }
     }
@@ -10720,12 +10724,16 @@ mod tests {
                                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                                 wavy,
                             };
+                            let tall = wavy && !cfg!(target_os = "macos");
+                            let rise = if tall { stroke(thickness) } else { ScaledPixels(0.) };
+                            let factor = match (wavy, tall) {
+                                (false, _) => 1.,
+                                (true, false) => 3.,
+                                (true, true) => 6.,
+                            };
                             let bounds = Bounds::new(
-                                point(snap(origin), snap(-origin)),
-                                size(
-                                    stroke(width),
-                                    stroke(thickness) * if wavy { 3. } else { 1. },
-                                ),
+                                point(snap(origin), snap(-origin) - rise),
+                                size(stroke(width), stroke(thickness) * factor),
                             );
                             let origin = point(px(origin as f32 / 4.), px(-origin as f32 / 4.));
                             let width = px(width as f32 / 4.);

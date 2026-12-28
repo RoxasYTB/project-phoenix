@@ -745,7 +745,7 @@ pub fn calendar_box<H: AppHost>(spec: CalSpec, on_month: OnMonth, on_day: OnDay<
     let rule = if light { c(tok(idx::PRIMARY_200)).opacity(0.2) } else { c(tok(idx::PRIMARY_800)).opacity(0.3) };
     let ink = c(tok(if light { idx::PRIMARY_500 } else { idx::PRIMARY_100 }));
     let now = today();
-    let sunday_first = phoenix_i18n::locale() == "en";
+    let sunday_first = phoenix_i18n::week_starts_sunday(phoenix_i18n::locale());
     let mut weeks = month_weeks(month, sunday_first);
     while six && weeks.len() < 6 {
         let Some(last) = weeks.last().map(|w| w[6]) else { break };
@@ -905,7 +905,7 @@ pub fn calendar_box<H: AppHost>(spec: CalSpec, on_month: OnMonth, on_day: OnDay<
 }
 
 fn calendar_h(month: NaiveDate) -> f32 {
-    let weeks = month_weeks(month, phoenix_i18n::locale() == "en").len();
+    let weeks = month_weeks(month, phoenix_i18n::week_starts_sunday(phoenix_i18n::locale())).len();
     2. + 40. + 51. + 23. + 40. * weeks as f32
 }
 
