@@ -7703,6 +7703,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "tracing-subscriber",
  "zbus 5.19.0",
 ]
 

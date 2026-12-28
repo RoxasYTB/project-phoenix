@@ -370,6 +370,53 @@ async fn a_created_account_that_cannot_log_in_says_so() {
     assert_eq!(res.err(), Some(phoenix_backend::types::auth::RegisterFailure::Message(message)));
 }
 
+#[derive(Clone, Default)]
+struct Journal(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Journal {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_refused_registration_is_journaled_without_personal_data() {
+    let refusal = r#"{"message":"Invalid Form Body","code":50035,"errors":{"email":{"_errors":[{"code":"EMAIL_ALREADY_REGISTERED","message":"server text new@phoenix.test"}]},"username":{"_errors":[{"code":"newuser is taken","message":"x"}]}}}"#;
+    let (rest, requests) = register_server("200 OK", ("400 Bad Request", refusal), Duration::ZERO).await;
+    let b = backend(rest, String::new(), Arc::new(Accounts::default()));
+    let journal = Journal::default();
+    let writer = journal.clone();
+    let subscriber = tracing_subscriber::fmt().with_ansi(false).with_max_level(tracing::Level::WARN).with_writer(move || writer.clone()).finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    assert!(crate::account::create_account(&b.inner, &registration()).await.is_err());
+    drop(guard);
+    assert_eq!(posts(&requests), 1);
+    let log = String::from_utf8(journal.0.lock().clone()).unwrap();
+    let log = phoenix_base::logging::redact(&log);
+    for kept in [
+        "status 400 code 50035",
+        "fields=email/EMAIL_ALREADY_REGISTERED,username/?",
+        "email filled",
+        "password filled",
+        "global_name empty",
+        "invite null",
+        "phone_token absent",
+        "guild_template_code absent",
+        "promotional_email_opt_in absent",
+        "fingerprint filled",
+        "fp_header same",
+    ] {
+        assert!(log.contains(kept), "{kept} missing from {log}");
+    }
+    for secret in ["new@phoenix.test", "newuser", "correct horse", "2000-01-02", "fp.test", "server text", "Invalid Form Body"] {
+        assert!(!log.contains(secret), "{secret} leaked");
+    }
+}
+
 fn posts(requests: &Requests) -> usize {
     requests.lock().iter().filter(|r| r.0.starts_with("post /auth/register ")).count()
 }

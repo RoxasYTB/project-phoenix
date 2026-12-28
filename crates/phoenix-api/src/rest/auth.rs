@@ -15,13 +15,15 @@ pub struct RegisterBody<'a> {
     pub fingerprint: &'a str,
     pub email: &'a str,
     pub username: &'a str,
-    pub global_name: Option<&'a str>,
+    pub global_name: &'a str,
     pub password: &'a str,
     pub invite: Option<&'a str>,
     pub consent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub phone_token: Option<&'a str>,
     pub date_of_birth: &'a str,
     pub gift_code_sku_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub guild_template_code: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub promotional_email_opt_in: Option<bool>,
@@ -601,7 +603,7 @@ mod tests {
             fingerprint: "fp",
             email: "a@b.c",
             username: "name",
-            global_name: None,
+            global_name: "",
             password: "pw",
             invite: None,
             consent: true,
@@ -616,7 +618,7 @@ mod tests {
     #[test]
     fn the_registration_body_keeps_the_client_order() {
         let mut body = register_body();
-        let base = r#"{"fingerprint":"fp","email":"a@b.c","username":"name","global_name":null,"password":"pw","invite":null,"consent":true,"phone_token":null,"date_of_birth":"2000-01-02","gift_code_sku_id":null,"guild_template_code":null"#;
+        let base = r#"{"fingerprint":"fp","email":"a@b.c","username":"name","global_name":"","password":"pw","invite":null,"consent":true,"date_of_birth":"2000-01-02","gift_code_sku_id":null"#;
         assert_eq!(serde_json::to_string(&body).unwrap(), format!("{base}}}"));
         body.promotional_email_opt_in = Some(false);
         assert_eq!(serde_json::to_string(&body).unwrap(), format!(r#"{base},"promotional_email_opt_in":false}}"#));

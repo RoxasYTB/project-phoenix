@@ -214,7 +214,72 @@ fn register_failure(e: ApiError) -> RegisterFailure {
     }
 }
 
-async fn create_account(inner: &Inner, req: &RegisterRequest) -> Result<Secret, RegisterFailure> {
+fn journal_name(name: &str, allowed: fn(char) -> bool) -> &str {
+    if !name.is_empty() && name.len() <= 64 && name.chars().all(allowed) { name } else { "?" }
+}
+
+fn register_refusal(e: &ApiError, body: &RegisterBody, header_fp: Option<&str>, cookies: &[String]) -> String {
+    let (status, reply) = match e {
+        ApiError::Api { status, body, .. } => (status.to_string(), Some(body)),
+        ApiError::CaptchaRequired { body, .. } => ("captcha".to_owned(), Some(body)),
+        ApiError::RateLimited { .. } => ("429".to_owned(), None),
+        ApiError::Http(_) => ("network".to_owned(), None),
+        _ => ("unreadable".to_owned(), None),
+    };
+    let code = reply.map_or(0, |r| r.code);
+    let mut fields = Vec::new();
+    if let Some(errors) = reply.and_then(|r| r.errors.as_ref()?.as_object()) {
+        for (field, value) in errors {
+            let list = if field == "_errors" { value.as_array() } else { value.get("_errors").and_then(|v| v.as_array()) };
+            let field = journal_name(field, |c| c.is_ascii_lowercase() || c == '_');
+            for error in list.into_iter().flatten() {
+                let code = error.get("code").and_then(|c| c.as_str()).unwrap_or_default();
+                let code = journal_name(code, |c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+                fields.push(format!("{field}/{code}"));
+            }
+        }
+    }
+    let sent = serde_json::to_value(body).unwrap_or_default();
+    let shape: Vec<String> = [
+        "fingerprint",
+        "email",
+        "username",
+        "global_name",
+        "password",
+        "invite",
+        "consent",
+        "phone_token",
+        "date_of_birth",
+        "gift_code_sku_id",
+        "guild_template_code",
+        "promotional_email_opt_in",
+    ]
+    .iter()
+    .map(|key| {
+        let state = match sent.get(key) {
+            None => "absent",
+            Some(serde_json::Value::Null) => "null",
+            Some(serde_json::Value::String(s)) if s.is_empty() => "empty",
+            Some(_) => "filled",
+        };
+        format!("{key} {state}")
+    })
+    .collect();
+    let header = match header_fp {
+        None => "absent",
+        Some(fp) if fp == body.fingerprint => "same",
+        Some(_) => "different",
+    };
+    let cookies: Vec<&str> = cookies.iter().map(|c| journal_name(c, |c| c.is_ascii_alphanumeric() || c == '_' || c == '-')).collect();
+    format!(
+        "register refused: status {status} code {code} fields={} body [{}] fp_header {header} cookies [{}]",
+        fields.join(","),
+        shape.join(", "),
+        cookies.join(",")
+    )
+}
+
+pub(super) async fn create_account(inner: &Inner, req: &RegisterRequest) -> Result<Secret, RegisterFailure> {
     let rest = inner.register_client();
     let fingerprint = tokio::time::timeout(LOCATION_TIMEOUT, rest.ensure_fingerprint()).await.ok().flatten();
     let Some(fingerprint) = fingerprint else {
@@ -225,7 +290,7 @@ async fn create_account(inner: &Inner, req: &RegisterRequest) -> Result<Secret, 
         fingerprint: &fingerprint,
         email: &req.email,
         username: &req.username,
-        global_name: Some(req.global_name.as_str()).filter(|n| !n.is_empty()),
+        global_name: &req.global_name,
         password: &req.password,
         invite: None,
         consent: req.consent,
@@ -235,7 +300,10 @@ async fn create_account(inner: &Inner, req: &RegisterRequest) -> Result<Secret, 
         guild_template_code: None,
         promotional_email_opt_in: req.promotional_email_opt_in,
     };
-    rest.register(&body).await.map(Secret::new).map_err(register_failure)
+    rest.register(&body).await.map(Secret::new).map_err(|e| {
+        tracing::warn!("{}", register_refusal(&e, &body, rest.fingerprint().as_deref(), &rest.cookie_names()));
+        register_failure(e)
+    })
 }
 
 impl DiscordBackend {
