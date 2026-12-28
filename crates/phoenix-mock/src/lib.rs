@@ -1570,8 +1570,8 @@ impl Backend for MockBackend {
             serde_json::json!({"100": ["9001"]})
         } else if path.starts_with("/application-directory-static/categories") {
             serde_json::json!([{"id": 4, "name": "Entertainment"}, {"id": 6, "name": "Games"}, {"id": 8, "name": "Moderation and Tools"}, {"id": 9, "name": "Social"}, {"id": 10, "name": "Utilities"}])
-        } else if path.starts_with("/application-directory-static/search?query=&") {
-            serde_json::json!({"results": [{"type": 1, "data": {"id": "9001", "name": "Pixel Garden", "description": "Grow a shared garden with friends."}}], "num_pages": 1})
+        } else if path.starts_with("/application-directory-static/search?") {
+            demo_directory_search(&path)
         } else if path == "/applications/9001/store-layout" {
             serde_json::json!({"subscriptions": [{"id": "1", "summary": {"default": "Extra plots every month."}, "sku": {"name": "Gardener", "flags": 256}}],
                 "otps": [{"id": "2", "summary": {"default": "A packet of rare seeds."}, "sku": {"name": "Seed pack", "price": {"amount": 199, "currency": "eur"}}}]})
@@ -2789,6 +2789,14 @@ impl Backend for MockBackend {
         self.inner.lock().ok()?.arrivals.get(&guild).copied()
     }
 
+    fn guild_discovery(&self, guild: Id) -> (String, Option<String>) {
+        if self.guild_features(guild).iter().any(|f| f == "HUB") {
+            (phoenix_i18n::t!("discovery.hub.note").to_string(), None)
+        } else {
+            Default::default()
+        }
+    }
+
     fn guild_features(&self, guild: Id) -> Vec<String> {
         let mut f = vec!["COMMUNITY".to_owned()];
         if let Some(m) = self.my_membership(guild) {
@@ -3148,6 +3156,15 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
     }
     arm_before_main
 };
+
+fn demo_directory_search(path: &str) -> serde_json::Value {
+    let page: u64 = path.split("&page=").nth(1).and_then(|p| p.split('&').next()?.parse().ok()).unwrap_or(1);
+    let names = ["Pixel Garden", "Word Ladder", "Tiny Racers", "Watch Party", "Hex Tiles", "Sudoku Club", "Block Drop"];
+    let results: Vec<serde_json::Value> = (0..48)
+        .map(|n| serde_json::json!({"type": 1, "data": {"id": (9001 + n % 7).to_string(), "name": format!("{} {page}.{}", names[n % 7], n + 1), "description": "Grow a shared garden with friends."}}))
+        .collect();
+    serde_json::json!({"results": results, "num_pages": 5, "result_count": 221, "counts_by_category": {"4": 63, "6": 118, "9": 27, "10": 13}})
+}
 
 fn demo_directory_app(path: &str) -> Option<serde_json::Value> {
     let rest = path.strip_prefix("/application-directory-static/applications/")?;

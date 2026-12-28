@@ -829,6 +829,9 @@ pub trait Backend: Send + Sync + 'static {
     fn guild_boosts(&self, _guild: Id) -> Option<(u32, bool)> {
         None
     }
+    fn guild_discovery(&self, _guild: Id) -> (String, Option<String>) {
+        Default::default()
+    }
     fn guild_home_header(&self, _guild: Id) -> Option<String> {
         None
     }

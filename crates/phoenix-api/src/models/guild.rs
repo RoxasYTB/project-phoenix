@@ -42,6 +42,8 @@ pub struct GuildProperties {
     #[serde(default)]
     pub splash: Option<String>,
     #[serde(default)]
+    pub discovery_splash: Option<String>,
+    #[serde(default)]
     pub banner: Option<String>,
     #[serde(default)]
     pub description: Option<String>,

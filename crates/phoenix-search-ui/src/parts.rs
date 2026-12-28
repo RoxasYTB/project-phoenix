@@ -184,6 +184,22 @@ pub fn empty_state(text: SharedString, error: bool) -> gpui::Div {
 }
 
 pub fn pager_with<H: AppHost>(cur: u32, pages: u32, go: GoPage<H>, cx: &mut Context<H>) -> gpui::Div {
+    pager_of(cur, pages, page_items(cur, pages), go, cx)
+}
+
+pub fn items_hiding_last(cur: u32, last: u32) -> Vec<Option<u32>> {
+    let mut items = page_items(cur, last);
+    if items.len() > 1 && items[items.len() - 2].is_none() {
+        items.pop();
+    }
+    items
+}
+
+pub fn pager_hiding_last<H: AppHost>(cur: u32, pages: u32, go: GoPage<H>, cx: &mut Context<H>) -> gpui::Div {
+    pager_of(cur, pages, items_hiding_last(cur, pages), go, cx)
+}
+
+fn pager_of<H: AppHost>(cur: u32, pages: u32, items: Vec<Option<u32>>, go: GoPage<H>, cx: &mut Context<H>) -> gpui::Div {
     let caret = |next: bool| {
         let g = named("chevron-right", 16., tk(idx::TEXT_STRONG));
         if next { g } else { g.with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI))) }
@@ -216,7 +232,7 @@ pub fn pager_with<H: AppHost>(cur: u32, pages: u32, go: GoPage<H>, cx: &mut Cont
         prev = prev.on_click(cx.listener(move |a, _, _, cx| go(a, cur - 1, cx)));
     }
     nav = nav.child(prev);
-    for (k, item) in page_items(cur, pages).into_iter().enumerate() {
+    for (k, item) in items.into_iter().enumerate() {
         nav = nav.child(match item {
             None => div()
                 .id(("search-page-gap", k))
@@ -445,6 +461,9 @@ mod tests {
         assert_eq!(page_items(10, 164), vec![Some(1), None, Some(9), Some(10), Some(11), None, Some(164)]);
         assert_eq!(page_items(164, 164), vec![Some(1), None, Some(162), Some(163), Some(164)]);
         assert_eq!(page_items(1, 2), vec![Some(1), Some(2)]);
+        assert_eq!(items_hiding_last(1, 100), vec![Some(1), Some(2), Some(3), None]);
+        assert_eq!(items_hiding_last(99, 100), vec![Some(1), None, Some(98), Some(99), Some(100)]);
+        assert_eq!(items_hiding_last(1, 2), vec![Some(1), Some(2)]);
     }
 
     #[test]

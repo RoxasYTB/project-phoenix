@@ -7746,6 +7746,7 @@ dependencies = [
  "phoenix-i18n",
  "phoenix-modals-ui",
  "phoenix-model",
+ "phoenix-search-ui",
  "phoenix-shell-ui",
  "phoenix-text",
  "phoenix-theme",

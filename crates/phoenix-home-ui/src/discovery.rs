@@ -66,12 +66,24 @@ pub fn is_hub(features: &[String]) -> bool {
     features.iter().any(|f| f == "HUB")
 }
 
-pub fn popout_origin(button: gpui::Point<gpui::Pixels>, popout_w: gpui::Pixels, spacing: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
-    gpui::point(button.x - popout_w - spacing, button.y)
+pub const HUB_SPLASH: &str = "https://discord.com/assets/c47298d5d6eac3b2.svg";
+
+pub fn hub_card(id: u64, name: SharedString, description: String, icon: Option<SharedString>, splash: Option<String>, features: &[String]) -> DiscoverableGuild {
+    DiscoverableGuild {
+        id,
+        name,
+        description: description.into(),
+        icon,
+        banner: Some(splash.map_or_else(|| SharedString::new_static(HUB_SPLASH), |h| cdn(format!("discovery-splashes/{id}/{h}.jpg?size=600")))),
+        online: 0,
+        members: 0,
+        verified: features.iter().any(|f| f == "VERIFIED"),
+        partnered: features.iter().any(|f| f == "PARTNERED"),
+    }
 }
 
-pub fn app_category_path(category: u32, locale: &str) -> String {
-    format!("/application-directory-static/search?query=&page=1&page_size=48&category_id={category}&locale={}&source=0", encode(locale))
+pub fn popout_origin(button: gpui::Point<gpui::Pixels>, popout_w: gpui::Pixels, spacing: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
+    gpui::point(button.x - popout_w - spacing, button.y)
 }
 
 pub fn parse_app_categories(v: &Value) -> Vec<(u32, SharedString)> {
@@ -126,6 +138,10 @@ impl<K: std::hash::Hash + Eq, T> Fetches<K, T> {
         }
     }
 
+    pub fn pending(&self, key: &K) -> bool {
+        matches!(self.0.get(key), Some(Fetch::Pending))
+    }
+
     pub fn get(&self, key: &K) -> Option<&T> {
         match self.0.get(key) {
             Some(Fetch::Done(v)) => Some(v),
@@ -167,10 +183,12 @@ pub fn language_name(code: &str) -> SharedString {
     phoenix_i18n::languages::LANGUAGES.iter().find(|l| l.code == code).map_or_else(|| SharedString::from(code.to_owned()), |l| l.native.into())
 }
 
-pub const APP_SEARCH_PAGE_SIZE: u32 = 24;
+pub const APP_SEARCH_PAGE_SIZE: u32 = 48;
+pub const APP_MAX_PAGES: u32 = 4800 / APP_SEARCH_PAGE_SIZE;
 
-pub fn app_search_path(query: &str, page: u32, locale: &str) -> String {
-    format!("/application-directory-static/search?query={}&page={}&page_size={}&locale={}&source=0", encode(query), page, APP_SEARCH_PAGE_SIZE, encode(locale))
+pub fn app_search_path(query: &str, category: u32, page: u32, locale: &str) -> String {
+    let category = if category == 0 { String::new() } else { format!("&category_id={category}") };
+    format!("/application-directory-static/search?query={}&page={page}&page_size={APP_SEARCH_PAGE_SIZE}{category}&locale={}&source=0", encode(query), encode(locale))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -442,11 +460,29 @@ fn s_of(v: &Value) -> SharedString {
 pub struct AppSearchResults {
     pub apps: Vec<DirectoryApp>,
     pub num_pages: u32,
+    pub total: u64,
+    pub counts: Vec<(u32, u64)>,
 }
 
 pub fn parse_app_search(v: &Value) -> AppSearchResults {
     let apps = v["results"].as_array().map(|a| a.iter().filter(|r| r["type"].as_u64().unwrap_or(1) == 1).filter_map(|r| parse_app(&r["data"])).collect()).unwrap_or_default();
-    AppSearchResults { apps, num_pages: v["num_pages"].as_u64().unwrap_or(0) as u32 }
+    let counts = v["counts_by_category"].as_object().map(|o| o.iter().filter_map(|(k, n)| Some((k.parse().ok()?, n.as_u64()?))).collect()).unwrap_or_default();
+    let num_pages = v["num_pages"].as_u64().unwrap_or(0).min(u64::from(APP_MAX_PAGES)) as u32;
+    AppSearchResults { apps, num_pages, total: v["result_count"].as_u64().unwrap_or(0), counts }
+}
+
+pub fn search_filter_rows(featured: SharedString, categories: &[(u32, SharedString)], total: u64, counts: &[(u32, u64)]) -> Vec<(u32, SharedString, u64)> {
+    let count = |id: u32| counts.iter().find(|c| c.0 == id).map_or(0, |c| c.1);
+    std::iter::once((0, featured, total)).chain(categories.iter().filter(|c| c.0 != 0 && count(c.0) != 0).map(|(id, name)| (*id, name.clone(), count(*id)))).collect()
+}
+
+pub const APP_SEARCH_WIDE: f32 = 1336.;
+pub const APP_FILTER_W: f32 = 170.;
+const APP_SEARCH_CARD_MIN_W: f32 = 254.;
+
+pub fn app_search_columns(width: f32, wide: bool) -> usize {
+    let inner = width - 32. - if wide { APP_FILTER_W + 24. } else { 32. };
+    (((inner + 16.) / (APP_SEARCH_CARD_MIN_W + 16.)).floor() as usize).max(1)
 }
 
 pub fn app_columns(window_w: f32) -> usize {
@@ -465,10 +501,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_hub_card_uses_the_discovery_splash_or_the_hub_art() {
+        let g = hub_card(5, "H".into(), "d".into(), None, Some("sp".into()), &["HUB".into(), "VERIFIED".into()]);
+        assert_eq!(g.banner.as_deref(), Some("https://cdn.discordapp.com/discovery-splashes/5/sp.jpg?size=600"));
+        assert!(g.verified && !g.partnered);
+        assert_eq!(hub_card(5, "H".into(), String::new(), None, None, &[]).banner.as_deref(), Some(HUB_SPLASH));
+    }
+
+    #[test]
     fn app_categories_follow_the_client() {
         let v = serde_json::json!([{"id": 6, "name": "Games"}, {"name": "broken"}]);
         assert_eq!(parse_app_categories(&v), [(6, SharedString::from("Games"))]);
-        assert_eq!(app_category_path(6, "fr"), "/application-directory-static/search?query=&page=1&page_size=48&category_id=6&locale=fr&source=0");
+        assert_eq!(app_search_path("", 6, 1, "fr"), "/application-directory-static/search?query=&page=1&page_size=48&category_id=6&locale=fr&source=0");
         assert!(app_category_desc(10).is_some() && app_category_desc(5).is_none());
     }
 
@@ -543,7 +587,7 @@ mod tests {
         assert!(directory_path_allowed("/applications/123/store-layout"));
         assert!(directory_path_allowed("/users/@me/guilds/integration-application-ids"));
         assert!(directory_path_allowed("/application-directory-static/categories?locale=fr"));
-        assert!(directory_path_allowed(&app_category_path(6, "fr")));
+        assert!(directory_path_allowed(&app_search_path("", 6, 3, "fr")));
         assert!(directory_path_allowed("/oauth2/applications/123/assets"));
         assert!(!directory_path_allowed("/applications/abc/store-layout"));
         assert!(!directory_path_allowed("/applications/123/store-layout/x"));
@@ -554,7 +598,13 @@ mod tests {
         assert!(!directory_path_allowed("/guilds/1/members/@me"));
         assert!(directory_path_allowed("/users/7/sessions/abc123/activities/0/metadata"));
         assert!(!directory_path_allowed("/users/@me/sessions/abc/activities/0/metadata"));
-        assert_eq!(app_search_path("word game", 2, "fr"), "/application-directory-static/search?query=word%20game&page=2&page_size=24&locale=fr&source=0");
+        assert_eq!(app_search_path("word game", 0, 2, "fr"), "/application-directory-static/search?query=word%20game&page=2&page_size=48&locale=fr&source=0");
+        let v = serde_json::json!({"results": [], "num_pages": 500, "result_count": 7, "counts_by_category": {"6": 4, "9": 0}});
+        let r = parse_app_search(&v);
+        assert_eq!((r.num_pages, r.total), (APP_MAX_PAGES, 7));
+        let cats = [(6, SharedString::from("Games")), (9, "Social".into()), (10, "Utilities".into())];
+        let rows = search_filter_rows("All".into(), &cats, r.total, &r.counts);
+        assert_eq!(rows.iter().map(|r| (r.0, r.2)).collect::<Vec<_>>(), [(0, 7), (6, 4)]);
         assert_eq!(CATEGORIES.len(), 7);
         assert_eq!(category_text(Category::Id(1)).section, Some("discovery.cat_popular.gaming"));
         assert!(category_text(Category::Hubs).section.is_none());

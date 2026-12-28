@@ -11,8 +11,22 @@ impl DiscoveryHost for PhoenixApp {
         self.select_guild(guild, cx);
     }
 
-    fn hub_guilds(&self) -> Vec<(Id, SharedString, ImageRef)> {
-        self.guilds.iter().filter(|g| is_hub(&self.backend.guild_features(g.id))).map(|g| (g.id, g.name.clone(), g.icon.clone())).collect()
+    fn hub_guilds(&self) -> Vec<DiscoverableGuild> {
+        self.guilds
+            .iter()
+            .filter_map(|g| {
+                let features = self.backend.guild_features(g.id);
+                if !is_hub(&features) {
+                    return None;
+                }
+                let icon = match &g.icon {
+                    ImageRef::Url(u) => Some(u.clone()),
+                    ImageRef::Default(_) => None,
+                };
+                let (description, splash) = self.backend.guild_discovery(g.id);
+                Some(hub_card(g.id.0, g.name.clone(), description, icon, splash, &features))
+            })
+            .collect()
     }
 
     fn open_discovery_popout(&mut self, guild: Id, button: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {

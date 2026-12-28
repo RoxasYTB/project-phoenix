@@ -1156,6 +1156,11 @@ impl Backend for DiscordBackend {
         s.cache.guild(sf(guild))?.properties.incidents_data.clone()
     }
 
+    fn guild_discovery(&self, guild: Id) -> (String, Option<String>) {
+        let Ok(s) = self.inner.session() else { return Default::default() };
+        s.cache.guild(sf(guild)).map(|g| (g.properties.description.clone().unwrap_or_default(), g.properties.discovery_splash.clone())).unwrap_or_default()
+    }
+
     fn guild_home_header(&self, guild: Id) -> Option<String> {
         let s = self.inner.session().ok()?;
         s.cache.guild(sf(guild))?.properties.home_header.clone()
