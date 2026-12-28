@@ -88,8 +88,7 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
         Some((s.code.clone(), p, s.join.clone()))
     });
     let Some((code, preview, join)) = taken else { return };
-    let synced = app.synced();
-    let (dms, activity) = join.values(synced.allow_server_dms, synced.pick("act-where"), preview.members);
+    let (dms, activity) = join.writes(app.synced(), preview.members);
     if let Some(t) = member_route(app, &preview) {
         close_modal();
         crate::deeplink::route_when_ready(app, t, cx);
@@ -100,8 +99,10 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
         Ok(_) => {
             close_if(&code);
             if let Some(guild) = preview.guild {
-                let write = this.backend.save_settings(SettingsPatch::GuildPrivacy { guild: guild.0, dms, activity });
-                not_saved_on_error(write, cx);
+                if dms.is_some() || activity.is_some() {
+                    let write = this.backend.save_settings(SettingsPatch::GuildPrivacy { guild: guild.0, dms, activity });
+                    not_saved_on_error(write, cx);
+                }
                 if let Some(nick) = join.chosen_nickname(&preview) {
                     this.pending_nicks.retain(|p| p.guild != guild);
                     this.pending_nicks.push(PendingNick { account: this.me.id, guild, nick: nick.to_owned(), seen: false });

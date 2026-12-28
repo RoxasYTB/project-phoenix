@@ -613,7 +613,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
     .size_0();
     let bar_icon = phoenix_ui_kit::guild_icon::guild_icon(Some(&g.icon), &g.name, f32::from(z(32.)));
     let bar = crate::boost_powerups::sticky_bar(bar_icon, g.name.clone(), crate::boost_powerups::bar_cta(group_member, cx));
-    let video_modal = crate::boost_powerups::video_modal(window, cx);
+    let video_modal = crate::boost_powerups::video_modal(group_member, window, cx);
     Some(
         phoenix_media::lru::deferred_full(div().id("boost-layer").absolute().inset_0().occlude().tag(|| "boost-layer".into()).child(scroller).children(bar).child(close_btn).children(video_modal).child(keys))
             .with_priority(5)

@@ -4,6 +4,7 @@ use super::synced_map;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SyncedSettings {
+    pub loaded: bool,
     pub theme: AppTheme,
     pub compact: bool,
     pub developer_mode: bool,
@@ -22,6 +23,7 @@ pub struct SyncedSettings {
 impl Default for SyncedSettings {
     fn default() -> Self {
         Self {
+            loaded: false,
             theme: AppTheme::Dark,
             compact: false,
             developer_mode: false,
@@ -53,7 +55,7 @@ pub enum SettingsPatch {
     Favorites(Box<phoenix_api::rest::favorites::Favorites>),
     RaidAlerts(u64, phoenix_api::rest::settings::RaidAlerts),
     JoinSound(u64, Option<phoenix_api::rest::settings::JoinSound>),
-    GuildPrivacy { guild: u64, dms: bool, activity: bool },
+    GuildPrivacy { guild: u64, dms: Option<bool>, activity: Option<bool> },
 }
 
 impl SyncedSettings {

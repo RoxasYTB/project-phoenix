@@ -465,7 +465,7 @@ impl MockBackend {
             roles.push((gid, role_list));
         }
         let mut users = users;
-        let mut settings = phoenix_backend::types::synced::SyncedSettings::default();
+        let mut settings = phoenix_backend::types::synced::SyncedSettings { loaded: true, ..Default::default() };
         if let Some(d) = std::env::var("PHX_MOCK_DENSITY").ok().and_then(|d| phoenix_theme::Density::from_key(&d)) {
             settings.density = d;
         }

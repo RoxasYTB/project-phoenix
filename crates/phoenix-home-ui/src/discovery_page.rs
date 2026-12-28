@@ -72,6 +72,7 @@ struct AppCategories {
     selected: u32,
     page: u32,
     apps: Fetches<(u32, u32), AppSearchResults>,
+    known_pages: std::collections::HashMap<u32, u32>,
 }
 
 impl AppCategories {
@@ -89,7 +90,16 @@ impl AppCategories {
     }
 
     fn apps_loaded<E>(&mut self, key: (u32, u32), reply: Result<Value, E>) {
-        self.apps.finish(key, search_reply(reply));
+        let res = search_reply(reply);
+        if let Some(r) = &res {
+            self.known_pages.insert(key.0, r.num_pages);
+        }
+        self.apps.finish(key, res);
+    }
+
+    fn num_pages(&self) -> u32 {
+        let key = self.key();
+        self.apps.get(&key).map(|r| r.num_pages).or_else(|| self.known_pages.get(&key.0).copied()).unwrap_or(0)
     }
 
     fn select(&mut self, id: u32) {
@@ -1041,9 +1051,9 @@ fn apps_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>
         (vec![phoenix_i18n::t!("discovery.apps_title1"), phoenix_i18n::t!("discovery.apps_title2")], phoenix_i18n::t!("discovery.apps_desc"), body)
     } else {
         ensure_category_apps(app, cx);
-        let (name, page, res) = APP_CATS.with(|s| {
+        let (name, page, res, num_pages) = APP_CATS.with(|s| {
             let s = s.borrow();
-            (s.list().into_iter().find(|c| c.0 == selected).map(|c| c.1).unwrap_or_default(), s.key().1, s.apps.get(&s.key()).cloned())
+            (s.list().into_iter().find(|c| c.0 == selected).map(|c| c.1).unwrap_or_default(), s.key().1, s.apps.get(&s.key()).cloned(), s.num_pages())
         });
         let res = res.unwrap_or_default();
         let mut grid = div().px(z(32.)).py(z(24.)).grid().grid_cols(cols as u16).gap(z(16.));
@@ -1055,7 +1065,7 @@ fn apps_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>
             APP_SCROLL.with(|h| h.set_offset(gpui::point(gpui::px(0.), gpui::px(0.))));
             cx.notify();
         });
-        let body = div().flex().flex_col().pb(z(16.)).child(grid).children(app_pager(page, res.num_pages, go, cx));
+        let body = div().flex().flex_col().pb(z(16.)).child(grid).children(app_pager(page, num_pages, go, cx));
         (vec![name], app_category_desc(selected).map(|k| phoenix_i18n::t!(k)).unwrap_or_default(), body)
     };
     let scroll = APP_SCROLL.with(|s| {
@@ -1126,6 +1136,7 @@ struct AppSearch {
     page: u32,
     counts: Option<(u64, Vec<(u32, u64)>)>,
     pages: Fetches<(u32, u32), AppSearchResults>,
+    known_pages: std::collections::HashMap<u32, u32>,
     filter_open: bool,
 }
 
@@ -1150,7 +1161,14 @@ impl AppSearch {
         if let (0, Some(r)) = (key.0, &res) {
             self.counts.get_or_insert_with(|| (r.total, r.counts.clone()));
         }
+        if let Some(r) = &res {
+            self.known_pages.insert(key.0, r.num_pages);
+        }
         self.pages.finish(key, res);
+    }
+
+    fn num_pages(&self) -> u32 {
+        self.pages.get(&self.key()).map(|r| r.num_pages).or_else(|| self.known_pages.get(&self.category).copied()).unwrap_or(0)
     }
 
     fn pending(&self) -> bool {
@@ -1316,10 +1334,10 @@ fn clear_app_search<H: DiscoveryHost>(window: &mut Window, cx: &mut Context<H>) 
 fn app_search_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     ensure_categories(app, cx);
     ensure_app_search_page(app, cx);
-    let (query, category, page, open, res, counts, loading) = APP_SEARCH.with(|s| {
+    let (query, category, page, open, res, counts, loading, num_pages) = APP_SEARCH.with(|s| {
         let s = s.borrow();
         let st = s.as_ref().expect("app search");
-        (st.query.clone(), st.category, st.page, st.filter_open, st.pages.get(&st.key()).cloned(), st.counts.clone(), st.pending())
+        (st.query.clone(), st.category, st.page, st.filter_open, st.pages.get(&st.key()).cloned(), st.counts.clone(), st.pending(), st.num_pages())
     });
     let res = res.unwrap_or_default();
     let window_w = f32::from(window.viewport_size().width) / phoenix_theme::zoom();
@@ -1355,7 +1373,7 @@ fn app_search_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Cont
         .pb(z(16.))
         .children(select)
         .child(content)
-        .children(app_pager(page, res.num_pages, go, cx));
+        .children(app_pager(page, num_pages, go, cx));
     let mut body = div().id("discovery-apps-scroll").size_full().overflow_y_scroll();
     body = APP_SCROLL.with(|s| body.track_scroll(s));
     body = body.child(inner);
@@ -1416,6 +1434,36 @@ mod tests {
         c.go(2);
         assert_eq!(c.key(), (6, 2));
         assert!(c.apps.begin((6, 2)));
+    }
+
+    #[test]
+    fn the_page_count_survives_a_loading_or_failed_page() {
+        let page = serde_json::json!({"results": [], "num_pages": 4});
+        let mut c = AppCategories::default();
+        c.select(6);
+        assert!(c.apps.begin(c.key()));
+        assert_eq!(c.num_pages(), 0);
+        c.apps_loaded((6, 1), Ok::<_, ()>(page.clone()));
+        c.go(2);
+        assert!(c.apps.begin((6, 2)));
+        assert_eq!(c.num_pages(), 4);
+        c.apps_loaded((6, 2), Err::<Value, ()>(()));
+        assert_eq!(c.num_pages(), 4);
+        assert!(!c.apps.begin((6, 2)));
+        c.select(9);
+        assert_eq!(c.num_pages(), 0);
+
+        let mut s = AppSearch::new("x".into(), 1);
+        assert!(s.pages.begin(s.key()));
+        s.loaded((0, 1), Ok::<_, ()>(page));
+        s.go(0, 2);
+        assert!(s.pages.begin(s.key()));
+        assert_eq!(s.num_pages(), 4);
+        s.loaded((0, 2), Err::<Value, ()>(()));
+        assert_eq!(s.num_pages(), 4);
+        assert!(!s.pages.begin(s.key()));
+        s.go(6, 1);
+        assert_eq!(s.num_pages(), 0);
     }
 
     #[test]

@@ -484,11 +484,12 @@ pub fn with_guild_join_sound(raw: &[u8], guild: u64, sound: Option<JoinSound>) -
     })
 }
 
-pub fn with_guild_restrictions(raw: &[u8], guild: u64, dms: bool, activity: bool) -> Vec<u8> {
+pub fn with_guild_restrictions(raw: &[u8], guild: u64, dms: Option<bool>, activity: Option<bool>) -> Vec<u8> {
     let privacy: Vec<(u32, u8, u64, &[u8])> = fields(raw).into_iter().filter(|f| f.0 == 8 && f.1 == 2).flat_map(|f| fields(f.3)).collect();
     let edits: Vec<(u32, Vec<u64>)> = [(3, dms), (13, activity)]
         .into_iter()
         .filter_map(|(tag, allowed)| {
+            let allowed = allowed?;
             let mut ids = Vec::new();
             for &(t, wire, number, data) in &privacy {
                 match wire {
@@ -1147,17 +1148,19 @@ mod tests {
             let p = PreloadedUserSettings::decode_raw(raw).unwrap().privacy.unwrap();
             (p.restricted_guild_ids, p.activity_restricted_guild_ids, p.default_guilds_restricted)
         };
-        let off = with_guild_restrictions(&raw, 5, false, false);
+        let off = with_guild_restrictions(&raw, 5, Some(false), Some(false));
         assert_eq!(lists(&off), (vec![7, 8, 5], vec![9, 5], true));
         assert!(!proto_delta(&raw, &off).is_empty());
-        assert!(proto_delta(&off, &with_guild_restrictions(&off, 5, false, false)).is_empty());
-        assert!(proto_delta(&raw, &with_guild_restrictions(&raw, 5, true, true)).is_empty());
-        let on = with_guild_restrictions(&off, 5, true, true);
+        assert!(proto_delta(&off, &with_guild_restrictions(&off, 5, Some(false), Some(false))).is_empty());
+        assert!(proto_delta(&raw, &with_guild_restrictions(&raw, 5, Some(true), Some(true))).is_empty());
+        assert!(proto_delta(&raw, &with_guild_restrictions(&raw, 5, None, None)).is_empty());
+        assert_eq!(lists(&with_guild_restrictions(&raw, 5, Some(false), None)), (vec![7, 8, 5], vec![9], true));
+        let on = with_guild_restrictions(&off, 5, Some(true), Some(true));
         assert_eq!(lists(&on), (vec![7, 8], vec![9], true));
         let kept = fields(fields(&on)[0].3);
         assert!(kept.iter().any(|f| (f.0, f.2) == (4, 1)) && kept.iter().any(|f| (f.0, f.2) == (15, 2)));
         assert!(kept.iter().any(|f| f.0 == 29 && f.3 == b"act"));
-        assert_eq!(lists(&with_guild_restrictions(&raw, 9, true, true)).1, Vec::<u64>::new());
+        assert_eq!(lists(&with_guild_restrictions(&raw, 9, Some(true), Some(true))).1, Vec::<u64>::new());
     }
 
     #[test]

@@ -38,14 +38,13 @@ pub fn render<H: FriendsHost>(app: &mut H, window: &mut Window, cx: &mut Context
     if let Some(i) = app.nav().friends_search.clone() {
         H::keep_placeholder(&i, "search.placeholder", window, cx);
     }
-    if let Some(i) = app.nav().add_friend_input.clone() {
-        H::keep_placeholder(&i, "friends.add_placeholder", window, cx);
-        if app.nav().add_friend_reset {
-            i.update(cx, |s, cx| {
-                s.set_value("", window, cx);
-                s.focus(window, cx);
-            });
-        }
+    if let Some(i) = app.nav().add_friend_input.clone()
+        && app.nav().add_friend_reset
+    {
+        i.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx);
+        });
     }
     if let Some(n) = app.nav().add_friend_note.clone()
         && std::mem::take(&mut app.nav_mut().add_friend_reset)
@@ -82,7 +81,7 @@ pub fn render<H: FriendsHost>(app: &mut H, window: &mut Window, cx: &mut Context
 
 fn ensure_add_input<H: FriendsHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
     use crate::add_friend::{NOTE_MAX, TAG_MAX};
-    let input = cx.new(|cx| InputState::new(window, cx).placeholder(phoenix_i18n::t!("friends.add_placeholder")));
+    let input = cx.new(|cx| InputState::new(window, cx));
     let last = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let sub = cx.subscribe_in(&input, window, move |this: &mut H, st, ev: &InputEvent, window, cx| match ev {
         InputEvent::PressEnter { .. } => {
@@ -749,6 +748,7 @@ fn friend_activity<H: FriendsHost>(app: &H, user: Id, kind: RelationshipKind) ->
 fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> impl IntoElement {
     use crate::add_friend::NOTE_MAX;
     let input = app.nav().add_friend_input.clone();
+    let empty = input.as_ref().is_none_or(|i| i.read(cx).value().is_empty());
     let note = app.nav().add_friend_note.clone();
     let form = app.nav().add_friend.clone();
     let note_len: usize = note.as_ref().map(|n| n.read(cx).value().chars().map(char::len_utf16).sum()).unwrap_or(0);
@@ -830,7 +830,22 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
                         .line_height(z(20.))
                         .font_weight(field_weight)
                         .text_color(c(tok(idx::TEXT_DEFAULT)))
+                        .relative()
                         .node("textbox", || "add-friend-input".into())
+                        .when(empty, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .letter_spacing(z(16. * 0.04))
+                                    .text_color(c(tok(idx::TEXT_MUTED)))
+                                    .child(phoenix_i18n::t!("friends.add_placeholder")),
+                            )
+                        })
                         .when_some(input, |d, i| d.child(Input::new(&i).aria_label(phoenix_i18n::t!("friends.add_placeholder")).appearance(false).bordered(false).pl(z(0.)).text_size(z(16.)).line_height(z(20.)).letter_spacing(z(16. * 0.04)))),
                 )
                 .child(send),

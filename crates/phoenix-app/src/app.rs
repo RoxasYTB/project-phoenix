@@ -218,6 +218,7 @@ impl PhoenixApp {
         }
         if self.me.id != r.me.id {
             self.presence = Presence::Online;
+            self.prefs.synced.loaded = false;
         }
         self.me = r.me;
         if let Some(p) = mine_status {

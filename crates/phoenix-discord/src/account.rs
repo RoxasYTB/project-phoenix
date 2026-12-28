@@ -566,6 +566,7 @@ pub fn synced(p: &PreloadedUserSettings) -> SyncedSettings {
     phoenix_backend::types::account::set_activity_restricted(p.privacy.as_ref().map(|x| x.activity_restricted_guild_ids.clone()).unwrap_or_default());
     phoenix_backend::types::account::set_dm_restricted(p.privacy.as_ref().map(|x| x.restricted_guild_ids.clone()).unwrap_or_default());
     SyncedSettings {
+        loaded: true,
         theme: match p.theme() {
             Theme::Dark => AppTheme::Dark,
             Theme::Light => AppTheme::Light,

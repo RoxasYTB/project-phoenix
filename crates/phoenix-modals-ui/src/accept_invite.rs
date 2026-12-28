@@ -63,6 +63,14 @@ impl JoinSettings {
         (self.allow_dms.unwrap_or(allow_server_dms), self.show_activity.unwrap_or(shown))
     }
 
+    pub fn writes(&self, synced: &SyncedSettings, members: u32) -> (Option<bool>, Option<bool>) {
+        if !synced.loaded {
+            return (self.allow_dms, self.show_activity);
+        }
+        let (dms, activity) = self.values(synced.allow_server_dms, synced.pick("act-where"), members);
+        (Some(dms), Some(activity))
+    }
+
     pub fn chosen_nickname(&self, p: &InvitePreview) -> Option<&str> {
         Some(self.nickname.trim()).filter(|n| !n.is_empty() && offers_join_settings(p) && p.nickname_changeable)
     }
@@ -376,6 +384,17 @@ mod tests {
         j.apply(JoinEdit::ShowActivity(true));
         assert!(j.open);
         assert_eq!(j.values(true, 2, 500), (false, true));
+    }
+
+    #[test]
+    fn unloaded_settings_only_write_the_switches_the_user_touched() {
+        let mut j = JoinSettings::default();
+        let mut synced = SyncedSettings::default();
+        assert_eq!(j.writes(&synced, 10), (None, None));
+        j.apply(JoinEdit::AllowDms(false));
+        assert_eq!(j.writes(&synced, 10), (Some(false), None));
+        synced.loaded = true;
+        assert_eq!(j.writes(&synced, 10), (Some(false), Some(true)));
     }
 
     #[test]

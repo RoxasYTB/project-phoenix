@@ -156,7 +156,11 @@ fn pill() -> gpui::Div {
     div().px(z(12.)).py(z(6.)).rounded(z(8.)).bg(gpui::hsla(240. / 360., 0.04, 0.61, 0.08)).border_1().border_color(gpui::hsla(240. / 360., 0.04, 0.61, 0.04)).flex().items_center().justify_center().gap(z(4.))
 }
 
-fn card<H: BoostHost>(i: usize, p: &Powerup, on: bool, admin: bool, cx: &mut Context<H>) -> gpui::Stateful<gpui::Div> {
+fn gated(b: gpui::Stateful<gpui::Div>, group_member: bool, on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> gpui::Stateful<gpui::Div> {
+    if group_member { b.opacity(0.5).cursor_not_allowed() } else { b.on_click(on_click) }
+}
+
+fn card<H: BoostHost>(i: usize, p: &Powerup, on: bool, admin: bool, group_member: bool, cx: &mut Context<H>) -> gpui::Stateful<gpui::Div> {
     let hover = HOVER.with(|h| h.get()) == Some(i);
     let subtle: gpui::Hsla = rgb(0xaaaab1).into();
     let art = match &p.animated {
@@ -177,7 +181,7 @@ fn card<H: BoostHost>(i: usize, p: &Powerup, on: bool, admin: bool, cx: &mut Con
     let mut badges = div().flex().items_center().gap(z(12.)).child(
         pill()
             .child(gpui::svg().path(phoenix_theme::icons::path("boost")).size(z(12.)).text_color(tk(idx::GUILD_BOOSTING_PINK_REFRESH)))
-            .child(text(14., 18., FontWeight::SEMIBOLD, rgb(0x94959c).into(), phoenix_i18n::t!("boost.pw.cost", n = p.cost))),
+            .child(text(14., 18., FontWeight::SEMIBOLD, rgb(0x94959c).into(), cost_label(p.cost))),
     );
     if on {
         let green: gpui::Hsla = rgb(0x53ac66).into();
@@ -214,19 +218,18 @@ fn card<H: BoostHost>(i: usize, p: &Powerup, on: bool, admin: bool, cx: &mut Con
         .right(z(24.))
         .flex()
         .gap(z(8.))
-        .child(
-            button(("boost-pw-unlock", i), phoenix_i18n::t!("boost.pw.unlock"), BtnKind::Primary)
-                .flex_1()
-                .on_click(cx.listener(|a, _, _, cx| a.stub(&phoenix_i18n::t!("boost.pw.unlock"), cx))),
-        )
+        .child(gated(
+            button(("boost-pw-unlock", i), phoenix_i18n::t!("boost.pw.unlock"), BtnKind::Primary).flex_1(),
+            group_member,
+            cx.listener(|a, _, _, cx| a.stub(&phoenix_i18n::t!("boost.pw.unlock"), cx)),
+        ))
         .when(admin, |d| {
             d.child(button(("boost-pw-details", i), phoenix_i18n::t!("boost.pw.details"), BtnKind::Secondary).flex_1().on_click(cx.listener(|a, _, _, cx| a.stub(&phoenix_i18n::t!("boost.pw.details"), cx))))
         });
-    div()
-        .id(("boost-pw", i))
-        .tag(move || format!("boost-pw-card-{i}"))
+    let face = div()
         .relative()
-        .min_w_0()
+        .flex_1()
+        .w_full()
         .p(z(24.))
         .rounded(z(16.))
         .border_1()
@@ -238,6 +241,21 @@ fn card<H: BoostHost>(i: usize, p: &Powerup, on: bool, admin: bool, cx: &mut Con
         .flex_col()
         .items_center()
         .gap(z(24.))
+        .child(div().absolute().top_0().left_0().right_0().h(z(176.)).rounded_t(z(16.)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(rgba(0x56168a80), 0.), gpui::linear_color_stop(rgba(0x56168a00), 1.))))
+        .child(art_box)
+        .child(body)
+        .child(div().h(z(16.)))
+        .when(hover, |d| d.child(buttons))
+        .when(p.sku == BETA_SKU, |d| {
+            d.child(div().absolute().top(z(16.)).right(z(16.)).px(z(8.)).py(z(2.)).rounded_full().bg(tk(idx::CONTROL_PRIMARY_BACKGROUND_DEFAULT)).child(text(12., 16., FontWeight::BOLD, gpui::white(), phoenix_i18n::t!("sp.su.beta").to_uppercase())))
+        });
+    div()
+        .id(("boost-pw", i))
+        .tag(move || format!("boost-pw-card-{i}"))
+        .relative()
+        .min_w_0()
+        .flex()
+        .flex_col()
         .on_hover(move |over, w, _| {
             HOVER.with(|h| {
                 if *over {
@@ -248,14 +266,11 @@ fn card<H: BoostHost>(i: usize, p: &Powerup, on: bool, admin: bool, cx: &mut Con
             });
             w.refresh();
         })
-        .child(div().absolute().top_0().left_0().right_0().h(z(176.)).rounded_t(z(16.)).bg(gpui::linear_gradient(180., gpui::linear_color_stop(rgba(0x56168a80), 0.), gpui::linear_color_stop(rgba(0x56168a00), 1.))))
-        .child(art_box)
-        .child(body)
-        .child(div().h(z(16.)))
-        .when(hover, |d| d.child(buttons))
-        .when(p.sku == BETA_SKU, |d| {
-            d.child(div().absolute().top(z(16.)).right(z(16.)).px(z(8.)).py(z(2.)).rounded_full().bg(tk(idx::CONTROL_PRIMARY_BACKGROUND_DEFAULT)).child(text(12., 16., FontWeight::BOLD, gpui::white(), phoenix_i18n::t!("sp.su.beta").to_uppercase())))
-        })
+        .child(face)
+}
+
+fn cost_label(n: u64) -> SharedString {
+    if n == 1 { phoenix_i18n::t!("boost.pw.cost_one", n = n) } else { phoenix_i18n::t!("boost.pw.cost", n = n) }
 }
 
 pub fn section<H: BoostHost>(app: &H, guild: Id, content_w: f32, stacked: bool, cx: &mut Context<H>) -> Option<AnyElement> {
@@ -268,13 +283,14 @@ pub fn section<H: BoostHost>(app: &H, guild: Id, content_w: f32, stacked: bool, 
     let owned = entitlements.as_ref().map(unlocked).unwrap_or_default();
     let tier_override = app.backend().guild_features(guild).iter().any(|f| f == "PREMIUM_TIER_3_OVERRIDE");
     let admin = app.backend().guild_permissions(guild) & ADMINISTRATOR != 0;
+    let group_member = app.backend().premium_group_member();
     let columns = if stacked { 1 } else { 3 };
     let fixed = (list.len() > columns).then(|| (content_w - 24. * (columns as f32 - 1.)) / columns as f32);
     let mut rows = div().w_full().flex().flex_col().gap(z(24.));
     for (r, chunk) in list.chunks(columns).enumerate() {
         let mut row = div().w_full().flex().justify_center().gap(z(24.));
         for (n, p) in chunk.iter().enumerate() {
-            let el = card(r * columns + n, p, active(&p.sku, &owned, tier_override), admin, cx);
+            let el = card(r * columns + n, p, active(&p.sku, &owned, tier_override), admin, group_member, cx);
             row = row.child(match fixed {
                 Some(w) => el.w(z(w)).flex_none(),
                 None => el.flex_1(),
@@ -391,7 +407,7 @@ pub fn close_video(cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub fn video_modal<H: BoostHost>(window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
+pub fn video_modal<H: BoostHost>(group_member: bool, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
     if !video_open() {
         return None;
     }
@@ -415,13 +431,17 @@ pub fn video_modal<H: BoostHost>(window: &mut Window, cx: &mut Context<H>) -> Op
         .a11y_button(|| phoenix_i18n::t!("common.close"))
         .on_click(cx.listener(|_, _, _, cx| close_video(cx)))
         .child(gpui::svg().path(phoenix_theme::icons::path("close-small")).size(z(24.)).text_color(tk(idx::ICON_DEFAULT)));
-    let action = button_icon("boost-video-cta", "boost", phoenix_i18n::t!("boost.cta"), BtnKind::Expressive).on_click(cx.listener(|a, _, _, cx| {
-        let key: SharedString = VIDEO_KEY.into();
-        if video_player::playback(cx, &key).is_some_and(|p| p.state == video_player::State::Playing) {
-            video_player::toggle(cx, &key);
-        }
-        a.stub(&phoenix_i18n::t!("boost.cta"), cx)
-    }));
+    let action = gated(
+        button_icon("boost-video-cta", "boost", phoenix_i18n::t!("boost.cta"), BtnKind::Expressive),
+        group_member,
+        cx.listener(|a, _, _, cx| {
+            let key: SharedString = VIDEO_KEY.into();
+            if video_player::playback(cx, &key).is_some_and(|p| p.state == video_player::State::Playing) {
+                video_player::toggle(cx, &key);
+            }
+            a.stub(&phoenix_i18n::t!("boost.cta"), cx)
+        }),
+    );
     Some(
         div()
             .id("boost-video-scrim")
