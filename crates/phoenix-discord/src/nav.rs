@@ -605,7 +605,37 @@ fn invite_preview(v: &Value) -> InvitePreview {
         event_creator: ev.and_then(|e| e.get("creator")).filter(|c| c.is_object()).map(invite_user),
         target_type: v.get("target_type").and_then(Value::as_u64).map(|t| t as u8),
         target_user: v.get("target_user").filter(|u| u.is_object()).map(invite_user),
+        target_application: v.get("target_application").filter(|a| a.is_object()).map(invite_app),
+        roles: invite_roles(v),
     }
+}
+
+fn invite_app(a: &Value) -> phoenix_backend::types::home::InviteApp {
+    let s = |k: &str| a.get(k).and_then(Value::as_str).filter(|x| !x.is_empty());
+    let id = a.get("id").and_then(snowflake);
+    let asset = |k: &str, size: u32| id.zip(s(k)).map(|(id, h)| format!("{}/app-icons/{id}/{h}.png?size={size}", api::CDN_BASE));
+    phoenix_backend::types::home::InviteApp {
+        name: s("name").unwrap_or_default().to_owned().into(),
+        icon: asset("icon", 256).map(|u| ImageRef::Url(u.into())),
+        cover: asset("cover_image", 1024).map(Into::into),
+    }
+}
+
+fn invite_roles(v: &Value) -> Vec<phoenix_backend::types::home::InviteRole> {
+    let mut roles: Vec<(i64, u64, phoenix_backend::types::home::InviteRole)> = v
+        .get("roles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let name = r.get("name").and_then(Value::as_str)?.to_owned().into();
+            let color = r.get("colors").and_then(|c| c.get("primary_color")).or_else(|| r.get("color")).and_then(Value::as_u64).filter(|c| *c != 0).map(|c| c as u32);
+            let position = r.get("position").and_then(Value::as_i64).unwrap_or(0);
+            Some((position, r.get("id").and_then(snowflake).unwrap_or(0), phoenix_backend::types::home::InviteRole { name, color }))
+        })
+        .collect();
+    roles.sort_by_key(|(position, id, _)| (std::cmp::Reverse(*position), *id));
+    roles.into_iter().map(|(_, _, r)| r).collect()
 }
 
 fn invite_user(u: &Value) -> phoenix_backend::types::home::InviteUser {
@@ -1303,6 +1333,18 @@ mod tests {
         assert!(tu.avatar.is_some());
         assert_eq!(gdm.recipient_users.len(), 2);
         assert_eq!(gdm.recipient_users[0].id, None);
+    }
+
+    #[test]
+    fn invite_application_and_roles() {
+        let p = invite_preview(&json!({"code":"e","type":0,"target_type":2,"guild":{"id":"7","name":"G"},
+            "target_application":{"id":"9","name":"Poker","icon":"i","cover_image":"c"},
+            "roles":[{"id":"2","name":"low","position":1,"color":0},{"id":"3","name":"high","position":5,"color":5,"colors":{"primary_color":255}}]}));
+        let app = p.target_application.unwrap();
+        assert_eq!(app.name.as_ref(), "Poker");
+        assert!(matches!(app.icon, Some(ImageRef::Url(u)) if u.ends_with("/app-icons/9/i.png?size=256")));
+        assert!(app.cover.is_some_and(|u| u.ends_with("/app-icons/9/c.png?size=1024")));
+        assert_eq!(p.roles.iter().map(|r| (r.name.as_ref(), r.color)).collect::<Vec<_>>(), [("high", Some(255)), ("low", None)]);
     }
 
     #[test]

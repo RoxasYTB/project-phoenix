@@ -144,6 +144,12 @@ pub struct MockBackend {
 }
 
 impl MockBackend {
+    pub fn drop_premium(&self) {
+        if let Ok(mut i) = self.inner.lock() {
+            i.writes.no_premium = true;
+        }
+    }
+
     pub fn require_rules(&self, guild: Id) {
         if let Ok(mut i) = self.inner.lock() {
             i.arrivals.insert(guild, phoenix_backend::types::home::Membership { user: ME, pending: true, ..Default::default() });
@@ -1495,6 +1501,10 @@ impl Backend for MockBackend {
                 self.create_guild(name.trim().to_owned(), body)
             }
             NavRequest::FetchInvite(code) => {
+                if code == writes_mock::CAP_INVITE {
+                    let events = self.inner.lock().map(|mut i| writes_mock::fill_guilds(&mut i)).unwrap_or_default();
+                    self.emit_all(events);
+                }
                 let found = self.inner.lock().ok().and_then(|i| writes_mock::invite(&i, &code));
                 match found {
                     Some(p) => self.delayed(move || NavReply::Invite(Box::new(p))),
@@ -1900,7 +1910,7 @@ impl Backend for MockBackend {
         Box::pin(async move { Ok(v) })
     }
     fn premium_tier2(&self) -> bool {
-        std::env::var_os("PHX_NO_PREMIUM").is_none()
+        std::env::var_os("PHX_NO_PREMIUM").is_none() && !self.inner.lock().is_ok_and(|i| i.writes.no_premium)
     }
     fn premium_group_member(&self) -> bool {
         parity::boost_wanted()

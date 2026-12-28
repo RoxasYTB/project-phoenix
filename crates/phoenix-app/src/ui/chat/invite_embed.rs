@@ -3,6 +3,7 @@ use gpui::{AnyElement, Context, Entity};
 use crate::{
     app::PhoenixApp,
     model::Id,
+    ui::modals::{Modal, accept_invite::over_guild_cap},
     ui::home::data::{NavRequest, RelationshipKind},
 };
 
@@ -16,6 +17,11 @@ impl PhoenixApp {
         channel: Option<Id>,
         cx: &mut gpui::Context<Self>,
     ) {
+        if guild.is_some_and(|g| !self.guilds.iter().any(|x| x.id == g)) && over_guild_cap(self.guilds.len(), self.backend.premium_tier2(), self.me.flags) {
+            crate::actions::open_modal(Modal::GuildCap, None);
+            cx.notify();
+            return;
+        }
         self.nav_request(NavRequest::AcceptInvite(code, "Invite Button Embed"), cx, move |this, res, cx| {
             if res.is_ok()
                 && let Some(g) = guild

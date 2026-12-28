@@ -69,6 +69,10 @@ impl AcceptInviteHost for PhoenixApp {
         accept(self, cx);
     }
 
+    fn guild_cap_reached(&self, p: &InvitePreview) -> bool {
+        at_guild_cap(p, self.guilds.len(), self.backend.premium_tier2(), self.me.flags)
+    }
+
     fn edit_join_settings(&mut self, edit: JoinEdit, cx: &mut Context<Self>) {
         with_modal(|m| {
             if let Some(Modal::AcceptInvite(s)) = m {
@@ -83,6 +87,9 @@ fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     let taken = with_modal(|m| {
         let Some(Modal::AcceptInvite(s)) = m else { return None };
         let Some(Ok(p)) = s.invite.clone().filter(|_| !s.busy) else { return None };
+        if application(&p).is_none() && member_route(app, &p).is_none() && app.guild_cap_reached(&p) {
+            return None;
+        }
         s.busy = true;
         s.error = None;
         Some((s.code.clone(), p, s.join.clone()))

@@ -339,6 +339,22 @@ mod tests {
         engine.mix_into(&mut rest);
         assert!((rest[959] - 0.2).abs() < 1e-3);
         lock().voices.clear();
+
+        let h = Handle::new(1.);
+        let ramp = Pcm { rate: 48_000, channels: 2, samples: (0..64).map(|i| i as f32 / 128.).collect() };
+        lock().voices.push(Voice { pcm: Arc::new(ramp), buf: None, pos: 0, looped: false, handle: h.clone() });
+        prepare();
+        let mut head = vec![0.; 16];
+        engine.mix_into(&mut head);
+        h.set_paused(true);
+        let mut held = vec![0.; 16];
+        engine.mix_into(&mut held);
+        assert!(held.iter().all(|x| *x == 0.));
+        h.set_paused(false);
+        let mut tail = vec![0.; 16];
+        engine.mix_into(&mut tail);
+        assert_eq!((head[15], tail[0]), (15. / 128., 16. / 128.));
+        lock().voices.clear();
         drop(engine);
         assert_eq!(lock().format, None);
     }

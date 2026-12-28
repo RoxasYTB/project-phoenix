@@ -11,6 +11,7 @@ pub mod count_badge;
 pub mod deco;
 pub mod emoji_text;
 pub mod focus_ring;
+pub mod guild_badge;
 pub mod guild_icon;
 pub mod header_wash;
 pub mod hover;

@@ -349,6 +349,43 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
 };
 
 #[gpui::test]
+fn a_hundred_servers_without_nitro_sends_no_join(cx: &mut TestAppContext) {
+    use phoenix_app::ui::modals::accept_invite::{self, AcceptInviteHost as _};
+    use phoenix_app::ui::home::data::{NavReply, NavRequest};
+    use phoenix_app::ui::modals::Modal;
+
+    let mock = MockBackend::synchronous();
+    mock.drop_premium();
+    let ready = futures::executor::block_on(mock.login(Credentials::Token("x".into()))).unwrap();
+    cx.update(gpui_component::init);
+    let backend: Arc<dyn Backend> = Arc::new(mock.clone());
+    let window = cx.add_window(|w, cx| PhoenixApp::new(backend, w, cx));
+    window.update(cx, |app, _, cx| app.apply_ready(ready, cx)).unwrap();
+    let vcx = VisualTestContext::from_window(window.into(), cx);
+    let mut h = Harness { window, vcx, channels: Vec::new() };
+    h.vcx.run_until_parked();
+    let code = phoenix_app::mock::writes_mock::JOIN_INVITE;
+    let NavReply::Invite(preview) = futures::executor::block_on(mock.nav(NavRequest::FetchInvite(code.into()))).unwrap() else { panic!("no preview") };
+    h.act(|a, _, _| {
+        let spare = a.guilds[0].clone();
+        a.guilds.resize(100, spare);
+    });
+    h.act(|a, _, cx| {
+        accept_invite::open_loading(code);
+        accept_invite::show(code, Ok(*preview));
+        a.accept_invite(cx);
+    });
+    h.vcx.run_until_parked();
+    let guild = phoenix_app::mock::writes_mock::JOIN_GUILD;
+    assert!(h.act(|a, _, _| a.guilds.iter().all(|g| g.id != guild)));
+    assert!(phoenix_app::actions::with_modal(|m| matches!(m, Some(Modal::AcceptInvite(s)) if !s.busy)));
+    h.act(|a, _, cx| a.accept_embed_invite(code.into(), Some(guild), None, cx));
+    h.vcx.run_until_parked();
+    assert!(h.act(|a, _, _| a.guilds.iter().all(|g| g.id != guild)));
+    assert!(phoenix_app::actions::with_modal(|m| matches!(m, Some(Modal::GuildCap))));
+}
+
+#[gpui::test]
 fn joining_saves_the_switches_and_sends_the_nickname_after_the_rules(cx: &mut TestAppContext) {
     use phoenix_app::backend::AppEvent;
     use phoenix_app::ui::modals::accept_invite::{self, AcceptInviteHost as _, JoinEdit};

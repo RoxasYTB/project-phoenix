@@ -88,6 +88,21 @@ pub struct InvitePreview {
     pub event_creator: Option<InviteUser>,
     pub target_type: Option<u8>,
     pub target_user: Option<InviteUser>,
+    pub target_application: Option<InviteApp>,
+    pub roles: Vec<InviteRole>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InviteApp {
+    pub name: SharedString,
+    pub icon: Option<ImageRef>,
+    pub cover: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InviteRole {
+    pub name: SharedString,
+    pub color: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

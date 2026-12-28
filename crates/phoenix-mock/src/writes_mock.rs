@@ -7,7 +7,7 @@ use phoenix_backend::backend::AppEvent;
 use phoenix_backend::types::actions::{ActionRequest, EventPlace};
 use phoenix_backend::types::commands_state::{CallRegion, ParityEvent};
 use phoenix_backend::types::events::GuildEvent;
-use phoenix_backend::types::home::InvitePreview;
+use phoenix_backend::types::home::{InviteApp, InviteKind, InvitePreview, InviteRole, InviteUser};
 use phoenix_backend::types::collectibles::{Applied, Collectible, EffectLayer, Kind};
 use phoenix_backend::types::profile_editor::ProfilePatch;
 use phoenix_model::{Channel, ChannelKind, Guild, Id, ImageRef, Member, Message, Presence, Role};
@@ -35,6 +35,7 @@ pub struct State {
     pub bio: Option<String>,
     pub pronouns: Option<String>,
     pub authorizations: Vec<(u64, Value)>,
+    pub no_premium: bool,
     pub quest: Option<Value>,
     pub voice_moves: Vec<(Id, Option<u64>)>,
     pub hub: Vec<(String, Value)>,
@@ -604,7 +605,75 @@ pub(crate) fn action(i: &mut Inner, req: &ActionRequest) -> (Option<Value>, Vec<
     }
 }
 
+pub const CAP_INVITE: &str = "phoenix-cap";
+pub const REFUSED_INVITE: &str = "phoenix-error";
+
+fn variant_invite(code: &str) -> Option<InvitePreview> {
+    let art = || ImageRef::Url(phoenix_backend::rest::quests::HERO_ART.into());
+    let base = InvitePreview {
+        code: code.to_owned().into(),
+        guild: Some(Id(9100)),
+        guild_name: "Ferris Lounge".into(),
+        guild_icon: Some(ImageRef::Default(3)),
+        online: 42,
+        members: 128,
+        ..Default::default()
+    };
+    Some(match code {
+        CAP_INVITE | REFUSED_INVITE => base,
+        "phoenix-stream" => InvitePreview {
+            target_type: Some(1),
+            target_user: Some(InviteUser { id: Some(Id(2)), name: "Alice".into(), avatar: None }),
+            splash: Some(phoenix_backend::rest::quests::HERO_ART.into()),
+            ..base
+        },
+        "phoenix-app" => InvitePreview {
+            target_type: Some(2),
+            target_application: Some(InviteApp { name: "Poker Night".into(), icon: Some(art()), cover: Some(phoenix_backend::rest::quests::HERO_ART.into()) }),
+            ..base
+        },
+        "phoenix-roles" => InvitePreview {
+            features: vec!["VERIFIED".into()],
+            roles: [("Speaker", Some(0x5865F2)), ("Early Member", Some(0x57F287)), ("Guest", None)].map(|(name, color)| InviteRole { name: name.into(), color }).into(),
+            ..base
+        },
+        "phoenix-group" => InvitePreview {
+            guild: None,
+            guild_icon: None,
+            kind: InviteKind::GroupDm,
+            channel_id: Some(Id(9200)),
+            channel_name: Some("Weekend Crew".into()),
+            channel_icon: Some(art()),
+            inviter: Some("Alice".into()),
+            inviter_id: Some(Id(2)),
+            online: 0,
+            members: 4,
+            ..base
+        },
+        "phoenix-hub" => InvitePreview { features: vec!["HUB".into(), "VERIFIED".into()], ..base },
+        "phoenix-friend" => InvitePreview {
+            guild: None,
+            guild_icon: None,
+            kind: InviteKind::Friend,
+            inviter: Some("Alice".into()),
+            inviter_id: Some(Id(2)),
+            online: 0,
+            members: 0,
+            ..base
+        },
+        _ => return None,
+    })
+}
+
+pub(crate) fn fill_guilds(i: &mut Inner) -> Vec<AppEvent> {
+    let missing = 100usize.saturating_sub(i.guilds.len()) as u64;
+    (0..missing).flat_map(|n| add_guild(i, Id(9300 + n), format!("Server {}", n + 1).into(), 2)).collect()
+}
+
 pub(crate) fn invite(i: &Inner, code: &str) -> Option<InvitePreview> {
+    if let Some(p) = variant_invite(code) {
+        return Some(p);
+    }
     let found = match code.strip_prefix("phoenix") {
         Some(n) => n.parse::<u64>().ok().and_then(|n| i.channels.iter().find(|c| c.id == Id(n))),
         None => None,
@@ -633,6 +702,9 @@ pub(crate) fn invite(i: &Inner, code: &str) -> Option<InvitePreview> {
 }
 
 pub(crate) fn join(i: &mut Inner, code: &str) -> Option<(Value, Vec<AppEvent>)> {
+    if code == REFUSED_INVITE {
+        return None;
+    }
     let p = invite(i, code)?;
     let gid = p.guild?;
     let reply = json!({ "code": code, "guild": { "id": gid.0.to_string(), "name": p.guild_name.to_string() } });

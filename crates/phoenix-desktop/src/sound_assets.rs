@@ -446,7 +446,11 @@ mod tests {
         for bad in ["nothing", "JSON.parse('{\"a\":1}", "JSON.parse('{\"a\":1}'+x)", "JSON.parse('not json')", "JSON.parse('[1]')", "JSON.parse('\\u{41}')"] {
             assert!(json_literal(bad.as_bytes()).is_none(), "{bad}");
         }
-        assert!(json_literal(&vec![b' '; MAX_CHUNK + 1]).is_none());
+        let mut padded = b"JSON.parse('{}')".to_vec();
+        padded.resize(MAX_CHUNK, b' ');
+        assert_eq!(json_literal(&padded).as_deref(), Some("{}"));
+        padded.push(b' ');
+        assert!(json_literal(&padded).is_none());
     }
 
     #[test]
