@@ -25,3 +25,4 @@ phoenix-base = { path = "../phoenix-base" }
 phoenix-host = { path = "../phoenix-host" }
 phoenix-text = { path = "../phoenix-text" }
 phoenix-theme = { path = "../phoenix-theme" }
+image = { version = "0.25", default-features = false }

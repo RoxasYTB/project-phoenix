@@ -62,7 +62,6 @@ pub enum VerificationGate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveScreen {
     Onboarding(Id),
-    Rules(Id),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -10,7 +10,7 @@ use phoenix_backend::backend::Backend as _;
 use phoenix_theme::{generated::idx, z};
 
 use crate::host::ShopHost;
-use crate::model::{GameShop, format_price};
+use crate::model::{GameShop, ORB_CURRENCY, format_price};
 use crate::page::tk;
 use phoenix_ui_kit::tag::Tag as _;
 
@@ -39,6 +39,19 @@ pub struct Item {
     pub card_background: Option<u64>,
     pub icon: Option<u64>,
     pub exclusive: bool,
+    pub orbs: Option<OrbPrice>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OrbPrice {
+    pub amount: u64,
+    pub earned: bool,
+}
+
+impl OrbPrice {
+    pub fn can_redeem(self, balance: Option<u64>) -> bool {
+        self.earned && balance.is_some_and(|b| b >= self.amount)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -81,6 +94,8 @@ thread_local! {
     static HOVER_TICKET: Cell<u64> = const { Cell::new(0) };
     static CLOSING: Cell<bool> = const { Cell::new(false) };
     static ARMED: Cell<bool> = const { Cell::new(true) };
+    static BALANCE: Cell<Option<u64>> = const { Cell::new(None) };
+    static HOVERED: RefCell<Option<SharedString>> = const { RefCell::new(None) };
 }
 
 pub const HOVER_DELAY_MS: u64 = 100;
@@ -155,7 +170,32 @@ pub fn parse_item(v: &Value) -> Option<Item> {
         card_background: meta.and_then(|m| m.get("card_background_image_asset_id")).and_then(id_of),
         icon: meta.and_then(|m| m.pointer("/carousel_items/0/label_icon_asset_id")).and_then(id_of),
         exclusive: sku.get("exclusive").and_then(Value::as_bool).unwrap_or(false),
+        orbs: None,
     })
+}
+
+const ORB_REDEMPTION: u64 = 1;
+const REWARD_EARNED: u64 = 1;
+
+pub fn orb_offer(pricing: &Value, sku: u64) -> Option<OrbPrice> {
+    let entry = pricing.get("sku_price_map")?.get(sku.to_string())?;
+    let result = entry.get("pricing_result_id")?.as_str()?;
+    let amount = pricing
+        .get("pricing_result_id_map")?
+        .get(result)?
+        .get("0")?
+        .get("user_price")?
+        .as_array()?
+        .iter()
+        .find(|p| p.get("currency").and_then(Value::as_str) == Some(ORB_CURRENCY))?
+        .get("amount")?
+        .as_u64()
+        .filter(|a| *a > 0)?;
+    let offers = pricing.get("offer_result_id_map")?;
+    let offer = entry.get("offer_result_ids")?.as_array()?.iter().filter_map(|i| offers.get(i.as_str()?)).find(|o| {
+        o.get("type").and_then(Value::as_u64) == Some(ORB_REDEMPTION) && o.get("purchase_types").and_then(Value::as_array).is_some_and(|t| t.iter().any(|t| t.as_u64() == Some(0)))
+    })?;
+    Some(OrbPrice { amount, earned: offer.get("reward_status").and_then(Value::as_u64) == Some(REWARD_EARNED) })
 }
 
 pub fn parse_storefront(v: &Value) -> Option<Storefront> {
@@ -180,7 +220,12 @@ pub fn parse_storefront(v: &Value) -> Option<Storefront> {
                 .collect()
         })
         .unwrap_or_default();
-    let items = v.get("store_listings").and_then(Value::as_array).map(|l| l.iter().filter_map(parse_item).map(|i| (i.sku, i)).collect()).unwrap_or_default();
+    let pricing = v.get("storefront_pricing");
+    let items = v
+        .get("store_listings")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(parse_item).map(|i| (i.sku, Item { orbs: pricing.and_then(|p| orb_offer(p, i.sku)), ..i })).collect())
+        .unwrap_or_default();
     Some(Storefront {
         app,
         name: a.and_then(|a| a.get("name")).and_then(Value::as_str).unwrap_or_default().to_owned().into(),
@@ -270,12 +315,18 @@ pub fn medium_columns(inner: f32, n: usize) -> (usize, f32) {
     (cols, ((inner - GRID_GAP * (cols as f32 - 1.)) / cols as f32).min(MEDIUM_MAX_W))
 }
 
+fn clear_hover() {
+    HOVERED.with(|h| h.borrow_mut().take());
+}
+
 pub fn open_game_shop(app: u64) {
+    clear_hover();
     OPEN.with(|o| o.set(Some((app, 0))));
     set_menu(false);
 }
 
 pub fn close_game_shop() {
+    clear_hover();
     OPEN.with(|o| o.set(None));
     set_menu(false);
 }
@@ -285,6 +336,7 @@ pub fn open() -> Option<(u64, usize)> {
 }
 
 fn select_page(i: usize) {
+    clear_hover();
     OPEN.with(|o| o.set(o.get().map(|(a, _)| (a, i))));
 }
 
@@ -495,6 +547,75 @@ fn shaded(full: bool, d: gpui::Div) -> gpui::Div {
     d.when(full, |d| d.bg(tk(idx::OPACITY_BLACK_28)).rounded(z(4.)))
 }
 
+fn redeem_label(amount: u64) -> gpui::Div {
+    let text = phoenix_i18n::t!("game_shop.redeem_orbs", orbs = "\u{1}", price = amount.to_string()).replace("orbIcon", "\u{1}");
+    let (before, after) = text.split_once('\u{1}').unwrap_or((text.as_str(), ""));
+    div()
+        .flex()
+        .items_center()
+        .gap(z(4.))
+        .child(before.trim().to_owned())
+        .child(glyph("orbs", 18., gpui::white()))
+        .children((!after.trim().is_empty()).then(|| after.trim().to_owned()))
+}
+
+fn price_line(fiat: String, orbs: Option<OrbPrice>, tag: impl Fn() -> String + 'static) -> gpui::Div {
+    let strong = |t: String| div().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::SEMIBOLD).text_color(tk(idx::TEXT_OVERLAY_LIGHT)).whitespace_nowrap().child(t);
+    let line = div().flex().items_center().min_w_0().overflow_hidden();
+    match orbs {
+        Some(o) => line.child(
+            div()
+                .node("text", tag)
+                .flex()
+                .items_center()
+                .gap(z(4.))
+                .child(glyph("orbs", 16., tk(idx::TEXT_OVERLAY_LIGHT)))
+                .child(strong(o.amount.to_string()))
+                .child(div().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::MEDIUM).text_color(tk(idx::TEXT_MUTED)).child(phoenix_i18n::t!("game_shop.or").trim().to_owned()))
+                .child(strong(fiat)),
+        ),
+        None => line.child(strong(fiat).node("text", tag)),
+    }
+}
+
+pub const HOVER_SCALE: f32 = 1.05;
+
+fn hovered(group: &SharedString) -> bool {
+    HOVERED.with(|h| h.borrow().as_ref() == Some(group))
+}
+
+fn set_hovered(group: &SharedString, on: bool) {
+    HOVERED.with(|h| {
+        let mut h = h.borrow_mut();
+        if on {
+            *h = Some(group.clone());
+        } else if h.as_ref() == Some(group) {
+            *h = None;
+        }
+    });
+}
+
+fn slot(card: AnyElement, glow: Option<bool>, w: f32, h: f32) -> AnyElement {
+    let spread = crate::flair::SPREAD;
+    div()
+        .relative()
+        .flex_none()
+        .w(z(w))
+        .h(z(h))
+        .children(glow.map(|on| {
+            div()
+                .absolute()
+                .left(z(-spread))
+                .top(z(-spread))
+                .w(z(w + 2. * spread))
+                .h(z(h + 2. * spread))
+                .opacity(if on { 0.9 } else { 0. })
+                .child(img(crate::flair::image(w, h)).size_full().object_fit(gpui::ObjectFit::Fill))
+        }))
+        .child(card)
+        .into_any_element()
+}
+
 fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Option<AnyElement> {
     let it = front.items.get(&sku)?;
     let full = variant == Variant::Full;
@@ -503,28 +624,44 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
         Variant::Medium => MEDIUM_H,
         Variant::Full => (w * FULL_RATIO).max(SMALL_H),
     };
-    let (iw, ih) = (w - 4., h - 4.);
     let group: SharedString = format!("game-shop-card-{n}-{sku}").into();
+    let on = hovered(&group);
+    let scale = match (on && !phoenix_base::prefs::reduced_motion(), full) {
+        (false, _) => 1.,
+        (true, false) => HOVER_SCALE,
+        (true, true) => 1.01,
+    };
+    let (rest_w, rest_h) = (w, h);
+    let (w, h) = (w * scale, h * scale);
+    let (iw, ih) = (w - 4., h - 4.);
     let (bg_size, fg_size) = if full { (2048, 2048) } else { (1024, 512) };
     let price = it.price.as_ref().map(|p| format_price(p.0, p.1, &p.2));
     let buy: SharedString = match &price {
         Some(p) => phoenix_i18n::t!("shop.buy_for", price = p.clone()),
         None => phoenix_i18n::t!("shop.buy"),
     };
+    let redeem = it.orbs.filter(|o| o.can_redeem(BALANCE.with(Cell::get)));
+    let orbs = it.orbs;
+    let glow = it.exclusive.then_some(on);
+    let hover = group.clone();
     let hair = phoenix_ui_kit::viewport::hairline_css();
     let btn_h = 38. + hair * 2.;
     let dark = !phoenix_theme::is_light();
     let wished = crate::page::wished(sku).is_some();
     let tag = move |part: &'static str| move || format!("game-shop-card-{n}{part}");
     let text = |t: SharedString, weight: FontWeight| div().min_w_0().truncate().text_size(z(16.)).line_height(z(20.)).font_weight(weight).text_color(tk(idx::TEXT_OVERLAY_LIGHT)).child(t);
-    Some(
-        div()
+    let body = div()
             .id(group.clone())
             .group(group.clone())
             .w(z(w))
             .h(z(h))
-            .flex_none()
-            .relative()
+            .absolute()
+            .left(z((rest_w - w) / 2.))
+            .top(z((rest_h - h) / 2.))
+            .on_hover(move |on, window, _| {
+                set_hovered(&hover, *on);
+                window.refresh();
+            })
             .overflow_hidden()
             .rounded(z(8.))
             .border_2()
@@ -543,7 +680,7 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                     .top(z(-0.05 * ih))
                     .w(z(1.1 * iw))
                     .h(z(1.1 * ih))
-                    .group_hover(group.clone(), |s| s.left(z(0.)).top(z(0.)).w(z(iw)).h(z(ih)))
+                    .when(on, |d| d.left(z(0.)).top(z(0.)).w(z(iw)).h(z(ih)))
                     .child(img(store_asset(front.app, a, bg_size)).size_full().object_fit(gpui::ObjectFit::Cover))
             }))
             .children(it.card_image.map(|a| {
@@ -553,14 +690,14 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                     .top_0()
                     .w(z(iw))
                     .h(z(ih))
-                    .group_hover(group.clone(), |s| s.left(z(-0.025 * iw)).top(z(-0.025 * ih)).w(z(1.05 * iw)).h(z(1.05 * ih)))
+                    .when(on, |d| d.left(z(-0.025 * iw)).top(z(-0.025 * ih)).w(z(1.05 * iw)).h(z(1.05 * ih)))
                     .child(img(store_asset(front.app, a, fg_size)).size_full().object_fit(gpui::ObjectFit::Cover))
             }))
             .child(
                 card_gradient(variant)
                     .top(z(0.25 * ih))
                     .bottom(z(-0.25 * ih))
-                    .group_hover(group.clone(), |s| s.top(z(0.1 * ih)).bottom(z(-0.1 * ih))),
+                    .when(on, |d| d.top(z(0.1 * ih)).bottom(z(-0.1 * ih))),
             )
             .child(
                 div()
@@ -592,13 +729,13 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                     .flex()
                     .flex_col()
                     .gap(z(4.))
-                    .when(full, |d| d.group_hover(group.clone(), |s| s.pb(z(68.)).gap(z(0.))))
+                    .when(full && on, |d| d.pb(z(68.)).gap(z(0.)))
                     .child(
                         div()
                             .relative()
                             .flex()
                             .gap(z(4.))
-                            .when(!full, |d| d.group_hover(group.clone(), |s| s.top(z(-20.))))
+                            .when(!full && on, |d| d.top(z(-20.)))
                             .child(
                                 div().absolute().left_0().bottom(gpui::relative(1.)).pb(z(4.)).child(
                                     shaded(full, div().node("label", tag("-label")).flex().items_center().gap(z(4.)))
@@ -620,8 +757,8 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                             .items_center()
                             .gap(z(4.))
                             .h(z(20.))
-                            .group_hover(group.clone(), move |s| if full { s.h(z(0.)).opacity(0.) } else { s.opacity(0.).top(z(10.)) })
-                            .child(text(p.into(), FontWeight::SEMIBOLD).node("text", tag("-price")))
+                            .when(on, |d| if full { d.h(z(0.)).opacity(0.) } else { d.opacity(0.).top(z(10.)) })
+                            .child(price_line(p, orbs, tag("-price")))
                     })),
             )
             .child(
@@ -629,14 +766,15 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                     .absolute()
                     .left(z(16.))
                     .when(!full, |d| d.right(z(16.)))
-                    .bottom(z(16. - 1.5 * btn_h))
-                    .group_hover(group, |s| s.bottom(z(16.)))
+                    .bottom(z(if on { 16. } else { 16. - 1.5 * btn_h }))
                     .node("group", tag("-buttons"))
                     .flex()
                     .gap(z(8.))
                     .when(full, |d| d.min_w(z(210.)).max_w(z(480.)))
                     .child(
-                        phoenix_ui_kit::controls::button(SharedString::from(format!("game-shop-buy-{n}-{sku}")), buy, phoenix_ui_kit::controls::BtnKind::Primary)
+                        phoenix_ui_kit::controls::button(SharedString::from(format!("game-shop-buy-{n}-{sku}")), if redeem.is_some() { SharedString::default() } else { buy }, phoenix_ui_kit::controls::BtnKind::Primary)
+                            .children(redeem.map(|o| redeem_label(o.amount)))
+                            .when_some(redeem, |b, o| b.a11y_button(move || phoenix_i18n::t!("game_shop.redeem_orbs_label", price = o.amount.to_string())))
                             .min_w(z(0.))
                             .when(!full, |d| d.flex_1()),
                     )
@@ -649,8 +787,8 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                             .child(glyph("gift", 20., gpui::white())),
                     ),
             )
-            .into_any_element(),
-    )
+            .into_any_element();
+    Some(slot(body, glow, rest_w, rest_h))
 }
 
 fn grid(front: &Storefront, skus: &[u64], variant: Variant, inner: f32, top: f32, base: usize) -> AnyElement {
@@ -702,6 +840,9 @@ fn section_with(front: &Storefront, title: &SharedString, skus: &[u64], variant:
 
 pub fn render<H: ShopHost>(app: &mut H, shops: &[GameShop], orbs: Option<u64>, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
     let (id, page) = open()?;
+    BALANCE.with(|b| b.set(orbs));
+    window.use_keyed_state("game-shop-hover", cx, |_, _| clear_hover());
+    crate::flair::prune(cx);
     let zoom = phoenix_theme::zoom();
     let window_w = f32::from(window.viewport_size().width) / zoom;
     let handle = phoenix_ui_kit::scrollbar::handle("game-shop-scroll");
@@ -858,6 +999,26 @@ mod tests {
         assert_eq!(f.items[&2].card_image, Some(21));
         assert!(f.items[&2].exclusive);
         assert!(parse_storefront(&Value::Null).is_none());
+    }
+
+    #[test]
+    fn orbs_need_a_price_and_a_redemption_offer() {
+        let pricing = json!({
+            "sku_price_map": {"1": {"pricing_result_id": "p", "offer_result_ids": ["o"]}, "2": {"pricing_result_id": "p", "offer_result_ids": []}},
+            "pricing_result_id_map": {"p": {"0": {"user_price": [{"currency": "eur", "amount": 1870}, {"currency": "discord_orb", "amount": 4200}]}}},
+            "offer_result_id_map": {"o": {"type": 1, "reward_status": 1, "purchase_types": [0, 1]}}
+        });
+        let one = orb_offer(&pricing, 1).unwrap();
+        assert_eq!(one, OrbPrice { amount: 4200, earned: true });
+        assert!(one.can_redeem(Some(4200)));
+        assert!(!one.can_redeem(Some(4199)));
+        assert!(!OrbPrice { earned: false, ..one }.can_redeem(Some(9000)));
+        assert_eq!(orb_offer(&pricing, 2), None);
+        let mut v = front();
+        v["storefront_pricing"] = pricing;
+        let f = parse_storefront(&v).unwrap();
+        assert_eq!(f.items[&1].orbs, Some(one));
+        assert_eq!(f.items[&3].orbs, None);
     }
 
     #[test]

@@ -423,3 +423,48 @@ fn joining_saves_the_switches_and_sends_the_nickname_after_the_rules(cx: &mut Te
     h.vcx.run_until_parked();
     assert_eq!(h.act(|a, _, _| nick(a)), Some("Al".into()));
 }
+
+#[gpui::test]
+fn the_pending_rules_banner_opens_the_rules_form_and_sending_it_clears_the_banner(cx: &mut TestAppContext) {
+    use phoenix_app::ui::member_application;
+
+    let mock = MockBackend::synchronous();
+    let ready = futures::executor::block_on(mock.login(Credentials::Token("x".into()))).unwrap();
+    cx.update(gpui_component::init);
+    let backend: Arc<dyn Backend> = Arc::new(mock.clone());
+    let window = cx.add_window(|w, cx| PhoenixApp::new(backend, w, cx));
+    let mut guild = Id(0);
+    window
+        .update(cx, |app, _, cx| {
+            app.apply_ready(ready, cx);
+            guild = app.guilds[0].id;
+            mock.require_rules(guild);
+            app.select_guild(Some(guild), cx);
+            let text = app.guild_channels[&guild].iter().copied().find(|c| app.channels[c].kind == ChannelKind::Text).unwrap();
+            app.select_channel(text, cx);
+        })
+        .unwrap();
+    let vcx = VisualTestContext::from_window(window.into(), cx);
+    let mut h = Harness { window, vcx, channels: Vec::new() };
+    h.vcx.run_until_parked();
+    let click = |h: &mut Harness, selector: &'static str| {
+        let center = h.vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} not drawn")).center();
+        let zoom = h.vcx.update(|window, _| window.page_zoom());
+        let at = gpui::point(center.x * zoom, center.y * zoom);
+        h.vcx.simulate_mouse_move(at, None::<gpui::MouseButton>, gpui::Modifiers::none());
+        h.vcx.run_until_parked();
+        h.vcx.simulate_click(at, gpui::Modifiers::none());
+        h.vcx.run_until_parked();
+    };
+    click(&mut h, "member-rules-open");
+    assert!(member_application::is_open(), "the banner did not open the rules form");
+    click(&mut h, "app-form-submit");
+    assert!(mock.my_membership(guild).is_some_and(|m| m.pending), "sent before the box was ticked");
+    click(&mut h, "app-form-agree");
+    click(&mut h, "app-form-submit");
+    assert!(mock.my_membership(guild).is_some_and(|m| !m.pending), "the rules were not sent as member verification");
+    assert!(!member_application::is_open());
+    h.act(|_, _, cx| cx.notify());
+    h.vcx.run_until_parked();
+    assert!(h.act(|a, _, cx| phoenix_app::ui::join_flow::rules_banner(a, cx).is_none()));
+}

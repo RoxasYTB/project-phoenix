@@ -8139,6 +8139,7 @@ dependencies = [
  "chrono",
  "gpui-component",
  "gpui-pre",
+ "image",
  "phoenix-api",
  "phoenix-backend",
  "phoenix-base",

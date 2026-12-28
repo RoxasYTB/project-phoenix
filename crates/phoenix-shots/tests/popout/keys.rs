@@ -70,7 +70,8 @@ fn escape_closes_the_rules_screen_without_acking(cx: &mut TestAppContext) {
     let base = h.acks();
     h.act(|a, _, cx| {
         let guild = a.guilds[0].id;
-        phoenix_app::ui::join_flow::open_rules(a, guild, cx);
+        let form = phoenix_app::ui::member_application::parse_form(&serde_json::json!({"version": "v", "form_fields": [{"field_type": "TERMS", "label": "rules", "required": true, "values": ["Be kind"]}]}));
+        phoenix_app::ui::member_application::open(guild, form, false, cx);
     });
     h.keys("escape");
     assert!(!h.ask(|_, _, cx| phoenix_app::ui::join_flow::escape_screen(cx)), "Esc did not close the rules screen");

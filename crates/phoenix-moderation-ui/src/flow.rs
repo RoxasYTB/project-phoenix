@@ -201,7 +201,7 @@ pub fn forget_guild(guild: Id) {
         let mut st = s.borrow_mut();
         st.rules_accepted.retain(|(_, g)| *g != guild);
         st.onboarding_offered.retain(|(_, g)| *g != guild);
-        if matches!(st.active_screen, Some(ActiveScreen::Onboarding(g) | ActiveScreen::Rules(g)) if g == guild) {
+        if matches!(st.active_screen, Some(ActiveScreen::Onboarding(g)) if g == guild) {
             st.active_screen = None;
         }
     });
@@ -262,20 +262,6 @@ pub fn open_onboarding<H: JoinHost>(app: &mut H, guild: Id, cx: &mut Context<H>)
     cx.notify();
 }
 
-pub fn open_rules<H: JoinHost>(app: &mut H, guild: Id, cx: &mut Context<H>) {
-    STATE.with(|s| {
-        let mut st = s.borrow_mut();
-        st.active_screen = Some(ActiveScreen::Rules(guild));
-        st.step = Step::Rules;
-        st.rules_read = false;
-        st.error = None;
-        st.busy = false;
-        st.preview = false;
-    });
-    fetch_verification(app, guild, cx);
-    cx.notify();
-}
-
 fn fetch_verification<H: JoinHost>(app: &mut H, guild: Id, cx: &mut Context<H>) {
     app.join_nav(NavRequest::FetchMemberVerification(guild), cx, move |_, res, cx| {
         STATE.with(|s| {
@@ -304,7 +290,15 @@ pub fn close_screen<H: JoinHost>(cx: &mut Context<H>) {
     cx.notify();
 }
 
+pub fn accept_rules(user: Id, guild: Id) {
+    STATE.with(|s| s.borrow_mut().rules_accepted.insert((user, guild)));
+}
+
 pub fn escape_screen<H: JoinHost>(cx: &mut Context<H>) -> bool {
+    if crate::application_view::is_open() {
+        crate::application_view::close(cx);
+        return true;
+    }
     let open = STATE.with(|s| s.borrow().active_screen.is_some());
     if open {
         close_screen(cx);
@@ -313,7 +307,7 @@ pub fn escape_screen<H: JoinHost>(cx: &mut Context<H>) -> bool {
 }
 
 fn showing(guild: Id) -> bool {
-    STATE.with(|s| matches!(s.borrow().active_screen, Some(ActiveScreen::Onboarding(g) | ActiveScreen::Rules(g)) if g == guild))
+    STATE.with(|s| matches!(s.borrow().active_screen, Some(ActiveScreen::Onboarding(g)) if g == guild))
 }
 
 pub fn finish_lurking<H: JoinHost>(app: &mut H, guild: Id, join: bool, cx: &mut Context<H>) {
@@ -366,7 +360,7 @@ pub fn verification_banner<H: JoinHost>(app: &H, _cx: &mut Context<H>) -> Option
     Some(crate::gates::VerificationBanner { message }.into_any_element())
 }
 
-pub fn rules_banner<H: JoinHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElement> {
+pub fn rules_banner<H: JoinHost + crate::application_view::ApplicationHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElement> {
     let gid = app.selected_guild()?;
     rules_pending(app, gid)?;
     Some(
@@ -387,7 +381,8 @@ pub fn rules_banner<H: JoinHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElem
             .child(
                 nav_button("member-rules-open", t!("join_flow.pending_button"), BtnKind::Primary, None, false)
                     .flex_none()
-                    .on_click(cx.listener(move |a, _, _, cx| open_rules(a, gid, cx))),
+                    .debug_selector(|| "member-rules-open".into())
+                    .on_click(cx.listener(move |a, _, _, cx| crate::application_view::open_for_guild(a, gid, cx))),
             )
             .into_any_element(),
     )
@@ -433,7 +428,6 @@ pub fn render_screen<H: JoinHost>(app: &H, cx: &mut Context<H>) -> Option<AnyEle
     let active = STATE.with(|s| s.borrow().active_screen)?;
     let screen = match active {
         ActiveScreen::Onboarding(guild) => render_onboarding(app, guild, cx),
-        ActiveScreen::Rules(guild) => render_rules(app, guild, cx),
     };
     if is_preview() {
         return Some(screen);
@@ -1243,14 +1237,6 @@ fn render_rules_step<H: JoinHost>(v: Option<MemberVerification>, prompts: usize,
                 }))),
         );
     page::<H>("rules-page", splash, panel("rules-prompt", scroller, nav, true), None, cx)
-}
-
-fn render_rules<H: JoinHost>(app: &H, guild: Id, cx: &mut Context<H>) -> AnyElement {
-    let (v, err, busy) = STATE.with(|s| {
-        let st = s.borrow();
-        (st.verification.get(&guild).cloned(), st.error.clone(), st.busy)
-    });
-    render_rules_step(v, 0, false, err, busy, guild, splash_of(app, guild), cx)
 }
 
 #[cfg(test)]

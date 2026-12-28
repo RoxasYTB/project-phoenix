@@ -4,7 +4,7 @@ CSS: ~/discord-phoenix-ref/current-client/css/300559.*.css. Dump: vanilla-guild-
 
 | element | CSS source | property | CSS value | our code | status |
 |---|---|---|---|---|---|
-| window | Electron `frame: false` | decorations | frameless | lib.rs window_options `WindowDecorations::Client` | ⚠ live CDP 2026-12-02: the client is frameless (web drawn `winButton_3zSH5d` 32×32 at x 1176 / 1212 / 1248, y 0, no system frame); the Phoenix offscreen automation host has no real window and draws no window buttons, so the Phoenix side is not observable there |
+| window | Electron `frame: false` | decorations | frameless | lib.rs window_options `WindowDecorations::Client` | ✅ 2026-12-28: real binary `discord-phoenix` (offline mock, network namespace) under a private Xvfb 1280×800 with the xfwm4 compositor: `_MOTIF_WM_HINTS` = 2,0,0,0,0 (no decorations), `_NET_FRAME_EXTENTS` = 0,0,0,0, window buttons drawn by the app (capture px-fenetre-x11); demo with `PHX_CSD=1` at 1×: the three buttons are 32×32 at x 1176 / 1212 / 1248, y 0, the client values (live CDP 2026-12-02). Without any compositor, X11 falls back to the system frame (`gpui-pre-linux` `request_decorations`, hints 2,0,1,0,0 observed under a bare Xvfb) |
 | top bar | `bar_3zSH5d` | height | `--custom-app-top-bar-height` 32px | title_bar.rs render | ✅ measured 2026-12-02: live CDP guild route, guild list and channel list start at y 32 in the client and in Phoenix `ui_tree` (`guilds` region y 32, `channel-header` y 32.67 vs header toolbar y 40.67 on both) |
 | top bar | `bar_3zSH5d` | `-webkit-app-region` | drag | window_chrome::drag_region (move on drag, dblclick = maximize) | ✅ |
 | bar buttons | `clickable_` / `winButtons_` | `-webkit-app-region` / pointer-events | no-drag / auto | `.occlude()` | ✅ |

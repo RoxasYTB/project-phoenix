@@ -42,4 +42,10 @@ impl ApplicationHost for PhoenixApp {
     fn application_ensure_palette(url: &str, cx: &mut App) {
         crate::ui::avatar_color::ensure_palette(url, cx);
     }
+
+    fn application_rules_accepted(&mut self, guild: Id) {
+        if let Some(m) = self.backend.my_membership(guild) {
+            phoenix_moderation_ui::flow::accept_rules(m.user, guild);
+        }
+    }
 }
