@@ -106,7 +106,9 @@ impl Regions {
     pub fn panels(&self) -> AnyElement {
         let id = self.panels.entity_id();
         USED.with_borrow_mut(|u| u.push(id));
-        self.panels.clone().cached_fit(crate::ui::sidebar::panels_frame(StyleRefinement::default())).into_any_element()
+        crate::ui::sidebar::panels_frame(div())
+            .child(self.panels.clone().cached_fit(fit_style(StyleRefinement::default())))
+            .into_any_element()
     }
 
     pub fn picker(&self) -> AnyElement {
@@ -189,8 +191,8 @@ impl Render for Region {
                 None => el,
             },
             Kind::Panels => match crate::media::lru::chat() {
-                Some(cache) => crate::ui::sidebar::panels_frame(gpui::image_cache(cache)).child(el).into_any_element(),
-                None => crate::ui::sidebar::panels_frame(div()).child(el).into_any_element(),
+                Some(cache) => fit_style(gpui::image_cache(cache)).child(el).into_any_element(),
+                None => fit_style(div()).child(el).into_any_element(),
             },
             _ => crate::media::lru::scope(el),
         };
