@@ -214,7 +214,8 @@ pub fn submit_mfa<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
             match res {
                 Ok(ready) => {
                     this.login_mut().mfa_step = false;
-                    *this.login_ui_mut() = LoginUi::default();
+                    let ui = this.login_ui_mut();
+                    *ui = LoginUi { adding: ui.adding, ..Default::default() };
                     this.backend().cancel_remote_auth();
                     this.finish_login(ready, cx);
                 }

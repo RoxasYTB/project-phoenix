@@ -14,7 +14,7 @@ Recount of 02/12: every "present, not verified" feature was checked against the 
 
 Update of 28/11 (overnight QA): the #phoenix test channel, deleted on 27/11, was recreated identically (`1576039645127385188`). The whole input QA in `docs/qa.md` passes again (39/39), and seven features move to "verified for real" through real writes in that channel, checked with GET: polls (creation and vote), GIFs, forwarding, threads, polls and scheduled messages, pins, voice message (generated tone) and keyboard shortcuts.
 
-<!-- real-progress {"score":98.4,"low":97.6,"high":99.2,"features":122,"verified":118,"unverified":4,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3310,"parity_done":3285,"at":"2026-12-28"} -->
+<!-- real-progress {"score":98.6,"low":97.9,"high":99.3,"features":122,"verified":119,"unverified":3,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3310,"parity_done":3285,"at":"2026-12-28"} -->
 
 ## Result
 
@@ -90,7 +90,7 @@ The work backlog drawn from this list is kept outside the repository.
 | 3 | QR code login (remote auth) | important | present, not verified | `auth::QrState`; never traced for real |
 | 4 | Captcha on login or send | important | verified for real | 27/12/2026, real Discord from the Linux build: the challenge was shown, solved by the user in the browser page and accepted on `POST /auth/register` (Discord then answered with field errors) and on `POST /users/@me/remote-auth/login` (Discord then refused the ticket, a separate QR issue); captcha on sending a message not triggered |
 | 5 | Gateway resume after a network drop | critical | verified for real | phoenix.log 26/11: two drops resumed (`resume=true`) in under 0.1 s |
-| 6 | Multiple accounts (switch account) | detail | present, not verified | `modals/accounts.rs`, render only |
+| 6 | Multiple accounts (switch account) | detail | verified for real | 28/12/2026, real application: a second account added with credentials and two-factor authentication, both listed in Manage Accounts, switching in both directions, session restored after a restart. The add-account window stayed open after two-factor authentication; fixed and proven by a mock-backend test, not replayed for real |
 | 7 | Registration (REGISTER route) | detail | present, not verified | full form, client-side validation, consent, under-age block and 2 h lock (`phoenix-login-ui/src/register.rs`), real backend wired (`POST /auth/register` once, captcha replay, then login; `location-metadata` read), tested on the mock and local fake servers only; never sent to Discord; username availability not wired |
 
 ### Presence

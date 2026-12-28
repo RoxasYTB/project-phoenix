@@ -154,6 +154,66 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_successful_mfa_login_closes_the_modal(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        let me = window.update(cx, |app, _, _| app.me.id).unwrap();
+        window
+            .update(cx, |app, window, cx| {
+                app.add_account(cx);
+                type_login(app, "totp@phoenix.demo", window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(is_open());
+                assert!(app.login_ui.adding);
+                assert!(app.login.mfa_step);
+                app.login.mfa.update(cx, |s, cx| s.set_value("000000", window, cx));
+                crate::auth::submit_mfa(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(is_open());
+                assert!(app.login_ui.adding);
+                assert!(app.login_ui.mfa.error.is_some());
+                app.login.mfa.update(cx, |s, cx| s.set_value("123456", window, cx));
+                crate::auth::submit_mfa(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(!is_open());
+                assert!(!app.login_ui.adding);
+                assert!(!app.login.mfa_step);
+                assert!(app.screen == Screen::Main);
+                assert_ne!(app.me.id, me);
+                sync(app, window, cx);
+                assert!(app.login.email.read(cx).value().is_empty());
+                assert!(app.login.password.read(cx).value().is_empty());
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_qr_login_closes_the_modal(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        window
+            .update(cx, |app, _, cx| {
+                app.add_account(cx);
+                let ready = futures::executor::block_on(app.backend.login(crate::backend::Credentials::Token("mock-token".into()))).unwrap();
+                phoenix_login_ui::host::LoginHost::finish_login(app, ready, cx);
+                assert!(!is_open());
+                assert!(!app.login_ui.adding);
+                assert!(app.screen == Screen::Main);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn a_suspended_account_closes_the_modal_and_opens_the_safety_hub(cx: &mut gpui::TestAppContext) {
         let window = signed_in(cx);
         window
