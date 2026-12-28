@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::SharedString;
-use phoenix_backend::types::home::{ChannelExtra, GuildFolder, InvitePreview, NavEvent, Relationship, RelationshipKind};
+use phoenix_backend::types::home::{ChannelExtra, GuildFolder, InvitePreview, InviteSettings, NavEvent, Relationship, RelationshipKind};
 use phoenix_model::{Channel, Id};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -35,6 +35,101 @@ pub struct InviteDialog {
     pub sending: HashSet<Id>,
     pub sent: HashSet<Id>,
     pub send_error: Option<SharedString>,
+    pub settings: InviteSettings,
+    pub draft: Option<InviteSettings>,
+    pub open_field: Option<InviteField>,
+    pub generating: bool,
+    pub manual_approval: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InviteField {
+    MaxAge,
+    MaxUses,
+}
+
+impl InviteDialog {
+    pub fn new(guild: Id, channel: Option<Id>, request: u64, error: Option<SharedString>) -> Self {
+        Self {
+            guild,
+            channel,
+            request,
+            link: error.map(Err),
+            copied: false,
+            sending: Default::default(),
+            sent: Default::default(),
+            send_error: None,
+            settings: Default::default(),
+            draft: None,
+            open_field: None,
+            generating: channel.is_some(),
+            manual_approval: false,
+        }
+    }
+
+    pub fn ready_link(&self) -> Option<&SharedString> {
+        match &self.link {
+            Some(Ok(link)) if !self.generating => Some(link),
+            _ => None,
+        }
+    }
+
+    pub fn edit_settings(&mut self) {
+        if self.ready_link().is_some() {
+            self.draft = Some(self.settings);
+            self.open_field = None;
+            self.send_error = None;
+        }
+    }
+
+    pub fn cancel_settings(&mut self) {
+        self.draft = None;
+        self.open_field = None;
+    }
+
+    pub fn toggle_field(&mut self, field: InviteField) {
+        self.open_field = (self.open_field != Some(field)).then_some(field);
+    }
+
+    pub fn choose(&mut self, value: u32) {
+        let Some(draft) = &mut self.draft else { return };
+        match self.open_field.take() {
+            Some(InviteField::MaxAge) => draft.max_age = value,
+            Some(InviteField::MaxUses) => draft.max_uses = value,
+            None => {}
+        }
+    }
+
+    pub fn toggle_temporary(&mut self) {
+        if let Some(draft) = &mut self.draft {
+            draft.temporary = !draft.temporary;
+        }
+    }
+
+    pub fn begin_generate(&mut self) -> Option<(Id, InviteSettings)> {
+        let channel = self.channel?;
+        let mut settings = self.draft.take()?;
+        settings.temporary &= !self.manual_approval;
+        self.open_field = None;
+        self.generating = true;
+        Some((channel, settings))
+    }
+
+    pub fn finish_generate(&mut self, settings: InviteSettings, result: Result<(SharedString, bool), SharedString>) {
+        self.generating = false;
+        match result {
+            Ok((link, manual_approval)) => {
+                self.link = Some(Ok(link));
+                self.settings = settings;
+                self.manual_approval = manual_approval;
+                self.copied = false;
+                self.sent.clear();
+                self.send_error = None;
+            }
+            Err(error) if matches!(self.link, Some(Ok(_))) => self.send_error = Some(error),
+            Err(error) => self.link = Some(Err(error)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -244,4 +339,62 @@ pub fn initial_tab(rels: &[Relationship]) -> FriendsTab {
 
 pub fn pending_badge(rels: &[Relationship]) -> usize {
     rels.iter().filter(|r| r.kind == RelationshipKind::Incoming && !r.spam && !r.ignored).count()
+}
+
+#[cfg(test)]
+mod invite_dialog_tests {
+    use super::*;
+
+    fn ready() -> InviteDialog {
+        let mut dialog = InviteDialog::new(Id(1), Some(Id(2)), 1, None);
+        dialog.finish_generate(Default::default(), Ok(("https://discord.gg/first".into(), false)));
+        dialog
+    }
+
+    #[test]
+    fn a_double_click_creates_a_single_invite() {
+        let mut dialog = ready();
+        dialog.sent.insert(Id(3));
+        dialog.edit_settings();
+        dialog.toggle_field(InviteField::MaxAge);
+        dialog.choose(3600);
+        dialog.toggle_field(InviteField::MaxUses);
+        dialog.choose(5);
+        dialog.toggle_temporary();
+        let wanted = InviteSettings { max_age: 3600, max_uses: 5, temporary: true };
+        assert_eq!(dialog.begin_generate(), Some((Id(2), wanted)));
+        assert_eq!(dialog.begin_generate(), None);
+        assert_eq!(dialog.ready_link(), None);
+        dialog.edit_settings();
+        assert_eq!(dialog.begin_generate(), None);
+        dialog.finish_generate(wanted, Ok(("https://discord.gg/second".into(), false)));
+        assert_eq!(dialog.ready_link().map(|l| l.as_ref()), Some("https://discord.gg/second"));
+        assert_eq!(dialog.settings, wanted);
+        assert!(dialog.sent.is_empty());
+    }
+
+    #[test]
+    fn cancel_and_failure_keep_the_current_link() {
+        let mut dialog = ready();
+        dialog.edit_settings();
+        dialog.toggle_temporary();
+        dialog.cancel_settings();
+        assert_eq!(dialog.begin_generate(), None);
+        dialog.edit_settings();
+        dialog.toggle_temporary();
+        let (_, settings) = dialog.begin_generate().unwrap();
+        dialog.finish_generate(settings, Err("refused".into()));
+        assert_eq!(dialog.ready_link().map(|l| l.as_ref()), Some("https://discord.gg/first"));
+        assert_eq!(dialog.settings, InviteSettings::default());
+        assert_eq!(dialog.send_error.as_deref(), Some("refused"));
+    }
+
+    #[test]
+    fn manual_approval_servers_never_ask_for_temporary_membership() {
+        let mut dialog = ready();
+        dialog.manual_approval = true;
+        dialog.edit_settings();
+        dialog.toggle_temporary();
+        assert!(!dialog.begin_generate().unwrap().1.temporary);
+    }
 }

@@ -150,6 +150,24 @@ pub struct Membership {
     pub joined_at: Option<i64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InviteSettings {
+    pub max_age: u32,
+    pub max_uses: u32,
+    pub temporary: bool,
+}
+
+impl InviteSettings {
+    pub const MAX_AGES: [u32; 8] = [1800, 3600, 21600, 43200, 86400, 604800, 2_592_000, 0];
+    pub const MAX_USES: [u32; 7] = [0, 1, 5, 10, 25, 50, 100];
+}
+
+impl Default for InviteSettings {
+    fn default() -> Self {
+        Self { max_age: 604800, max_uses: 0, temporary: false }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum NavRequest {
     FetchInvite(String),
@@ -167,7 +185,7 @@ pub enum NavRequest {
     FetchMemberVerification(Id),
     SubmitMemberVerification { guild: Id, version: String, form_fields: Vec<serde_json::Value> },
     JoinGuild(Id),
-    CreateInvite(Id),
+    CreateInvite(Id, InviteSettings),
     LeaveGuild { guild: Id, lurking: bool },
     Relationship { user: Id, action: RelAction },
     FetchRelationships,
@@ -190,6 +208,7 @@ pub enum NavReply {
     Invite(Box<InvitePreview>),
     Ids(Vec<Id>),
     Text(SharedString),
+    CreatedInvite { link: SharedString, manual_approval: bool },
     Channel(Channel),
     Json(serde_json::Value),
     Relationships { records: Vec<Relationship>, users: Vec<phoenix_model::User> },

@@ -1292,7 +1292,7 @@ fn success_slide<H: EventHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
                         })),
                 ),
         )
-        .child(text(phoenix_i18n::t!("invite.expires"), 12., 16., idx::TEXT_DEFAULT).mt(z(8.)).w_full())
+        .child(text(phoenix_i18n::t!("invite.link_expires_in", age = phoenix_i18n::t!("invite.age_7d")), 12., 16., idx::TEXT_DEFAULT).mt(z(8.)).w_full())
         .into_any_element()
 }
 

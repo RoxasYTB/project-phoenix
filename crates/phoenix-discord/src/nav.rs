@@ -19,6 +19,7 @@ use phoenix_backend::types::home::ChannelExtra;
 use phoenix_backend::types::home::GuildFolder;
 use phoenix_backend::types::home::InviteKind;
 use phoenix_backend::types::home::InvitePreview;
+use phoenix_backend::types::home::InviteSettings;
 use phoenix_backend::types::home::NavEvent;
 use phoenix_backend::types::home::NavReply;
 use phoenix_backend::types::home::NavRequest;
@@ -753,15 +754,9 @@ pub async fn request(rest: RestClient, req: NavRequest) -> Result<NavReply, Back
             call(Method::PUT, format!("/guilds/{}/members/@me", sf(g)), Some(json!({}))).await?;
             NavReply::Done
         }
-        NavRequest::CreateInvite(ch) => {
-            let v = call(
-                Method::POST,
-                format!("/channels/{}/invites", sf(ch)),
-                Some(json!({ "max_age": 604800, "max_uses": 0, "temporary": false })),
-            )
-            .await?;
-            let code = v.get("code").and_then(Value::as_str).unwrap_or_default();
-            NavReply::Text(format!("https://discord.gg/{code}").into())
+        NavRequest::CreateInvite(ch, settings) => {
+            let (path, body) = create_invite_request(ch, settings);
+            created_invite(&call(Method::POST, path, Some(body)).await?)
         }
         NavRequest::LeaveGuild { guild, lurking } => {
             call(Method::DELETE, format!("/users/@me/guilds/{}", sf(guild)), Some(json!({ "lurking": lurking }))).await?;
@@ -978,6 +973,21 @@ fn add_friend_failure(e: &phoenix_api::Error) -> phoenix_backend::rest::add_frie
     }
 }
 
+fn create_invite_request(channel: Id, settings: InviteSettings) -> (String, Value) {
+    let body = json!({ "max_age": settings.max_age, "max_uses": settings.max_uses, "temporary": settings.temporary });
+    (format!("/channels/{}/invites", sf(channel)), body)
+}
+
+fn created_invite(v: &Value) -> NavReply {
+    let code = v.get("code").and_then(Value::as_str).unwrap_or_default();
+    let features = v.pointer("/guild/features").and_then(Value::as_array);
+    let has = |name: &str| features.is_some_and(|f| f.iter().any(|x| x.as_str() == Some(name)));
+    NavReply::CreatedInvite {
+        link: format!("https://discord.gg/{code}").into(),
+        manual_approval: has("MEMBER_VERIFICATION_GATE_ENABLED") && has("MEMBER_VERIFICATION_MANUAL_APPROVAL"),
+    }
+}
+
 fn settings_request(guild: Option<Id>, body: Value) -> (String, Value) {
     match guild {
         Some(g) => ("/users/@me/guilds/settings".into(), json!({ "guilds": { sf(g).to_string(): body } })),
@@ -1011,6 +1021,36 @@ mod rel_tests {
         let (_, body, h) = accept_invite_request("zzz", "Desktop Invite Modal", "");
         assert_eq!(body, json!({}));
         assert_eq!(h[0].1, "eyJsb2NhdGlvbiI6IkRlc2t0b3AgSW52aXRlIE1vZGFsIn0=");
+    }
+
+    #[test]
+    fn create_invite_sends_every_choice_as_is() {
+        let check = |settings: InviteSettings| {
+            let (path, body) = create_invite_request(Id(7), settings);
+            assert_eq!(path, "/channels/7/invites");
+            assert_eq!(body, json!({ "max_age": settings.max_age, "max_uses": settings.max_uses, "temporary": settings.temporary }));
+        };
+        assert_eq!(create_invite_request(Id(7), InviteSettings::default()).1, json!({ "max_age": 604800, "max_uses": 0, "temporary": false }));
+        assert_eq!(InviteSettings::MAX_AGES, [1800, 3600, 21600, 43200, 86400, 604800, 2592000, 0]);
+        assert_eq!(InviteSettings::MAX_USES, [0, 1, 5, 10, 25, 50, 100]);
+        for max_age in InviteSettings::MAX_AGES {
+            check(InviteSettings { max_age, ..Default::default() });
+        }
+        for max_uses in InviteSettings::MAX_USES {
+            check(InviteSettings { max_uses, ..Default::default() });
+        }
+        check(InviteSettings { temporary: true, ..Default::default() });
+    }
+
+    #[test]
+    fn created_invite_reports_manual_approval_servers() {
+        let reply = |v: Value| match created_invite(&v) {
+            NavReply::CreatedInvite { link, manual_approval } => (link.to_string(), manual_approval),
+            _ => panic!("unexpected reply"),
+        };
+        assert_eq!(reply(json!({ "code": "abc" })), ("https://discord.gg/abc".into(), false));
+        assert!(reply(json!({ "code": "abc", "guild": { "features": ["MEMBER_VERIFICATION_GATE_ENABLED", "MEMBER_VERIFICATION_MANUAL_APPROVAL"] } })).1);
+        assert!(!reply(json!({ "code": "abc", "guild": { "features": ["MEMBER_VERIFICATION_MANUAL_APPROVAL"] } })).1);
     }
 
     #[test]

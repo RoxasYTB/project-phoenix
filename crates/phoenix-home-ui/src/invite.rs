@@ -4,7 +4,7 @@ use gpui::{
     prelude::*,
 };
 use phoenix_backend::backend::Backend;
-use phoenix_backend::types::home::{InvitePreview, NavReply, NavRequest, RelationshipKind};
+use phoenix_backend::types::home::{InvitePreview, InviteSettings, NavReply, NavRequest, RelationshipKind};
 use phoenix_i18n::t;
 use phoenix_model::{ChannelKind, Id};
 use phoenix_theme::{Palette, c, ca, generated::idx, icons, tok, z};
@@ -14,7 +14,7 @@ use phoenix_ui_kit::tag::Tag as _;
 use crate::{
     host::FriendsHost,
     requests::invite::invite_code,
-    state::{InviteDialog, Overlay},
+    state::{InviteDialog, InviteField, Overlay},
 };
 
 pub use phoenix_ui_kit::guild_icon::guild_icon;
@@ -109,27 +109,119 @@ pub fn open_invite_to<H: InviteHost>(app: &mut H, guild: Id, channel: Option<Id>
     let nav = app.nav_mut();
     nav.invite_request = nav.invite_request.wrapping_add(1);
     let request = nav.invite_request;
-    app.show_overlay(Overlay::InviteLink(InviteDialog {
-        guild, channel, request, copied: false,
-        link: channel.is_none().then(|| Err(t!("invite.no_target"))),
-        sending: Default::default(), sent: Default::default(), send_error: None,
-    }), cx);
+    let error = channel.is_none().then(|| t!("invite.no_target"));
+    app.show_overlay(Overlay::InviteLink(InviteDialog::new(guild, channel, request, error)), cx);
     let Some(channel) = channel else { return };
-    generate_invite_link(app, channel, request, cx);
+    generate_invite_link(app, channel, request, InviteSettings::default(), cx);
 }
 
-fn generate_invite_link<H: InviteHost>(app: &mut H, channel: Id, request: u64, cx: &mut Context<H>) {
-    app.nav_request(NavRequest::CreateInvite(channel), cx, move |this, res, _| {
+fn generate_invite_link<H: InviteHost>(app: &mut H, channel: Id, request: u64, settings: InviteSettings, cx: &mut Context<H>) {
+    app.nav_request(NavRequest::CreateInvite(channel, settings), cx, move |this, res, _| {
         if let Some(Overlay::InviteLink(dialog)) = &mut this.nav_mut().overlay
             && dialog.request == request
         {
-            dialog.link = Some(match res {
-                Ok(NavReply::Text(link)) if invite_code(&link).is_some() => Ok(link),
+            dialog.finish_generate(settings, match res {
+                Ok(NavReply::CreatedInvite { link, manual_approval }) if invite_code(&link).is_some() => Ok((link, manual_approval)),
                 Ok(_) => Err(t!("invite.invalid")),
                 Err(e) => Err(t!("invite.create_failed", e = e.0)),
             });
         }
     });
+}
+
+fn update_invite<H: InviteHost>(app: &mut H, cx: &mut Context<H>, change: impl FnOnce(&mut InviteDialog)) {
+    if let Some(Overlay::InviteLink(dialog)) = &mut app.nav_mut().overlay {
+        change(dialog);
+        cx.notify();
+    }
+}
+
+fn generate_from_settings<H: InviteHost>(app: &mut H, cx: &mut Context<H>) {
+    let Some(Overlay::InviteLink(dialog)) = &mut app.nav_mut().overlay else { return };
+    let request = dialog.request;
+    let Some((channel, settings)) = dialog.begin_generate() else { return };
+    generate_invite_link(app, channel, request, settings, cx);
+    cx.notify();
+}
+
+fn age_label(max_age: u32) -> SharedString {
+    match max_age {
+        1800 => t!("invite.age_30m"),
+        3600 => t!("invite.age_1h"),
+        21600 => t!("invite.age_6h"),
+        43200 => t!("invite.age_12h"),
+        86400 => t!("invite.age_1d"),
+        2_592_000 => t!("invite.age_30d"),
+        0 => t!("invite.age_never"),
+        _ => t!("invite.age_7d"),
+    }
+}
+
+fn uses_label(max_uses: u32) -> SharedString {
+    match max_uses {
+        1 => t!("invite.uses_1"),
+        5 => t!("invite.uses_5"),
+        10 => t!("invite.uses_10"),
+        25 => t!("invite.uses_25"),
+        50 => t!("invite.uses_50"),
+        100 => t!("invite.uses_100"),
+        _ => t!("invite.uses_none"),
+    }
+}
+
+fn expiry_text(settings: InviteSettings) -> SharedString {
+    let InviteSettings { max_age, max_uses, .. } = settings;
+    match (max_age, max_uses) {
+        (0, 0) => t!("invite.link_never"),
+        (0, _) => t!("invite.link_after", uses = uses_label(max_uses)),
+        (_, 0) => t!("invite.link_expires_in", age = age_label(max_age)),
+        _ => t!("invite.link_expires_in_or", age = age_label(max_age), uses = uses_label(max_uses)),
+    }
+}
+
+fn setting_label(text: SharedString) -> gpui::Div {
+    div().text_sm().font_weight(FontWeight::SEMIBOLD).child(text)
+}
+
+fn setting_select<H: InviteHost>(
+    draft: InviteSettings,
+    field: InviteField,
+    open: bool,
+    cx: &mut Context<H>,
+) -> gpui::Div {
+    let (id, title, selected, values, label): (_, _, _, &[u32], fn(u32) -> SharedString) = match field {
+        InviteField::MaxAge => ("invite-max-age", t!("invite.expire_after"), draft.max_age, &InviteSettings::MAX_AGES, age_label),
+        InviteField::MaxUses => ("invite-max-uses", t!("invite.max_uses"), draft.max_uses, &InviteSettings::MAX_USES, uses_label),
+    };
+    div().flex().flex_col().gap(z(6.))
+        .child(setting_label(title.clone()))
+        .child(controls::select_field(id, title, label(selected))
+            .on_click(cx.listener(move |a: &mut H, _, _, cx| update_invite(a, cx, |d| d.toggle_field(field)))))
+        .when(open, |d| d.child(div().id((id, 1usize)).max_h(z(160.)).overflow_y_scroll().p(z(8.)).rounded(z(8.))
+            .bg(c(Palette::BG_TERTIARY)).flex().flex_col().gap(z(6.))
+            .children(values.iter().map(|&value| {
+                controls::radio_option((id, value as usize + 2), label(value), value == selected).flex_none()
+                    .on_click(cx.listener(move |a: &mut H, _, _, cx| update_invite(a, cx, |d| d.choose(value))))
+            }))))
+}
+
+fn invite_settings<H: InviteHost>(dialog: &InviteDialog, draft: InviteSettings, cx: &mut Context<H>) -> AnyElement {
+    let inner = div().p(z(18.)).flex().flex_col().gap(z(12.))
+        .child(div().pr(z(28.)).text_size(z(19.)).font_weight(FontWeight::BOLD).child(t!("invite.settings_title")))
+        .child(setting_select(draft, InviteField::MaxAge, dialog.open_field == Some(InviteField::MaxAge), cx))
+        .child(setting_select(draft, InviteField::MaxUses, dialog.open_field == Some(InviteField::MaxUses), cx))
+        .when(!dialog.manual_approval, |d| d.child(div().flex().items_center().gap(z(12.))
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(z(2.))
+                .child(setting_label(t!("invite.temporary")))
+                .child(div().text_xs().text_color(c(Palette::TEXT_MUTED)).child(t!("invite.temporary_sub"))))
+            .child(phoenix_ui_kit::a11y::named(controls::switch("invite-temporary", draft.temporary), gpui::Role::Switch, || t!("invite.temporary"))
+                .on_click(cx.listener(|a: &mut H, _, _, cx| update_invite(a, cx, InviteDialog::toggle_temporary))))))
+        .child(div().flex().justify_end().gap(z(8.))
+            .child(controls::button("invite-settings-cancel", t!("common.cancel"), BtnKind::Secondary)
+                .on_click(cx.listener(|a: &mut H, _, _, cx| update_invite(a, cx, InviteDialog::cancel_settings))))
+            .child(controls::button("invite-generate", t!("invite.generate"), BtnKind::Primary)
+                .on_click(cx.listener(|a: &mut H, _, _, cx| generate_from_settings(a, cx)))));
+    modal("invite-modal", cx, inner)
 }
 
 pub fn prepare_invite_dialog<H: InviteHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
@@ -145,7 +237,7 @@ pub fn prepare_invite_dialog<H: InviteHost>(app: &mut H, window: &mut Window, cx
 
 fn send_friend_invite<H: InviteHost>(app: &mut H, user: Id, cx: &mut Context<H>) {
     let Some(Overlay::InviteLink(dialog)) = &mut app.nav_mut().overlay else { return };
-    let Some(Ok(link)) = &dialog.link else { return };
+    let Some(link) = dialog.ready_link().cloned() else { return };
     if dialog.sent.contains(&user) || !dialog.sending.insert(user) { return; }
     dialog.send_error = None;
     let request = dialog.request;
@@ -329,7 +421,10 @@ fn invite_dialog<H: InviteHost>(app: &H, dialog: &InviteDialog, cx: &mut Context
             || rel.nickname.as_ref().is_some_and(|name| name.to_lowercase().contains(&query)))
         .collect();
     friends.sort_by_cached_key(|(rel, user)| rel.nickname.as_ref().unwrap_or(&user.display_name).to_lowercase());
-    let can_send = matches!(dialog.link.as_ref(), Some(Ok(_)));
+    if let Some(draft) = dialog.draft {
+        return invite_settings(dialog, draft, cx);
+    }
+    let can_send = dialog.ready_link().is_some();
     let friend_list = div().id("invite-friends-list").max_h(z(320.)).overflow_y_scroll().flex().flex_col()
         .when(friends.is_empty(), |d| d.child(div().py(z(12.)).text_color(c(Palette::TEXT_MUTED)).child(t!("invite.no_friends"))))
         .children(friends.into_iter().map(|(rel, user)| {
@@ -346,10 +441,13 @@ fn invite_dialog<H: InviteHost>(app: &H, dialog: &InviteDialog, cx: &mut Context
                 .child(controls::button(("send-friend-invite", id.0),
                     if sent { t!("invite.sent") } else if sending { t!("invite.sending") } else { t!("invite.send") },
                     BtnKind::Secondary)
-                    .when(active, |b| b.on_click(cx.listener(move |app: &mut H, _, _, cx| send_friend_invite(app, id, cx))))
+                    .when(active, |b| b.on_click(cx.listener(move |app: &mut H, event: &gpui::ClickEvent, _, cx| {
+                        if event.click_count() <= 1 { send_friend_invite(app, id, cx); }
+                    })))
                     .when(!active, |b| b.opacity(0.55)))
         }));
     let shown = match &dialog.link {
+        _ if dialog.generating => t!("invite.creating"),
         Some(Ok(_)) if app.hides_invites() => t!("streamer.invite_hidden"),
         Some(Ok(link)) | Some(Err(link)) => link.clone(),
         None => t!("invite.creating"),
@@ -366,14 +464,22 @@ fn invite_dialog<H: InviteHost>(app: &H, dialog: &InviteDialog, cx: &mut Context
             .child(button("copy-invite", if dialog.copied { t!("invite.copied") } else { t!("common.copy") }, Palette::BLURPLE)
                 .h(z(32.)).when(can_send, |b| b.on_click(cx.listener(|app: &mut H, _, _, cx| {
                     if let Some(Overlay::InviteLink(dialog)) = &mut app.nav_mut().overlay
-                        && let Some(Ok(link)) = &dialog.link
+                        && let Some(link) = dialog.ready_link().cloned()
                     {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.to_string()));
                         dialog.copied = true;
                         cx.notify();
                     }
                 }))).when(!can_send, |b| b.opacity(0.55))))
-        .when(can_send, |d| d.child(div().text_xs().text_color(c(Palette::TEXT_MUTED)).child(t!("invite.expires"))));
+        .when(can_send, |d| d.child(div().flex().flex_wrap().items_center().gap(z(4.)).text_xs().text_color(c(Palette::TEXT_MUTED))
+            .child(expiry_text(dialog.settings))
+            .child(phoenix_ui_kit::a11y::named(div().id("invite-edit-link"), gpui::Role::Button, || t!("invite.edit_link"))
+                .tag(|| "invite-edit-link".into())
+                .text_color(c(tok(idx::TEXT_LINK)))
+                .cursor_pointer()
+                .hover(|s| s.underline())
+                .child(t!("invite.edit_link"))
+                .on_click(cx.listener(|a: &mut H, _, _, cx| update_invite(a, cx, InviteDialog::edit_settings))))));
     modal("invite-modal", cx, inner)
 }
 

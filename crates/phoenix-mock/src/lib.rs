@@ -1489,7 +1489,13 @@ impl Backend for MockBackend {
                     None => Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.offline").to_string())) }),
                 }
             }
-            NavRequest::CreateInvite(channel) => self.delayed(move || NavReply::Text(format!("https://discord.gg/phoenix{}", channel.0).into())),
+            NavRequest::CreateInvite(channel, settings) => self.delayed(move || {
+                let mut link = format!("https://discord.gg/phoenix{}", channel.0);
+                if settings != Default::default() {
+                    link.push_str(&format!("a{}u{}t{}", settings.max_age, settings.max_uses, u8::from(settings.temporary)));
+                }
+                NavReply::CreatedInvite { link: link.into(), manual_approval: false }
+            }),
             NavRequest::MessageRequestPreviews(ids) => {
                 let inner = self.inner.clone();
                 self.delayed(move || {
@@ -3298,8 +3304,8 @@ mod tests {
     fn creating_an_invite_returns_a_discord_link() {
         use phoenix_backend::types::home::{NavReply, NavRequest};
         let backend = MockBackend::synchronous();
-        let reply = futures::executor::block_on(backend.nav(NavRequest::CreateInvite(Id(1001)))).unwrap();
-        assert!(matches!(reply, NavReply::Text(link) if link.as_ref() == "https://discord.gg/phoenix1001"));
+        let reply = futures::executor::block_on(backend.nav(NavRequest::CreateInvite(Id(1001), Default::default()))).unwrap();
+        assert!(matches!(reply, NavReply::CreatedInvite { link, manual_approval: false } if link.as_ref() == "https://discord.gg/phoenix1001"));
     }
 
     #[test]
