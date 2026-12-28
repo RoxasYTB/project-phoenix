@@ -54,6 +54,8 @@ pub struct Ready {
     #[serde(default)]
     pub swp_message_promotion_default_opted_out: Option<bool>,
     #[serde(default)]
+    pub regional_feature_config: Option<Value>,
+    #[serde(default)]
     pub qos_token: Option<String>,
     #[serde(default)]
     pub analytics_token: Option<String>,

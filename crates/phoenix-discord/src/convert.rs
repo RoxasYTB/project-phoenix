@@ -1030,6 +1030,7 @@ pub fn build_ready(cache: &Cache, ready: &Ready, prefs: &Prefs) -> ReadyData {
         ready.ad_personalization_toggles_disabled,
         ready.swp_message_promotion_locked,
         ready.swp_message_promotion_default_opted_out,
+        ready.regional_feature_config.as_ref().and_then(|c| c.get("teen_by_default_settings")).and_then(serde_json::Value::as_u64),
     ));
 
     let mut ids: Vec<api::Snowflake> = cache.guilds().iter().filter(|g| !g.unavailable).map(|g| g.id).collect();
