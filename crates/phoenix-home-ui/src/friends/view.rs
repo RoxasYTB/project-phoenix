@@ -884,7 +884,7 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
     };
     let explore = phoenix_ui_kit::a11y::named(div().id("add-friend-discovery"), gpui::Role::Button, || phoenix_i18n::t!("friends.explore_discovery"))
         .group("add-friend-discovery")
-        .w_full()
+        .max_w_full()
         .min_w_0()
         .px(z(6.))
         .py(z(1.))
@@ -933,7 +933,7 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
                 .flex_basis(z(20.))
                 .min_w_0()
                 .h(z(20.))
-                .ml_auto()
+                .ml(z(8.))
                 .mr(z(16.))
                 .flex()
                 .items_center()
@@ -1001,5 +1001,5 @@ fn add_friend<H: FriendsHost>(app: &H, window: &Window, cx: &mut Context<H>) -> 
                 .child(heading(phoenix_i18n::t!("friends.other_places")))
                 .child(lead(phoenix_i18n::t!("friends.other_places_body"))),
         )
-        .child(div().flex_none().px(z(20.)).flex().gap(z(32.)).child(div().flex_1().min_w_0().child(explore)).child(div().flex_1()))
+        .child(div().flex_none().px(z(20.)).flex().flex_col().items_start().child(explore))
 }

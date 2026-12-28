@@ -410,7 +410,7 @@ pub fn related<H: SettingsHost>(app: &H, icon: &'static str, title: &'static str
             cx.notify();
         }))
         .child(lead)
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(z(4.)).child(title_text(tr(title))).child(related_desc(app, title, desc)))
+        .child(div().flex_1().min_w_0().flex().flex_col().justify_center().gap(z(4.)).child(title_text(tr(title))).child(related_desc(app, title, desc)))
         .child(
             div().flex_none().flex().items_center().child(
                 gpui::svg().path(phoenix_theme::icons::path("chevron-right")).size(z(24.)).text_color(c(tok(idx::ICON_DEFAULT))),

@@ -52,6 +52,10 @@ pub fn sync(prefs: &crate::ui::settings::Prefs, window: &mut Window, cx: &mut Ap
         let mode = if t == 1 { ThemeMode::Light } else { ThemeMode::Dark };
         Theme::change(mode, Some(window), cx);
     }
+    let placeholder = c(tok(generated::idx::INPUT_PLACEHOLDER_TEXT_DEFAULT));
+    if Theme::global(cx).muted_foreground != placeholder {
+        Theme::global_mut(cx).muted_foreground = placeholder;
+    }
 }
 
 pub use phoenix_ui_kit::avatar::presence_color;
