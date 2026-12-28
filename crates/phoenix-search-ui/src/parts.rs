@@ -71,16 +71,11 @@ pub fn highlight_plain(text: SharedString, hl: &Highlighter) -> gpui::StyledText
 }
 
 pub fn group_digits(n: u32) -> String {
-    let sep = if phoenix_i18n::locale() == "en" { ',' } else { '\u{202f}' };
-    let d = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in d.chars().enumerate() {
-        if i > 0 && (d.len() - i).is_multiple_of(3) {
-            out.push(sep);
-        }
-        out.push(ch);
-    }
-    out
+    group_digits_in(phoenix_i18n::locale(), n)
+}
+
+fn group_digits_in(code: &str, n: u32) -> String {
+    phoenix_i18n::intl::number(code, n.into())
 }
 
 pub fn page_items(cur: u32, last: u32) -> Vec<Option<u32>> {
@@ -452,6 +447,13 @@ pub fn divider() -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_counts_use_the_locale_separator() {
+        assert_eq!(group_digits_in("en-US", 12345), "12,345");
+        assert_eq!(group_digits_in("en-GB", 12345), "12,345");
+        assert_eq!(group_digits_in("fr", 12345), "12\u{202f}345");
+    }
 
 
     #[test]

@@ -149,13 +149,17 @@ pub fn format_timestamp(ts: i64, style: char) -> Option<String> {
     let dt = Local.timestamp_opt(ts, 0).single()?;
     Some(match style {
         't' => phoenix_i18n::clock(dt),
-        'T' => if phoenix_base::prefs::hour24().unwrap_or(phoenix_i18n::locale() != "en") { dt.format("%H:%M:%S").to_string() } else { dt.format("%-I:%M:%S %p").to_string() },
+        'T' => long_time(phoenix_i18n::locale(), &dt, phoenix_base::prefs::hour24()),
         'd' => phoenix_i18n::short_date(dt),
         'D' => phoenix_i18n::long_date(dt.date_naive()),
         'F' => phoenix_i18n::full_datetime(dt),
         'R' => relative(ts - Local::now().timestamp()),
         _ => format!("{} {}", phoenix_i18n::long_date(dt.date_naive()), phoenix_i18n::clock(dt)),
     })
+}
+
+fn long_time<T: chrono::Datelike + chrono::Timelike>(code: &str, dt: &T, hour24: Option<bool>) -> String {
+    phoenix_i18n::intl::format(code, "LTS", &phoenix_i18n::intl::Parts::of(dt), hour24)
 }
 
 fn relative(delta: i64) -> String {
@@ -870,6 +874,15 @@ pub fn clickable(inline: &Inline) -> impl Iterator<Item = &Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_time_follows_locale_and_clock_setting() {
+        let t = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap().and_hms_opt(15, 4, 6).unwrap();
+        assert_eq!(long_time("en-US", &t, None), "3:04:06 PM");
+        assert_eq!(long_time("en-GB", &t, None), "15:04:06");
+        assert_eq!(long_time("en-US", &t, Some(true)), "15:04:06");
+        assert_eq!(long_time("en-GB", &t, Some(false)), "03:04:06 pm");
+    }
 
     struct R;
     impl MentionResolver for R {

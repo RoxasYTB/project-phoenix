@@ -137,6 +137,14 @@ pub fn week_starts_sunday(code: &str) -> bool {
     matches!(code, "en-US" | "hi" | "ja" | "ko" | "pt-BR" | "th")
 }
 
+pub fn month_first(code: &str) -> bool {
+    code == "en-US"
+}
+
+pub fn month_day(code: &str, month: &str, day: &str) -> String {
+    if month_first(code) { format!("{month} {day}") } else { format!("{day} {month}") }
+}
+
 pub fn is_rtl() -> bool {
     intl::data(locale()).rtl
 }
@@ -279,6 +287,13 @@ mod tests {
         for code in ["en-GB", "fr", "de", "es-ES", "zh-CN", "zh-TW", "ru", "en"] {
             assert!(!super::week_starts_sunday(code), "{code}");
         }
+    }
+
+    #[test]
+    fn only_american_english_puts_the_month_first() {
+        assert_eq!(super::month_day("en-US", "Nov", "05"), "Nov 05");
+        assert_eq!(super::month_day("en-GB", "Nov", "05"), "05 Nov");
+        assert_eq!(super::month_day("fr", "nov.", "5"), "5 nov.");
     }
 
     #[test]

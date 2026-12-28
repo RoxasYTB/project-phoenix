@@ -353,12 +353,16 @@ pub fn recurrence_rule(recur: Recur, start: i64) -> Option<Value> {
     Some(v)
 }
 
+fn yearly_date(code: &str, month: &str, day: u32) -> String {
+    phoenix_i18n::month_day(code, month, &format!("{day:02}"))
+}
+
 pub fn recur_options(start: i64) -> Vec<(Recur, SharedString)> {
     let d = local(start);
     let weekday = phoenix_i18n::t!(&format!("weekday.{}", d.weekday().num_days_from_monday())).to_string();
     let nth = d.day().div_ceil(7);
     let month = phoenix_i18n::t!(&format!("month_short.{}", d.month()));
-    let date = if phoenix_i18n::locale() == "en" { format!("{month} {:02}", d.day()) } else { format!("{:02} {month}", d.day()) };
+    let date = yearly_date(phoenix_i18n::locale(), &month, d.day());
     let mut v = vec![
         (Recur::None, phoenix_i18n::t!("event.recur.none")),
         (Recur::Weekly, phoenix_i18n::t!("event.recur.weekly", weekday = weekday)),
@@ -1501,6 +1505,12 @@ pub fn create_request(s: &State, cx: &gpui::App) -> Option<ActionRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yearly_recurrence_date_follows_the_english_region() {
+        assert_eq!(yearly_date("en-US", "Nov", 5), "Nov 05");
+        assert_eq!(yearly_date("en-GB", "Nov", 5), "05 Nov");
+    }
 
     #[test]
     fn default_start_rounds_like_the_client() {

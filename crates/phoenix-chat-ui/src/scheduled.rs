@@ -96,12 +96,12 @@ pub fn iso(at: i64) -> String {
 }
 
 pub fn day_month(d: NaiveDate) -> String {
-    let month = phoenix_i18n::t!(&format!("month.{}", d.month()));
-    if phoenix_i18n::locale() == "en" {
-        format!("{month} {}", d.day())
-    } else {
-        format!("{} {month}", d.day())
-    }
+    day_month_in(phoenix_i18n::locale(), d)
+}
+
+fn day_month_in(code: &str, d: NaiveDate) -> String {
+    let month = phoenix_i18n::t_in(code, &format!("month.{}", d.month()), &[]);
+    phoenix_i18n::month_day(code, &month, &d.day().to_string())
 }
 
 pub fn bar_text(at: i64) -> SharedString {
@@ -503,6 +503,13 @@ pub fn create_call(channel: Id, at: i64, message: &phoenix_api::rest::CreateMess
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_day_follows_the_english_region() {
+        let d = NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+        assert_eq!(day_month_in("en-US", d).to_lowercase(), "november 5");
+        assert_eq!(day_month_in("en-GB", d).to_lowercase(), "5 november");
+    }
 
     fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(y, mo, d, h, mi, 0).single().unwrap()

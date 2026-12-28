@@ -69,6 +69,11 @@ pub struct DateWords {
 
 impl DateWords {
     pub fn current() -> Self {
+        Self::for_locale(phoenix_i18n::locale())
+    }
+
+    fn for_locale(code: &str) -> Self {
+        let w = |k: &str| phoenix_i18n::t_in(code, k, &[]).to_string();
         let list = |k: &str| w(k).split(',').map(|s| s.trim().to_lowercase()).collect();
         Self {
             today: w("search.kv.today").to_lowercase(),
@@ -78,7 +83,7 @@ impl DateWords {
             year: w("search.kv.year").to_lowercase(),
             months: list("search.months"),
             weekdays: list("search.weekdays"),
-            sunday_first: phoenix_i18n::locale() == "en",
+            sunday_first: phoenix_i18n::week_starts_sunday(code),
         }
     }
 }
@@ -218,6 +223,15 @@ pub fn replace_word(input: &str, start: usize, key: FilterKey, value: &str) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_week_starts_like_the_locale() {
+        let today = d(2026, 11, 29);
+        let us = DateWords::for_locale("en-US");
+        assert_eq!(date_range("week", today, &us), Some((d(2026, 11, 29), d(2026, 12, 6))));
+        let gb = DateWords::for_locale("en-GB");
+        assert_eq!(date_range("week", today, &gb), Some((d(2026, 11, 23), d(2026, 11, 30))));
+    }
 
     fn en() -> DateWords {
         DateWords {

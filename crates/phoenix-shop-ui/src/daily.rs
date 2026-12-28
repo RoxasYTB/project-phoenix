@@ -316,7 +316,7 @@ pub fn reveal_date(code: &str, starts_at: Option<i64>, day: u32) -> Option<Strin
     let long = phoenix_i18n::intl::month_name(code, local.month(), false);
     Some(if code.starts_with("en") {
         let dot = if short == long { "" } else { "." };
-        format!("{short}{dot} {}", local.day())
+        phoenix_i18n::month_day(code, &format!("{short}{dot}"), &local.day().to_string())
     } else {
         format!("{} {}", local.day(), phoenix_i18n::intl::month_name(code, local.month(), true))
     })
@@ -644,6 +644,17 @@ pub fn carousel<H: ShopHost>(app: &H, home: &Home, block: usize, daily: &Daily, 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reveal_date_follows_the_english_region() {
+        let at = |date: &str| chrono::DateTime::parse_from_rfc3339(date).ok().map(|d| d.timestamp());
+        let december = at("2026-12-01T12:00:00+00:00");
+        assert_eq!(reveal_date("en-US", december, 1).as_deref(), Some("Dec. 1"));
+        assert_eq!(reveal_date("en-GB", december, 1).as_deref(), Some("1 Dec."));
+        let may = at("2026-05-01T12:00:00+00:00");
+        assert_eq!(reveal_date("en-US", may, 1).as_deref(), Some("May 1"));
+        assert_eq!(reveal_date("en-GB", may, 1).as_deref(), Some("1 May"));
+    }
 
     fn offers() -> Value {
         json!({

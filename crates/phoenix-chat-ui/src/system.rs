@@ -437,7 +437,7 @@ pub fn split_punct(w: String) -> Vec<String> {
 
 
 pub fn format_alert(code: &str, t: chrono::NaiveDateTime) -> String {
-    if code.starts_with("en") { t.format("%m/%d/%Y, %-I:%M %p").to_string() } else { t.format("%d/%m/%Y %H:%M").to_string() }
+    if phoenix_i18n::month_first(code) { t.format("%m/%d/%Y, %-I:%M %p").to_string() } else { t.format("%d/%m/%Y %H:%M").to_string() }
 }
 
 pub fn alert_time(content: &str) -> String {
@@ -664,6 +664,7 @@ mod tests {
         let t = chrono::NaiveDate::from_ymd_opt(2026, 11, 25).unwrap().and_hms_opt(21, 30, 0).unwrap();
         assert_eq!(format_alert("fr", t), "25/11/2026 21:30");
         assert_eq!(format_alert("en-US", t), "11/25/2026, 9:30 PM");
+        assert_eq!(format_alert("en-GB", t), "25/11/2026 21:30");
         assert_eq!(alert_time("pas une date"), "");
         let f = |code: &str, mine: bool, content: &str| generic_in(code, &SysCtx { type_id: 67, mine, content, other: Some("Bob".into()), ..Default::default() }).unwrap();
         assert_eq!(plain(&f("fr", true, "salut")), "Tu as accepté la demande d'ami envoyée par <Bob>. Il/Elle a dit : <salut>");

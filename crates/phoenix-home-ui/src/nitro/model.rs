@@ -66,8 +66,12 @@ pub fn tenure_perk(since: i64, now: i64) -> Option<(Perk, SharedString)> {
         }
     });
     let date = chrono::DateTime::from_timestamp(since, 0)?.with_timezone(&chrono::Local);
-    let date = if phoenix_i18n::locale().starts_with("fr") { date.format("%d/%m/%y") } else { date.format("%-m/%-d/%y") }.to_string();
+    let date = tenure_date(phoenix_i18n::locale(), date.date_naive());
     Some((Perk { id: TENURE_ID, title: phoenix_i18n::t!(name), description, art, art_max_w: Some(276.), cta: None }, phoenix_i18n::t!("nitro.tenure_since", date = date)))
+}
+
+fn tenure_date(code: &str, date: chrono::NaiveDate) -> String {
+    date.format(if phoenix_i18n::month_first(code) { "%-m/%-d/%y" } else { "%d/%m/%y" }).to_string()
 }
 
 pub fn grid_columns(page_w: f32) -> (usize, Option<f32>) {
@@ -141,5 +145,17 @@ pub fn greeting(hour: u32) -> SharedString {
         5..12 => phoenix_i18n::t!("nitro.hello_morning"),
         12..17 => phoenix_i18n::t!("nitro.hello_afternoon"),
         _ => phoenix_i18n::t!("nitro.hello_evening"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tenure_date_follows_the_english_region() {
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+        assert_eq!(tenure_date("en-US", d), "11/5/26");
+        assert_eq!(tenure_date("en-GB", d), "05/11/26");
     }
 }

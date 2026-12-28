@@ -594,7 +594,7 @@ fn poll_result<H: SysHost>(app: &H, entity: &Entity<H>, msg: &Message, r: &Rende
             .child(app.sys_name_text(name, author_user, name_gradient))
             .into_any_element();
             let t = |k: &str| phoenix_i18n::t(k, &[]).into_any_element();
-            if phoenix_i18n::locale() == "en" {
+            if poll_author_first(phoenix_i18n::locale()) {
                 vec![author, t("sys.poll_closed_b"), q, t("sys.poll_closed_c")]
             } else {
                 vec![t("sys.poll_closed_a"), q, t("sys.poll_closed_b"), author, t("sys.poll_closed_c")]
@@ -692,4 +692,21 @@ fn poll_result<H: SysHost>(app: &H, entity: &Entity<H>, msg: &Message, r: &Rende
 
 fn flow(text: SharedString) -> Vec<SharedString> {
     crate::text_runs::words(&text, 0..text.len()).into_iter().map(|r| SharedString::from(text[r].to_owned())).collect()
+}
+
+fn poll_author_first(code: &str) -> bool {
+    code != "fr"
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+
+    #[test]
+    fn closed_poll_words_follow_the_string_table() {
+        for code in ["en-US", "en-GB", "de"] {
+            assert!(poll_author_first(code), "{code}");
+        }
+        assert!(!poll_author_first("fr"));
+    }
 }
