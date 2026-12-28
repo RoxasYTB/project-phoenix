@@ -100,10 +100,6 @@ pub fn rich_k<H: ChatHost>(entity: &Entity<H>, msg: Id, bi: usize, t: &RichText,
                         H::set_anchor(msg, bi, 0..n, ix.and_then(|i| H::anchor_at(&hr, &ht, i)).map(|a| a.0), w);
                     }
                 })
-                .tooltip(move |ix, w, cx| match link_tip(ix, cx) {
-                    Some(title) => Some(phoenix_ui_kit::tooltip::tip(title)(w, cx)),
-                    None => edited_tip.as_ref().and_then(|tip| tip(ix, w, cx)),
-                })
                 .on_click(
                 t.click_ranges.clone(),
                 move |ix, w, cx| match &targets[ix] {
@@ -114,7 +110,13 @@ pub fn rich_k<H: ChatHost>(entity: &Entity<H>, msg: Id, bi: usize, t: &RichText,
                     }
                     ClickTarget::Mention(m) => H::mention_click(&e, m, w, cx),
                 },
-            ),
+            )
+                .when(!H::links_covered(), |text| {
+                    text.tooltip(move |ix, w, cx| match link_tip(ix, cx) {
+                        Some(title) => Some(phoenix_ui_kit::tooltip::tip(title)(w, cx)),
+                        None => edited_tip.as_ref().and_then(|tip| tip(ix, w, cx)),
+                    })
+                }),
         ))
         .child(probe)
         .children(overlay)

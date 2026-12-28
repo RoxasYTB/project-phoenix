@@ -1023,6 +1023,9 @@ pub fn build_ready(cache: &Cache, ready: &Ready, prefs: &Prefs) -> ReadyData {
     let rc = prefs.ctx();
     let me = cache.current_user().map(|u| user(&u)).unwrap_or_else(|| user(&ready.user));
     phoenix_backend::types::account::set_from_user(cache.current_user().as_deref().unwrap_or(&ready.user));
+    phoenix_backend::types::account::set_age_gated(
+        ready.regional_feature_config.as_ref().and_then(|c| c.get("age_gated_features")).and_then(serde_json::Value::as_u64).is_some_and(|f| f != 0),
+    );
     phoenix_backend::types::sessions::set_current_hash(ready.auth_session_id_hash.clone());
     crate::dave_key::set_session(ready.static_client_session_id.clone());
     phoenix_backend::types::account::set_connections(ready.connected_accounts.len());

@@ -607,6 +607,8 @@ pub(crate) fn action(i: &mut Inner, req: &ActionRequest) -> (Option<Value>, Vec<
 
 pub const CAP_INVITE: &str = "phoenix-cap";
 pub const REFUSED_INVITE: &str = "phoenix-error";
+pub const AGE_INVITE: &str = "phoenix-age";
+pub const AGE_ADULTS_INVITE: &str = "phoenix-age-adults";
 
 fn variant_invite(code: &str) -> Option<InvitePreview> {
     let art = || ImageRef::Url(phoenix_backend::rest::quests::HERO_ART.into());
@@ -621,6 +623,8 @@ fn variant_invite(code: &str) -> Option<InvitePreview> {
     };
     Some(match code {
         CAP_INVITE | REFUSED_INVITE => base,
+        AGE_INVITE => InvitePreview { guild: Some(Id(9101)), guild_name: "Night Shift".into(), nsfw_level: 3, ..base },
+        AGE_ADULTS_INVITE => InvitePreview { guild: Some(Id(9102)), guild_name: "Night Shift".into(), nsfw_level: 3, ..base },
         "phoenix-stream" => InvitePreview {
             target_type: Some(1),
             target_user: Some(InviteUser { id: Some(Id(2)), name: "Alice".into(), avatar: None }),
@@ -663,6 +667,19 @@ fn variant_invite(code: &str) -> Option<InvitePreview> {
         },
         _ => return None,
     })
+}
+
+pub(crate) fn stage_age_gate(code: &str) {
+    if code != AGE_INVITE && code != AGE_ADULTS_INVITE {
+        return;
+    }
+    let adults = code == AGE_ADULTS_INVITE;
+    phoenix_backend::types::account::set_adult(None);
+    phoenix_backend::types::account::set_recent(true);
+    phoenix_backend::types::account::set_age_gated(adults);
+    let hash = phoenix_api::rest::experiments::murmur3(phoenix_api::rest::experiments::AGE_GATE_INVITE);
+    let assignments = json!({ "assignments": { "1": { "0": { "assignments": [[hash, u8::from(adults)]] } } } });
+    phoenix_api::rest::experiments::set_apex(Some(&assignments));
 }
 
 pub(crate) fn fill_guilds(i: &mut Inner) -> Vec<AppEvent> {

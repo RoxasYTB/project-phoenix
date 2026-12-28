@@ -18,6 +18,9 @@ pub trait ChatHost: AppHost + crate::mosaic::MosaicHost {
         phoenix_i18n::stamps::format_time_full(ts)
     }
     fn open_link(&mut self, shown: &str, url: &str, window: &mut Window, cx: &mut Context<Self>);
+    fn links_covered() -> bool {
+        false
+    }
     fn link_tip(entity: &Entity<Self>, label: &str, url: &str, cx: &App) -> SharedString;
 
     fn anchor_at(ranges: &[Range<usize>], targets: &[ClickTarget], ix: usize) -> Option<(Range<usize>, SharedString)> {

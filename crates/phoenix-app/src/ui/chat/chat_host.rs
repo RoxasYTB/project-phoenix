@@ -13,6 +13,10 @@ use crate::richtext::{RBlock, RichText};
 use crate::theme::{Palette, c};
 
 impl ChatHost for PhoenixApp {
+    fn links_covered() -> bool {
+        crate::actions::with_modal(|m| m.is_some())
+    }
+
     fn mono_font() -> &'static str {
         crate::theme::FONT_MONO()
     }

@@ -48,6 +48,8 @@ pub struct User {
     #[serde(default)]
     pub nsfw_allowed: Option<bool>,
     #[serde(default)]
+    pub age_verification_status: Option<u32>,
+    #[serde(default)]
     pub locale: Option<String>,
     #[serde(default)]
     pub flags: Option<u64>,

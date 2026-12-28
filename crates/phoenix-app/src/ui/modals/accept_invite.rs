@@ -6,7 +6,10 @@ use phoenix_backend::types::synced::SettingsPatch;
 
 pub use phoenix_modals_ui::accept_invite::*;
 
-use super::Modal;
+use super::{
+    Modal,
+    invite_age::{self, Gate, Resume},
+};
 use crate::{
     actions::{close_modal, open_modal, with_modal},
     app::PhoenixApp,
@@ -66,7 +69,7 @@ pub fn joined_route(p: &InvitePreview) -> Option<Target> {
 
 impl AcceptInviteHost for PhoenixApp {
     fn accept_invite(&mut self, cx: &mut Context<Self>) {
-        accept(self, cx);
+        accept(self, false, cx);
     }
 
     fn guild_cap_reached(&self, p: &InvitePreview) -> bool {
@@ -83,7 +86,22 @@ impl AcceptInviteHost for PhoenixApp {
     }
 }
 
-fn accept(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
+fn age_gated(app: &PhoenixApp) -> bool {
+    with_modal(|m| {
+        let Some(Modal::AcceptInvite(s)) = m else { return false };
+        let Some(Ok(p)) = s.invite.as_ref().filter(|_| !s.busy) else { return false };
+        p.guild.is_some() && member_route(app, p).is_none() && invite_age::current_gate(p.nsfw_level, false) == Gate::Adults
+    })
+}
+
+pub(super) fn accept(app: &mut PhoenixApp, age_confirmed: bool, cx: &mut Context<PhoenixApp>) {
+    if !age_confirmed && age_gated(app) {
+        if let Some(Modal::AcceptInvite(s)) = with_modal(Option::take) {
+            invite_age::open(Resume::Window(s));
+        }
+        cx.notify();
+        return;
+    }
     let taken = with_modal(|m| {
         let Some(Modal::AcceptInvite(s)) = m else { return None };
         let Some(Ok(p)) = s.invite.clone().filter(|_| !s.busy) else { return None };

@@ -592,6 +592,7 @@ fn invite_preview(v: &Value) -> InvitePreview {
             .unwrap_or_default(),
         profile: v.get("profile").filter(|p| p.is_object()).map(phoenix_backend::types::guide::parse_profile),
         splash,
+        nsfw_level: g.and_then(|g| g.get("nsfw_level")).and_then(Value::as_u64).unwrap_or(0) as u8,
         nickname_changeable: v.get("is_nickname_changeable").and_then(Value::as_bool).unwrap_or(false),
         guest: v.get("flags").and_then(Value::as_u64).is_some_and(|f| f & 1 != 0),
         inviter_id: inviter_id.map(Id),

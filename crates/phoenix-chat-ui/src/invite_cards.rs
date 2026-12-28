@@ -228,7 +228,7 @@ pub fn stream_card<H: InviteHost>(app: &H, entity: &Entity<H>, p: &Rc<InvitePrev
                 }
             })
         } else {
-            b.on_click(accept_click(entity, p.code.clone(), Some(gid), channel))
+            b.on_click(accept_click(entity, p, Some(gid), channel))
         }
     });
     wrapper()
@@ -408,7 +408,7 @@ pub fn event_card<H: InviteHost>(app: &H, entity: &Entity<H>, p: &Rc<InvitePrevi
     };
     let btn = if !member {
         button_sm(("invite-event", e.id.0), phoenix_i18n::t!("invite.card.event_join"), BtnKind::Active)
-            .on_click(accept_click(entity, p.code.clone(), Some(gid), channel))
+            .on_click(accept_click(entity, p, Some(gid), channel))
     } else if time == EventTime::Active {
         if external {
             button_sm(("invite-event", e.id.0), phoenix_i18n::t!("invite.card.event_details"), BtnKind::Secondary)

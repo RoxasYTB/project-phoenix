@@ -9,11 +9,16 @@ pub struct AccountInfo {
     pub sms: bool,
     pub adult: Option<bool>,
     pub verified: bool,
+    pub age_status: Option<u32>,
+    pub recent: bool,
+    pub age_gated: bool,
 }
 
 static INFO: RwLock<Option<AccountInfo>> = RwLock::new(None);
 
 const MFA_SMS: u64 = 1 << 4;
+const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
+const AGE_GATE_SINCE_MS: u64 = 1_592_265_600_000;
 
 pub fn set_from_user(u: &phoenix_api::models::User) {
     *INFO.write() = Some(AccountInfo {
@@ -23,19 +28,34 @@ pub fn set_from_user(u: &phoenix_api::models::User) {
         sms: u.flags.unwrap_or(0) & MFA_SMS != 0,
         adult: u.nsfw_allowed,
         verified: u.verified.unwrap_or(false),
+        age_status: u.age_verification_status,
+        recent: (u.id.0 >> 22) + DISCORD_EPOCH_MS > AGE_GATE_SINCE_MS,
+        age_gated: false,
     });
 }
 
 pub fn update_from_user(u: &phoenix_api::models::User) {
-    let known = info().adult;
+    let known = info();
     set_from_user(u);
     if u.nsfw_allowed.is_none() {
-        set_adult(known);
+        set_adult(known.adult);
+    }
+    set_age_gated(known.age_gated);
+    if u.age_verification_status.is_none() {
+        INFO.write().get_or_insert_with(AccountInfo::default).age_status = known.age_status;
     }
 }
 
 pub fn set_adult(adult: Option<bool>) {
     INFO.write().get_or_insert_with(AccountInfo::default).adult = adult;
+}
+
+pub fn set_age_gated(age_gated: bool) {
+    INFO.write().get_or_insert_with(AccountInfo::default).age_gated = age_gated;
+}
+
+pub fn set_recent(recent: bool) {
+    INFO.write().get_or_insert_with(AccountInfo::default).recent = recent;
 }
 
 pub fn info() -> AccountInfo {
@@ -98,5 +118,10 @@ mod tests {
         user.nsfw_allowed = Some(false);
         update_from_user(&user);
         assert_eq!(info().adult, Some(false));
+        assert!(!info().recent);
+        set_age_gated(true);
+        user.id = phoenix_api::models::Snowflake(800_000_000_000_000_000);
+        update_from_user(&user);
+        assert!(info().recent && info().age_gated);
     }
 }

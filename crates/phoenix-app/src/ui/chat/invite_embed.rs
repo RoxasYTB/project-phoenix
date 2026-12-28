@@ -3,7 +3,12 @@ use gpui::{AnyElement, Context, Entity};
 use crate::{
     app::PhoenixApp,
     model::Id,
-    ui::modals::{Modal, accept_invite::over_guild_cap},
+    ui::modals::{
+        Modal,
+        accept_invite::over_guild_cap,
+        birthday,
+        invite_age::{self, Gate, Resume},
+    },
     ui::home::data::{NavRequest, RelationshipKind},
 };
 
@@ -13,10 +18,31 @@ impl PhoenixApp {
     pub fn accept_embed_invite(
         &mut self,
         code: String,
+        nsfw_level: u8,
         guild: Option<Id>,
         channel: Option<Id>,
         cx: &mut gpui::Context<Self>,
     ) {
+        if guild.is_some_and(|g| !self.guilds.iter().any(|x| x.id == g)) {
+            let resume = Resume::Embed { code: code.clone(), guild, channel };
+            match invite_age::current_gate(nsfw_level, true) {
+                Gate::Adults => {
+                    invite_age::open(resume);
+                    cx.notify();
+                    return;
+                }
+                Gate::Birthday => {
+                    birthday::offer_invite();
+                    cx.notify();
+                    return;
+                }
+                Gate::Pass => {}
+            }
+        }
+        self.join_embed_invite(code, guild, channel, cx);
+    }
+
+    pub fn join_embed_invite(&mut self, code: String, guild: Option<Id>, channel: Option<Id>, cx: &mut gpui::Context<Self>) {
         if guild.is_some_and(|g| !self.guilds.iter().any(|x| x.id == g)) && over_guild_cap(self.guilds.len(), self.backend.premium_tier2(), self.me.flags) {
             crate::actions::open_modal(Modal::GuildCap, None);
             cx.notify();
@@ -48,8 +74,8 @@ impl InviteHost for PhoenixApp {
         super::rows::refresh_containing(self, needle);
     }
 
-    fn invite_accept(&mut self, code: String, guild: Option<Id>, channel: Option<Id>, cx: &mut Context<Self>) {
-        self.accept_embed_invite(code, guild, channel, cx);
+    fn invite_accept(&mut self, code: String, nsfw_level: u8, guild: Option<Id>, channel: Option<Id>, cx: &mut Context<Self>) {
+        self.accept_embed_invite(code, nsfw_level, guild, channel, cx);
     }
 
     fn invite_goto(&mut self, guild: Id, channel: Option<Id>, cx: &mut Context<Self>) {

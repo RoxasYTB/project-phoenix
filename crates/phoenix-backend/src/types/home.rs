@@ -77,6 +77,7 @@ pub struct InvitePreview {
     pub splash: Option<SharedString>,
     pub guest: bool,
     pub nickname_changeable: bool,
+    pub nsfw_level: u8,
     pub inviter_id: Option<Id>,
     pub inviter_username: Option<SharedString>,
     pub inviter_avatar: Option<ImageRef>,

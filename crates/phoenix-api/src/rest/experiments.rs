@@ -10,6 +10,8 @@ pub const A11Y_TARGET_SIZE: &str = "2026-09-a11y-chassis-target-size";
 pub const NOTIFY_FRIENDS_ON_CUSTOM_STATUS: &str = "2026-11-notify-friends-on-custom-status-update";
 pub const SINGLE_SKU_WIDE_HEADER: &str = "2026-10-slayer-storefront-single-sku-wide-header";
 
+pub const AGE_GATE_INVITE: &str = "2026-08-tiny-bronco";
+
 pub fn murmur3(key: &str) -> u32 {
     let data = key.as_bytes();
     let (c1, c2) = (0xcc9e_2d51u32, 0x1b87_3593u32);

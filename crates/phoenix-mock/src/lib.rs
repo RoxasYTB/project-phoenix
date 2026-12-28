@@ -1501,6 +1501,7 @@ impl Backend for MockBackend {
                 self.create_guild(name.trim().to_owned(), body)
             }
             NavRequest::FetchInvite(code) => {
+                writes_mock::stage_age_gate(&code);
                 if code == writes_mock::CAP_INVITE {
                     let events = self.inner.lock().map(|mut i| writes_mock::fill_guilds(&mut i)).unwrap_or_default();
                     self.emit_all(events);

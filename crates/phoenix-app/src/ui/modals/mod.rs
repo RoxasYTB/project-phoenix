@@ -1,4 +1,5 @@
 pub mod accept_invite;
+pub mod invite_age;
 pub mod add_account;
 pub mod account_edit;
 pub mod activity_consent;

@@ -23,7 +23,7 @@ pub enum Step {
 }
 
 pub struct Birthday {
-    channel: Id,
+    channel: Option<Id>,
     day: Option<i32>,
     month: Option<i32>,
     year: Option<i32>,
@@ -49,6 +49,14 @@ pub fn offer(app: &PhoenixApp, channel: Id) {
     if !restricted || is_nsfw_accepted(channel, guild) {
         return;
     }
+    open(Some(channel));
+}
+
+pub fn offer_invite() {
+    open(None);
+}
+
+fn open(channel: Option<Id>) {
     let state = Birthday { channel, day: None, month: None, year: None, open: None, step: Step::Entry, busy: false, error: None };
     super::simple(state, render).exposed().open(None);
 }
@@ -152,6 +160,10 @@ pub fn send(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
 pub fn leave(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     let Some(channel) = update(|s| s.channel) else { return };
     close_modal();
+    let Some(channel) = channel else {
+        cx.notify();
+        return;
+    };
     let joining = app.vc.voice_channel.is_none()
         && app.voice.status != VoiceStatus::Idle
         && app.channels.get(&channel).is_some_and(|c| matches!(c.kind, ChannelKind::Voice | ChannelKind::Stage));
@@ -238,7 +250,7 @@ fn render(_: &PhoenixApp, s: &Birthday, cx: &mut Context<PhoenixApp>) -> AnyElem
     let footer = div().flex_1().flex().gap(z(8.));
     let (title, subtitle, body, footer) = match &s.step {
         Step::Entry => (
-            crate::t!("birthday.title"),
+            if s.channel.is_some() { crate::t!("birthday.title") } else { crate::t!("birthday.invite_title") },
             Some(crate::t!("birthday.subtitle")),
             inputs(s, cx),
             footer

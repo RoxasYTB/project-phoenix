@@ -379,7 +379,7 @@ fn a_hundred_servers_without_nitro_sends_no_join(cx: &mut TestAppContext) {
     let guild = phoenix_app::mock::writes_mock::JOIN_GUILD;
     assert!(h.act(|a, _, _| a.guilds.iter().all(|g| g.id != guild)));
     assert!(phoenix_app::actions::with_modal(|m| matches!(m, Some(Modal::AcceptInvite(s)) if !s.busy)));
-    h.act(|a, _, cx| a.accept_embed_invite(code.into(), Some(guild), None, cx));
+    h.act(|a, _, cx| a.accept_embed_invite(code.into(), 0, Some(guild), None, cx));
     h.vcx.run_until_parked();
     assert!(h.act(|a, _, _| a.guilds.iter().all(|g| g.id != guild)));
     assert!(phoenix_app::actions::with_modal(|m| matches!(m, Some(Modal::GuildCap))));
