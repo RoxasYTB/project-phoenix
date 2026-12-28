@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
-use phoenix_model::{Channel, ChannelKind, Id, ImageRef};
+use phoenix_model::{Channel, ChannelKind, Id, ImageRef, VoiceFlags};
 use phoenix_theme::{DEFAULT_AVATAR, c, generated::idx, tok, z};
 use phoenix_voice_session::{call as vcall, prefs};
 
@@ -51,6 +51,24 @@ pub fn tile_users<H: CallRoomHost>(app: &H, ch: &Channel) -> Vec<Id> {
     if ch.kind == ChannelKind::Stage { crate::stage::speakers(ch) } else { app.call_members(ch).to_vec() }
 }
 
+pub fn with_ringing(members: &[Id], ringing: &[Id], me: Id) -> Vec<Id> {
+    let mut users = members.to_vec();
+    users.extend(ringing.iter().filter(|u| **u != me && !members.contains(u)));
+    users
+}
+
+fn call_flags<H: CallRoomHost>(app: &H, ch_id: Id, user: Id) -> VoiceFlags {
+    let joined = app.channel(ch_id).is_some_and(|ch| app.call_members(ch).contains(&user));
+    if joined { phoenix_backend::voice_flags::flags(user) } else { VoiceFlags::default() }
+}
+
+pub fn private_layout<H: CallRoomHost>(app: &H, ch: &Channel) -> (Vec<Tile>, bool) {
+    let users = with_ringing(app.call_members(ch), app.call_ringing(ch.id), app.me().id);
+    let tiles = call_tiles(app, ch.id, &users);
+    let video = tiles.iter().any(|tile| tile.stream || call_flags(app, ch.id, tile.user).video);
+    (tiles, video)
+}
+
 thread_local! {
     static DRAWN: std::cell::RefCell<Vec<(Id, bool, f32, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -82,11 +100,11 @@ fn report_video_view<H: CallRoomHost>(app: &H, voice_users: &[Id], focus: Option
     vcall::set_call_view(view);
 }
 
-struct Tile {
-    user: Id,
-    stream: bool,
-    invite: bool,
-    activity: Option<u64>,
+pub struct Tile {
+    pub user: Id,
+    pub stream: bool,
+    pub invite: bool,
+    pub activity: Option<u64>,
 }
 
 pub fn render<H: CallRoomHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
@@ -108,7 +126,7 @@ pub fn render<H: CallRoomHost>(app: &H, window: &mut Window, cx: &mut Context<H>
     if stage {
         crate::stage_view::ensure_search(window, cx);
     }
-    let mut tiles = call_tiles(app, ch_id, &tile_users(app, ch));
+    let mut tiles = call_tiles(app, ch_id, &with_ringing(&tile_users(app, ch), app.call_ringing(ch_id), app.me().id));
     if stage {
         tiles.retain(|t| !t.invite);
     }
@@ -215,8 +233,7 @@ pub fn render_private<H: CallRoomHost>(app: &H, header: gpui::Div, window: &mut 
     let column_h = f32::from(vp.height) / zoom - 32.;
     let w = (f32::from(vp.width) / zoom - phoenix_theme::m::SERVER_BAR_W - H::call_sidebar_width() - 16.).max(100.);
     let popped = app.call_popout_open();
-    let tiles = call_tiles(app, ch_id, app.call_members(ch));
-    let video = tiles.iter().any(|tile| tile.stream || phoenix_backend::voice_flags::flags(tile.user).video);
+    let (tiles, video) = private_layout(app, ch);
     let max = (column_h - SPLIT_CHAT_RESERVE).max(SPLIT_MIN_H);
     let h = if popped { SPLIT_POPPED_H } else { split_height(stored_split_height(), column_h, video) };
     let (fade, fading) = overlay_opacity();
@@ -244,7 +261,8 @@ pub fn render_private<H: CallRoomHost>(app: &H, header: gpui::Div, window: &mut 
             .children(tiles.iter().map(|tile| render_tile(app, tile, TileBox { w: tw, h: th, rule_w: tw, fade, toolbar: None }, cx)))
             .into_any_element()
     } else {
-        let users: Vec<Id> = app.call_members(ch).to_vec();
+        let joined = app.call_members(ch);
+        let users = with_ringing(joined, app.call_ringing(ch_id), app.me().id);
         let size = voice_avatar_size(users.len(), w);
         div()
             .flex_1()
@@ -254,7 +272,13 @@ pub fn render_private<H: CallRoomHost>(app: &H, header: gpui::Div, window: &mut 
             .flex()
             .items_center()
             .justify_center()
-            .children(users.into_iter().map(|u| voice_avatar(app, u, size)))
+            .children(users.iter().map(|&u| {
+                let avatar = if joined.contains(&u) { voice_avatar(app, u, size) } else { app.call_ringing_avatar(u, size) };
+                div().flex_none().child(avatar).on_mouse_down(gpui::MouseButton::Right, move |ev: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    H::open_call_tile_menu(u, None, ev.position, window);
+                })
+            }))
             .into_any_element()
     };
     let container = div()
@@ -316,7 +340,7 @@ fn call_tiles<H: CallRoomHost>(app: &H, ch_id: Id, users: &[Id]) -> Vec<Tile> {
     let me = app.me().id;
     let mut keyed = Vec::new();
     for &u in users {
-        let f = phoenix_backend::voice_flags::flags(u);
+        let f = call_flags(app, ch_id, u);
         let name = voice_user_name(app, u);
         if f.stream && !(hide_own_stream && u == me) {
             keyed.push((sort_key(true, f.video, true, &name, u), Tile { user: u, stream: true, invite: false, activity: None }));
@@ -421,7 +445,7 @@ fn stream_tile<H: CallRoomHost>(app: &H, owner: Id, me: bool, cx: &mut Context<H
 }
 
 fn user_tile<H: CallRoomHost>(app: &H, user: Id, me: bool, (w, h, rule_w): (f32, f32, f32), cx: &mut Context<H>) -> UserTile {
-    let mut f = phoenix_backend::voice_flags::flags(user);
+    let mut f = app.voice_channel().map(|ch| call_flags(app, ch, user)).unwrap_or_default();
     if me {
         f.self_mute = app.vc().mic_muted;
         f.self_deaf = app.vc().deafened;
@@ -449,5 +473,23 @@ fn user_tile<H: CallRoomHost>(app: &H, user: Id, me: bool, (w, h, rule_w): (f32,
         avatar,
         effect,
         badge,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rung_person_who_joins_is_shown_once() {
+        assert_eq!(with_ringing(&[Id(1)], &[Id(2)], Id(1)), [Id(1), Id(2)]);
+        assert_eq!(with_ringing(&[Id(1), Id(2)], &[Id(2)], Id(1)), [Id(1), Id(2)]);
+        assert_eq!(with_ringing(&[Id(1)], &[], Id(1)), [Id(1)]);
+    }
+
+    #[test]
+    fn my_own_account_is_never_shown_as_rung() {
+        assert_eq!(with_ringing(&[Id(2)], &[Id(1), Id(3)], Id(1)), [Id(2), Id(3)]);
+        assert_eq!(with_ringing(&[Id(1)], &[Id(1)], Id(1)), [Id(1)]);
     }
 }

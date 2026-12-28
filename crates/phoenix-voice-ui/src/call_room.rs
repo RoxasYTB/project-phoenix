@@ -24,6 +24,8 @@ fn c(i: usize) -> gpui::Hsla {
 
 pub trait CallRoomHost: StageHost + VoicePanelHost + phoenix_host::SharedHost {
     fn call_voice_control(&mut self, control: VoiceControl);
+    fn call_ringing(&self, ch: Id) -> &[Id];
+    fn call_ringing_avatar(&self, user: Id, size: f32) -> AnyElement;
     fn call_private_split(&self) -> bool {
         crate::call_access::private_split(self)
     }

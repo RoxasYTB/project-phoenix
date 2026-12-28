@@ -18,6 +18,19 @@ pub struct UserRelation {
     pub pending: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallRing {
+    Ring,
+    Stop,
+}
+
+pub fn call_ring(me: bool, bot: bool, system: bool, friend: bool, user: Id, in_call: &[Id], ringing: &[Id]) -> Option<CallRing> {
+    if me || bot || system || !friend || in_call.is_empty() || in_call.contains(&user) {
+        return None;
+    }
+    Some(if ringing.contains(&user) { CallRing::Stop } else { CallRing::Ring })
+}
+
 pub struct VoiceMenu {
     pub watch: Option<MenuItem>,
     pub moves: Option<MenuItem>,
@@ -27,6 +40,8 @@ pub struct VoiceMenu {
 pub trait UserMenuHost: MenusHost {
     fn relation(&self, user: Id) -> UserRelation;
     fn user_in_voice(&self, user: Id) -> bool;
+    fn call_ring_state(&self, tile: bool, user: Id) -> Option<(Id, &[Id], &[Id])>;
+    fn send_call_ring(&mut self, channel: Id, user: Id, action: CallRing, cx: &mut Context<Self>);
     fn note_label(&self, user: Id) -> &'static str;
     fn can_manage_role(&self, guild: Id, role: &Role) -> bool;
     fn can_manage_user(&self, guild: Id, user: Id) -> bool;
@@ -114,6 +129,16 @@ pub fn render<H: UserMenuHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElemen
     let bot = app.user(u).is_some_and(|x| x.bot);
     if !me && !bot && rel.friend && !rel.blocked {
         items.push(act(&e, phoenix_i18n::t!("menu.start_call"), Rc::new(move |a: &mut H, _, _, cx| a.open_call_ui(u, cx))));
+    }
+    if let Some((channel, in_call, ringing)) = app.call_ring_state(o.tile, u) {
+        let system = app.user(u).is_some_and(|x| x.is_system());
+        if let Some(action) = call_ring(me, bot, system, rel.friend, u, in_call, ringing) {
+            let key = match action {
+                CallRing::Ring => "menu.ring_call",
+                CallRing::Stop => "menu.stop_ringing",
+            };
+            items.push(act(&e, phoenix_i18n::t!(key), Rc::new(move |a: &mut H, _, _, cx| a.send_call_ring(channel, u, action, cx))));
+        }
     }
     if !me && !app.streamer_hides_info() {
         items.push(
@@ -230,4 +255,24 @@ pub fn render<H: UserMenuHost>(app: &H, cx: &mut Context<H>) -> Option<AnyElemen
         items.push(copy_id(u));
     }
     Some(context_menu::render(o.pos, items, dismiss))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ring_entry_follows_the_call() {
+        let (u, other) = (Id(2), Id(1));
+        let ring = |me, bot, system, friend, in_call: &[Id], ringing: &[Id]| call_ring(me, bot, system, friend, u, in_call, ringing);
+        assert_eq!(ring(false, false, false, true, &[other], &[]), Some(CallRing::Ring));
+        assert_eq!(ring(false, false, false, true, &[other], &[u]), Some(CallRing::Stop));
+        assert_eq!(ring(false, false, false, true, &[other, u], &[]), None);
+        assert_eq!(ring(false, false, false, true, &[other, u], &[u]), None);
+        assert_eq!(ring(false, false, false, true, &[], &[u]), None);
+        assert_eq!(ring(true, false, false, true, &[other], &[]), None);
+        assert_eq!(ring(false, true, false, true, &[other], &[]), None);
+        assert_eq!(ring(false, false, true, true, &[other], &[]), None);
+        assert_eq!(ring(false, false, false, false, &[other], &[]), None);
+    }
 }

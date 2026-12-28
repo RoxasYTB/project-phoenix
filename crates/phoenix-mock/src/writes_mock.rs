@@ -5,6 +5,7 @@ use phoenix_api::rest::guild_manage::AdminCall;
 use phoenix_api::rest::members::VoiceMod;
 use phoenix_backend::backend::AppEvent;
 use phoenix_backend::types::actions::{ActionRequest, EventPlace};
+use phoenix_backend::types::commands_state::{CallRegion, ParityEvent};
 use phoenix_backend::types::events::GuildEvent;
 use phoenix_backend::types::home::InvitePreview;
 use phoenix_backend::types::collectibles::{Applied, Collectible, EffectLayer, Kind};
@@ -37,6 +38,7 @@ pub struct State {
     pub quest: Option<Value>,
     pub voice_moves: Vec<(Id, Option<u64>)>,
     pub hub: Vec<(String, Value)>,
+    ringing: HashMap<Id, Vec<Id>>,
 }
 
 pub const HUB_CODE: &str = "123456";
@@ -205,6 +207,7 @@ pub(crate) fn guarded(i: &mut Inner, w: &GuardedWrite) -> Option<Vec<AppEvent>> 
     let num = |s: &str| s.parse::<u64>().ok().map(Id);
     let body = w.body.clone().unwrap_or(Value::Null);
     match (w.method.as_str(), parts.as_slice()) {
+        ("POST", ["channels", c, "call", action @ ("ring" | "stop-ringing")]) => ring(i, num(c)?, *action == "ring", &body),
         ("POST", ["quests", "1", "enroll"]) => quest_enroll(i),
         ("POST", ["quests", "1", "video-progress"]) => quest_watched(i, &body),
         ("POST", ["quests", "1", "claim-reward"]) => quest_claim(i),
@@ -269,6 +272,20 @@ pub(crate) fn guarded(i: &mut Inner, w: &GuardedWrite) -> Option<Vec<AppEvent>> 
         }
         _ => None,
     }
+}
+
+fn ring(i: &mut Inner, channel: Id, start: bool, body: &Value) -> Option<Vec<AppEvent>> {
+    let users = ids_of(&body["recipients"]);
+    let (_, extra) = i.group_dms.get(&channel)?;
+    if users.is_empty() || !users.iter().all(|u| extra.members.contains(u)) {
+        return None;
+    }
+    let ringing = i.writes.ringing.entry(channel).or_default();
+    ringing.retain(|u| !users.contains(u));
+    if start {
+        ringing.extend(users);
+    }
+    Some(vec![AppEvent::Parity(ParityEvent::Call { channel, message: None, ringing: ringing.clone(), voice: None, region: Some(CallRegion { id: None, updated: false }) })])
 }
 
 fn query_id(path: &str, key: &str) -> Option<u64> {
@@ -819,6 +836,29 @@ mod tests {
 
     fn role(b: &MockBackend, name: &str) -> Option<Value> {
         admin(b, AdminCall::Roles { guild: SG }).as_array().unwrap().iter().find(|r| r["name"] == name).cloned()
+    }
+
+    #[test]
+    fn group_members_can_be_rung_and_left_alone() {
+        let b = MockBackend::synchronous();
+        let (ch, member) = (Id(950), Id(2));
+        let extra = phoenix_backend::types::home::ChannelExtra { members: vec![member], ..Default::default() };
+        let channel = b.inner.lock().unwrap().channels[0].clone();
+        b.inner.lock().unwrap().group_dms.insert(ch, (Channel { id: ch, guild: None, ..channel }, extra));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        b.inner.lock().unwrap().sink = Some(std::sync::Arc::new(move |event| {
+            if let AppEvent::Parity(ParityEvent::Call { ringing, .. }) = event {
+                sink.lock().unwrap().push(ringing);
+            }
+        }));
+        assert!(write(&b, GuardedWrite::ring_call_user(ch.0, member.0)));
+        assert!(write(&b, GuardedWrite::stop_ringing_user(ch.0, member.0)));
+        assert_eq!(*seen.lock().unwrap(), [vec![member], Vec::new()]);
+        assert!(!write(&b, GuardedWrite::ring_call(ch.0)));
+        assert!(!write(&b, GuardedWrite::ring_call_user(ch.0, 99)));
+        assert!(!write(&b, GuardedWrite::ring_call_user(951, member.0)));
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
     #[test]

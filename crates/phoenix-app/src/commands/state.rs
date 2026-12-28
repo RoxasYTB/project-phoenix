@@ -21,6 +21,7 @@ pub struct ParityUi {
     pub inbox: InboxState,
     pub incoming_call: Option<Id>,
     pub call_users: HashMap<Id, Vec<Id>>,
+    pub call_ringing: HashMap<Id, Vec<Id>>,
     pub call_regions: HashMap<Id, CallRegion>,
     pub call_messages: HashMap<Id, Id>,
     pub threads_open: bool,
@@ -162,6 +163,11 @@ pub fn on_event(app: &mut App, ev: ParityEvent, cx: &mut Context<App>) {
                 set_call_users(app, channel, users);
             }
             crate::ui::incoming_call::on_call(app, channel, &ringing);
+            if ringing.is_empty() {
+                app.parity.call_ringing.remove(&channel);
+            } else {
+                app.parity.call_ringing.insert(channel, ringing);
+            }
         }
         ParityEvent::RecentMentionDelete(id) => app.parity.inbox.mentions.retain(|m| m.id != id),
     }

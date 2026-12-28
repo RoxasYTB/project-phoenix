@@ -11,8 +11,7 @@ use crate::{
 const AVATAR: f32 = 80.;
 const PULSE_MS: u64 = 1352;
 
-fn ringing_avatar(app: &PhoenixApp, user: crate::model::Id) -> AnyElement {
-    let size = AVATAR;
+pub fn ringing_avatar(app: &PhoenixApp, user: crate::model::Id, size: f32) -> AnyElement {
     div()
         .relative()
         .size(z(size))
@@ -81,7 +80,7 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> Option<AnyEleme
             .items_center()
             .justify_center()
             .gap(z(24.))
-            .child(div().flex().gap(z(16.)).children(users.into_iter().map(|u| ringing_avatar(app, u))))
+            .child(div().flex().gap(z(16.)).children(users.into_iter().map(|u| ringing_avatar(app, u, AVATAR))))
             .child(
                 div()
                     .flex()

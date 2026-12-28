@@ -226,6 +226,8 @@ members.h_offline: "غير متصل"
 members.group_header: "الأعضاء—{n}"
 members.owner_tip: "مالك الخادم"
 members.boosting_since: "يعزّز الخادم منذ {date}"
+menu.ring_call: "رنين للانضمام إلى المكالمة" # review
+menu.stop_ringing: "إيقاف الرنين" # review
 menu.mute.15m: "لمدة 15 دقيقة"
 menu.mute.1h: "لمدة ساعة"
 menu.mute.3h: "لمدة 3 ساعات"

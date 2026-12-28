@@ -117,6 +117,14 @@ impl phoenix_voice_ui::call_room::CallRoomHost for PhoenixApp {
         drop(self.backend.voice_control(control));
     }
 
+    fn call_ringing(&self, ch: Id) -> &[Id] {
+        self.parity.call_ringing.get(&ch).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn call_ringing_avatar(&self, user: Id, size: f32) -> AnyElement {
+        div().mx(z(8.)).child(crate::ui::dm_call::ringing_avatar(self, user, size)).into_any_element()
+    }
+
 
     fn call_lobby(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         lobby_channel(self).and_then(|ch| render_lobby(self, ch, window, cx))
@@ -183,5 +191,40 @@ impl phoenix_voice_ui::call_room::CallRoomHost for PhoenixApp {
 
     fn call_effect_overlay(user: Id, w: f32, h: f32) -> Option<AnyElement> {
         crate::ui::voice_effects::overlay(user, w, h)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{backend::Backend, mock::MockBackend};
+    use phoenix_backend::voice_flags::set_flags;
+    use phoenix_voice_ui::call_screen::private_layout;
+
+    #[gpui::test]
+    fn a_rung_person_keeps_the_voice_state_of_another_channel_out_of_the_call(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let dm = app.channels.values().find(|c| c.guild.is_none()).unwrap().clone();
+                let (me, other) = (app.me.id, Id(2));
+                app.parity.call_users.insert(dm.id, vec![me]);
+                app.parity.call_ringing.insert(dm.id, vec![other]);
+                set_flags(other, phoenix_model::VoiceFlags { stream: true, video: true, ..Default::default() });
+                let (tiles, video) = private_layout(app, &dm);
+                let theirs: Vec<bool> = tiles.iter().filter(|t| t.user == other).map(|t| t.stream).collect();
+                assert_eq!((theirs, video), (vec![false], false));
+                app.parity.call_users.insert(dm.id, vec![me, other]);
+                let (tiles, video) = private_layout(app, &dm);
+                assert_eq!((tiles.iter().filter(|t| t.user == other).count(), video), (2, true));
+                set_flags(other, Default::default());
+            })
+            .unwrap();
     }
 }
