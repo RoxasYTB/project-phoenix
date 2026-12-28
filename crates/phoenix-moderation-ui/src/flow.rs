@@ -455,6 +455,7 @@ fn nav_button(id: &'static str, label: SharedString, kind: BtnKind, icon: Option
     let fg = if matches!(kind, BtnKind::Primary) { idx::CONTROL_PRIMARY_TEXT_DEFAULT } else { idx::CONTROL_SECONDARY_TEXT_DEFAULT };
     let b = button(id, SharedString::default(), kind).a11y_button(|| spoken).gap(z(8.));
     let ic = |name: &'static str| gpui::svg().path(icons::path(name)).flex_none().size(z(20.)).text_color(c(tok(fg)));
+    let label = phoenix_ui_kit::emoji_text::status_label(label, 14.);
     let b = match icon {
         Some((name, true)) => b.child(ic(name)).child(label),
         Some((name, false)) => b.child(label).child(ic(name)),

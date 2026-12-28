@@ -346,6 +346,10 @@ fn voice_state<H: MembersHost>(app: &H, g: Option<Id>, uid: Id) -> (bool, bool) 
     (in_voice, in_voice && flags(uid).stream)
 }
 
+fn row_name(nick: Option<&SharedString>, mem: &Member, user: Option<&phoenix_model::User>) -> SharedString {
+    nick.or(mem.nick.as_ref()).or_else(|| user.map(|u| &u.display_name)).cloned().unwrap_or_default()
+}
+
 pub fn dim_member_row(offline: bool, selected: bool, user: Id, current_user: Id) -> bool {
     offline && !selected && user != current_user
 }
@@ -358,7 +362,7 @@ pub fn member_row_in<H: MembersHost>(app: &H, entity: &Entity<H>, g: Option<Id>,
     let user_cow = app.member_user(g, mem.user);
     let user = user_cow.as_deref();
     let offline = mem.presence == Presence::Offline;
-    let name = nick.cloned().or_else(|| user.map(|u| u.display_name.clone())).unwrap_or_default();
+    let name = row_name(nick, mem, user);
     let uid = mem.user;
     let (role_col, role_grad) = g.map_or((None, None), |g| app.member_role_style(g, mem));
     let e = entity.clone();
@@ -612,6 +616,41 @@ pub fn self_sub_text<H: MembersHost>(app: &H) -> Option<gpui::Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_member_row_shows_the_server_nickname() {
+        let mut mem = Member {
+            user: Id(1),
+            roles: Vec::new(),
+            presence: Presence::Online,
+            activity: None,
+            nick: Some("Al".into()),
+            avatar: None,
+            decoration: None,
+            nameplate: None,
+            joined_at: None,
+            rejoined: false,
+            premium_since: None,
+        };
+        let user = phoenix_model::User {
+            id: Id(1),
+            name: "phoenix".into(),
+            display_name: "Phoenix".into(),
+            avatar: phoenix_model::ImageRef::Default(0),
+            bot: false,
+            verified_bot: false,
+            tag: None,
+            tag_guild: None,
+            nameplate: None,
+            name_style: None,
+            decoration: None,
+            flags: 0,
+        };
+        assert_eq!(row_name(None, &mem, Some(&user)), "Al");
+        assert_eq!(row_name(Some(&"Listed".into()), &mem, Some(&user)), "Listed");
+        mem.nick = None;
+        assert_eq!(row_name(None, &mem, Some(&user)), "Phoenix");
+    }
 
     #[test]
     fn only_other_offline_members_are_dimmed() {
