@@ -29,6 +29,11 @@ impl DiscoveryHost for PhoenixApp {
             .collect()
     }
 
+    fn open_hub_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::ui::modals::hub_join::open(self.me.id, window);
+        cx.notify();
+    }
+
     fn open_discovery_popout(&mut self, guild: Id, button: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let at = popout_origin(button, z(crate::ui::tag_popout::POPOUT_W), z(8.));
         self.open_tag_popout(guild, SharedString::default(), None, at, window, cx);

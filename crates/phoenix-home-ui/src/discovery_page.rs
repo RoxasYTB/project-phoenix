@@ -775,7 +775,7 @@ fn join_hub_card<H: DiscoveryHost>(has_hub: bool, cx: &mut Context<H>) -> AnyEle
         .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!(title)).mb(z(16.)))
         .child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), phoenix_i18n::t!(desc)))
         .child(div().flex_1())
-        .child(button("discovery-hub-join", phoenix_i18n::t!(label), kind).w_full().on_click(cx.listener(|a, _, _, cx| a.toast(phoenix_i18n::t!("invite.stub"), cx))))
+        .child(button("discovery-hub-join", phoenix_i18n::t!(label), kind).w_full().debug_selector(|| "discovery-hub-join".into()).on_click(cx.listener(|a, _, window, cx| a.open_hub_join(window, cx))))
         .into_any_element()
 }
 

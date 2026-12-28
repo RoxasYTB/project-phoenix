@@ -87,7 +87,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 
 | kind | done | missing | not needed |
 |---|---|---|---|
-| rest | 209 | 215 | 482 |
+| rest | 212 | 215 | 479 |
 | dispatch | 83 | 59 | 59 |
 | opcode | 14 | 10 | 0 |
 
@@ -1047,9 +1047,9 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `GUILD_ROLE_SUBSCRIPTION_TRIAL_ELIGIBILITY` | `/guilds/{}/role-subscriptions/subscription-listings/{}/trial/{}/eligibility` | Billing / Nitro / Shop / Quests | P3 | not needed |
 | `HOLIDAY_REDEEM_PRIZE` | `/holidays/redeem-prize` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `HUB_EMAIL_VERIFY` | `/guilds/automations/email-domain-lookup/verify` | Apps / Activities / Connections / Hubs | P3 | not needed |
-| `HUB_EMAIL_VERIFY_CODE` | `/guilds/automations/email-domain-lookup/verify-code` | Apps / Activities / Connections / Hubs | P3 | not needed |
-| `HUB_EMAIL_VERIFY_SEND` | `/guilds/automations/email-domain-lookup` | Apps / Activities / Connections / Hubs | P3 | not needed |
-| `HUB_WAITLIST_SIGNUP` | `/hub-waitlist/signup` | Apps / Activities / Connections / Hubs | P3 | not needed |
+| `HUB_EMAIL_VERIFY_CODE` | `/guilds/automations/email-domain-lookup/verify-code` | Apps / Activities / Connections / Hubs | P3 | done |
+| `HUB_EMAIL_VERIFY_SEND` | `/guilds/automations/email-domain-lookup` | Apps / Activities / Connections / Hubs | P3 | done |
+| `HUB_WAITLIST_SIGNUP` | `/hub-waitlist/signup` | Apps / Activities / Connections / Hubs | P3 | done |
 | `INTEGRATION_APPLICATION_IDS_FOR_MY_GUILDS` | `/users/@me/guilds/integration-application-ids` | Apps / Activities / Connections / Hubs | P3 | not needed |
 | `LAYOUT_SYSTEM` | `/layouts/{}/{}` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `LAYOUT_SYSTEM_TEMPLATE` | `/templates/{}/{}` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |

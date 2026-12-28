@@ -129,6 +129,26 @@ impl GuardedWrite {
         write(Method::POST, "/users/@me/email/verify-code", Some(json!({ "code": code })))
     }
 
+    pub fn hub_email_send(email: &str, guild: Option<u64>) -> Self {
+        let mut body = json!({ "email": email, "allow_multiple_guilds": true, "use_verification_code": true });
+        if let Some(g) = guild {
+            body["guild_id"] = json!(g.to_string());
+        }
+        write(Method::POST, "/guilds/automations/email-domain-lookup", Some(body))
+    }
+
+    pub fn hub_email_code(code: &str, guild: Option<u64>, email: &str) -> Self {
+        let mut body = json!({ "code": code, "email": email });
+        if let Some(g) = guild {
+            body["guild_id"] = json!(g.to_string());
+        }
+        write(Method::POST, "/guilds/automations/email-domain-lookup/verify-code", Some(body))
+    }
+
+    pub fn hub_waitlist(email: &str, school: &str) -> Self {
+        write(Method::POST, "/hub-waitlist/signup", Some(json!({ "email": email, "school": school })))
+    }
+
     pub fn username_attempt(username: &str) -> Self {
         write(Method::POST, "/users/@me/pomelo-attempt", Some(json!({ "username": username })))
     }
@@ -533,6 +553,9 @@ mod tests {
             GuardedWrite::quest_dismiss(8, 11),
             GuardedWrite::quest_video_progress(8, 0.),
             GuardedWrite::join_nickname(5, "Al"),
+            GuardedWrite::hub_email_send("a@b.edu", Some(5)),
+            GuardedWrite::hub_email_code("123456", Some(5), "a@b.edu"),
+            GuardedWrite::hub_waitlist("a@b.edu", "School"),
         ]
     }
 
@@ -564,6 +587,19 @@ mod tests {
         );
         let manual = GuardedWrite::suspended_manual_review("sut");
         assert_eq!((manual.method, manual.path.as_str(), manual.body), (Method::POST, "/age-verification/suspended/manual-review", Some(json!({ "token": "sut" }))));
+        let hub = GuardedWrite::hub_email_send("a@b.edu", None);
+        assert_eq!(
+            (hub.method, hub.path.as_str(), hub.body),
+            (Method::POST, "/guilds/automations/email-domain-lookup", Some(json!({ "email": "a@b.edu", "allow_multiple_guilds": true, "use_verification_code": true })))
+        );
+        assert_eq!(GuardedWrite::hub_email_send("a@b.edu", Some(5)).body.unwrap()["guild_id"], "5");
+        let code = GuardedWrite::hub_email_code("123456", Some(5), "a@b.edu");
+        assert_eq!(
+            (code.method, code.path.as_str(), code.body),
+            (Method::POST, "/guilds/automations/email-domain-lookup/verify-code", Some(json!({ "code": "123456", "guild_id": "5", "email": "a@b.edu" })))
+        );
+        let wait = GuardedWrite::hub_waitlist("a@b.edu", "School");
+        assert_eq!((wait.method, wait.path.as_str(), wait.body), (Method::POST, "/hub-waitlist/signup", Some(json!({ "email": "a@b.edu", "school": "School" }))));
         let pw = GuardedWrite::change_password("old", "new");
         assert_eq!((pw.method.clone(), pw.path.as_str()), (Method::PATCH, "/users/@me"));
         assert_eq!(pw.body, Some(json!({ "password": "old", "new_password": "new" })));

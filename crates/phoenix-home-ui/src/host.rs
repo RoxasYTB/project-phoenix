@@ -66,6 +66,7 @@ pub trait FriendsHost: AppHost + phoenix_host::SharedHost + crate::slices::UiSli
 pub trait DiscoveryHost: AppHost + phoenix_host::SharedHost {
     fn select_guild_from_discovery(&mut self, guild: Option<phoenix_model::Id>, cx: &mut Context<Self>);
     fn hub_guilds(&self) -> Vec<crate::discovery::DiscoverableGuild>;
+    fn open_hub_join(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>);
     fn open_discovery_popout(&mut self, guild: phoenix_model::Id, button: gpui::Point<gpui::Pixels>, window: &mut gpui::Window, cx: &mut Context<Self>);
     fn mark_lurking(guild: phoenix_model::Id);
     fn app_profile_current() -> Option<u64>;

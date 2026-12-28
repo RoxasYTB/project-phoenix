@@ -662,6 +662,9 @@ pub trait Backend: Send + Sync + 'static {
     fn guarded_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<()> {
         Box::pin(async move { Err(BackendError(w.refusal().to_string())) })
     }
+    fn guarded_json(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
+        Box::pin(async move { Err(BackendError(w.refusal().to_string())) })
+    }
     fn quest_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
         Box::pin(async move { Err(BackendError(w.refusal().to_string())) })
     }

@@ -29,6 +29,9 @@ pub mod go_live;
 pub mod ignore;
 pub mod guild_notify;
 pub mod guild_tag;
+pub mod hub_join;
+#[cfg(test)]
+mod hub_join_tests;
 pub mod leave_link;
 pub mod member;
 pub mod nickname;

@@ -36,6 +36,14 @@ pub struct State {
     pub authorizations: Vec<(u64, Value)>,
     pub quest: Option<Value>,
     pub voice_moves: Vec<(Id, Option<u64>)>,
+    pub hub: Vec<(String, Value)>,
+}
+
+pub const HUB_CODE: &str = "123456";
+const HUB_SCHOOLS: [(u64, &str); 3] = [(191, "Ferris University"), (192, "Ferris Institute of Technology"), (193, "Crab Coast College")];
+
+pub(crate) fn is_hub_school(guild: Id) -> bool {
+    HUB_SCHOOLS.iter().any(|(id, _)| *id == guild.0)
 }
 
 pub const VIDEO_QUEST_SECS: u32 = 33;
@@ -614,6 +622,11 @@ pub(crate) fn join(i: &mut Inner, code: &str) -> Option<(Value, Vec<AppEvent>)> 
     if i.guilds.iter().any(|g| g.id == gid) {
         return Some((reply, Vec::new()));
     }
+    let events = add_guild(i, gid, p.guild_name.clone(), p.members);
+    Some((reply, events))
+}
+
+fn add_guild(i: &mut Inner, gid: Id, name: gpui::SharedString, members: u32) -> Vec<AppEvent> {
     let channel = Channel {
         id: Id(gid.0 * 10 + 1),
         guild: Some(gid),
@@ -629,8 +642,8 @@ pub(crate) fn join(i: &mut Inner, code: &str) -> Option<(Value, Vec<AppEvent>)> 
     };
     let guild = Guild {
         id: gid,
-        name: p.guild_name.clone(),
-        acronym: crate::acronym(&p.guild_name),
+        name: name.clone(),
+        acronym: crate::acronym(&name),
         icon: ImageRef::Default(3),
         unread: false,
         mentions: 0,
@@ -644,7 +657,7 @@ pub(crate) fn join(i: &mut Inner, code: &str) -> Option<(Value, Vec<AppEvent>)> 
         system_channel: Some(channel.id),
         system_channel_flags: 0,
         rules_channel: None,
-        member_count: Some(p.members),
+        member_count: Some(members),
         splash: None,
         age_restricted: false,
     };
@@ -667,7 +680,35 @@ pub(crate) fn join(i: &mut Inner, code: &str) -> Option<(Value, Vec<AppEvent>)> 
     i.channels.push(channel.clone());
     i.members.insert(gid, vec![me]);
     i.roles.push((gid, Vec::new()));
-    Some((reply, vec![AppEvent::GuildCreate { guild, channels: vec![channel], roles: Vec::new() }]))
+    vec![AppEvent::GuildCreate { guild, channels: vec![channel], roles: Vec::new() }]
+}
+
+pub(crate) fn hub(i: &mut Inner, w: &GuardedWrite) -> Option<Result<(Value, Vec<AppEvent>), String>> {
+    let body = w.body.clone()?;
+    if !(w.path.starts_with("/guilds/automations/email-domain-lookup") || w.path == "/hub-waitlist/signup") {
+        return None;
+    }
+    i.writes.hub.push((w.path.clone(), body.clone()));
+    let schools: &[(u64, &str)] = match body["email"].as_str()?.rsplit_once('@')?.1 {
+        "zero.edu" => &[],
+        "one.edu" => &HUB_SCHOOLS[..1],
+        "many.edu" => &HUB_SCHOOLS,
+        _ => return None,
+    };
+    if w.path == "/hub-waitlist/signup" {
+        return Some(Ok((Value::Null, Vec::new())));
+    }
+    if w.path.ends_with("/verify-code") {
+        let id: u64 = body["guild_id"].as_str()?.parse().ok()?;
+        let (_, name) = *schools.iter().find(|(s, _)| *s == id)?;
+        if body["code"] != HUB_CODE {
+            return Some(Err("Invalid verification code".into()));
+        }
+        let events = if i.guilds.iter().any(|g| g.id == Id(id)) { Vec::new() } else { add_guild(i, Id(id), name.into(), 128) };
+        return Some(Ok((json!({ "guild": { "id": id.to_string(), "name": name } }), events)));
+    }
+    let list: Vec<Value> = schools.iter().map(|(id, name)| json!({ "id": id.to_string(), "name": name, "icon": null })).collect();
+    Some(Ok((json!({ "guilds_info": list, "has_matching_guild": body.get("guild_id").is_some() }), Vec::new())))
 }
 
 pub(crate) fn owned_collectibles() -> Vec<Collectible> {

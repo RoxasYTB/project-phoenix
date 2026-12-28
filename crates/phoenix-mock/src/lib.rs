@@ -154,6 +154,10 @@ impl MockBackend {
         self.inner.lock().map(|i| i.writes.authorizations.clone()).unwrap_or_default()
     }
 
+    pub fn hub_requests(&self) -> Vec<(String, serde_json::Value)> {
+        self.inner.lock().map(|i| i.writes.hub.clone()).unwrap_or_default()
+    }
+
     pub fn claim_guild(&self, guild: Id) {
         if let Ok(mut i) = self.inner.lock()
             && let Some(g) = i.guilds.iter_mut().find(|g| g.id == guild)
@@ -1299,6 +1303,18 @@ impl Backend for MockBackend {
         phoenix_backend::voice_start_time::set_channel_status(channel.0, Some(&status));
         self.emit_later(self.latency, move || AppEvent::ChannelUnread { channel, unread, mentions });
         Box::pin(async { Ok(()) })
+    }
+    fn guarded_json(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
+        let refused = BackendError(w.refusal().to_string());
+        let done = self.inner.lock().ok().and_then(|mut i| writes_mock::hub(&mut i, &w));
+        match done {
+            Some(Ok((reply, events))) => {
+                self.emit_all(events);
+                Box::pin(async move { Ok(reply) })
+            }
+            Some(Err(message)) => Box::pin(async move { Err(BackendError(message)) }),
+            None => Box::pin(async move { Err(refused) }),
+        }
     }
     fn quest_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
         let events = self.inner.lock().ok().and_then(|mut i| writes_mock::guarded(&mut i, &w));
@@ -2848,7 +2864,7 @@ impl Backend for MockBackend {
         if self.inner.lock().is_ok_and(|i| i.channels.iter().any(|c| c.guild == Some(guild) && c.kind == ChannelKind::Announcement)) {
             f.push("NEWS".into());
         }
-        if std::env::var("PHX_MOCK_HUB").is_ok_and(|g| g == guild.0.to_string()) {
+        if std::env::var("PHX_MOCK_HUB").is_ok_and(|g| g == guild.0.to_string()) || writes_mock::is_hub_school(guild) {
             f.push("HUB".into());
         }
         if guild == DEMO_TAG_GUILD {
