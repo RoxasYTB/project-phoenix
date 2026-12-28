@@ -8,6 +8,9 @@ description = "Discord Phoenix - context menus and menu builders"
 name = "phoenix_menus_ui"
 path = "src/lib.rs"
 
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde_json = "1"

@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement,
-    ParentElement, Pixels, Point, SharedString, Styled, Window, div, img, prelude::*,
+    Animation, AnimationExt, AnyElement, Bounds, ClipboardItem, Context, Entity, FontWeight, IntoElement,
+    ParentElement, Pixels, SharedString, Styled, Window, div, img, prelude::*,
 };
 use gpui_component::{
     Sizable as _,
@@ -39,10 +39,8 @@ pub trait AnnounceHost:
     fn create_thread_from(&mut self, channel: Id, message: Id, name: &str, cx: &mut Context<Self>);
     fn crosspost(&mut self, channel: Id, message: Id, cx: &mut Context<Self>);
     fn announce_flags(channel: Id) -> (bool, bool);
-    fn send_menu_open() -> bool;
     fn any_menu_open() -> bool;
-    fn open_send_menu(channel: Id, can_thread: bool, pos: Point<Pixels>, window: &mut Window);
-    fn close_menu();
+    fn open_send_menu(channel: Id, can_thread: bool, trigger: Bounds<Pixels>, window: &mut Window);
 }
 
 thread_local! {
@@ -51,7 +49,7 @@ thread_local! {
     static ACTIVE: RefCell<std::collections::HashSet<Id>> = RefCell::new(std::collections::HashSet::new());
     static HERO_HOVER: Cell<bool> = const { Cell::new(false) };
     static ORIGINAL: RefCell<Option<String>> = const { RefCell::new(None) };
-    static SEND_BOX: Cell<Option<gpui::Bounds<gpui::Pixels>>> = const { Cell::new(None) };
+    static SEND_BOX: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
 }
 
 fn ensure<H: AnnounceHost>(app: &H, cx: &mut Context<H>) {
@@ -443,20 +441,11 @@ fn send_button<H: AnnounceHost>(
                 .size_full(),
         )
         .on_hover(move |on, w, _| {
-            let mine = H::send_menu_open();
-            if *on && !H::any_menu_open() {
-                let b = SEND_BOX.with(Cell::get);
-                let pos = b.map_or(w.mouse_position(), |b| {
-                    gpui::point(b.origin.x + b.size.width, b.origin.y - z(8.))
-                });
-                H::open_send_menu(channel, can_thread, pos, w);
-            } else if !*on && mine {
-                let b = SEND_BOX.with(Cell::get);
-                let over_menu = b.is_some_and(|b| w.mouse_position().y < b.origin.y);
-                if !over_menu {
-                    H::close_menu();
-                    w.refresh();
-                }
+            if *on
+                && !H::any_menu_open()
+                && let Some(trigger) = SEND_BOX.with(Cell::get)
+            {
+                H::open_send_menu(channel, can_thread, trigger, w);
             }
         })
         .into_any_element()

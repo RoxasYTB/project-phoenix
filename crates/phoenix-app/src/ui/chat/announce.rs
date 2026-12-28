@@ -1,4 +1,4 @@
-use gpui::{AnyElement, ClipboardItem, Context, IntoElement, Pixels, Point, SharedString, Window};
+use gpui::{AnyElement, Bounds, ClipboardItem, Context, IntoElement, Pixels, SharedString, Window};
 
 pub use phoenix_chat_ui::announce::*;
 use phoenix_chat_ui::uploads::ChatStateHost;
@@ -10,7 +10,7 @@ use crate::{
     app::PhoenixApp,
     model::Id,
     ui::chat::state::{EmojiTarget, PendingFile},
-    ui::extra_menus::{Target, close, open, opened},
+    ui::extra_menus::{Target, open, opened},
     ui::pickers,
 };
 
@@ -75,19 +75,12 @@ impl AnnounceHost for PhoenixApp {
         crate::ui::extra_menus::announce_flags(channel)
     }
 
-    fn send_menu_open() -> bool {
-        matches!(opened(), Some(Target::AnnouncementSend { .. }))
-    }
-
     fn any_menu_open() -> bool {
         opened().is_some()
     }
 
-    fn open_send_menu(channel: Id, can_thread: bool, pos: Point<Pixels>, window: &mut Window) {
-        open(Target::AnnouncementSend { channel, can_thread }, pos, window);
-    }
-
-    fn close_menu() {
-        close();
+    fn open_send_menu(channel: Id, can_thread: bool, trigger: Bounds<Pixels>, window: &mut Window) {
+        let pos = phoenix_ui_kit::context_menu::hover_popout_anchor(trigger);
+        open(Target::AnnouncementSend { channel, can_thread, trigger }, pos, window);
     }
 }

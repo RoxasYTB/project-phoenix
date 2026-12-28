@@ -2,7 +2,7 @@ use phoenix_theme::z;
 use std::rc::Rc;
 
 use crate::tag::Tag as _;
-use gpui::{
+use gpui::{Bounds, 
     AnyElement, App, ClickEvent, FontWeight, IntoElement, MouseButton, ParentElement, Pixels, Point,
     SharedString, Styled, Window, anchored, div, prelude::*, svg,
 };
@@ -185,6 +185,9 @@ fn keyboard_click(pos: Point<Pixels>) -> ClickEvent {
 }
 
 fn handle_key(key: &str, nav: &[Nav], pos: Point<Pixels>, dismiss: &Dismiss, w: &mut Window, cx: &mut App) -> bool {
+    if nav.is_empty() && key != "escape" {
+        return false;
+    }
     let root = HL_ROOT.with(|c| c.get());
     let sub = HL_SUB.with(|c| c.get());
     let open = OPEN_SUB.with(|c| c.get());
@@ -927,14 +930,61 @@ pub fn render_anchored_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<M
     menu
 }
 
-fn place_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss, priority: usize) -> AnyElement {
+const HOVER_GAP: f32 = 8.;
+
+pub fn hover_popout_anchor(trigger: Bounds<Pixels>) -> Point<Pixels> {
+    gpui::point(trigger.right(), trigger.top() - z(HOVER_GAP))
+}
+
+fn in_hover_area(p: Point<Pixels>, trigger: Bounds<Pixels>, panel: Bounds<Pixels>) -> bool {
+    let panel = panel.dilate(z(2.));
+    trigger.contains(&p)
+        || panel.contains(&p)
+        || (p.y >= panel.bottom() && p.y <= trigger.top() && p.x >= panel.left().min(trigger.left()) && p.x <= panel.right().max(trigger.right()))
+}
+
+pub fn render_hover_popout(trigger: Bounds<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss) -> AnyElement {
+    let pos = hover_popout_anchor(trigger);
+    let (keys, dismiss) = key_scope(pos, &[], dismiss);
+    let (outside, left, exited) = (dismiss.clone(), dismiss.clone(), dismiss.clone());
+    let tracker = gpui::canvas(
+        |_, _, _| (),
+        move |panel, _, w, _| {
+            w.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, w, cx| {
+                if phase == gpui::DispatchPhase::Bubble && !in_hover_area(e.position, trigger, panel) {
+                    left(w, cx);
+                }
+            });
+            w.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, w, cx| {
+                if phase == gpui::DispatchPhase::Bubble {
+                    exited(w, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
+    let menu = div()
+        .child(keys)
+        .child(
+            anchored()
+                .anchor(corner)
+                .position(pos)
+                .snap_to_window_with_margin(z(VIEWPORT_PAD))
+                .child(panel("context-menu", items, dismiss).child(tracker).on_mouse_down_out(move |_, w, cx| outside(w, cx)).tag(|| "menu".into())),
+        );
+    CURSOR_X.set(None);
+    phoenix_media::lru::deferred_full(menu).with_priority(10).into_any_element()
+}
+
+fn key_scope(pos: Point<Pixels>, items: &[MenuItem], dismiss: Dismiss) -> (impl IntoElement + use<>, Dismiss) {
     let inner = dismiss;
     let dismiss: Dismiss = Rc::new(move |w, cx| {
         reset_state();
         ACTIVE.with(|a| a.borrow_mut().take());
         inner(w, cx)
     });
-    let nav = Rc::new(nav_of(&items));
+    let nav = Rc::new(nav_of(items));
     let kd = dismiss.clone();
     let keys = gpui::canvas(
         |_, _, _| (),
@@ -948,6 +998,11 @@ fn place_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dism
     )
     .absolute()
     .size_0();
+    (keys, dismiss)
+}
+
+fn place_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss, priority: usize) -> AnyElement {
+    let (keys, dismiss) = key_scope(pos, &items, dismiss);
     let d1 = dismiss.clone();
     let d2 = dismiss.clone();
     let viewport = VIEWPORT.with(|v| v.get());

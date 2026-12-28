@@ -1627,7 +1627,10 @@ fn main() -> anyhow::Result<()> {
                         },
                         ("wishmenu", "more") => Some(Target::WishlistMore(None)),
                         ("wishmenu", _) => Some(Target::WishlistAdd),
-                        _ => app.sel.channel.map(|channel| Target::AnnouncementSend { channel, can_thread: true }),
+                        _ => app.sel.channel.map(|channel| {
+                            let trigger = gpui::Bounds::new(gpui::point(px(525.), px(308.)), gpui::size(px(75.), px(32.)));
+                            Target::AnnouncementSend { channel, can_thread: true, trigger }
+                        }),
                     };
                     let x = std::env::var("PHX_MENU_X").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(600.);
                     let y = std::env::var("PHX_MENU_Y").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(300.);
