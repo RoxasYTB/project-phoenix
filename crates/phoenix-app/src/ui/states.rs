@@ -9,6 +9,6 @@ pub fn begin_frame() {
     phoenix_ui_kit::deco::sweep(frame());
 }
 
-fn full_layer_open() -> bool {
+pub(crate) fn full_layer_open() -> bool {
     crate::actions::with_modal(|m| matches!(m, Some(crate::actions::Modal::ServerSettings(_) | crate::actions::Modal::ChannelSettings(_))))
 }

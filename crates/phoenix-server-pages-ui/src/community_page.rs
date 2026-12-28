@@ -34,6 +34,7 @@ pub fn is_open<H: GuideHost>(app: &H, cx: &App) -> bool {
 }
 
 pub fn close(cx: &mut App) {
+    phoenix_modals_ui::server_settings::members_page::close();
     cx.set_global(Slot(None));
 }
 
@@ -43,6 +44,7 @@ pub fn open<H: GuideHost>(app: &mut H, guild: Id, cx: &mut Context<H>) {
 
 pub fn open_tab<H: GuideHost>(app: &mut H, guild: Id, browse: bool, cx: &mut Context<H>) {
     crate::guide::close(cx);
+    phoenix_modals_ui::server_settings::members_page::close();
     cx.set_global(Slot(Some(Page { guild, from: app.selected_channel(), prompts: None, error: None, browse, intro_closed: false })));
     parity(app, ParityRequest::Onboarding { guild }, cx, move |a, r, cx| {
         let from = a.selected_channel();

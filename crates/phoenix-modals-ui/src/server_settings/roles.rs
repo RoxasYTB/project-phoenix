@@ -426,10 +426,14 @@ pub fn pick_icon_emoji<H: ModalsHost>(pick: IconPick, cx: &mut Cx<H>) {
     match pick {
         IconPick::Unicode(e) => set_icon(IconDraft::Unicode(e)),
         IconPick::Custom(id) => {
+            let guild = with_state(|s| s.guild);
             let task = cx.background_spawn(async move { download_png(custom_emoji_png(id)) });
             cx.spawn(async move |this, cx| {
                 if let Some(bytes) = task.await {
                     let _ = this.update(cx, |_, cx| {
+                        if with_state(|s| s.guild) != guild {
+                            return;
+                        }
                         set_icon(IconDraft::Data(crate::file_pick::encode(&bytes, "image/png")));
                         cx.notify();
                     });
@@ -712,7 +716,11 @@ fn pick_role_icon<H: ModalsHost>(a: &mut H, cx: &mut Cx<H>) {
 }
 
 fn browse_role_icon<H: ModalsHost>(cx: &mut Cx<H>) {
-    crate::file_pick::pick(&["png", "jpg", "jpeg"], cx, |_, path, cx| {
+    let Some(guild) = with_state(|s| s.guild) else { return };
+    crate::file_pick::pick(&["png", "jpg", "jpeg"], cx, move |_, path, cx| {
+        if with_state(|s| s.guild) != Some(guild) {
+            return;
+        }
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if size > ROLE_ICON_MAX_BYTES {
             with_state(|s| {

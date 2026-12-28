@@ -159,6 +159,90 @@ fn role_member_dialog_buttons_work_when_clicked(cx: &mut gpui::TestAppContext) {
     crate::actions::close_modal();
 }
 
+#[gpui::test]
+fn members_entry_opens_the_member_page_with_one_search(cx: &mut gpui::TestAppContext) {
+    use crate::{backend::{Backend, Credentials}, mock::MockBackend};
+    use phoenix_modals_ui::server_settings::members_page;
+    let mock = MockBackend::synchronous();
+    let ready = futures::executor::block_on(mock.login(Credentials::Token("test".into()))).unwrap();
+    let guild = ready.guilds[0].id;
+    mock.claim_guild(guild);
+    let backend = mock.clone();
+    cx.update(gpui_component::init);
+    let window = cx.add_window(|w, cx| PhoenixApp::new(std::sync::Arc::new(backend), w, cx));
+    window
+        .update(cx, |app, _, cx| {
+            app.apply_ready(ready, cx);
+            app.guilds[0].owner = Some(app.me.id);
+            app.select_guild(Some(guild), cx);
+        })
+        .unwrap();
+    let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    window.update(cx, |_, _, cx| cx.notify()).unwrap();
+    click(cx, "g-members");
+    window.update(cx, |app, _, _| assert!(members_page::is_open(app))).unwrap();
+    assert!(cx.debug_bounds("members-page").is_some());
+    assert!(with_modal(|m| m.is_none()));
+    assert_eq!(mock.member_searches(), 1);
+    click(cx, "g-members");
+    assert_eq!(mock.member_searches(), 1);
+    window
+        .update(cx, |app, _, cx| {
+            let channel = app.sel.channel.unwrap();
+            phoenix_host::SharedHost::select_channel(app, channel, cx);
+            assert!(!members_page::is_open(app));
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn members_page_is_exclusive_and_ignores_another_server_upload(cx: &mut gpui::TestAppContext) {
+    use crate::{backend::{Backend, Credentials}, mock::MockBackend, model::Id};
+    use phoenix_modals_ui::server_settings::{members_page, upload_picked, with_state};
+    use phoenix_nav_ui::sidebar_view::SidebarHost;
+    let mock = MockBackend::synchronous();
+    let ready = futures::executor::block_on(mock.login(Credentials::Token("test".into()))).unwrap();
+    let guild = ready.guilds[0].id;
+    mock.claim_guild(guild);
+    cx.update(gpui_component::init);
+    let window = cx.add_window(|w, cx| PhoenixApp::new(std::sync::Arc::new(mock), w, cx));
+    window
+        .update(cx, |app, _, cx| {
+            app.apply_ready(ready, cx);
+            app.guilds[0].owner = Some(app.me.id);
+            app.select_guild(Some(guild), cx);
+        })
+        .unwrap();
+    let cx = &mut gpui::VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    window
+        .update(cx, |app, window, cx| {
+            app.open_community(guild, cx);
+            app.open_members(guild, cx);
+            assert!(members_page::is_open(app));
+            assert!(!app.community_open(cx));
+            app.open_community(guild, cx);
+            assert!(app.community_open(cx));
+            assert!(!members_page::is_open(app));
+            app.open_members(guild, cx);
+
+            upload_picked(app, Id(guild.0 + 1), "icon", "other.png".into(), cx);
+            assert_eq!(with_state(|s| s.uploads.len()), Some(0));
+            upload_picked(app, guild, "icon", "same.png".into(), cx);
+            assert_eq!(with_state(|s| s.uploads.len()), Some(1));
+
+            with_state(|s| s.prune = Some(Default::default()));
+            app.escape_stack(window, cx);
+            assert_eq!(with_state(|s| s.prune.is_some()), Some(false));
+            assert!(members_page::is_open(app));
+
+            app.clear_session();
+            assert_eq!(with_state(|s| s.guild), None);
+        })
+        .unwrap();
+}
+
 #[test]
 fn role_members_tab_follows_member_updates() {
     use crate::model::{Id, Member, Presence};

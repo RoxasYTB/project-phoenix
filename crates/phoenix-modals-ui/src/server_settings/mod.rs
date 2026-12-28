@@ -3,6 +3,7 @@ pub mod audit;
 mod engagement;
 mod expression;
 pub mod kit;
+pub mod members_page;
 pub mod people;
 mod profile;
 pub mod hooks;
@@ -686,13 +687,20 @@ pub fn profile_upload_patch(icon: Option<String>, banner: Option<String>) -> Opt
 }
 
 pub fn pick_upload<H: ModalsHost>(key: &'static str, exts: &'static [&'static str], cx: &mut Context<H>) {
-    crate::file_pick::pick(exts, cx, move |a, path, cx| match key {
+    let Some(guild) = with_state(|s| s.guild) else { return };
+    crate::file_pick::pick(exts, cx, move |a, path, cx| upload_picked(a, guild, key, path, cx));
+}
+
+pub fn upload_picked<H: ModalsHost>(a: &mut H, guild: Id, key: &'static str, path: std::path::PathBuf, cx: &mut Context<H>) {
+    if with_state(|s| s.guild) != Some(guild) {
+        return;
+    }
+    match key {
         "emoji" => {
-            let guild = with_state(|s| s.guild);
-            if let (Some(g), Some(image)) = (guild, crate::file_pick::data_uri(&path)) {
-                a.admin(AdminCall::CreateEmoji { guild: sf(g), name: emoji_name_from_file(&path), image }, cx, move |a, r, cx| match r {
+            if let Some(image) = crate::file_pick::data_uri(&path) {
+                a.admin(AdminCall::CreateEmoji { guild: sf(guild), name: emoji_name_from_file(&path), image }, cx, move |a, r, cx| match r {
                     Ok(v) if v.is_object() => {
-                        if live_expr(g, "emojis", ExprOp::Upsert(v)) {
+                        if live_expr(guild, "emojis", ExprOp::Upsert(v)) {
                             cx.notify();
                         }
                     }
@@ -706,7 +714,7 @@ pub fn pick_upload<H: ModalsHost>(key: &'static str, exts: &'static [&'static st
                 s.uploads.insert(key, path);
             });
         }
-    });
+    }
 }
 
 pub fn emoji_name_from_file(path: &std::path::Path) -> String {
@@ -761,6 +769,7 @@ pub fn save<H: ModalsHost>(a: &mut H, _w: &mut Window, cx: &mut Context<H>) {
         cx.notify();
         return;
     }
+    let Some(guild) = with_state(|s| s.guild) else { return };
     with_state(|s| {
         s.saving = calls.len();
         s.save_error = None;
@@ -773,7 +782,7 @@ pub fn save<H: ModalsHost>(a: &mut H, _w: &mut Window, cx: &mut Context<H>) {
             _ => None,
         };
         a.admin(call, cx, move |a, r, cx| {
-            match with_state(|s| save_reply(s, r.map(|v| kind.map(|k| k(v))), cx)).flatten() {
+            match with_state(|s| if s.guild == guild { save_reply(s, r.map(|v| kind.map(|k| k(v))), cx) } else { None }).flatten() {
                 Some(true) => load(a, cx),
                 Some(false) => {
                     phoenix_ui_kit::unsaved::block();

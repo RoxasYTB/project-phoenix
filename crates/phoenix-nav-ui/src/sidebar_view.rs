@@ -31,6 +31,8 @@ pub trait SidebarHost: RailHost + phoenix_shop_ui::host::QuestHost {
     fn has_guide(features: &[String]) -> bool;
     fn guide_open(&self, cx: &App) -> bool;
     fn community_open(&self, cx: &App) -> bool;
+    fn members_open(&self) -> bool;
+    fn open_members(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_guide(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_events(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_community(&mut self, guild: Id, cx: &mut Context<Self>);
@@ -273,6 +275,7 @@ pub fn sync_prompt<H: SidebarHost>(app: &H, cx: &mut Context<H>) -> Option<AnyEl
 pub fn guild_top<H: SidebarHost>(app: &H, entity: Entity<H>, cx: &App) -> impl IntoElement {
     let ev_entity = entity.clone();
     let boost_entity = entity.clone();
+    let members_entity = entity.clone();
     let perms = app.selected_guild().map(|g| app.backend().guild_permissions(g)).unwrap_or(0);
     let mods = has_perm(perms, (1 << 1) | (1 << 2) | (1 << 5));
     let features = app.selected_guild().map(|g| app.guild_features(g)).unwrap_or_default();
@@ -287,7 +290,7 @@ pub fn guild_top<H: SidebarHost>(app: &H, entity: Entity<H>, cx: &App) -> impl I
     let guide = has("COMMUNITY") && H::has_guide(&features);
     let member_safety = mods
         && (has("COMMUNITY") || has("ENABLED_MODERATION_EXPERIENCE_FOR_NON_COMMUNITY") || has("MEMBER_VERIFICATION_MANUAL_APPROVAL"));
-    let (guide_on, page_on) = (app.guide_open(cx), app.community_open(cx));
+    let (guide_on, page_on, members_on) = (app.guide_open(cx), app.community_open(cx), app.members_open());
     let item = |id: &'static str, glyph: &'static str, label: SharedString, on: bool| {
         div().pl(z(space::xs())).pr(z(8.)).py(z(1.)).child(
             div()
@@ -370,7 +373,21 @@ pub fn guild_top<H: SidebarHost>(app: &H, entity: Entity<H>, cx: &App) -> impl I
                     .child(item("g-browse", "channel-browse", label, page_on)),
             )
         })
-        .when(member_safety, |d| d.child(item("g-members", "members", phoenix_i18n::t!("guild.top.members"), false)))
+        .when(member_safety, |d| {
+            d.child(
+                div()
+                    .id("g-members-open")
+                    .debug_selector(|| "g-members".into())
+                    .on_click(move |_, _, cx| {
+                        members_entity.update(cx, |a, cx| {
+                            if let Some(g) = a.selected_guild() {
+                                a.open_members(g, cx);
+                            }
+                        })
+                    })
+                    .child(item("g-members", "members", phoenix_i18n::t!("guild.top.members"), members_on)),
+            )
+        })
         .child(
             div()
                 .id("g-boosts-open")

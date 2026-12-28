@@ -70,6 +70,7 @@ impl PhoenixApp {
         if !crate::actions::with_modal(|m| matches!(m, Some(Modal::ServerSettings(s)) if s.guild == guild)) {
             crate::ui::server_pages::forget_data(guild);
         }
+        server_settings::members_page::suspend();
         open_modal(Modal::ServerSettings(Box::new(server_settings::State::new(guild, section))), None);
         server_settings::load(self, cx);
         cx.notify();

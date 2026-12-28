@@ -201,6 +201,19 @@ impl phoenix_nav_ui::sidebar_view::SidebarHost for PhoenixApp {
         crate::ui::community::is_open(self, cx)
     }
 
+    fn members_open(&self) -> bool {
+        phoenix_modals_ui::server_settings::members_page::is_open(self)
+    }
+
+    fn open_members(&mut self, guild: Id, cx: &mut Context<Self>) {
+        if self.members_open() {
+            return;
+        }
+        crate::ui::guide::close(cx);
+        crate::ui::community::close(cx);
+        phoenix_modals_ui::server_settings::members_page::open(self, guild, cx)
+    }
+
     fn open_guide(&mut self, guild: Id, cx: &mut Context<Self>) {
         crate::ui::guide::open(self, guild, cx)
     }

@@ -46,7 +46,11 @@ pub fn overlays(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Phoe
     if crate::ui::modals::add_account::is_open() {
         return vec![crate::ui::modals::add_account::render(app, window, cx)];
     }
-    crate::ui::modals::render(app, cx).into_iter().collect()
+    let mut out: Vec<AnyElement> = crate::ui::modals::render(app, cx).into_iter().collect();
+    if !crate::ui::states::full_layer_open() {
+        out.extend(phoenix_modals_ui::server_settings::members_page::modal(app, cx));
+    }
+    out
 }
 
 impl PhoenixApp {

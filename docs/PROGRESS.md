@@ -14,7 +14,7 @@ Recount of 02/12: every "present, not verified" feature was checked against the 
 
 Update of 28/11 (overnight QA): the #phoenix test channel, deleted on 27/11, was recreated identically (`1576039645127385188`). The whole input QA in `docs/qa.md` passes again (39/39), and seven features move to "verified for real" through real writes in that channel, checked with GET: polls (creation and vote), GIFs, forwarding, threads, polls and scheduled messages, pins, voice message (generated tone) and keyboard shortcuts.
 
-<!-- real-progress {"score":98.4,"low":97.6,"high":99.2,"features":122,"verified":118,"unverified":4,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3308,"parity_done":3268,"at":"2026-12-28"} -->
+<!-- real-progress {"score":98.4,"low":97.6,"high":99.2,"features":122,"verified":118,"unverified":4,"broken":0,"missing":0,"critical":26,"critical_verified":25,"critical_broken":0,"parity_rows":3309,"parity_done":3269,"at":"2026-12-28"} -->
 
 ## Result
 

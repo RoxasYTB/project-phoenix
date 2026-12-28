@@ -82,6 +82,7 @@ impl PhoenixApp {
     }
 
     pub(crate) fn clear_session(&mut self) {
+        phoenix_modals_ui::server_settings::members_page::close();
         self.clips.stop();
         self.users.clear();
         self.guilds.clear();

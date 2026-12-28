@@ -119,6 +119,7 @@ struct Inner {
     writes: writes_mock::State,
     activity_calls: Vec<String>,
     activity_bodies: Vec<serde_json::Value>,
+    member_searches: usize,
 }
 
 impl Inner {
@@ -159,6 +160,10 @@ impl MockBackend {
         {
             g.owner = Some(ME);
         }
+    }
+
+    pub fn member_searches(&self) -> usize {
+        self.inner.lock().map(|i| i.member_searches).unwrap_or_default()
     }
 
     pub fn voice_moves(&self) -> Vec<(Id, Option<u64>)> {
@@ -526,6 +531,7 @@ impl MockBackend {
                 writes: Default::default(),
                 activity_calls: Vec::new(),
                 activity_bodies: Vec::new(),
+                member_searches: 0,
             })),
             latency: Duration::from_millis(120),
         }
@@ -2768,6 +2774,11 @@ impl Backend for MockBackend {
         }
         if let phoenix_backend::types::actions::ActionRequest::Admin(call) = &req {
             self.apply_group_call(call);
+        }
+        if let phoenix_backend::types::actions::ActionRequest::Admin(phoenix_api::rest::guild_manage::AdminCall::MemberSafetySearch { .. }) = &req
+            && let Ok(mut i) = self.inner.lock()
+        {
+            i.member_searches += 1;
         }
         let written = self.inner.lock().ok().map(|mut i| writes_mock::action(&mut i, &req));
         if let Some((reply, events)) = written {

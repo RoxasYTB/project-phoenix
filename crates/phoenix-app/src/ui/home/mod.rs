@@ -64,6 +64,11 @@ fn page_content(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Phoe
     if let Some(page) = crate::ui::community::render(app, window, cx) {
         return page;
     }
+    if !crate::ui::states::full_layer_open()
+        && let Some(page) = phoenix_modals_ui::server_settings::members_page::render(app, window, cx)
+    {
+        return page;
+    }
     if app.sel.channel.is_none() && app.sel.guild.is_some_and(crate::ui::join_flow::is_lurking) {
         return div()
             .size_full()

@@ -155,6 +155,9 @@ pub enum Modal {
 }
 
 fn visit_state(f: &mut dyn FnMut(&mut dyn std::any::Any) -> bool) {
+    if !with_modal(|m| matches!(m, Some(Modal::ServerSettings(_)))) {
+        server_settings::members_page::visit(f);
+    }
     with_modal(|m| match m {
         Some(Modal::View(v)) => {
             if let Some(s) = v.state() {

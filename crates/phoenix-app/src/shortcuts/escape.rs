@@ -45,7 +45,13 @@ impl EscapeHost for PhoenixApp {
                 ui::unsaved::clear();
                 true
             },
-            Step::ServerPages => ui::server_pages::escape(),
+            Step::ServerPages => {
+                ui::server_pages::escape()
+                    || app.settings.is_none() && !ui::states::full_layer_open() && phoenix_modals_ui::server_settings::members_page::close_prune(app) && {
+                        cx.notify();
+                        true
+                    }
+            }
             Step::ParityModal => app.parity.comp.modal.take().is_some() || app.parity.moderation.take().is_some() || app.parity.group_dm.take().is_some(),
             Step::Events => ui::events::is_open(cx) && {
                 ui::events::close(cx);
