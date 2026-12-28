@@ -159,6 +159,33 @@ pub struct SuspendedView {
     pub appeal: Option<Appeal>,
     pub generation: u64,
     pub signed_in: bool,
+    pub age: AgeFlow,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgeStatus {
+    Loading,
+    Error(String),
+    Verified,
+    OtherViolations,
+    Underage,
+    ManualReview(ManualMethods),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManualMethods {
+    Loading,
+    Available,
+    Missing,
+}
+
+#[derive(Default)]
+pub struct AgeFlow {
+    pub status: Option<AgeStatus>,
+    pub attempts: u8,
+    pub requested_at: i64,
+    pub run: u64,
+    pub asking: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

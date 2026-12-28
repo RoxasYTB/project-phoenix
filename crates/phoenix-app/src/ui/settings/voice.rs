@@ -164,7 +164,7 @@ mod background_tests {
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
-        let picked = phoenix_api::paths::sandbox_root().unwrap().join("picked.png");
+        let picked = phoenix_api::paths::sandbox_root().unwrap_or_else(|| std::env::temp_dir().join(format!("phoenix-picked-{}", std::process::id()))).join("picked.png");
         std::fs::create_dir_all(picked.parent().unwrap()).unwrap();
 
         click(&mut cx, "vo-bg-1");
@@ -185,6 +185,9 @@ mod background_tests {
 
     #[gpui::test]
     fn the_video_test_survives_slow_frames_and_stops_with_the_page(cx: &mut gpui::TestAppContext) {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
         let mock = MockBackend::synchronous();
         let ready = futures::executor::block_on(mock.login(Credentials::Token("test".into()))).unwrap();
         cx.update(gpui_component::init);

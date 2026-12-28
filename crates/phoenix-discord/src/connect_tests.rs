@@ -427,3 +427,22 @@ async fn a_silent_server_does_not_hang_the_form() {
     let message = phoenix_i18n::t!("login.network_error").to_string();
     assert_eq!(res.unwrap().err(), Some(phoenix_backend::types::auth::RegisterFailure::Message(message)));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_suspended_account_writes_nothing_while_the_guard_is_closed() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let b = backend(base, "ws://127.0.0.1:1".into(), accounts());
+    *b.inner.suspended_token.lock() = Some(Secret::new("sut"));
+    let refused = [
+        b.request_suspended_review(1, Some(0), String::new()).await.err(),
+        b.suspended_age_request(Default::default()).await.err(),
+        b.suspended_age_check(1700000000).await.err(),
+        b.suspended_manual_review().await.err(),
+    ];
+    for error in refused {
+        let message = error.expect("the guard refuses the write").0;
+        assert!(message.starts_with("write blocked: "), "{message}");
+    }
+    assert!(tokio::time::timeout(Duration::from_millis(200), listener.accept()).await.is_err(), "a refused write opened a connection");
+}

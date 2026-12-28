@@ -145,6 +145,24 @@ pub struct SafetyHub {
     pub username: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct AgeMethodReply {
+    #[serde(default)]
+    pub method: serde_json::Value,
+    #[serde(default)]
+    pub vendor: serde_json::Value,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct AgeMethodsReply {
+    #[serde(default)]
+    pub methods: Vec<AgeMethodReply>,
+}
+
 impl RestClient {
     pub async fn register(&self, body: &RegisterBody<'_>) -> Result<String> {
         let ordered = Body::Ordered(serde_json::to_value(body)?, serde_json::to_vec(body)?);
@@ -177,9 +195,8 @@ impl RestClient {
         self.call(Method::GET, "/safety-hub/@me", Body::None).await
     }
 
-    pub async fn request_suspended_review(&self, token: &str, classification: &str, signal: Option<u8>, user_input: &str) -> Result<()> {
-        let path = format!("/safety-hub/suspended/request-review/{classification}");
-        self.call_empty(Method::PUT, &path, Body::Json(json!({ "signal": signal, "user_input": user_input, "token": token }))).await
+    pub async fn suspended_age_methods(&self, token: &str) -> Result<AgeMethodsReply> {
+        self.call(Method::POST, "/age-verification/suspended/methods/v2", Body::Json(json!({ "token": token }))).await
     }
 
     pub async fn login_mfa_sms_send(&self, ticket: &str) -> Result<String> {
@@ -325,7 +342,6 @@ mod tests {
                 r#"{"classifications":[{"id":"1300000000000000000","description":"Spam","max_expiration_time":"2099-01-01T00:00:00+00:00","explainer_link":"https://discord.com/safety/spam","is_coppa":true,"flagged_content":[{"type":"message","content":"buy now","attachments":[{"filename":"a.png"}]}]}],"guild_classifications":[{"id":"1200000000000000000","description":"Raids","guild_metadata":{"name":"Srv","member_type":1}}],"account_standing":{"state":500},"username":"u","is_appeal_eligible":true,"is_dsa_eligible":true,"appeal_eligibility":[3],"manual_review_decided_underage":false}"#,
             ),
             ("400 Bad Request", r#"{"message":"Invalid token","code":20087}"#),
-            ("204 No Content", ""),
         ])
         .await;
         let err = timeout(rest.login("a@b.c", "pw")).await.unwrap_err();
@@ -344,12 +360,9 @@ mod tests {
         assert_eq!((flagged[0].kind.as_str(), flagged[0].content.as_str(), flagged[0].attachments[0].filename.as_str()), ("message", "buy now", "a.png"));
         assert!(hub.classifications[0].appeal_status.is_none());
         assert_eq!(hub.classifications[0].explainer_link.as_deref(), Some("https://discord.com/safety/spam"));
-        timeout(rest.request_suspended_review("sut", "1300000000000000000", Some(3), "")).await.unwrap();
         let seen = server.await.unwrap();
         assert!(seen[1].0.starts_with("POST /safety-hub/suspended/@me "));
         assert_eq!(seen[1].1, json!({"token":"sut"}));
-        assert!(seen[3].0.starts_with("PUT /safety-hub/suspended/request-review/1300000000000000000 "));
-        assert_eq!(seen[3].1, json!({"signal":3,"user_input":"","token":"sut"}));
     }
 
     #[tokio::test]

@@ -5,6 +5,11 @@ pub use phoenix_login_ui::text::violation_text;
 mod tests {
     use std::sync::Arc;
 
+    use std::time::Duration;
+
+    use phoenix_backend::backend::AgeCheck;
+    use phoenix_login_ui::{gate::{NoticeKind, age_notice_parts}, host::LoginAction, state::{AgeStatus, ManualMethods}};
+
     use crate::{app::PhoenixApp, auth::gate, backend::AccountStatus, mock::MockBackend};
 
     fn login(app: &mut PhoenixApp, who: &str, window: &mut gpui::Window, cx: &mut gpui::Context<PhoenixApp>) {
@@ -125,4 +130,125 @@ mod tests {
             })
             .unwrap();
     }
+
+    fn age_status(app: &PhoenixApp) -> Option<AgeStatus> {
+        app.login_ui.suspended.age.status.clone()
+    }
+
+    fn suspended_window(cx: &mut gpui::TestAppContext) -> (Arc<MockBackend>, gpui::WindowHandle<PhoenixApp>) {
+        let backend = Arc::new(MockBackend::synchronous());
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window.update(cx, |app, window, cx| login(app, "coppa@phoenix.demo", window, cx)).unwrap();
+        cx.run_until_parked();
+        (backend, window)
+    }
+
+    fn wait(cx: &mut gpui::TestAppContext, secs: u64) {
+        cx.executor().advance_clock(Duration::from_secs(secs));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn the_age_check_waits_two_seconds_then_fifteen_and_stops_after_five_calls(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = suspended_window(cx);
+        window.update(cx, |app, _, cx| gate::start_age_check(app, cx)).unwrap();
+        cx.run_until_parked();
+        wait(cx, 1);
+        assert!(backend.age_asked().is_empty());
+        wait(cx, 1);
+        assert_eq!(backend.age_asked().len(), 1);
+        wait(cx, 14);
+        assert_eq!(backend.age_asked().len(), 1);
+        wait(cx, 1);
+        assert_eq!(backend.age_asked().len(), 2);
+        for _ in 0..3 {
+            assert_eq!(window.update(cx, |app, _, _| age_status(app)).unwrap(), Some(AgeStatus::Loading));
+            wait(cx, 15);
+        }
+        assert_eq!(window.update(cx, |app, _, _| age_status(app)).unwrap(), None);
+        wait(cx, 60);
+        let asked = backend.age_asked();
+        assert_eq!(asked.len(), 5);
+        assert!(asked.iter().all(|at| *at == asked[0]));
+    }
+
+    #[gpui::test]
+    fn closing_the_suspended_page_stops_the_age_check(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = suspended_window(cx);
+        window.update(cx, |app, _, cx| gate::start_age_check(app, cx)).unwrap();
+        cx.run_until_parked();
+        wait(cx, 2);
+        window.update(cx, gate::close_suspended).unwrap();
+        cx.run_until_parked();
+        wait(cx, 60);
+        assert_eq!(backend.age_asked().len(), 1);
+        assert_eq!(window.update(cx, |app, _, _| age_status(app)).unwrap(), None);
+    }
+
+    #[gpui::test]
+    fn each_age_status_has_its_notice_and_resolved_ones_reload_the_hub(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = suspended_window(cx);
+        let cases = [
+            (AgeCheck::Verified, AgeStatus::Verified, NoticeKind::Success, "login.age.verified", Some(LoginAction::CloseSuspended), false),
+            (AgeCheck::OtherViolations, AgeStatus::OtherViolations, NoticeKind::Success, "login.age.other_violations", None, true),
+            (AgeCheck::Underage, AgeStatus::Underage, NoticeKind::Critical, "login.age.underage", Some(LoginAction::AgeRetry), true),
+            (AgeCheck::ManualReview, AgeStatus::ManualReview(ManualMethods::Missing), NoticeKind::Critical, "login.age.underage_review", Some(LoginAction::ManualReview), true),
+        ];
+        for (check, status, kind, key, action, banner) in cases {
+            backend.script_age(vec![Ok(check)], Vec::new());
+            window
+                .update(cx, |app, _, cx| {
+                    app.login_ui.suspended.hub = gate::HubState::Failed;
+                    app.login_ui.suspended.open[0] = true;
+                    gate::start_age_check(app, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+            wait(cx, 2);
+            let reloaded = matches!(check, AgeCheck::Verified | AgeCheck::OtherViolations);
+            window
+                .update(cx, |app, _, _| {
+                    assert_eq!(age_status(app), Some(status.clone()));
+                    assert_eq!(matches!(app.login_ui.suspended.hub, gate::HubState::Ready(_)), reloaded);
+                    assert!(app.login_ui.suspended.open[0]);
+                    let (shown, message, button) = age_notice_parts(&status);
+                    assert_eq!((shown, button.map(|b| b.1)), (kind, action));
+                    assert_eq!(message, phoenix_i18n::t!(key));
+                })
+                .unwrap();
+            assert_eq!(status != AgeStatus::Verified, banner);
+        }
+        window.update(cx, |app, _, cx| gate::load_hub(app, cx)).unwrap();
+        cx.run_until_parked();
+        backend.script_age(vec![Ok(AgeCheck::Verified)], Vec::new());
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("suspended-banner").is_some());
+        window.update(&mut cx, |app, _, cx| gate::start_age_check(app, cx)).unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("suspended-banner").is_none(), "the red banner stays after verification");
+        assert!(cx.debug_bounds("suspended-age-notice").is_some());
+    }
+
+    #[gpui::test]
+    fn manual_review_with_methods_offers_a_retry_and_errors_are_shown(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = suspended_window(cx);
+        backend.script_age(vec![Ok(AgeCheck::ManualReview), Err(String::new())], vec![Default::default()]);
+        window.update(cx, |app, _, cx| gate::start_age_check(app, cx)).unwrap();
+        cx.run_until_parked();
+        wait(cx, 2);
+        let status = window.update(cx, |app, _, _| age_status(app)).unwrap();
+        assert_eq!(status, Some(AgeStatus::ManualReview(ManualMethods::Available)));
+        assert_eq!(age_notice_parts(&status.unwrap()).2.map(|b| b.1), Some(LoginAction::AgeRetry));
+        window.update(cx, |app, _, cx| gate::start_age_check(app, cx)).unwrap();
+        cx.run_until_parked();
+        wait(cx, 2);
+        assert_eq!(window.update(cx, |app, _, _| age_status(app)).unwrap(), Some(AgeStatus::Error(String::new())));
+        wait(cx, 60);
+        assert_eq!(backend.age_asked().len(), 2);
+    }
+
 }

@@ -112,6 +112,7 @@ struct Inner {
     mfa: Option<phoenix_backend::types::auth::MfaOptions>,
     ip_authorized: bool,
     suspended: Option<String>,
+    age: AgeScript,
     settings: phoenix_backend::types::synced::SyncedSettings,
     moderation: moderation_mock::State,
     automod: automod_mock::State,
@@ -500,6 +501,7 @@ impl MockBackend {
                 mfa: None,
                 ip_authorized: false,
                 suspended: None,
+                age: AgeScript::default(),
                 settings,
                 moderation: Default::default(),
                 automod: Default::default(),
@@ -580,6 +582,17 @@ impl MockBackend {
         }
         let out = msg.clone();
         self.delayed(move || out)
+    }
+
+    pub fn script_age(&self, checks: Vec<Result<phoenix_backend::backend::AgeCheck, String>>, methods: Vec<phoenix_backend::backend::AgeMethod>) {
+        if let Ok(mut i) = self.inner.lock() {
+            i.age.checks = checks.into();
+            i.age.methods = methods;
+        }
+    }
+
+    pub fn age_asked(&self) -> Vec<i64> {
+        self.inner.lock().map(|i| i.age.asked.clone()).unwrap_or_default()
     }
 
     pub fn synchronous() -> Self {
@@ -974,6 +987,13 @@ fn safety_samples(channel: Id, next_id: &mut u64, ts: i64) -> Vec<Message> {
             Message { id: Id(*next_id), channel, author: Id(8), timestamp: ts + 60 * (i as i64 + 1), embeds: vec![e], ..Default::default() }
         })
         .collect()
+}
+
+#[derive(Default)]
+pub struct AgeScript {
+    pub checks: std::collections::VecDeque<Result<phoenix_backend::backend::AgeCheck, String>>,
+    pub methods: Vec<phoenix_backend::backend::AgeMethod>,
+    pub asked: Vec<i64>,
 }
 
 pub fn mock_safety_hub(now: chrono::DateTime<chrono::Utc>) -> phoenix_backend::backend::SuspendedHub {
@@ -1889,6 +1909,27 @@ impl Backend for MockBackend {
         if let Ok(mut i) = self.inner.lock() {
             i.suspended = None;
         }
+    }
+
+    fn suspended_age_methods(&self) -> BoxFuture<Vec<phoenix_backend::backend::AgeMethod>> {
+        let methods = self.inner.lock().ok().map(|i| i.age.methods.clone()).unwrap_or_default();
+        self.delayed(move || methods)
+    }
+
+    fn suspended_age_check(&self, requested_at: i64) -> BoxFuture<phoenix_backend::backend::AgeCheck> {
+        let next = self.inner.lock().ok().and_then(|mut i| {
+            i.age.asked.push(requested_at);
+            i.age.checks.pop_front()
+        });
+        let wait = self.delayed(|| ());
+        Box::pin(async move {
+            wait.await?;
+            next.unwrap_or(Ok(phoenix_backend::backend::AgeCheck::Pending)).map_err(BackendError)
+        })
+    }
+
+    fn suspended_manual_review(&self) -> BoxFuture<Option<String>> {
+        self.delayed(|| None)
     }
 
     fn safety_hub(&self) -> BoxFuture<phoenix_backend::backend::SuspendedHub> {

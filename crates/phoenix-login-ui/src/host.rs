@@ -32,6 +32,8 @@ pub enum LoginAction {
     AppealBack,
     SelectSignal(u8),
     ToggleNote,
+    AgeRetry,
+    ManualReview,
     AddAccount,
     AddAccountBack,
     AddAccountClose,

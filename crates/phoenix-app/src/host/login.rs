@@ -44,6 +44,8 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
             A::AppealBack => gate::appeal_back(self, cx),
             A::SelectSignal(signal) => gate::select_signal(self, signal, window, cx),
             A::ToggleNote => gate::toggle_note(self, cx),
+            A::AgeRetry => gate::start_age_check(self, cx),
+            A::ManualReview => gate::request_manual_review(self, cx),
             A::AddAccount => self.add_account(cx),
             A::AddAccountBack => ui::modals::add_account::back(self, cx),
             A::AddAccountClose => ui::modals::add_account::close(self, cx),

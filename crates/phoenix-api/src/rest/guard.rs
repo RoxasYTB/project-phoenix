@@ -181,6 +181,26 @@ impl GuardedWrite {
         write(Method::PUT, format!("/safety-hub/request-review/{classification}"), Some(json!({ "signal": signal, "user_input": user_input })))
     }
 
+    pub fn suspended_request_review(token: &str, classification: u64, signal: Option<u8>, user_input: &str) -> Self {
+        write(
+            Method::PUT,
+            format!("/safety-hub/suspended/request-review/{classification}"),
+            Some(json!({ "signal": signal, "user_input": user_input, "token": token })),
+        )
+    }
+
+    pub fn suspended_age_request(token: &str, method: &Value, vendor: &Value) -> Self {
+        write(Method::POST, "/safety-hub/suspended/request-verification/v2", Some(json!({ "token": token, "method": method, "vendor": vendor })))
+    }
+
+    pub fn suspended_age_check(token: &str, requested_at: i64) -> Self {
+        write(Method::POST, "/safety-hub/suspended/check-verification/v2", Some(json!({ "token": token, "requested_at": requested_at })))
+    }
+
+    pub fn suspended_manual_review(token: &str) -> Self {
+        write(Method::POST, "/age-verification/suspended/manual-review", Some(json!({ "token": token })))
+    }
+
     pub fn delete_webauthn(credential: &str) -> Self {
         write(Method::DELETE, format!("/users/@me/mfa/webauthn/credentials/{credential}"), None)
     }
@@ -501,6 +521,10 @@ mod tests {
             GuardedWrite::set_member_roles(5, 7, &[]),
             GuardedWrite::rename_webauthn("9", "Clé"),
             GuardedWrite::delete_webauthn("9"),
+            GuardedWrite::suspended_request_review("sut", 5, Some(1), "note"),
+            GuardedWrite::suspended_age_request("sut", &json!(3), &json!("K_ID")),
+            GuardedWrite::suspended_age_check("sut", 1700000000),
+            GuardedWrite::suspended_manual_review("sut"),
             GuardedWrite::delete_account("pw"),
             GuardedWrite::create_role(5, "new role"),
             GuardedWrite::prune(5, 7, &[6]),
@@ -523,6 +547,23 @@ mod tests {
 
     #[test]
     fn bodies_match_the_client() {
+        let review = GuardedWrite::suspended_request_review("sut", 5, Some(1), "note");
+        assert_eq!(
+            (review.method, review.path.as_str(), review.body),
+            (Method::PUT, "/safety-hub/suspended/request-review/5", Some(json!({ "signal": 1, "user_input": "note", "token": "sut" })))
+        );
+        let ask = GuardedWrite::suspended_age_request("sut", &json!(3), &json!("K_ID"));
+        assert_eq!(
+            (ask.method, ask.path.as_str(), ask.body),
+            (Method::POST, "/safety-hub/suspended/request-verification/v2", Some(json!({ "token": "sut", "method": 3, "vendor": "K_ID" })))
+        );
+        let check = GuardedWrite::suspended_age_check("sut", 1700000000);
+        assert_eq!(
+            (check.method, check.path.as_str(), check.body),
+            (Method::POST, "/safety-hub/suspended/check-verification/v2", Some(json!({ "token": "sut", "requested_at": 1700000000 })))
+        );
+        let manual = GuardedWrite::suspended_manual_review("sut");
+        assert_eq!((manual.method, manual.path.as_str(), manual.body), (Method::POST, "/age-verification/suspended/manual-review", Some(json!({ "token": "sut" }))));
         let pw = GuardedWrite::change_password("old", "new");
         assert_eq!((pw.method.clone(), pw.path.as_str()), (Method::PATCH, "/users/@me"));
         assert_eq!(pw.body, Some(json!({ "password": "old", "new_password": "new" })));

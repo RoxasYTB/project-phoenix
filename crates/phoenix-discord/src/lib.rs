@@ -968,6 +968,22 @@ impl Backend for DiscordBackend {
         self.inner.suspended_token.lock().take();
     }
 
+    fn suspended_age_methods(&self) -> BoxFuture<Vec<phoenix_backend::backend::AgeMethod>> {
+        self.suspended_age_methods_impl()
+    }
+
+    fn suspended_age_request(&self, method: phoenix_backend::backend::AgeMethod) -> BoxFuture<String> {
+        self.suspended_age_request_impl(method)
+    }
+
+    fn suspended_age_check(&self, requested_at: i64) -> BoxFuture<phoenix_backend::backend::AgeCheck> {
+        self.suspended_age_check_impl(requested_at)
+    }
+
+    fn suspended_manual_review(&self) -> BoxFuture<Option<String>> {
+        self.suspended_manual_review_impl()
+    }
+
     fn request_stream(&self, channel: Id, target: Id, application_id: Option<String>, party: Option<String>, session: Option<String>) -> BoxFuture<()> {
         self.with_session(move |_, s| async move {
             let session = session.unwrap_or_else(phoenix_backend::session::session_id);

@@ -1,10 +1,12 @@
+use std::time::Duration;
+
 use gpui::{AppContext as _, Context, Window};
 use gpui_component::input::TextareaState;
-use phoenix_backend::backend::{AccountStatus, Backend as _, SUSPENDED_EXPIRED, Violation};
+use phoenix_backend::backend::{AccountStatus, AgeCheck, Backend as _, SUSPENDED_EXPIRED, Violation};
 
 use crate::{
     host::{LoginAction, LoginHost},
-    state::{APPEALS_LINK, Appeal, AppealStep, CODE_LEN, HubState, PhoneForm, SOMETHING_ELSE, SuspendedView},
+    state::{APPEALS_LINK, AgeStatus, Appeal, AppealStep, CODE_LEN, HubState, ManualMethods, PhoneForm, SOMETHING_ELSE, SuspendedView},
 };
 
 pub fn dsa_eligible<H: LoginHost>(app: &H) -> bool {
@@ -116,6 +118,152 @@ pub fn load_hub<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
                 Err(e) if e.0 == SUSPENDED_EXPIRED => HubState::Expired,
                 Err(_) => HubState::Failed,
             };
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
+}
+
+pub const AGE_FIRST_CHECK: Duration = Duration::from_secs(2);
+pub const AGE_CHECK_EVERY: Duration = Duration::from_secs(15);
+pub const AGE_MAX_CHECKS: u8 = 5;
+
+pub fn start_age_check<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+    let view = &mut app.login_ui_mut().suspended;
+    if view.signed_in {
+        return;
+    }
+    view.age.run += 1;
+    view.age.attempts = 0;
+    view.age.asking = false;
+    view.age.requested_at = chrono::Utc::now().timestamp();
+    view.age.status = Some(AgeStatus::Loading);
+    poll_age(app, AGE_FIRST_CHECK, cx);
+    cx.notify();
+}
+
+fn age_run<H: LoginHost>(app: &H) -> (u64, u64) {
+    let view = &app.login_ui().suspended;
+    (view.generation, view.age.run)
+}
+
+fn age_failed<H: LoginHost>(app: &mut H, error: String) {
+    let view = &mut app.login_ui_mut().suspended;
+    if error == SUSPENDED_EXPIRED {
+        view.hub = HubState::Expired;
+        view.age.status = None;
+    } else {
+        view.age.status = Some(AgeStatus::Error(error));
+    }
+}
+
+fn poll_age<H: LoginHost>(app: &mut H, delay: Duration, cx: &mut Context<H>) {
+    let run = age_run(app);
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(delay).await;
+        let fut = this.update(cx, |a, _| {
+            (age_run(a) == run).then(|| {
+                let age = &mut a.login_ui_mut().suspended.age;
+                age.attempts += 1;
+                let requested_at = age.requested_at;
+                a.backend().suspended_age_check(requested_at)
+            })
+        });
+        let Ok(Some(fut)) = fut else { return };
+        let res = fut.await;
+        let _ = this.update(cx, |a, cx| {
+            if age_run(a) != run {
+                return;
+            }
+            let status = match res {
+                Ok(AgeCheck::Pending) if a.login_ui().suspended.age.attempts < AGE_MAX_CHECKS => return poll_age(a, AGE_CHECK_EVERY, cx),
+                Ok(AgeCheck::Pending) => None,
+                Ok(AgeCheck::Verified) => Some(AgeStatus::Verified),
+                Ok(AgeCheck::OtherViolations) => Some(AgeStatus::OtherViolations),
+                Ok(AgeCheck::Underage) => Some(AgeStatus::Underage),
+                Ok(AgeCheck::ManualReview) => Some(AgeStatus::ManualReview(ManualMethods::Loading)),
+                Err(e) => {
+                    age_failed(a, e.0);
+                    cx.notify();
+                    return;
+                }
+            };
+            a.login_ui_mut().suspended.age.status = status.clone();
+            match status {
+                Some(AgeStatus::Verified | AgeStatus::OtherViolations) => refresh_hub(a, cx),
+                Some(AgeStatus::ManualReview(_)) => load_age_methods(a, cx),
+                _ => {}
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn load_age_methods<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+    let run = age_run(app);
+    let fut = app.backend().suspended_age_methods();
+    cx.spawn(async move |this, cx| {
+        let res = fut.await;
+        let _ = this.update(cx, |a, cx| {
+            if age_run(a) != run {
+                return;
+            }
+            let methods = match res {
+                Ok(m) if !m.is_empty() => ManualMethods::Available,
+                Err(e) if e.0 == SUSPENDED_EXPIRED => {
+                    age_failed(a, e.0);
+                    cx.notify();
+                    return;
+                }
+                _ => ManualMethods::Missing,
+            };
+            a.login_ui_mut().suspended.age.status = Some(AgeStatus::ManualReview(methods));
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+pub fn refresh_hub<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+    let generation = app.login_ui().suspended.generation;
+    let fut = app.backend().suspended_hub();
+    cx.spawn(async move |this, cx| {
+        let res = fut.await;
+        let _ = this.update(cx, |a, cx| {
+            let view = &mut a.login_ui_mut().suspended;
+            if view.generation != generation {
+                return;
+            }
+            if let Ok(hub) = res {
+                view.hub = HubState::Ready(hub);
+                cx.notify();
+            }
+        });
+    })
+    .detach();
+}
+
+pub fn request_manual_review<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+    if app.login_ui().suspended.age.asking {
+        return;
+    }
+    app.login_ui_mut().suspended.age.asking = true;
+    let run = age_run(app);
+    let fut = app.backend().suspended_manual_review();
+    cx.spawn(async move |this, cx| {
+        let res = fut.await;
+        let _ = this.update(cx, |a, cx| {
+            if age_run(a) != run {
+                return;
+            }
+            a.login_ui_mut().suspended.age.asking = false;
+            match res {
+                Ok(Some(url)) if url.starts_with("https://") => cx.open_url(&url),
+                Ok(_) => {}
+                Err(e) => age_failed(a, e.0),
+            }
             cx.notify();
         });
     })

@@ -76,6 +76,7 @@ fn suspended_hub(hub: phoenix_api::rest::auth::SafetyHub) -> phoenix_backend::ba
         appeal_eligible: hub.is_appeal_eligible,
         dsa_eligible: hub.is_dsa_eligible.unwrap_or(false),
         age_verify: eligibility.iter().any(|e| matches!(e, 3 | 4)),
+        age_verify_global: eligibility.contains(&4),
         underage_decided: hub.manual_review_decided_underage.unwrap_or(false),
         username: hub.username.unwrap_or_default(),
     }
@@ -93,6 +94,34 @@ pub(super) fn hub_err(e: ApiError) -> BackendError {
         ApiError::Api { status: 400, body, .. } if body.code == 20087 => err(phoenix_backend::backend::SUSPENDED_EXPIRED),
         _ => err(String::new()),
     }
+}
+
+fn age_err(e: ApiError) -> BackendError {
+    match e {
+        ApiError::WriteBlocked { .. } => api_err(e),
+        e => hub_err(e),
+    }
+}
+
+fn age_check(status: u64) -> Option<phoenix_backend::backend::AgeCheck> {
+    use phoenix_backend::backend::AgeCheck;
+    match status {
+        1 => Some(AgeCheck::Pending),
+        2 => Some(AgeCheck::Verified),
+        3 => Some(AgeCheck::OtherViolations),
+        4 => Some(AgeCheck::Underage),
+        5 => Some(AgeCheck::ManualReview),
+        _ => None,
+    }
+}
+
+fn age_reply(reply: Result<serde_json::Value, ApiError>) -> Result<phoenix_backend::backend::AgeCheck, BackendError> {
+    reply.map_err(age_err)?["status"].as_u64().and_then(age_check).ok_or_else(|| err(String::new()))
+}
+
+fn suspended_client(inner: &Inner) -> Result<(Secret, RestClient), BackendError> {
+    let token = inner.suspended_token.lock().clone().ok_or_else(|| err(phoenix_backend::backend::SUSPENDED_EXPIRED))?;
+    Ok((token, RestClient::with_base(None, inner.props.clone(), inner.api_base.clone()).without_retries()))
 }
 
 fn mfa_err(e: ApiError) -> BackendError {
@@ -254,10 +283,52 @@ impl DiscordBackend {
 
     pub(super) fn suspended_hub_impl(&self) -> BoxFuture<phoenix_backend::backend::SuspendedHub> {
         self.spawn(move |inner| async move {
-            let token = inner.suspended_token.lock().clone().ok_or_else(|| err(phoenix_backend::backend::SUSPENDED_EXPIRED))?;
-            let rest = RestClient::unauthenticated(inner.props.clone());
+            let (token, rest) = suspended_client(&inner)?;
             let hub = rest.suspended_safety_hub(token.expose()).await.map_err(hub_err)?;
             Ok(suspended_hub(hub))
+        })
+    }
+
+    pub(super) fn suspended_age_methods_impl(&self) -> BoxFuture<Vec<phoenix_backend::backend::AgeMethod>> {
+        self.spawn(move |inner| async move {
+            let (token, rest) = suspended_client(&inner)?;
+            let reply = rest.suspended_age_methods(token.expose()).await.map_err(hub_err)?;
+            Ok(reply
+                .methods
+                .into_iter()
+                .map(|m| phoenix_backend::backend::AgeMethod {
+                    method: m.method,
+                    vendor: m.vendor,
+                    title: m.title.unwrap_or_default(),
+                    description: m.description.unwrap_or_default(),
+                })
+                .collect())
+        })
+    }
+
+    pub(super) fn suspended_age_request_impl(&self, method: phoenix_backend::backend::AgeMethod) -> BoxFuture<String> {
+        self.spawn(move |inner| async move {
+            let (token, rest) = suspended_client(&inner)?;
+            let w = phoenix_backend::guard::GuardedWrite::suspended_age_request(token.expose(), &method.method, &method.vendor);
+            let reply = rest.guarded_write(&w).await.map_err(age_err)?;
+            reply["verification_webview_url"].as_str().map(str::to_owned).ok_or_else(|| err(String::new()))
+        })
+    }
+
+    pub(super) fn suspended_age_check_impl(&self, requested_at: i64) -> BoxFuture<phoenix_backend::backend::AgeCheck> {
+        self.spawn(move |inner| async move {
+            let (token, rest) = suspended_client(&inner)?;
+            let w = phoenix_backend::guard::GuardedWrite::suspended_age_check(token.expose(), requested_at);
+            age_reply(rest.guarded_write(&w).await)
+        })
+    }
+
+    pub(super) fn suspended_manual_review_impl(&self) -> BoxFuture<Option<String>> {
+        self.spawn(move |inner| async move {
+            let (token, rest) = suspended_client(&inner)?;
+            let w = phoenix_backend::guard::GuardedWrite::suspended_manual_review(token.expose());
+            let reply = rest.guarded_write(&w).await.map_err(age_err)?;
+            Ok(reply["verification_webview_url"].as_str().map(str::to_owned))
         })
     }
 
@@ -277,9 +348,12 @@ impl DiscordBackend {
 
     pub(super) fn request_suspended_review_impl(&self, violation: u64, signal: Option<u8>, note: String) -> BoxFuture<()> {
         self.spawn(move |inner| async move {
-            let token = inner.suspended_token.lock().clone().ok_or_else(|| err(phoenix_backend::backend::SUSPENDED_EXPIRED))?;
-            let rest = RestClient::unauthenticated(inner.props.clone());
-            rest.request_suspended_review(token.expose(), &violation.to_string(), signal, &note).await.map_err(review_err)
+            let (token, rest) = suspended_client(&inner)?;
+            let w = phoenix_backend::guard::GuardedWrite::suspended_request_review(token.expose(), violation, signal, &note);
+            rest.guarded_write(&w).await.map(drop).map_err(|e| match e {
+                ApiError::WriteBlocked { .. } => api_err(e),
+                e => review_err(e),
+            })
         })
     }
 
@@ -872,5 +946,36 @@ mod register_tests {
         assert_eq!(register_failure(api(403, serde_json::json!({"message": "Nope"}))), RegisterFailure::Message("Nope".into()));
         assert_eq!(register_failure(api(502, serde_json::json!({}))), message("login_mfa.error_generic"));
         assert_eq!(register_failure(ApiError::Protocol("x".into())), message("login_mfa.error_generic"));
+    }
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::*;
+    use phoenix_backend::backend::{AgeCheck, SUSPENDED_EXPIRED};
+
+    fn refusal(status: u16, body: &str) -> ApiError {
+        ApiError::Api { status, body: Box::new(serde_json::from_str(body).unwrap_or_default()), raw: body.to_owned() }
+    }
+
+    #[test]
+    fn every_status_has_its_own_outcome_and_errors_stay_errors() {
+        let check = |status: u64| age_reply(Ok(serde_json::json!({ "status": status }))).map_err(|e| e.0);
+        assert_eq!(check(1), Ok(AgeCheck::Pending));
+        assert_eq!(check(2), Ok(AgeCheck::Verified));
+        assert_eq!(check(3), Ok(AgeCheck::OtherViolations));
+        assert_eq!(check(4), Ok(AgeCheck::Underage));
+        assert_eq!(check(5), Ok(AgeCheck::ManualReview));
+        assert_eq!(check(9), Err(String::new()));
+        let expired = age_reply(Err(refusal(400, r#"{"message":"expired","code":20087}"#))).unwrap_err();
+        assert_eq!(expired.0, SUSPENDED_EXPIRED);
+        assert_eq!(age_reply(Err(refusal(500, "{}"))).unwrap_err().0, "");
+    }
+
+    #[test]
+    fn only_eligibility_four_makes_the_age_check_global() {
+        let hub = |codes: &str| suspended_hub(serde_json::from_str(&format!(r#"{{"appeal_eligibility":{codes}}}"#)).unwrap());
+        assert!(hub("[3]").age_verify && !hub("[3]").age_verify_global);
+        assert!(hub("[4]").age_verify && hub("[4]").age_verify_global);
     }
 }
