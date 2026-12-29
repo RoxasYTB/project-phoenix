@@ -255,6 +255,7 @@ pub fn with_favorite_gif(raw: &[u8], url: &str, add: Option<&NewFavoriteGif>) ->
     let mut fav = decode_favorite_gifs(raw);
     let key = favorite_gif_key(url);
     match add {
+        Some(g) if g.src.is_empty() => return raw.to_vec(),
         Some(g) => {
             let order = fav.gifs.values().map(|g| g.order).max().unwrap_or(0) + 1;
             fav.gifs.insert(key, favorite_gif_entry(g, order));
@@ -888,6 +889,12 @@ mod tests {
         assert!(fav.hide_tooltip);
         assert_eq!(fav.gifs["https://tenor.com/view/a-1"].order, 1);
         assert_eq!(fav.gifs["https://tenor.com/view/b-2"].order, 2);
+    }
+
+    #[test]
+    fn a_favorite_without_media_is_never_written() {
+        let empty = NewFavoriteGif { url: "https://klipy.com/gifs/cat".into(), src: String::new(), gif_src: None, width: 1, height: 1, format: GIF_FORMAT_IMAGE };
+        assert_eq!(with_favorite_gif(&[], &empty.url, Some(&empty)), Vec::<u8>::new());
     }
 
     #[test]

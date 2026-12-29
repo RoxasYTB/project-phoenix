@@ -67,7 +67,7 @@ pub(crate) fn picker_gifs() -> Vec<GifItem> {
         .filter_map(|n| {
             let (width, height, _) = gif_shape(n)?;
             let url: gpui::SharedString = gif_url(n).into();
-            Some(GifItem { url: url.clone(), preview: url, width, height })
+            Some(GifItem { url: url.clone(), preview: url.clone(), media: url, width, height })
         })
         .collect()
 }

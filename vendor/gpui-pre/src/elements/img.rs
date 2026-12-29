@@ -746,6 +746,10 @@ impl Asset for ImageAssetLoader {
 
             if let Ok(format) = image::guess_format(&bytes) {
                 Ok(Arc::new(releasable_image(Encoded(Arc::new(bytes)), format)?))
+            // PHOENIX PATCH: media that is neither a raster image nor an SVG
+            // (an mp4) is reported as such rather than as a broken SVG.
+            } else if std::str::from_utf8(&bytes).is_err() && !bytes.starts_with(&[0x1f, 0x8b]) {
+                Err(ImageCacheError::Asset("unrecognized image format".into()))
             } else {
                 svg_renderer
                     .render_single_frame(&bytes, 1.0)
@@ -1024,6 +1028,23 @@ mod tests {
             )
         });
         assert_eq!(corner_radius, Some(expected_corner_radius));
+    }
+
+    #[gpui::test]
+    async fn media_that_is_no_image_reports_it_instead_of_an_svg_error(cx: &mut TestAppContext) {
+        let path = std::env::temp_dir().join(format!("phx-not-an-image-{}", std::process::id()));
+        fs::write(&path, b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom\xff\xfe").unwrap();
+        let load = cx.update(|cx| {
+            let load = ImageAssetLoader::load(Resource::Path(Arc::from(path.as_path())), cx);
+            cx.background_executor().spawn(load)
+        });
+        let result = load.await;
+        fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(result, Err(ImageCacheError::Asset(_))),
+            "{:?}",
+            result.err()
+        );
     }
 
     #[gpui::test]

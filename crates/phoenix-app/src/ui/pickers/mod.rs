@@ -166,6 +166,17 @@ fn popout(el: AnyElement) -> AnyElement {
     crate::ui::popout_motion::popout("expression-picker-pt", crate::ui::popout_motion::Kind::Translate, crate::ui::popout_motion::Side::Top, el)
 }
 
+fn picked_favorite(gif: &types::GifItem) -> Option<phoenix_api::rest::frecency::NewFavoriteGif> {
+    (!gif.media.is_empty()).then(|| phoenix_api::rest::frecency::NewFavoriteGif {
+        url: gif.url.to_string(),
+        src: gif.media.to_string(),
+        gif_src: None,
+        width: gif.width,
+        height: gif.height,
+        format: crate::ui::chat::gif_favorite::format_of(&gif.media),
+    })
+}
+
 impl phoenix_pickers_ui::host::PickerHost for PhoenixApp {
     fn picker_can_open(&self) -> bool {
         self.screen == crate::app::Screen::Main
@@ -219,14 +230,7 @@ impl phoenix_pickers_ui::host::PickerHost for PhoenixApp {
     }
 
     fn picker_gif_favorite(index: usize, gif: &types::GifItem, group: SharedString, cx: &App) -> AnyElement {
-        let fav = phoenix_api::rest::frecency::NewFavoriteGif {
-            url: gif.url.to_string(),
-            src: gif.preview.to_string(),
-            gif_src: None,
-            width: gif.width,
-            height: gif.height,
-            format: crate::ui::chat::gif_favorite::format_of(&gif.preview),
-        };
+        let Some(fav) = picked_favorite(gif) else { return gpui::Empty.into_any_element() };
         crate::ui::chat::gif_favorite::in_picker(format!("pick-{index}-{}", gif.url), fav, group, cx).into_any_element()
     }
 
@@ -251,5 +255,26 @@ impl phoenix_pickers_ui::host::PickerHost for PhoenixApp {
     fn picker_mark_burst_education(&mut self) {
         self.prefs.local.ui.insert(grid::BURST_EDU_KEY.into(), 1);
         self.prefs.local.save();
+    }
+}
+
+#[cfg(test)]
+mod favorite_tests {
+    use super::{picked_favorite, types::GifItem};
+
+    #[test]
+    fn a_video_shown_as_a_still_is_still_favorited_as_a_video() {
+        let mut gif = GifItem {
+            url: "https://klipy.com/gifs/cat".into(),
+            preview: "https://static.klipy.com/ii/a/cat.png".into(),
+            media: "https://static.klipy.com/ii/a/cat.mp4".into(),
+            width: 1,
+            height: 1,
+        };
+        let fav = picked_favorite(&gif).unwrap();
+        assert_eq!(fav.src, "https://static.klipy.com/ii/a/cat.mp4");
+        assert_eq!(fav.format, phoenix_api::rest::frecency::GIF_FORMAT_VIDEO);
+        gif.media = "".into();
+        assert!(picked_favorite(&gif).is_none());
     }
 }

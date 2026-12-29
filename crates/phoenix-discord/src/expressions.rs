@@ -1,7 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
+use gpui::SharedString;
 use phoenix_api::rest::search::{
-    Gif, GifFormat, HasFilter, SearchOutcome, SearchQuery, SearchSort, Sticker,
+    Gif, GifFormat, GifTrending, HasFilter, SearchOutcome, SearchQuery, SearchSort, Sticker,
 };
 
 use super::{Inner, Session, api_err, convert, sf};
@@ -84,15 +85,29 @@ pub(super) async fn sticker_packs(s: Arc<Session>) -> Result<Vec<StickerPackData
         .collect())
 }
 
-fn gif(g: &Gif) -> GifItem {
-    let preview = if phoenix_media::is_animated(&g.src) {
-        g.src.clone().into()
-    } else if !g.gif_src.is_empty() {
-        g.gif_src.clone().into()
+fn is_video(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url).to_ascii_lowercase();
+    path.ends_with(".mp4") || path.ends_with(".webm")
+}
+
+fn gif_media(src: &str, gif_src: &str) -> SharedString {
+    if phoenix_media::is_animated(src) {
+        src.to_owned().into()
+    } else if !gif_src.is_empty() {
+        gif_src.to_owned().into()
     } else {
-        phoenix_media::gifv_animated(&g.src, 200.).unwrap_or_else(|| g.src.clone().into())
-    };
-    GifItem { url: g.url.clone().into(), preview, width: g.width, height: g.height }
+        phoenix_media::gifv_animated(src, 200.).unwrap_or_else(|| src.to_owned().into())
+    }
+}
+
+fn gif_image(media: &SharedString, still: &str) -> SharedString {
+    if is_video(media) { still.to_owned().into() } else { media.clone() }
+}
+
+fn gif(g: &Gif) -> GifItem {
+    let media = gif_media(&g.src, &g.gif_src);
+    let preview = gif_image(&media, &g.preview);
+    GifItem { url: g.url.clone().into(), preview, media, width: g.width, height: g.height }
 }
 
 const PREVIEW: GifFormat = GifFormat::TinyGif;
@@ -100,14 +115,18 @@ const PREVIEW: GifFormat = GifFormat::TinyGif;
 pub(super) async fn gif_trending(s: Arc<Session>) -> Result<GifHome, BackendError> {
     let locale = s.rest.properties().system_locale.clone();
     let t = s.rest.gif_trending(&locale, PREVIEW).await.map_err(api_err)?;
-    Ok(GifHome {
+    Ok(gif_home(&t))
+}
+
+fn gif_home(t: &GifTrending) -> GifHome {
+    GifHome {
         trending_preview: t.gifs.first().map(|g| gif(g).preview),
         categories: t
             .categories
             .iter()
-            .map(|c| GifCategoryTile { name: c.name.clone().into(), preview: c.src.clone().into() })
+            .map(|c| GifCategoryTile { name: c.name.clone().into(), preview: gif_image(&gif_media(&c.src, ""), "") })
             .collect(),
-    })
+    }
 }
 
 pub(super) async fn frecency(s: Arc<Session>) -> Result<phoenix_backend::types::pickers::Frecency, BackendError> {
@@ -122,7 +141,7 @@ pub(super) async fn frecency(s: Arc<Session>) -> Result<phoenix_backend::types::
         favorite_gifs: f
             .favorite_gifs()
             .into_iter()
-            .map(|(url, g)| GifItem { url: url.into(), preview: phoenix_api::rest::frecency::favorite_gif_preview(&g.src).into(), width: g.width, height: g.height })
+            .map(|(url, g)| GifItem { url: url.into(), preview: phoenix_api::rest::frecency::favorite_gif_preview(&g.src).into(), media: g.src.clone().into(), width: g.width, height: g.height })
             .collect(),
         applications: f.applications_ranked(),
         favorite_sounds: f.favorite_sounds(),
@@ -232,7 +251,38 @@ fn search_thread(c: &phoenix_api::models::Channel) -> Option<phoenix_model::Chan
 
 #[cfg(test)]
 mod tests {
-    use super::usable;
+    use super::{Gif, GifTrending, gif, gif_home, usable};
+    use phoenix_api::rest::search::GifCategory;
+
+    #[test]
+    fn trending_categories_never_use_a_video_as_their_image() {
+        let category = |src: &str| GifCategory { name: "c".into(), src: src.into() };
+        let home = gif_home(&GifTrending {
+            categories: vec![
+                category("https://static.klipy.com/ii/a/cat.mp4"),
+                category("https://media.tenor.com/abcdefAAAPo/cat.mp4"),
+                category("https://static.klipy.com/ii/a/cat.gif"),
+            ],
+            gifs: Vec::new(),
+        });
+        let images: Vec<&str> = home.categories.iter().map(|c| c.preview.as_ref()).collect();
+        assert_eq!(images, ["", "https://media.tenor.com/abcdefAAAAM/cat.gif", "https://static.klipy.com/ii/a/cat.gif"]);
+    }
+
+    #[test]
+    fn a_video_gif_without_a_gif_rendition_shows_its_still_preview() {
+        let mut g = Gif {
+            src: "https://static.klipy.com/ii/a/cat.mp4".into(),
+            preview: "https://static.klipy.com/ii/a/cat.png".into(),
+            ..Default::default()
+        };
+        assert_eq!(gif(&g).preview.as_ref(), "https://static.klipy.com/ii/a/cat.png");
+        assert_eq!(gif(&g).media.as_ref(), "https://static.klipy.com/ii/a/cat.mp4");
+        g.preview.clear();
+        assert_eq!(gif(&g).preview.as_ref(), "");
+        g.src = "https://static.klipy.com/ii/a/cat.webp".into();
+        assert_eq!(gif(&g).preview.as_ref(), "https://static.klipy.com/ii/a/cat.webp");
+    }
 
     #[test]
     fn role_locked_emojis_need_one_of_their_roles_like_the_emoji_store() {

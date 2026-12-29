@@ -1293,7 +1293,7 @@ fn demo_gifs() -> Vec<phoenix_backend::types::pickers::GifItem> {
     }
     let item = |url: String| {
         let url: gpui::SharedString = url.into();
-        phoenix_backend::types::pickers::GifItem { url: url.clone(), preview: url, width: 160, height: 160 }
+        phoenix_backend::types::pickers::GifItem { url: url.clone(), preview: url.clone(), media: url, width: 160, height: 160 }
     };
     DEMO_EMOJIS
         .iter()

@@ -900,6 +900,12 @@ saturate matrices), `backdrop_blur::tests` (region rounding and clamping), wgpu
 - **What.** Outside macOS the box is 6 × the thickness and starts one thickness higher, in the gap under the baseline. The shaders draw a period of 7.2 × the thickness and an amplitude of 2.1 × the thickness, so a 1 px squiggle inks from 0.4 to 5.6 px under the baseline. The Metal shader is not vendored: macOS keeps the previous geometry. Straight underlines do not change.
 - **Tests.** `test_underline_exclusions_preserve_device_geometry` in `window.rs`.
 
+## 41. Media that is no image is not parsed as an SVG (`src/elements/img.rs` `ImageAssetLoader`)
+
+- **Cause.** Bytes of no known raster format went to the SVG parser, so a video given to `img` failed with `Usvg(NotAnUtf8Str)`.
+- **What.** Bytes that are neither UTF-8 nor gzip (`svgz`) return `ImageCacheError::Asset("unrecognized image format")`.
+- **Tests.** `media_that_is_no_image_reports_it_instead_of_an_svg_error` in `img.rs`.
+
 ## Running the vendored tests
 
 The lib tests of both crates run from a small test-only workspace, `vendor/Cargo.toml`

@@ -218,7 +218,7 @@ pub fn render_body(props: GifBody, cx: &App) -> AnyElement {
                     .cursor_pointer()
                     .hover(|s| s.border_2().border_color(c(tok(idx::BORDER_FOCUS))))
                     .on_click(move |_, w, cx| e(GifEvent::Pick(item.clone()), w, cx))
-                    .when(near[i], |d| d.child({
+                    .when(near[i] && !gif.preview.is_empty(), |d| d.child({
                         let mut im = img(gif.preview.clone());
                         if let Some(cache) = phoenix_media::lru::chat() {
                             im = im.image_cache(&cache);
@@ -283,7 +283,7 @@ fn tile(id: (&'static str, usize), name: SharedString, preview: Option<SharedStr
         .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
         .when(phoenix_theme::high_contrast(), hc_outline)
         .cursor_pointer()
-        .when_some(preview, |d, u| {
+        .when_some(preview.filter(|p| !p.is_empty()), |d, u| {
             let mut im = img(u.clone());
             if let Some(cache) = phoenix_media::lru::chat() {
                 im = im.image_cache(&cache);
@@ -345,7 +345,7 @@ mod tests {
     use reqwest::Method;
 
     fn results(n: usize) -> Vec<GifItem> {
-        (0..n).map(|i| GifItem { url: format!("https://klipy.com/gifs/{i}").into(), preview: format!("https://static.klipy.com/{i}.gif").into(), width: 100, height: 100 }).collect()
+        (0..n).map(|i| GifItem { url: format!("https://klipy.com/gifs/{i}").into(), preview: format!("https://static.klipy.com/{i}.gif").into(), media: format!("https://static.klipy.com/{i}.gif").into(), width: 100, height: 100 }).collect()
     }
 
     fn shown(near: &[bool]) -> Vec<usize> {
@@ -399,7 +399,7 @@ mod tests {
     fn picked_gif_message_is_built_and_kept_inside_the_test_channels() {
         const FIX: agent_scope::TestChannels = agent_scope::TestChannels { text: 9000000000000000001, general: 9000000000000000002, voice: 9000000000000000003, voice2: Some(9000000000000000004), activity: None };
         assert!(agent_scope::install(FIX));
-        let gif = GifItem { url: "https://klipy.com/gifs/scuba-scuba-cat".into(), preview: "https://static.klipy.com/ii/k/4f/0f/x.gif".into(), width: 498, height: 280 };
+        let gif = GifItem { url: "https://klipy.com/gifs/scuba-scuba-cat".into(), preview: "https://static.klipy.com/ii/k/4f/0f/x.gif".into(), media: "https://static.klipy.com/ii/k/4f/0f/x.gif".into(), width: 498, height: 280 };
         let content = picked_gif_content(&gif);
         assert_eq!(content, "https://klipy.com/gifs/scuba-scuba-cat");
         assert!(is_picked_gif(&content));
