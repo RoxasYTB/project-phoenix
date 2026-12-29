@@ -8,12 +8,14 @@ use phoenix_home_ui::discovery::Fetches;
 use phoenix_host::AppHost;
 use phoenix_model::ImageRef;
 use phoenix_theme::{c, generated::idx, tok, z};
+use phoenix_ui_kit::a11y::A11yExt as _;
 use phoenix_ui_kit::tag::Tag as _;
 
-use crate::store_front::{Detail, Plan, Storefront, columns, parse_owned, parse_plan, parse_storefront};
+use crate::store_front::{AppSubscription, Detail, Plan, Storefront, columns, parse_app_subscriptions, parse_owned, parse_plan, parse_storefront, store_standing};
 
 pub trait AppProfileHost: AppHost {
     fn app_profile_stub(&mut self, what: &str, cx: &mut Context<Self>);
+    fn app_profile_open_guild(&mut self, guild: u64, cx: &mut Context<Self>);
     fn app_profile_install(&mut self, app_id: u64, window: &mut Window, cx: &mut Context<Self>);
     fn app_profile_guilds(&self, ids: &[u64]) -> Vec<(SharedString, ImageRef)>;
     fn app_profile_width(&self, window: &Window) -> f32;
@@ -52,6 +54,33 @@ pub struct Similar {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct SupportGuild {
+    pub id: u64,
+    pub name: SharedString,
+    pub description: SharedString,
+    pub icon: Option<SharedString>,
+    pub splash: Option<SharedString>,
+    pub members: u64,
+    pub verified: bool,
+    pub partnered: bool,
+}
+
+fn parse_support(g: &Value) -> Option<SupportGuild> {
+    let id: u64 = g["id"].as_str()?.parse().ok()?;
+    let has = |f: &str| g["features"].as_array().is_some_and(|l| l.iter().any(|x| x.as_str() == Some(f)));
+    has("DISCOVERABLE").then(|| SupportGuild {
+        id,
+        name: s(&g["name"]).unwrap_or_default().into(),
+        description: s(&g["description"]).unwrap_or_default().into(),
+        icon: s(&g["icon"]).map(|h| cdn(format!("icons/{id}/{h}.png?size=128"))),
+        splash: s(&g["discovery_splash"]).map(|h| cdn(format!("discovery-splashes/{id}/{h}.jpg?size=512"))),
+        members: g["approximate_member_count"].as_u64().unwrap_or(0),
+        verified: has("VERIFIED"),
+        partnered: has("PARTNERED"),
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Profile {
     pub id: u64,
     pub name: SharedString,
@@ -73,6 +102,7 @@ pub struct Profile {
     pub reads_members: bool,
     pub privacy: Option<SharedString>,
     pub terms: Option<SharedString>,
+    pub support: Option<SupportGuild>,
 }
 
 pub(crate) fn cdn(path: String) -> SharedString {
@@ -145,6 +175,7 @@ pub fn parse_profile(a: &Value) -> Option<Profile> {
         reads_members: f & GUILD_MEMBERS_FLAGS != 0,
         privacy: s(&a["privacy_policy_url"]).map(Into::into),
         terms: s(&a["terms_of_service_url"]).map(Into::into),
+        support: parse_support(&a["guild"]),
     })
 }
 
@@ -231,6 +262,7 @@ struct State {
     mutual: Fetches<(), Value>,
     plans: Fetches<u64, Plan>,
     owned: Fetches<u64, Vec<u64>>,
+    subs: Fetches<(), Vec<AppSubscription>>,
     image: usize,
     expanded: bool,
 }
@@ -250,6 +282,7 @@ impl State {
         self.stores.retry(&id);
         self.profiles.retry(&id);
         self.owned.retry(&id);
+        self.subs.retry(&());
         if let Some(store) = self.stores.get(&id) {
             let skus: Vec<u64> = store.subscriptions.iter().map(|l| l.sku).collect();
             for sku in skus {
@@ -341,6 +374,23 @@ fn ensure_owned<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
     .detach();
 }
 
+fn ensure_subs<H: AppProfileHost>(app: &H, cx: &mut Context<H>) {
+    if !STATE.with(|s| s.borrow_mut().subs.begin(())) {
+        return;
+    }
+    let fut = app.backend().directory_get("/users/@me/billing/subscriptions".to_owned());
+    cx.spawn(async move |this, cx| {
+        let reply = fut.await;
+        STATE.with(|s| s.borrow_mut().subs.finish((), reply.ok().filter(|v| !v.is_null()).map(|v| parse_app_subscriptions(&v))));
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
+fn plans_of(store: &Storefront) -> std::collections::HashMap<u64, Plan> {
+    STATE.with(|s| store.subscriptions.iter().filter_map(|l| Some((l.sku, s.borrow().plans.get(&l.sku)?.clone()))).collect())
+}
+
 pub fn detail<H: AppProfileHost>(app_id: u64, sku: u64, cx: &mut Context<H>) -> AnyElement {
     let (data, store, plan, owned) = STATE.with(|s| {
         let s = s.borrow();
@@ -350,7 +400,10 @@ pub fn detail<H: AppProfileHost>(app_id: u64, sku: u64, cx: &mut Context<H>) -> 
     let subscription = store.subscriptions.iter().find(|l| l.sku == sku);
     let Some(listing) = subscription.or_else(|| store.items.iter().find(|l| l.sku == sku)) else { return div().into_any_element() };
     let subscription = subscription.map(|_| !store.server_subscriptions);
-    crate::store_front::detail_card(Detail { profile: &profile, listing, subscription, plan, owned }, cx)
+    let plans = plans_of(&store);
+    let subs = STATE.with(|s| s.borrow().subs.get(&()).cloned().unwrap_or_default());
+    let state = store_standing(&store, listing, plan.as_ref(), &|sku| plans.get(&sku).cloned(), &subs).state;
+    crate::store_front::detail_card(Detail { profile: &profile, listing, subscription, plan, owned, state }, cx)
 }
 
 fn ensure_mutual<H: AppProfileHost>(app: &H, cx: &mut Context<H>) {
@@ -486,6 +539,10 @@ fn carousel<H: AppProfileHost>(p: &Profile, cx: &mut Context<H>) -> Option<AnyEl
     )
 }
 
+fn rule() -> gpui::Div {
+    div().flex_1().h(z(1.)).bg(tk(idx::BORDER_STRONG))
+}
+
 fn overview<H: AppProfileHost>(p: &Profile, cx: &mut Context<H>) -> AnyElement {
     let expanded = STATE.with(|s| s.borrow().expanded);
     let long = p.overview.len() > 600 || p.overview.matches('\n').count() > 12;
@@ -520,7 +577,7 @@ fn overview<H: AppProfileHost>(p: &Profile, cx: &mut Context<H>) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .gap(z(8.))
+                    .gap(z(16.))
                     .cursor_pointer()
                     .on_click(cx.listener(|_, _, _, cx| {
                         STATE.with(|s| {
@@ -529,8 +586,16 @@ fn overview<H: AppProfileHost>(p: &Profile, cx: &mut Context<H>) -> AnyElement {
                         });
                         cx.notify();
                     }))
-                    .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::INTERACTIVE_TEXT_DEFAULT), if expanded { phoenix_i18n::t!("app_profile.show_less") } else { phoenix_i18n::t!("app_profile.show_more") }))
-                    .child(icon("chevron", 18., tk(idx::TEXT_DEFAULT))),
+                    .child(rule())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(z(8.))
+                            .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::INTERACTIVE_TEXT_DEFAULT), if expanded { phoenix_i18n::t!("app_profile.show_less") } else { phoenix_i18n::t!("app_profile.show_more") }))
+                            .child(icon("chevron", 18., tk(idx::TEXT_DEFAULT))),
+                    )
+                    .child(rule()),
             )
         })
         .into_any_element()
@@ -559,9 +624,9 @@ fn commands(p: &Profile) -> Option<AnyElement> {
                         .font_family(phoenix_text::fonts::mono_family())
                         .text_size(z(14.))
                         .line_height(z(18.))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::NORMAL)
                         .text_color(tk(idx::TEXT_STRONG))
-                        .child(format!("/ {}", c.name)),
+                        .child(format!("/{}", c.name)),
                 )
                 .child(text(16., 20., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), c.description.clone()).min_w_0()),
         );
@@ -649,10 +714,10 @@ fn similar_card<H: AppProfileHost>(a: &Similar, cx: &mut Context<H>) -> AnyEleme
         .min_w_0()
         .p(z(16.))
         .rounded(z(8.))
-        .bg(tk(idx::BACKGROUND_BASE_LOW))
+        .bg(tk(idx::BACKGROUND_BASE_LOWER))
         .border_1()
         .border_color(tk(idx::BORDER_SUBTLE))
-        .hover(|s| s.bg(tk(idx::BACKGROUND_SURFACE_HIGH)).border_color(tk(idx::BORDER_STRONG)))
+        .hover(|s| s.bg(tk(idx::BACKGROUND_BASE_LOWEST)).shadow_sm())
         .cursor_pointer()
         .flex()
         .flex_col()
@@ -678,7 +743,7 @@ fn similar_card<H: AppProfileHost>(a: &Similar, cx: &mut Context<H>) -> AnyEleme
                         .children(a.category.clone().map(|c| text(12., 16., FontWeight::MEDIUM, tk(idx::TEXT_MUTED), c).mt(z(4.)))),
                 ),
         )
-        .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), a.description.clone()).mt(z(16.)).max_h(z(36.)).overflow_hidden())
+        .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), a.description.clone()).mt(z(16.)).overflow_hidden().text_ellipsis().line_clamp(2))
         .children(a.guild_count.map(|n| {
             div()
                 .mt(z(16.))
@@ -691,7 +756,63 @@ fn similar_card<H: AppProfileHost>(a: &Similar, cx: &mut Context<H>) -> AnyEleme
         .into_any_element()
 }
 
-fn sidebar(p: &Profile, shared: &[(SharedString, ImageRef)]) -> AnyElement {
+fn link_brand(url: &str) -> Option<SharedString> {
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
+    let reddit = host == "reddit.com" || host.ends_with(".reddit.com");
+    reddit.then(|| phoenix_settings_ui::art::connection_icon("reddit")).flatten().map(|(u, _)| u.into())
+}
+
+fn support_card<H: AppProfileHost>(g: &SupportGuild, cx: &mut Context<H>) -> AnyElement {
+    let splash = g.splash.clone().unwrap_or_else(|| SharedString::new_static(phoenix_home_ui::discovery::STATIC_SPLASH_DARK));
+    let art = img(splash).size_full().rounded_t(z(8.)).object_fit(gpui::ObjectFit::Cover);
+    let face = div().size(z(58.)).p(z(4.)).rounded_full().bg(tk(idx::BACKGROUND_MOD_NORMAL)).child(match g.icon.clone() {
+        Some(u) => img(u).size_full().rounded_full().into_any_element(),
+        None => div().size_full().rounded_full().bg(tk(idx::BACKGROUND_SURFACE_HIGH)).into_any_element(),
+    });
+    let id = g.id;
+    let spoken = g.name.clone();
+    div()
+        .id("app-profile-support")
+        .w_full()
+        .min_h(z(248.))
+        .flex()
+        .flex_col()
+        .rounded(z(8.))
+        .bg(tk(idx::BACKGROUND_MOD_NORMAL))
+        .cursor_pointer()
+        .a11y_button(move || spoken.clone())
+        .on_click(cx.listener(move |a, _, _, cx| a.app_profile_open_guild(id, cx)))
+        .child(div().relative().flex_none().h(z(108.)).mb(z(33.)).child(art).child(div().absolute().left(z(12.)).bottom(z(-32.)).child(face)))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .px(z(16.))
+                .pb(z(16.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .mb(z(4.))
+                        .when(g.verified || g.partnered, |d| d.child(div().ml(z(-2.)).mr(z(4.)).child(phoenix_home_ui::discovery_view::verified_badge(g.partnered && !g.verified))))
+                        .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), g.name.clone()).min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap()),
+                )
+                .child(div().flex_1().mb(z(16.)).child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), g.description.clone()).overflow_hidden().text_ellipsis().line_clamp(2)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(z(4.))
+                        .child(icon("user", 16., tk(idx::TEXT_DEFAULT)))
+                        .child(text(12., 16., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), phoenix_i18n::t!("discovery.members", n = phoenix_home_ui::discovery::group_digits(g.members)))),
+                ),
+        )
+        .node("region", || "app-profile-support".into())
+        .into_any_element()
+}
+
+fn sidebar<H: AppProfileHost>(p: &Profile, shared: &[(SharedString, ImageRef)], cx: &mut Context<H>) -> AnyElement {
     let mut col = div().w(z(SIDE_W)).flex_none().flex().flex_col().gap(z(32.));
     if let Some(row) = p.guild_count.and_then(|n| server_count(n, shared)) {
         col = col.child(div().flex().flex_col().child(side_title(phoenix_i18n::t!("app_profile.server_count"))).child(row));
@@ -728,16 +849,45 @@ fn sidebar(p: &Profile, shared: &[(SharedString, ImageRef)]) -> AnyElement {
                     .gap(z(8.))
                     .cursor_pointer()
                     .on_click(move |_, _, cx| cx.open_url(&u))
-                    .child(icon(path, 20., tk(idx::INTERACTIVE_TEXT_DEFAULT)))
+                    .child(match link_brand(url) {
+                        Some(u) => img(u).size(z(20.)).flex_none().into_any_element(),
+                        None => icon(path, 20., tk(idx::INTERACTIVE_TEXT_DEFAULT)).into_any_element(),
+                    })
                     .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), label.clone()).overflow_hidden().text_ellipsis().whitespace_nowrap()),
             );
         }
         col = col.child(div().flex().flex_col().child(side_title(phoenix_i18n::t!("app_profile.links"))).child(list));
     }
+    if let Some(g) = &p.support {
+        col = col.child(div().flex().flex_col().child(side_title(phoenix_i18n::t!("app_profile.support_server"))).child(support_card(g, cx)));
+    }
     col.node("region", || "app-profile-sidebar".into()).into_any_element()
 }
 
-fn header<H: AppProfileHost>(p: Option<&Profile>, cx: &mut Context<H>) -> AnyElement {
+fn title_actions_hidden(scrolled: f32, width: f32) -> bool {
+    scrolled > (width - 8.).max(0.) / BANNER_RATIO + AVATAR - 52. + 20. + 40.
+}
+
+fn actions<H: AppProfileHost>(p: &Profile, compact: bool, cx: &mut Context<H>) -> gpui::Div {
+    let size = move |b: gpui::Stateful<gpui::Div>| b.when(compact, |b| b.h(z(32.)).min_w(z(0.)).px(z(12.)).text_size(z(14.)).line_height(z(18.)));
+    let square = move |b: gpui::Stateful<gpui::Div>| b.when(compact, |b| b.size(z(32.)));
+    let mut row = div().flex().flex_none().items_center().gap(z(8.));
+    if p.launchable {
+        let id = if compact { "app-profile-launch-header" } else { "app-profile-launch" };
+        row = row.child(size(md_button(id, phoenix_i18n::t!("app_profile.launch"), true, cx)));
+    }
+    let app_id = p.id;
+    let id = if compact { "app-profile-add-header" } else { "app-profile-add" };
+    let add = phoenix_ui_kit::controls::button(id, phoenix_i18n::t!("app_profile.add"), phoenix_ui_kit::controls::BtnKind::Secondary)
+        .debug_selector(move || id.into())
+        .on_click(cx.listener(move |a, _, window, cx| a.app_profile_install(app_id, window, cx)));
+    let (copy, more) = if compact { ("app-profile-copy-header", "app-profile-more-header") } else { ("app-profile-copy", "app-profile-more-menu") };
+    row.child(size(add))
+        .child(square(icon_btn(copy, "link", phoenix_i18n::t!("app_profile.copy_link"), cx)))
+        .child(square(icon_btn(more, "more-horizontal", phoenix_i18n::t!("app_profile.more"), cx)))
+}
+
+fn header<H: AppProfileHost>(p: Option<&Profile>, scrolled: bool, cx: &mut Context<H>) -> AnyElement {
     div()
         .absolute()
         .top_0()
@@ -747,7 +897,7 @@ fn header<H: AppProfileHost>(p: Option<&Profile>, cx: &mut Context<H>) -> AnyEle
         .px(z(16.))
         .flex()
         .items_center()
-        .bg(tk(idx::BACKGROUND_BASE_LOWEST))
+        .bg(tk(idx::BACKGROUND_BASE_LOW))
         .border_b_1()
         .border_color(tk(idx::BORDER_SUBTLE))
         .child(
@@ -769,8 +919,27 @@ fn header<H: AppProfileHost>(p: Option<&Profile>, cx: &mut Context<H>) -> AnyEle
         )
         .child(div().flex_1().min_w_0().flex().justify_center().children(p.map(|p| text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), p.name.clone()).overflow_hidden().text_ellipsis().whitespace_nowrap())))
         .child(div().size(z(32.)).flex_none())
+        .children(p.filter(|_| scrolled).map(|p| div().absolute().top_0().bottom_0().right(z(16.)).flex().items_center().bg(tk(idx::BACKGROUND_BASE_LOW)).child(actions(p, true, cx))))
         .node("header", || "app-profile-header".into())
         .into_any_element()
+}
+
+fn similar_columns(width: f32, count: usize) -> u16 {
+    (((width + 16.) / 246.).floor().max(1.) as usize).min(count.max(1)) as u16
+}
+
+fn capitalize(label: &str) -> String {
+    let mut start = true;
+    let mut out = String::with_capacity(label.len());
+    for c in label.chars() {
+        if start {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+        start = c.is_whitespace() || c == '-';
+    }
+    out
 }
 
 pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
@@ -779,7 +948,7 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut C
     let (data, pending) = STATE.with(|s| (s.borrow().profiles.get(&id).cloned(), s.borrow().profiles.pending(&id)));
     let Some((p, similar)) = data else {
         let failed = (!pending).then(|| div().size_full().pt(z(49.)).flex().child(phoenix_home_ui::discovery_view::load_error()));
-        return div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWEST)).children(failed).child(header(None, cx)).into_any_element();
+        return div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWER)).children(failed).child(header(None, false, cx)).into_any_element();
     };
     let tab = STATE.with(|s| s.borrow().tab);
     let banner = div().w_full().aspect_ratio(BANNER_RATIO).overflow_hidden().bg(tk(idx::BACKGROUND_BASE_LOWER)).children(p.banner.clone().map(|b| {
@@ -792,22 +961,10 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut C
         .size(z(AVATAR))
         .rounded(z(24.))
         .border_4()
-        .border_color(tk(idx::BACKGROUND_BASE_LOWEST))
-        .bg(tk(idx::BACKGROUND_BASE_LOWEST))
+        .border_color(tk(idx::BACKGROUND_BASE_LOWER))
+        .bg(tk(idx::BACKGROUND_BASE_LOWER))
         .overflow_hidden()
         .children(p.icon.clone().map(|u| img(u).size_full().rounded(z(20.))));
-    let mut actions = div().flex().items_center().gap(z(8.));
-    if p.launchable {
-        actions = actions.child(md_button("app-profile-launch", phoenix_i18n::t!("app_profile.launch"), true, cx));
-    }
-    let app_id = p.id;
-    let add = phoenix_ui_kit::controls::button("app-profile-add", phoenix_i18n::t!("app_profile.add"), phoenix_ui_kit::controls::BtnKind::Secondary)
-        .debug_selector(|| "app-profile-add".into())
-        .on_click(cx.listener(move |a, _, window, cx| a.app_profile_install(app_id, window, cx)));
-    actions = actions
-        .child(add)
-        .child(icon_btn("app-profile-copy", "link", phoenix_i18n::t!("app_profile.copy_link"), cx))
-        .child(icon_btn("app-profile-more-menu", "more-horizontal", phoenix_i18n::t!("app_profile.more"), cx));
     let title = div()
         .flex()
         .items_start()
@@ -821,7 +978,7 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut C
                 .child(text(32., 40., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), p.name.clone()).overflow_hidden().text_ellipsis().whitespace_nowrap())
                 .when(p.monetized, |d| d.child(text(12., 16., FontWeight::NORMAL, tk(idx::TEXT_MUTED), phoenix_i18n::t!("app_profile.in_app_purchases")).mt(z(4.)))),
         )
-        .child(actions);
+        .child(actions(&p, false, cx));
     let tabs = p.store.then(|| {
         let mut t = div().flex().items_center().gap(z(16.));
         for (n, key) in ["app_profile.about", "app_profile.store"].iter().enumerate() {
@@ -852,7 +1009,7 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut C
         }
         t
     });
-    let mut main = div().flex_1().min_w_0().flex().flex_col().gap(z(32.));
+    let mut main = div().min_w_0().flex().flex_col().gap(z(32.));
     if tab == 0 {
         main = main.children(carousel(&p, cx)).child(overview(&p, cx)).children(commands(&p)).children(permissions(&p)).child(data_access(&p));
     } else {
@@ -862,38 +1019,46 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut C
             for l in &store.subscriptions {
                 ensure_plan(app, l.sku, cx);
             }
-            let plans: std::collections::HashMap<u64, Plan> = STATE.with(|s| store.subscriptions.iter().filter_map(|l| Some((l.sku, s.borrow().plans.get(&l.sku)?.clone()))).collect());
+            if !store.subscriptions.is_empty() {
+                ensure_subs(app, cx);
+            }
+            let plans = plans_of(&store);
+            let subs = STATE.with(|s| s.borrow().subs.get(&()).cloned().unwrap_or_default());
             let owned = STATE.with(|s| s.borrow().owned.get(&p.id).cloned().unwrap_or_default());
             let cols = columns(app.app_profile_width(window) - 2. * PAD_X - 8.);
-            main = main.child(crate::store_front::tab(&p, &store, |sku| plans.get(&sku).cloned(), &owned, cols, cx));
+            main = main.child(crate::store_front::tab(&p, &store, |sku| plans.get(&sku).cloned(), &subs, &owned, cols, cx));
         }
     }
     if !similar.is_empty() {
-        let mut grid = div().grid().grid_cols(3).gap(z(16.));
+        let side = if tab == 0 { SIDE_W + COL_GAP } else { 0. };
+        let cols = similar_columns(app.app_profile_width(window) - 2. * PAD_X - 8. - side, similar.len().min(3));
+        let mut grid = div().grid().grid_cols(cols).gap(z(16.));
         for a in similar.iter().take(3) {
             grid = grid.child(similar_card(a, cx));
         }
         main = main
-            .child(div().h(z(1.)).bg(tk(idx::BORDER_SUBTLE)))
-            .child(div().flex().flex_col().child(text(14., 18., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("app_profile.similar")).mb(z(16.))).child(grid));
+            .child(div().h(z(1.)).bg(tk(idx::BORDER_STRONG)))
+            .child(div().flex().flex_col().child(text(14., 18., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), capitalize(&phoenix_i18n::t!("app_profile.similar"))).mb(z(16.))).child(grid));
     }
+    let tabbed = tabs.is_some();
+    let left = div().flex_1().min_w_0().flex().flex_col().children(tabs).child(main.when(tabbed, |m| m.mt(z(16.))));
     let content = div()
         .px(z(PAD_X))
         .pt(z(AVATAR - 52. + 20.))
-        .pb(z(48.))
+        .pb(z(32.))
         .flex()
         .flex_col()
         .child(title)
-        .children(tabs.map(|t| t.mt(z(16.))))
-        .child(div().mt(z(16.)).flex().items_start().gap(z(COL_GAP)).child(main).children((tab == 0).then(|| sidebar(&p, &shared_servers(app, p.id)))));
+        .child(div().mt(z(16.)).flex().items_start().gap(z(COL_GAP)).child(left).children((tab == 0).then(|| sidebar(&p, &shared_servers(app, p.id), cx))));
+    let scrolled = title_actions_hidden(SCROLL.with(|h| -f32::from(h.offset().y)) / phoenix_theme::zoom(), app.app_profile_width(window));
     let mut scroll = div().id("app-profile-scroll").size_full().overflow_y_scroll().pt(z(49.)).pr(z(8.));
     scroll = SCROLL.with(|h| scroll.track_scroll(h));
     div()
         .size_full()
         .relative()
-        .bg(tk(idx::BACKGROUND_BASE_LOWEST))
+        .bg(tk(idx::BACKGROUND_BASE_LOWER))
         .child(scroll.child(div().relative().child(banner.node("region", || "app-profile-banner".into())).child(div().relative().w_full().child(avatar.node("avatar", || "app-profile-avatar".into()))).child(content)))
-        .child(header(Some(&p), cx))
+        .child(header(Some(&p), scrolled, cx))
         .into_any_element()
 }
 
@@ -928,6 +1093,16 @@ mod tests {
         assert!(!s.profiles.begin(4) && !s.profiles.pending(&4));
         s.retry(4);
         assert!(s.profiles.begin(4));
+    }
+
+    #[test]
+    fn profile_layout_follows_the_client() {
+        assert_eq!((similar_columns(545., 3), similar_columns(833., 3), similar_columns(833., 1)), (2, 3, 1));
+        assert_eq!(capitalize("Tu aimeras peut-être aussi"), "Tu Aimeras Peut-Être Aussi");
+        assert!(!title_actions_hidden(300., 905.) && title_actions_hidden(320., 905.));
+        let guild = json!({"id": "7", "name": "Support", "features": ["DISCOVERABLE"], "approximate_member_count": 12});
+        assert_eq!(parse_support(&guild).map(|g| g.members), Some(12));
+        assert_eq!(parse_support(&json!({"id": "7", "features": ["COMMUNITY"]})), None);
     }
 
     #[test]

@@ -1717,6 +1717,10 @@ impl Backend for MockBackend {
             serde_json::json!([{"id": "1", "sku_id": "1351706802684952639", "sku": {"powerup_metadata": {}}}])
         } else if path == "/users/@me/guilds/integration-application-ids" {
             serde_json::json!({"100": ["9001"]})
+        } else if path.starts_with("/discoverable-guilds/search?") {
+            demo_discoverable_guilds()
+        } else if path == "/users/@me/billing/subscriptions" {
+            serde_json::json!([{"id": "1", "type": 3, "status": 1, "current_period_end": "2030-01-12T12:00:00+00:00", "items": [{"plan_id": "111"}], "renewal_mutations": {"items": [{"plan_id": "121"}]}}])
         } else if path.starts_with("/application-directory-static/categories") {
             serde_json::json!([{"id": 4, "name": "Entertainment"}, {"id": 6, "name": "Games"}, {"id": 8, "name": "Moderation and Tools"}, {"id": 9, "name": "Social"}, {"id": 10, "name": "Utilities"}])
         } else if path.starts_with("/application-directory-static/search?") {
@@ -1733,6 +1737,13 @@ impl Backend for MockBackend {
             demo_directory_app(&path).or_else(|| self.inner.lock().ok().and_then(|i| writes_mock::install_directory(&i, &path))).unwrap_or(serde_json::Value::Null)
         };
         Box::pin(async move { Ok(v) })
+    }
+    fn discoverable_guilds(&self, _category: Option<u32>, _offset: u32) -> BoxFuture<serde_json::Value> {
+        let v = demo_discoverable_guilds();
+        Box::pin(async move { Ok(v) })
+    }
+    fn discovery_categories(&self, _locale: String) -> BoxFuture<serde_json::Value> {
+        Box::pin(async { Ok(serde_json::json!([{"id": 1, "name": "Gaming"}])) })
     }
     fn app_directory_collections(&self, _locale: String) -> BoxFuture<serde_json::Value> {
         let app = |id: u64, name: &str, desc: &str, pos: i64| {
@@ -3453,7 +3464,11 @@ fn demo_directory_app(path: &str) -> Option<serde_json::Value> {
     let id = rest.split_once('?').map_or(rest, |(id, _)| id);
     if let Some(id) = id.strip_suffix("/similar") {
         id.parse::<u64>().ok()?;
-        return Some(serde_json::json!([]));
+        let similar: Vec<serde_json::Value> = [("9002", "Word Ladder"), ("9003", "Tiny Racers"), ("9005", "Hex Tiles")]
+            .iter()
+            .map(|(id, name)| serde_json::json!({"id": id, "name": name, "categories": [{"name": "Games"}], "directory_entry": {"short_description": "A small daily game that the whole server can play together, every single day.", "guild_count": 9700}}))
+            .collect();
+        return Some(serde_json::json!({"applications": similar}));
     }
     let (name, desc) = match id.parse::<u64>().ok()? {
         9001 => ("Pixel Garden", "Grow a shared garden with friends."),
@@ -3465,7 +3480,7 @@ fn demo_directory_app(path: &str) -> Option<serde_json::Value> {
         9007 => ("Block Drop", "Clear lines before the stack fills."),
         _ => return None,
     };
-    Some(serde_json::json!({
+    let mut app = serde_json::json!({
         "id": id,
         "name": name,
         "description": desc,
@@ -3474,7 +3489,24 @@ fn demo_directory_app(path: &str) -> Option<serde_json::Value> {
         "terms_of_service_url": "https://example.com/terms",
         "privacy_policy_url": "https://example.com/privacy",
         "directory_entry": {"short_description": desc, "guild_count": 12400, "supported_locales": ["en-US", "fr"]},
-    }))
+    });
+    if id == "9001" {
+        app["guild"] = serde_json::json!({"id": "7001", "name": "Pixel Garden Support", "description": "Ask for help, share your plot and follow the updates of the shared garden.", "features": ["DISCOVERABLE", "VERIFIED"], "approximate_member_count": 23070});
+        app["directory_entry"]["detailed_description"] = "**Welcome to Pixel Garden**\n\nGrow a shared garden with friends.\n\n- Plant seeds\n- Water the plots\n- Trade harvests\n- Unlock tools\n- Visit neighbours\n- Join seasons\n- Collect rare flowers\n- Decorate paths\n- Feed the birds\n- Build a greenhouse\n- Take screenshots\n- Come back daily".into();
+        app["directory_entry"]["external_urls"] = serde_json::json!([{"name": "Website", "url": "https://example.com"}, {"name": "Subreddit", "url": "https://www.reddit.com/r/example"}]);
+        app["directory_entry"]["popular_application_command_ids"] = serde_json::json!(["1", "2"]);
+        app["directory_entry"]["popular_application_commands"] = serde_json::json!([{"id": "1", "name": "plant", "description": "Plant a seed in your plot."}, {"id": "2", "name": "water", "description": "Water every plot at once."}]);
+    }
+    Some(app)
+}
+
+fn demo_discoverable_guilds() -> serde_json::Value {
+    let guilds: Vec<serde_json::Value> = ["Pixel Garden", "Word Ladder", "Tiny Racers", "Watch Party", "Hex Tiles", "Sudoku Club", "Block Drop", "Maze Run"]
+        .iter()
+        .enumerate()
+        .map(|(n, name)| serde_json::json!({"id": (7001 + n).to_string(), "name": name, "description": "A demonstration community with a description long enough to take two full lines of the card.", "features": ["VERIFIED"], "approximate_presence_count": 87662, "approximate_member_count": 4609365}))
+        .collect();
+    serde_json::json!({"guilds": guilds, "total_count": 50, "categories": [{"id": "-1", "count": 50}, {"id": "1", "count": 47}]})
 }
 
 #[cfg(test)]

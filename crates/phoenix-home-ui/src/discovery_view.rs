@@ -142,7 +142,7 @@ pub fn search_shell() -> gpui::Div {
         .child(div().flex_none().size(z(22.)).flex().items_center().justify_center().child(gpui::svg().path(phoenix_theme::icons::path("search")).size(z(16.)).text_color(tk(idx::TEXT_DEFAULT))))
 }
 
-pub fn bar(left: gpui::AnyElement, right: Option<gpui::Div>, opaque: bool) -> AnyElement {
+pub fn bar(left: gpui::AnyElement, right: Option<gpui::Div>, background: Option<usize>) -> AnyElement {
     div()
         .absolute()
         .top_0()
@@ -153,7 +153,7 @@ pub fn bar(left: gpui::AnyElement, right: Option<gpui::Div>, opaque: bool) -> An
         .flex()
         .items_center()
         .gap(z(20.))
-        .when(opaque, |d| d.bg(tk(idx::BACKGROUND_BASE_LOWEST)))
+        .when_some(background, |d, i| d.bg(tk(i)))
         .border_b_1()
         .border_color(tk(idx::BORDER_SUBTLE))
         .child(div().flex_1().min_w_0().h_full().flex().items_center().gap(z(20.)).child(left))
@@ -200,7 +200,7 @@ pub fn hero(lines: &[SharedString], desc: SharedString) -> AnyElement {
     }
     let light = phoenix_theme::is_light();
     let under = light.then(|| {
-        let c = gpui::Rgba::from(tk(idx::BACKGROUND_BASE_LOWEST));
+        let c = gpui::Rgba::from(tk(idx::BACKGROUND_BASE_LOWER));
         [c.r * 255., c.g * 255., c.b * 255.]
     });
     div()

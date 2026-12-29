@@ -9,6 +9,10 @@ impl AppProfileHost for PhoenixApp {
         PhoenixApp::stub(self, what, cx)
     }
 
+    fn app_profile_open_guild(&mut self, guild: u64, cx: &mut gpui::Context<Self>) {
+        phoenix_home_ui::discovery_page::lurk(self, guild, cx);
+    }
+
     fn app_profile_install(&mut self, app_id: u64, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
         crate::ui::modals::app_install::start(self, app_id, window, cx);
     }

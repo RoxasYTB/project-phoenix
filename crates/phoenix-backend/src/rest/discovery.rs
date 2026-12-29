@@ -59,6 +59,7 @@ pub fn directory_path_allowed(path: &str) -> bool {
         ["store", "published-listings", "skus"] => true,
         ["store", "published-listings", "skus", sku, "subscription-plans"] => id(sku),
         ["users", "@me", "applications", a, "entitlements"] => id(a),
+        ["users", "@me", "billing", "subscriptions"] => true,
         ["guilds", g, "powerups"] => id(g),
         _ => false,
     }

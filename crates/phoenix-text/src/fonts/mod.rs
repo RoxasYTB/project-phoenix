@@ -301,6 +301,7 @@ pub fn init() -> Vec<PathBuf> {
         ("gg sans", 600, false, "2df2c3ff74408972.woff2"),
         ("gg sans", 700, false, "189422196a4f8b53.woff2"),
         ("ABC Ginto Discord Nord", 700, true, "404896f5b47121de.woff2"),
+        ("ABC Ginto Discord Nord", 700, false, "f83f3e7b5185847e.woff2"),
     ];
     let Some(dir) = out_dir() else { return Vec::new() };
     let mut written = Vec::new();

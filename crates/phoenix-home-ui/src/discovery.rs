@@ -7,8 +7,10 @@ pub const HEADER_H: f32 = 49.;
 pub const HERO_H: f32 = 348.;
 pub const CARD_MIN_W: f32 = 280.;
 pub const CARD_H: f32 = 322.;
-pub const GRID_GAP: f32 = 20.;
-pub const GRID_PAD_X: f32 = 24.;
+pub const GRID_GAP: f32 = 16.;
+pub const GRID_PAD_X: f32 = 20.;
+pub const SCROLLBAR_W: f32 = 8.;
+pub const GRID_GAP_Y: f32 = 14.;
 pub const BANNER_H: f32 = 146.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -264,7 +266,7 @@ pub fn group_digits(n: u64) -> String {
 }
 
 pub fn columns(width: f32) -> usize {
-    (((width - 2. * GRID_PAD_X + GRID_GAP) / (CARD_MIN_W + GRID_GAP)).floor() as usize).max(1)
+    fit_columns(width - SCROLLBAR_W - 2. * GRID_PAD_X, CARD_MIN_W)
 }
 
 pub const STATIC_SPLASH_DARK: &str = "https://discord.com/assets/b00e3f0a7090b61f.svg";
@@ -392,14 +394,23 @@ pub fn hero_pixel_light(x: f32, y: f32, under: [f32; 3]) -> [u8; 3] {
     [px(0), px(1), px(2)]
 }
 
+pub const SEARCH_WIDE: f32 = 1024.;
+
 pub fn search_columns(width: f32) -> usize {
-    let inner = width - 8. - SEARCH_SIDEBAR_W - 32. - 16.;
-    (((inner + 16.) / (SEARCH_CARD_MIN_W + 16.)).floor() as usize).max(1)
+    let mut left = width - if width > SEARCH_WIDE { 450. } else { 0. } - 280.;
+    let mut columns = 1;
+    while left > 0. {
+        left -= 264.;
+        columns += 1;
+    }
+    columns
+}
+
+fn fit_columns(inner: f32, min: f32) -> usize {
+    (((inner + GRID_GAP) / (min + GRID_GAP)).floor() as usize).max(1)
 }
 
 pub const SEARCH_SIDEBAR_W: f32 = 178.;
-
-pub const SEARCH_CARD_MIN_W: f32 = 260.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DirectoryApp {
@@ -480,9 +491,25 @@ pub const APP_SEARCH_WIDE: f32 = 1336.;
 pub const APP_FILTER_W: f32 = 170.;
 const APP_SEARCH_CARD_MIN_W: f32 = 254.;
 
+pub const APP_PAD_X: f32 = 32.;
+pub const APP_CARD_INFO_H: f32 = 136.;
+pub const APP_CATEGORY_CARD_INFO_H: f32 = 134.;
+
+pub fn app_search_right(wide: bool) -> f32 {
+    if wide { APP_FILTER_W + APP_PAD_X } else { APP_PAD_X + SCROLLBAR_W }
+}
+
 pub fn app_search_columns(width: f32, wide: bool) -> usize {
-    let inner = width - 32. - if wide { APP_FILTER_W + 24. } else { 32. };
-    (((inner + 16.) / (APP_SEARCH_CARD_MIN_W + 16.)).floor() as usize).max(1)
+    fit_columns(width - APP_PAD_X - app_search_right(wide), APP_SEARCH_CARD_MIN_W)
+}
+
+pub fn app_category_columns(width: f32) -> usize {
+    fit_columns(width - SCROLLBAR_W - 2. * APP_PAD_X, APP_SEARCH_CARD_MIN_W)
+}
+
+pub fn app_banner_h(inner: f32, columns: usize) -> f32 {
+    let card = (inner - GRID_GAP * (columns as f32 - 1.)) / columns as f32;
+    ((card.floor() - 2.).max(0.) * 9. / 16.).floor()
 }
 
 pub fn app_columns(window_w: f32) -> usize {
@@ -598,6 +625,9 @@ mod tests {
         assert!(!directory_path_allowed("/applications/123/store-layout/x"));
         assert!(!directory_path_allowed("/users/7/guilds/integration-application-ids"));
         assert!(!directory_path_allowed("/users/@me/guilds"));
+        assert!(directory_path_allowed("/users/@me/billing/subscriptions"));
+        assert!(!directory_path_allowed("/users/@me/billing/subscriptions/5"));
+        assert!(!directory_path_allowed("/users/@me/billing/payment-sources"));
         assert!(!directory_path_allowed("/application-directory-static/applications/abc"));
         assert!(!directory_path_allowed("/users/@me/settings-proto/1"));
         assert!(!directory_path_allowed("/guilds/1/members/@me"));
@@ -671,6 +701,15 @@ mod tests {
         assert_eq!(columns(1111.), 3);
         assert_eq!(columns(760.), 2);
         assert_eq!(columns(300.), 1);
+        assert_eq!((columns(905.), columns(1225.)), (2, 4));
+    }
+
+    #[test]
+    fn search_and_app_grids_follow_the_client() {
+        assert_eq!((search_columns(905.), search_columns(1225.), search_columns(280.)), (4, 3, 1));
+        assert_eq!((app_category_columns(905.), app_search_columns(905., false), app_search_columns(1225., true)), (3, 3, 3));
+        assert_eq!(app_banner_h(833., 4) + APP_CARD_INFO_H, 245.);
+        assert_eq!(app_banner_h(833., 3) + APP_CATEGORY_CARD_INFO_H, 283.);
     }
 
     #[test]

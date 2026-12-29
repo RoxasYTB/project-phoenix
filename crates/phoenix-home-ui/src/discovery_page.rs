@@ -45,6 +45,7 @@ thread_local! {
 
 pub fn open(tab: Tab) {
     CARD_MENU.with(|m| m.set(None));
+    SHOW_OPEN.with(|o| o.set(false));
     APP_CATS.with(|s| {
         let mut s = s.borrow_mut();
         let selected = s.selected;
@@ -56,6 +57,7 @@ pub fn open(tab: Tab) {
 
 pub fn close() {
     CARD_MENU.with(|m| m.set(None));
+    SHOW_OPEN.with(|o| o.set(false));
     OPEN.with(|o| o.set(None));
 }
 
@@ -131,6 +133,7 @@ thread_local! {
 
 pub fn set_category(c: Category) {
     CARD_MENU.with(|m| m.set(None));
+    SHOW_OPEN.with(|o| o.set(false));
     if let Category::Apps(id) = c {
         APP_CATS.with(|s| s.borrow_mut().select(id));
         APP_SEARCH.with(|s| *s.borrow_mut() = None);
@@ -288,7 +291,7 @@ pub fn sidebar<H: DiscoveryHost>(cx: &mut Context<H>) -> AnyElement {
         nav = nav.child(
             div()
                 .id(("discovery-tab", t as usize))
-                .h(z(56.))
+                .h(z(48.))
                 .px(z(10.))
                 .rounded(z(8.))
                 .flex()
@@ -321,7 +324,7 @@ pub fn sidebar<H: DiscoveryHost>(cx: &mut Context<H>) -> AnyElement {
                 .items_center()
                 .border_b_1()
                 .border_color(tk(idx::BORDER_SUBTLE))
-                .child(text(18., 22., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("discovery.title"))),
+                .child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("discovery.title"))),
         )
         .child(nav)
         .into_any_element()
@@ -342,7 +345,7 @@ fn card_menu() -> Option<AnyElement> {
     Some(phoenix_ui_kit::context_menu::render(at, vec![copy], dismiss))
 }
 
-fn card<H: DiscoveryHost>(g: &DiscoverableGuild, counts: bool, cx: &mut Context<H>) -> AnyElement {
+fn card<H: DiscoveryHost>(g: &DiscoverableGuild, height: f32, counts: bool, cx: &mut Context<H>) -> AnyElement {
     let group: SharedString = format!("discovery-card-{}", g.id).into();
     let banner = div().absolute().top_0().left_0().w_full().h(z(BANNER_H)).overflow_hidden().bg(tk(idx::BACKGROUND_SURFACE_HIGH)).children(g.banner.clone().map(|b| img(b).size_full().object_fit(gpui::ObjectFit::Cover)));
     let maximize = div()
@@ -412,7 +415,7 @@ fn card<H: DiscoveryHost>(g: &DiscoverableGuild, counts: bool, cx: &mut Context<
                 .when(g.verified || g.partnered, |d| d.child(div().ml(z(-2.)).child(verified_badge(g.partnered && !g.verified))))
                 .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), g.name.clone()).min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap()),
         )
-        .child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), g.description.clone()).mt(z(4.)).mb(z(16.)).max_h(z(54.)).overflow_hidden())
+        .child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), g.description.clone()).mt(z(4.)).mb(z(16.)).overflow_hidden().text_ellipsis().line_clamp(3))
         .when(counts, |d| {
             d.child(
                 div()
@@ -429,7 +432,7 @@ fn card<H: DiscoveryHost>(g: &DiscoverableGuild, counts: bool, cx: &mut Context<
         .id(("discovery-card", g.id))
         .group(group)
         .relative()
-        .h(z(CARD_H))
+        .h(z(height))
         .min_w_0()
         .flex()
         .flex_col()
@@ -457,7 +460,7 @@ fn card<H: DiscoveryHost>(g: &DiscoverableGuild, counts: bool, cx: &mut Context<
 }
 
 fn tab_strip<H: DiscoveryHost>(items: Vec<TabItem>, cx: &mut Context<H>) -> gpui::Div {
-    let mut tabs = div().h_full().flex().items_center().gap(z(24.));
+    let mut tabs = div().h_full().flex().items_center().gap(z(20.));
     for (n, (id, label, on, target)) in items.into_iter().enumerate() {
         let spoken = label.clone();
         let mut t = div()
@@ -467,13 +470,13 @@ fn tab_strip<H: DiscoveryHost>(items: Vec<TabItem>, cx: &mut Context<H>) -> gpui
             .flex()
             .items_center()
             .cursor_pointer()
-            .text_size(z(14.))
-            .line_height(z(18.))
+            .text_size(z(16.))
+            .line_height(z(20.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if on { tk(idx::TEXT_STRONG) } else { tk(idx::TEXT_SUBTLE) })
             .hover(|s| s.text_color(tk(idx::TEXT_STRONG)))
             .child(label)
-            .when(on, |d| d.child(div().absolute().left_0().right_0().bottom_0().h(z(2.)).bg(tk(idx::BRAND_500))))
+            .when(on, |d| d.child(div().absolute().left_0().right_0().bottom_0().h(z(2.)).bg(tk(idx::TEXT_DEFAULT))))
             .node("tab", move || format!("discovery-tab-{n}"));
         t = t.a11y_selected(gpui::Role::Tab, on, || spoken.clone());
         if let Some(c) = target {
@@ -516,6 +519,7 @@ fn clear_search<H: DiscoveryHost>(window: &mut Window, cx: &mut Context<H>) {
     if let Some(i) = INPUT.with(|i| i.borrow().clone()) {
         i.update(cx, |s, cx| s.set_value("", window, cx));
     }
+    SHOW_OPEN.with(|o| o.set(false));
     STATE.with(|s| s.borrow_mut().search = None);
     cx.notify();
 }
@@ -595,7 +599,7 @@ fn tab_header<H: DiscoveryHost>(kind: Tab, icon: &'static str, mut items: Vec<Ta
         Tab::Servers => SCROLL.with(|h| h.offset().y),
         Tab::Apps => APP_SCROLL.with(|h| h.offset().y),
     };
-    let opaque = -scroll > z(HERO_H - HEADER_H);
+    let opaque = (-scroll > z(HERO_H - HEADER_H)).then_some(idx::BACKGROUND_BASE_LOWER);
     let el = match state {
         SearchBar::Default => bar(left.into_any_element(), field, opaque),
         SearchBar::Collapsed => bar(left.into_any_element(), Some(collapsed_search(kind, cx)), opaque),
@@ -733,17 +737,17 @@ fn ensure_input<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context
     INPUT.with(|i| *i.borrow_mut() = Some(input));
 }
 
-fn guild_grid<H: DiscoveryHost>(list: Option<&Vec<DiscoverableGuild>>, cols: usize, pad: (f32, f32, f32), gap: f32, cx: &mut Context<H>) -> gpui::Div {
-    let mut grid = div().pl(z(pad.0)).pr(z(pad.1)).py(z(pad.2)).grid().grid_cols(cols as u16).gap(z(gap));
+fn guild_grid<H: DiscoveryHost>(list: Option<&Vec<DiscoverableGuild>>, cols: usize, cx: &mut Context<H>) -> gpui::Div {
+    let mut grid = div().grid().grid_cols(cols as u16).gap_x(z(GRID_GAP)).gap_y(z(GRID_GAP_Y));
     match list {
         Some(list) => {
             for g in list.iter() {
-                grid = grid.child(card(g, true, cx));
+                grid = grid.child(card(g, CARD_H, true, cx));
             }
         }
         None => {
             for _ in 0..6 {
-                grid = grid.child(div().h(z(CARD_H)).rounded(z(8.)).bg(tk(idx::BACKGROUND_BASE_LOWEST)));
+                grid = grid.child(div().h(z(CARD_H)).rounded(z(8.)).bg(tk(idx::BACKGROUND_BASE_LOW)));
             }
         }
     }
@@ -790,7 +794,7 @@ fn hubs<H: DiscoveryHost>(app: &H, vw: f32, cx: &mut Context<H>) -> gpui::Div {
     let has_hub = !mine.is_empty();
     let mut grid = div().px(z(16.)).py(z(12.)).grid().grid_cols((((vw - 20.) / 292.).floor() as u16).max(1)).gap(z(12.));
     for g in &mine {
-        grid = grid.child(card(g, false, cx));
+        grid = grid.child(card(g, HUB_CARD_H, false, cx));
     }
     grid = grid.child(join_hub_card(has_hub, cx));
     div()
@@ -845,14 +849,14 @@ pub fn page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>)
     if let Some(sec) = texts.section {
         body = body
             .child(div().pt(z(24.)).pl(z(32.)).h(z(48.)).child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!(sec))).node("heading", || "discovery-section-title".into()))
-            .child(guild_grid(guilds.as_ref(), cols, (GRID_PAD_X, GRID_PAD_X, 20.), GRID_GAP, cx));
+            .child(guild_grid(guilds.as_ref(), cols, cx).px(z(GRID_PAD_X)).pt(z(16.)).pb(z(GRID_GAP_Y)));
     }
     if cat == Category::Hubs {
         body = body.child(hubs(app, vw, cx));
     }
     let items = CATEGORIES.iter().enumerate().map(|(n, c)| (gpui::ElementId::from(("discovery-cat", n)), phoenix_i18n::t!(category_text(*c).tab), *c == cat, Some(*c))).collect();
     let header = tab_header(Tab::Servers, "server/server", items, vw, window, cx);
-    div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWEST)).child(body).child(header).children(card_menu()).into_any_element()
+    div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWER)).child(body).child(header).children(card_menu()).into_any_element()
 }
 
 fn language_select<H: DiscoveryHost>(query: String, category: Option<i64>, cx: &mut Context<H>) -> AnyElement {
@@ -881,6 +885,70 @@ fn language_select<H: DiscoveryHost>(query: String, category: Option<i64>, cx: &
     });
     phoenix_modals_ui::settings_form::dropdown("discovery-search-lang", phoenix_i18n::t!("a11y.language"), options, selected, open, toggle, pick, cx)
 }
+type ShowItem = (SharedString, bool, std::rc::Rc<dyn Fn(&mut gpui::App)>);
+
+thread_local! {
+    static SHOW_OPEN: Cell<bool> = const { Cell::new(false) };
+    static SHOW_BOUNDS: Cell<Option<gpui::Bounds<gpui::Pixels>>> = const { Cell::new(None) };
+    static SHOW_ITEMS: RefCell<Vec<ShowItem>> = const { RefCell::new(Vec::new()) };
+}
+
+fn show_select<H: DiscoveryHost>(id: &'static str, current: SharedString, items: Vec<ShowItem>, cx: &mut Context<H>) -> gpui::Div {
+    SHOW_ITEMS.with(|m| *m.borrow_mut() = items);
+    let spoken = current.clone();
+    div()
+        .flex()
+        .items_center()
+        .gap(z(8.))
+        .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_SUBTLE), phoenix_i18n::t!("discovery.search_show")))
+        .child(
+            div()
+                .id(id)
+                .relative()
+                .h(z(26.))
+                .px(z(8.))
+                .rounded(z(4.))
+                .bg(tk(idx::BACKGROUND_MOD_SUBTLE))
+                .flex()
+                .items_center()
+                .gap(z(8.))
+                .cursor_pointer()
+                .a11y_button(move || spoken.clone())
+                .on_click(cx.listener(|_, _, _, cx| {
+                    SHOW_OPEN.with(|o| o.set(!o.get()));
+                    cx.notify();
+                }))
+                .child(gpui::canvas(|b, _, _| SHOW_BOUNDS.with(|m| m.set(Some(b))), |_, _, _, _| {}).absolute().size_full())
+                .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), current))
+                .child(gpui::svg().path(phoenix_theme::icons::path("chevron")).flex_none().size(z(16.)).text_color(tk(idx::TEXT_DEFAULT))),
+        )
+}
+
+fn show_menu() -> Option<AnyElement> {
+    use phoenix_ui_kit::context_menu::{Dismiss, Handler, MenuItem};
+    if !SHOW_OPEN.with(|o| o.get()) {
+        return None;
+    }
+    let b = SHOW_BOUNDS.with(|m| m.get())?;
+    let items: Vec<MenuItem> = SHOW_ITEMS
+        .with(|m| m.borrow().clone())
+        .into_iter()
+        .map(|(label, on, pick)| {
+            let on_click: Handler = std::rc::Rc::new(move |_: &gpui::ClickEvent, w: &mut Window, cx: &mut gpui::App| {
+                SHOW_OPEN.with(|o| o.set(false));
+                pick(cx);
+                w.refresh();
+            });
+            MenuItem::Action { label, icon: on.then_some(SharedString::new_static("circle-check")), subtext: None, danger: false, trailing: None, on_click }
+        })
+        .collect();
+    let dismiss: Dismiss = std::rc::Rc::new(|w: &mut Window, _: &mut gpui::App| {
+        SHOW_OPEN.with(|o| o.set(false));
+        w.refresh();
+    });
+    Some(phoenix_ui_kit::context_menu::render_anchored(gpui::point(b.left(), b.bottom() + z(8.)), gpui::Anchor::TopLeft, items, dismiss))
+}
+
 fn search_page<H: DiscoveryHost>(vw: f32, cx: &mut Context<H>) -> AnyElement {
     let (query, cat, res, loading) = STATE.with(|s| {
         let s = s.borrow();
@@ -889,12 +957,19 @@ fn search_page<H: DiscoveryHost>(vw: f32, cx: &mut Context<H>) -> AnyElement {
     });
     let names = STATE.with(|s| s.borrow().names.clone()).unwrap_or_default();
     let cols = search_columns(vw);
-    let grid = guild_grid(if res.guilds.is_empty() && loading { None } else { Some(&res.guilds) }, cols, (32., 16., 32.), 16., cx).pr(z(SEARCH_SIDEBAR_W + 16.));
+    let wide = vw > SEARCH_WIDE;
+    let grid = guild_grid(if res.guilds.is_empty() && loading { None } else { Some(&res.guilds) }, cols, cx)
+        .pl(z(32.))
+        .pr(z(if wide { SEARCH_SIDEBAR_W + 24. } else { 32. }))
+        .pb(z(30.))
+        .when(wide, |d| d.pt(z(32.)));
+    let label = |id: i64| -> SharedString { if id < 0 { phoenix_i18n::t!("discovery.search_all") } else { names.get(&id).cloned().unwrap_or_default() } };
+    let selected = cat.unwrap_or(-1);
     let mut cats = div().flex().flex_col().gap(z(2.));
     for (n, (id, count)) in res.counts.iter().take(SEARCH_SIDEBAR_ROWS).enumerate() {
         let id = *id;
-        let on = cat.unwrap_or(-1) == id;
-        let label: SharedString = if id < 0 { phoenix_i18n::t!("discovery.search_all") } else { names.get(&id).cloned().unwrap_or_default() };
+        let on = selected == id;
+        let label = label(id);
         let q = query.clone();
         let spoken = label.clone();
         cats = cats.child(
@@ -914,17 +989,35 @@ fn search_page<H: DiscoveryHost>(vw: f32, cx: &mut Context<H>) -> AnyElement {
                 .child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_MUTED), group_digits(*count)).ml(z(8.))),
         );
     }
-    let lang = div()
-        .h(z(50.))
-        .mb(z(18.))
-        .flex()
-        .items_center()
-        .justify_end()
-        .child(div().w_full().child(language_select(query.clone(), cat, cx)));
-    let sidebar = div().absolute().top_0().right_0().w(z(SEARCH_SIDEBAR_W)).pr(z(8.)).child(lang).child(cats);
+    let narrow_bar = (!wide).then(|| {
+        let e = cx.entity();
+        let items: Vec<ShowItem> = res
+            .counts
+            .iter()
+            .take(SEARCH_SIDEBAR_ROWS)
+            .map(|&(id, count)| {
+                let (e, q) = (e.clone(), query.clone());
+                let pick: std::rc::Rc<dyn Fn(&mut gpui::App)> = std::rc::Rc::new(move |cx| e.update(cx, |a, cx| start_search(a, q.clone(), (id >= 0).then_some(id), false, cx)));
+                (format!("{} ({})", label(id), group_digits(count)).into(), selected == id, pick)
+            })
+            .collect();
+        div()
+            .pt(z(24.))
+            .pb(z(20.))
+            .px(z(32.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(show_select("discovery-search-show", label(selected), items, cx))
+            .child(div().w(z(180.)).child(language_select(query.clone(), cat, cx)))
+    });
+    let lang = wide.then(|| {
+        div().h(z(50.)).mb(z(18.)).flex().items_center().justify_end().child(div().w_full().child(language_select(query.clone(), cat, cx)))
+    });
+    let sidebar = wide.then(|| div().absolute().top_0().right_0().w(z(SEARCH_SIDEBAR_W + 8.)).pr(z(16.)).children(lang).child(cats));
     let mut body = div().id("discovery-scroll").size_full().overflow_y_scroll().pt(z(HEADER_H));
     body = SCROLL.with(|s| body.track_scroll(s));
-    body = body.child(div().relative().w_full().child(grid).child(sidebar));
+    body = body.children(narrow_bar).child(div().relative().w_full().child(grid).children(sidebar));
     let back = div()
         .id("discovery-search-back")
         .flex_none()
@@ -946,7 +1039,7 @@ fn search_page<H: DiscoveryHost>(vw: f32, cx: &mut Context<H>) -> AnyElement {
         .gap(z(20.))
         .child(back)
         .child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("discovery.search_results", query = query)).min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap());
-    div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOW)).child(body).child(bar(left.into_any_element(), Some(search_field(cx)), true)).into_any_element()
+    div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOW)).child(body).child(bar(left.into_any_element(), Some(search_field(cx)), Some(idx::BACKGROUND_BASE_LOW))).children(show_menu()).into_any_element()
 }
 
 thread_local! {
@@ -966,18 +1059,26 @@ fn ensure_apps<H: DiscoveryHost>(app: &H, cx: &mut Context<H>) {
     .detach();
 }
 
-fn app_card<H: DiscoveryHost>(a: &DirectoryApp, cx: &mut Context<H>) -> AnyElement {
+#[derive(Clone, Copy)]
+struct AppCard {
+    banner_h: f32,
+    category: bool,
+    lines: usize,
+}
+
+fn app_card<H: DiscoveryHost>(a: &DirectoryApp, style: AppCard, cx: &mut Context<H>) -> AnyElement {
     let banner = div()
         .relative()
         .w_full()
-        .h(z(140.))
+        .flex_none()
+        .h(z(style.banner_h))
         .overflow_hidden()
         .bg(tk(idx::BACKGROUND_SURFACE_HIGH))
         .children(a.banner.clone().map(|b| img(b).size_full().object_fit(gpui::ObjectFit::Cover)));
     let icon = div()
         .absolute()
         .left(z(12.))
-        .top(z(140. - 28.))
+        .top(z(style.banner_h - 28.))
         .size(z(56.))
         .p(z(4.))
         .rounded(z(12.))
@@ -987,7 +1088,7 @@ fn app_card<H: DiscoveryHost>(a: &DirectoryApp, cx: &mut Context<H>) -> AnyEleme
             None => div().size_full().rounded(z(8.)).bg(tk(idx::BACKGROUND_BASE_LOWEST)).into_any_element(),
         });
     let mut info = div().mt(z(4.)).flex().gap(z(4.));
-    let has_info = a.category.is_some() || a.promoted;
+    let has_info = style.category && (a.category.is_some() || a.promoted);
     if let Some(c) = a.category.clone() {
         info = info.child(text(12., 16., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), c));
     }
@@ -1007,7 +1108,7 @@ fn app_card<H: DiscoveryHost>(a: &DirectoryApp, cx: &mut Context<H>) -> AnyEleme
         }))
         .relative()
         .min_w_0()
-        .h(z(275.))
+        .h(z(style.banner_h + if style.category { APP_CARD_INFO_H } else { APP_CATEGORY_CARD_INFO_H }))
         .flex()
         .flex_col()
         .rounded(z(8.))
@@ -1031,7 +1132,7 @@ fn app_card<H: DiscoveryHost>(a: &DirectoryApp, cx: &mut Context<H>) -> AnyEleme
                 .flex_col()
                 .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), a.name.clone()).overflow_hidden().text_ellipsis().whitespace_nowrap())
                 .when(has_info, |d| d.child(info))
-                .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), a.description.clone()).mt(z(8.)).max_h(z(36.)).overflow_hidden()),
+                .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), a.description.clone()).mt(z(8.)).overflow_hidden().text_ellipsis().line_clamp(style.lines)),
         )
         .node_opt("card", phoenix_ui_kit::tag::seq("discovery-app"))
         .into_any_element()
@@ -1048,17 +1149,21 @@ fn apps_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>
     });
     let selected = APP_CATS.with(|s| s.borrow().selected);
     let (title, desc, body) = if selected == 0 {
-        let mut body = div().flex().flex_col().pb(z(16.));
+        let mut body = div().flex().flex_col().pb(z(32.));
+        let inner = vw - SCROLLBAR_W - 2. * APP_PAD_X;
+        let style = AppCard { banner_h: app_banner_h(inner, cols), category: true, lines: 2 };
         for (n, c) in colls.unwrap_or_default().iter().enumerate() {
             body = body.child(div().pt(z(if n == 0 { 24. } else { 16. })).pl(z(32.)).child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), c.title.clone())));
-            let mut grid = div().px(z(32.)).py(z(16.)).grid().grid_cols(cols as u16).gap(z(16.));
+            let mut grid = div().px(z(32.)).pt(z(16.)).pb(z(GRID_GAP_Y)).grid().grid_cols(cols as u16).gap_x(z(GRID_GAP)).gap_y(z(GRID_GAP_Y));
             for a in &c.apps {
-                grid = grid.child(app_card(a, cx));
+                grid = grid.child(app_card(a, style, cx));
             }
             body = body.child(grid.id(("discovery-collection", n)));
         }
         if failed {
             body = body.child(load_error());
+        } else {
+            body = body.child(apps_help(cx));
         }
         (vec![phoenix_i18n::t!("discovery.apps_title1"), phoenix_i18n::t!("discovery.apps_title2")], phoenix_i18n::t!("discovery.apps_desc"), body)
     } else {
@@ -1068,9 +1173,11 @@ fn apps_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>
             (s.list().into_iter().find(|c| c.0 == selected).map(|c| c.1).unwrap_or_default(), s.key().1, s.apps.get(&s.key()).cloned(), s.num_pages(), s.failed())
         });
         let res = res.unwrap_or_default();
-        let mut grid = div().px(z(32.)).py(z(24.)).grid().grid_cols(cols as u16).gap(z(16.));
+        let cols = app_category_columns(vw);
+        let style = AppCard { banner_h: app_banner_h(vw - SCROLLBAR_W - 2. * APP_PAD_X, cols), category: false, lines: 3 };
+        let mut grid = div().px(z(APP_PAD_X)).pt(z(16.)).pb(z(if num_pages > 1 { 29. } else { GRID_GAP_Y })).grid().grid_cols(cols as u16).gap_x(z(GRID_GAP)).gap_y(z(GRID_GAP_Y));
         for a in &res.apps {
-            grid = grid.child(app_card(a, cx));
+            grid = grid.child(app_card(a, style, cx));
         }
         let go: phoenix_search_ui::parts::GoPage<H> = std::rc::Rc::new(|_, p, cx| {
             APP_CATS.with(|s| s.borrow_mut().go(p));
@@ -1093,7 +1200,35 @@ fn apps_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>
             .child(body)
     });
     let header = tab_header(Tab::Apps, "apps", app_tabs(selected), vw, window, cx);
-    div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWEST)).child(scroll).child(header).into_any_element()
+    div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWER)).child(scroll).child(header).into_any_element()
+}
+
+fn apps_help<H: DiscoveryHost>(cx: &mut Context<H>) -> AnyElement {
+    div()
+        .mx(z(APP_PAD_X))
+        .mt(z(17.))
+        .h(z(72.))
+        .px(z(16.))
+        .rounded(z(16.))
+        .bg(tk(idx::BACKGROUND_MOD_SUBTLE))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(z(16.))
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("discovery.questions")))
+                .child(text(12., 16., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), phoenix_i18n::t!("discovery.questions_desc"))),
+        )
+        .child(button("discovery-apps-help", phoenix_i18n::t!("discovery.learn_more"), BtnKind::Primary).on_click(cx.listener(|_, _, _, cx| cx.open_url(&apps_help_url(phoenix_i18n::locale())))))
+        .into_any_element()
+}
+
+fn apps_help_url(locale: &str) -> String {
+    format!("https://support-apps.discord.com/hc/{}/articles/26592957841303-How-to-Discover-and-Add-Apps", locale.to_lowercase())
 }
 
 fn app_tabs(selected: u32) -> Vec<TabItem> {
@@ -1151,7 +1286,6 @@ struct AppSearch {
     counts: Option<(u64, Vec<(u32, u64)>)>,
     pages: Fetches<(u32, u32), AppSearchResults>,
     known_pages: std::collections::HashMap<u32, u32>,
-    filter_open: bool,
 }
 
 impl AppSearch {
@@ -1166,7 +1300,6 @@ impl AppSearch {
     fn go(&mut self, category: u32, page: u32) {
         self.category = category;
         self.page = page;
-        self.filter_open = false;
         self.pages.retry(&(category, page));
     }
 
@@ -1252,7 +1385,7 @@ fn show_app_results<H: DiscoveryHost>(category: u32, page: u32, cx: &mut Context
 }
 
 fn app_filter_sidebar<H: DiscoveryHost>(rows: &[(u32, SharedString, u64)], selected: u32, cx: &mut Context<H>) -> gpui::Div {
-    let mut list = div().absolute().top(z(HEADER_H + 32.)).right_0().w(z(APP_FILTER_W)).pr(z(16.)).flex().flex_col().gap(z(2.));
+    let mut list = div().absolute().top(z(HEADER_H + 32.)).right_0().w(z(APP_FILTER_W + 16.)).pr(z(16.)).flex().flex_col().gap(z(2.));
     for (id, name, count) in rows.iter().cloned() {
         let spoken = name.clone();
         list = list.child(
@@ -1275,26 +1408,18 @@ fn app_filter_sidebar<H: DiscoveryHost>(rows: &[(u32, SharedString, u64)], selec
     list
 }
 
-fn app_filter_select<H: DiscoveryHost>(rows: Vec<(u32, SharedString, u64)>, selected: u32, open: bool, cx: &mut Context<H>) -> gpui::Div {
-    let options: Vec<SharedString> = rows.iter().map(|r| format!("{} ({})", r.1, group_digits(r.2)).into()).collect();
-    let index = rows.iter().position(|r| r.0 == selected).unwrap_or(0);
-    let toggle: std::rc::Rc<dyn Fn(&mut gpui::App)> = std::rc::Rc::new(|_| APP_SEARCH.with(|s| {
-        if let Some(st) = s.borrow_mut().as_mut() {
-            st.filter_open = !st.filter_open;
-        }
-    }));
+fn app_filter_select<H: DiscoveryHost>(rows: Vec<(u32, SharedString, u64)>, selected: u32, cx: &mut Context<H>) -> gpui::Div {
     let e = cx.entity();
-    let pick: phoenix_modals_ui::settings_form::OnPick = std::rc::Rc::new(move |k, _, cx| {
-        let Some(id) = rows.get(k).map(|r| r.0) else { return };
-        e.update(cx, |_, cx| show_app_results(id, 1, cx));
-    });
-    div()
-        .mb(z(16.))
-        .flex()
-        .items_center()
-        .gap(z(8.))
-        .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_SUBTLE), phoenix_i18n::t!("discovery.search_show")))
-        .child(div().w(z(240.)).child(phoenix_modals_ui::settings_form::dropdown("discovery-app-filter-select", phoenix_i18n::t!("discovery.search_category"), options, index, open, toggle, pick, cx)))
+    let current = rows.iter().find(|r| r.0 == selected).map(|r| r.1.clone()).unwrap_or_default();
+    let items: Vec<ShowItem> = rows
+        .into_iter()
+        .map(|(id, name, count)| {
+            let e = e.clone();
+            let pick: std::rc::Rc<dyn Fn(&mut gpui::App)> = std::rc::Rc::new(move |cx| e.update(cx, |_, cx| show_app_results(id, 1, cx)));
+            (format!("{name} ({})", group_digits(count)).into(), id == selected, pick)
+        })
+        .collect();
+    show_select("discovery-app-filter-select", current, items, cx).mb(z(16.))
 }
 
 fn ensure_app_input<H: DiscoveryHost>(window: &mut Window, cx: &mut Context<H>) {
@@ -1344,6 +1469,7 @@ fn clear_app_search<H: DiscoveryHost>(window: &mut Window, cx: &mut Context<H>) 
     if let Some(i) = APP_INPUT.with(|i| i.borrow().clone()) {
         i.update(cx, |s, cx| s.set_value("", window, cx));
     }
+    SHOW_OPEN.with(|o| o.set(false));
     APP_SEARCH.with(|s| *s.borrow_mut() = None);
     APP_SCROLL.with(|h| h.set_offset(gpui::point(gpui::px(0.), gpui::px(0.))));
     cx.notify();
@@ -1352,27 +1478,29 @@ fn clear_app_search<H: DiscoveryHost>(window: &mut Window, cx: &mut Context<H>) 
 fn app_search_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     ensure_categories(app, cx);
     ensure_app_search_page(app, cx);
-    let (query, category, page, open, res, counts, loading, num_pages, empty) = APP_SEARCH.with(|s| {
+    let (query, category, page, res, counts, loading, num_pages, empty) = APP_SEARCH.with(|s| {
         let s = s.borrow();
         let st = s.as_ref().expect("app search");
-        (st.query.clone(), st.category, st.page, st.filter_open, st.pages.get(&st.key()).cloned(), st.counts.clone(), st.pending(), st.num_pages(), st.empty())
+        (st.query.clone(), st.category, st.page, st.pages.get(&st.key()).cloned(), st.counts.clone(), st.pending(), st.num_pages(), st.empty())
     });
     let res = res.unwrap_or_default();
     let window_w = f32::from(window.viewport_size().width) / phoenix_theme::zoom();
     let wide = window_w > APP_SEARCH_WIDE;
-    let cols = app_search_columns(window_w - H::sidebar_width() - 72., wide);
+    let width = window_w - H::sidebar_width() - 72.;
+    let cols = app_search_columns(width, wide);
+    let style = AppCard { banner_h: app_banner_h(width - APP_PAD_X - app_search_right(wide), cols), category: true, lines: 2 };
     let rows = counts.map(|(total, counts)| {
         let categories = APP_CATS.with(|s| s.borrow().list());
-        search_filter_rows(phoenix_i18n::t!("discovery.apps_cat.featured"), &categories, total, &counts)
+        search_filter_rows(phoenix_i18n::t!("discovery.search_all"), &categories, total, &counts)
     });
-    let mut grid = div().grid().grid_cols(cols as u16).gap(z(16.));
+    let mut grid = div().grid().grid_cols(cols as u16).gap_x(z(GRID_GAP)).gap_y(z(GRID_GAP_Y));
     if loading {
         for _ in 0..cols * 2 {
-            grid = grid.child(div().h(z(275.)).rounded(z(8.)).bg(tk(idx::BACKGROUND_BASE_LOW)).border_1().border_color(tk(idx::BORDER_SUBTLE)));
+            grid = grid.child(div().h(z(style.banner_h + APP_CARD_INFO_H)).rounded(z(8.)).bg(tk(idx::BACKGROUND_BASE_LOW)).border_1().border_color(tk(idx::BORDER_SUBTLE)));
         }
     } else {
         for a in &res.apps {
-            grid = grid.child(app_card(a, cx));
+            grid = grid.child(app_card(a, style, cx));
         }
     }
     let content = if empty {
@@ -1386,12 +1514,12 @@ fn app_search_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Cont
         grid.into_any_element()
     };
     let go: phoenix_search_ui::parts::GoPage<H> = std::rc::Rc::new(move |_, p, cx| show_app_results(category, p, cx));
-    let select = rows.clone().filter(|_| !wide).map(|r| app_filter_select(r, category, open, cx));
+    let select = rows.clone().filter(|_| !wide).map(|r| app_filter_select(r, category, cx));
     let inner = div()
         .flex()
         .flex_col()
-        .pl(z(32.))
-        .pr(z(if wide { APP_FILTER_W + 24. } else { 32. }))
+        .pl(z(APP_PAD_X))
+        .pr(z(app_search_right(wide)))
         .pt(z(if wide { 32. } else { 24. }))
         .pb(z(16.))
         .children(select)
@@ -1425,7 +1553,7 @@ fn app_search_page<H: DiscoveryHost>(app: &H, window: &mut Window, cx: &mut Cont
         .gap(z(20.))
         .child(back)
         .child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), phoenix_i18n::t!("discovery.search_results", query = query)).min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap());
-    div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWEST)).child(body).children(sidebar).child(bar(left.into_any_element(), Some(app_search_field(cx)), true)).into_any_element()
+    div().size_full().relative().bg(tk(idx::BACKGROUND_BASE_LOWER)).child(body).children(sidebar).child(bar(left.into_any_element(), Some(app_search_field(cx)), Some(idx::BACKGROUND_BASE_LOW))).children(show_menu()).into_any_element()
 }
 
 #[cfg(test)]

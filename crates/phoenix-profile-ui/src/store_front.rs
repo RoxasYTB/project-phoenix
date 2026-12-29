@@ -4,6 +4,7 @@ use serde_json::Value;
 use phoenix_theme::{generated::idx, z};
 use phoenix_ui_kit::a11y::A11yExt as _;
 use phoenix_ui_kit::controls::{BtnKind, button};
+use phoenix_ui_kit::tag::Tag as _;
 
 use crate::app_directory::{AppProfileHost, Profile, cdn, icon, s, text, tk};
 
@@ -27,6 +28,7 @@ pub struct Listing {
     pub amount: Option<i64>,
     pub currency: String,
     pub durable: bool,
+    pub unpublished: bool,
     pub benefits: Vec<Benefit>,
 }
 
@@ -50,6 +52,7 @@ pub struct Plan {
     pub currency: String,
     pub interval: u64,
     pub count: u64,
+    pub ids: Vec<u64>,
 }
 
 impl Plan {
@@ -95,6 +98,7 @@ pub fn parse_storefront(app: u64, v: &Value) -> Storefront {
             amount: sku["price"]["amount"].as_i64().filter(|_| sku["price"]["currency"].is_string()),
             currency: s(&sku["price"]["currency"]).unwrap_or_default(),
             durable: sku["type"].as_u64() == Some(DURABLE_SKU),
+            unpublished: l["published"].as_bool() == Some(false) || sku["available"].as_bool() == Some(false),
             benefits: l["benefits"]
                 .as_array()
                 .map(|b| {
@@ -121,6 +125,7 @@ pub fn parse_storefront(app: u64, v: &Value) -> Storefront {
 }
 
 pub fn parse_plan(v: &Value) -> Option<Plan> {
+    let ids: Vec<u64> = v.as_array()?.iter().filter_map(|p| id_of(&p["id"])).collect();
     v.as_array()?
         .iter()
         .filter_map(|p| {
@@ -130,9 +135,88 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
                 currency: s(&p["currency"])?,
                 interval: p["interval"].as_u64()?,
                 count: p["interval_count"].as_u64().unwrap_or(1),
+                ids: ids.clone(),
             })
         })
         .min_by_key(|p| (p.interval != 1, p.interval, p.count))
+}
+
+const SUBSCRIPTION_CANCELED: u64 = 3;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppSubscription {
+    pub plans: Vec<u64>,
+    pub upcoming: Vec<u64>,
+    pub period_end: Option<chrono::NaiveDate>,
+    pub canceled: bool,
+}
+
+pub fn parse_app_subscriptions(v: &Value) -> Vec<AppSubscription> {
+    let plans = |items: &Value| items.as_array().map(|l| l.iter().filter_map(|i| id_of(&i["plan_id"])).collect::<Vec<_>>()).unwrap_or_default();
+    v.as_array()
+        .or_else(|| v["subscriptions"].as_array())
+        .map(|l| {
+            l.iter()
+                .filter_map(|sub| {
+                    let status = sub["status"].as_u64().filter(|s| matches!(s, 1..=SUBSCRIPTION_CANCELED))?;
+                    Some(AppSubscription {
+                        plans: plans(&sub["items"]),
+                        upcoming: plans(&sub["renewal_mutations"]["items"]),
+                        period_end: sub["current_period_end"].as_str().and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok()).map(|d| d.with_timezone(&chrono::Local).date_naive()),
+                        canceled: status == SUBSCRIPTION_CANCELED,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SubState {
+    #[default]
+    Available,
+    Upcoming,
+    Subscribed,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubNote {
+    Until(chrono::NaiveDate),
+    Starts(chrono::NaiveDate),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Standing {
+    pub state: SubState,
+    pub note: Option<SubNote>,
+}
+
+pub fn standing(listing: &Listing, tier: &[u64], group: &[u64], subs: &[AppSubscription], personal: bool) -> Standing {
+    let any = |a: &[u64], b: &[u64]| a.iter().any(|p| b.contains(p));
+    let current = subs.iter().find(|s| any(&s.plans, group));
+    let change = subs.iter().find(|s| any(&s.upcoming, group));
+    let is_current = current.is_some_and(|s| any(&s.plans, tier));
+    let is_next = change.is_some_and(|s| any(&s.upcoming, tier));
+    let canceled = current.is_some_and(|s| s.canceled);
+    let state = if listing.unpublished {
+        SubState::Unavailable
+    } else if personal && is_current {
+        SubState::Subscribed
+    } else if personal && is_next && !canceled {
+        SubState::Upcoming
+    } else {
+        SubState::Available
+    };
+    let changes = change.is_some_and(|c| current.is_none_or(|s| c.upcoming.iter().any(|p| !s.plans.contains(p))));
+    let note = current.and_then(|s| s.period_end).filter(|_| changes).and_then(|end| {
+        if is_current {
+            Some(SubNote::Until(end))
+        } else {
+            (is_next && !canceled).then_some(SubNote::Starts(end))
+        }
+    });
+    Standing { state, note }
 }
 
 pub fn parse_owned(v: &Value, now: &str) -> Vec<u64> {
@@ -185,14 +269,31 @@ fn subscribe_label(plan: Option<&Plan>) -> SharedString {
     plan.map_or_else(|| phoenix_i18n::t!("app_profile.subscribe"), |p| phoenix_i18n::t!("app_profile.subscribe_for", rate = p.rate()))
 }
 
-fn benefit_row(b: &Benefit) -> gpui::Div {
+fn subscribe_button<H: AppProfileHost>(id: impl Into<gpui::ElementId>, state: SubState, plan: Option<&Plan>, cx: &mut Context<H>) -> gpui::Stateful<gpui::Div> {
+    let rate = || plan.map(|p| p.rate()).unwrap_or_default();
+    match state {
+        SubState::Available => purchase(id, subscribe_label(plan), true, cx),
+        SubState::Upcoming => purchase(id, phoenix_i18n::t!("app_profile.sub_upcoming", rate = rate()), false, cx),
+        SubState::Subscribed => purchase(id, phoenix_i18n::t!("app_profile.sub_current", rate = rate()), false, cx),
+        SubState::Unavailable => purchase(id, phoenix_i18n::t!("app_profile.sub_unavailable"), false, cx),
+    }
+}
+
+fn benefit_glyph(b: &Benefit) -> gpui::Div {
     let glyph = div().size(z(24.)).flex_none().text_size(z(20.)).line_height(z(24.));
-    let glyph = match (&b.image, &b.emoji) {
+    match (&b.image, &b.emoji) {
         (Some(u), _) => glyph.child(img(u.clone()).size(z(24.)).object_fit(gpui::ObjectFit::Cover)),
         (None, Some(e)) => glyph.child(phoenix_media::emoji::emoji_element(e, f32::from(z(22.)))),
         _ => glyph,
-    };
-    div().w_full().flex().gap(z(16.)).child(glyph).child(
+    }
+}
+
+fn benefit_line(b: &Benefit) -> gpui::Div {
+    div().w_full().flex().items_center().gap(z(16.)).child(benefit_glyph(b)).child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), b.name.clone()).min_w_0())
+}
+
+fn benefit_row(b: &Benefit) -> gpui::Div {
+    div().w_full().flex().gap(z(16.)).child(benefit_glyph(b)).child(
         div()
             .min_w_0()
             .flex()
@@ -216,10 +317,10 @@ fn card_shell(id: (&'static str, u64), label: SharedString, clickable: bool) -> 
         .when(clickable, |d| d.cursor_pointer().hover(|s| s.border_color(tk(idx::BORDER_STRONG))).a11y_button(move || label.clone()))
 }
 
-fn subscription_card<H: AppProfileHost>(app: u64, l: &Listing, plan: Option<&Plan>, cx: &mut Context<H>) -> AnyElement {
-    let art = div().size(z(80.)).flex_none().rounded(z(8.)).overflow_hidden().bg(tk(idx::BRAND_500)).flex().items_center().justify_center();
+fn subscription_card<H: AppProfileHost>(app: u64, l: &Listing, plan: Option<&Plan>, standing: Standing, cx: &mut Context<H>) -> AnyElement {
+    let art = div().size(z(80.)).flex_none().rounded(z(12.)).overflow_hidden().bg(tk(idx::BRAND_500)).flex().items_center().justify_center();
     let art = match l.image.clone() {
-        Some(u) => art.child(img(u).size(z(80.)).object_fit(gpui::ObjectFit::Cover)),
+        Some(u) => art.child(img(u).size(z(80.)).rounded(z(12.)).object_fit(gpui::ObjectFit::Cover)),
         None => art.child(icon("gift", 48., gpui::white())),
     };
     let body = div()
@@ -230,8 +331,16 @@ fn subscription_card<H: AppProfileHost>(app: u64, l: &Listing, plan: Option<&Pla
         .gap(z(16.))
         .child(text(20., 24., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), l.summary.clone()).w_full().text_center())
         .child(art)
-        .child(purchase(("app-store-subscribe", l.id), subscribe_label(plan), true, cx))
-        .when(!l.description.is_empty(), |d| d.child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), l.description.clone()).w_full().text_center().max_h(z(36.)).overflow_hidden()));
+        .child(subscribe_button(("app-store-subscribe", l.id), standing.state, plan, cx).w_full())
+        .children(standing.note.map(|n| {
+            let t = match n {
+                SubNote::Until(d) => phoenix_i18n::t!("app_profile.sub_until", date = phoenix_i18n::short_month_day(d)),
+                SubNote::Starts(d) => phoenix_i18n::t!("app_profile.sub_starts", date = phoenix_i18n::short_month_day(d)),
+            };
+            text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_DEFAULT), t).w_full().text_center().node("text", move || format!("app-store-note-{}", l.sku))
+        }))
+        .when(!l.description.is_empty(), |d| d.child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), l.description.clone()).w_full().text_center().overflow_hidden().text_ellipsis().line_clamp(2)));
+    let shown = if standing.note.is_some() { 4 } else { 5 };
     let benefits = (!l.benefits.is_empty()).then(|| {
         let mut list = div()
             .flex_1()
@@ -241,10 +350,10 @@ fn subscription_card<H: AppProfileHost>(app: u64, l: &Listing, plan: Option<&Pla
             .flex_col()
             .gap(z(12.))
             .child(text(14., 18., FontWeight::MEDIUM, tk(idx::TEXT_DEFAULT), phoenix_i18n::t!("app_profile.benefits")));
-        for b in l.benefits.iter().take(5) {
-            list = list.child(benefit_row(b));
+        for b in l.benefits.iter().take(shown) {
+            list = list.child(benefit_line(b));
         }
-        list.when(l.benefits.len() > 5, |d| d.child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_SUBTLE), phoenix_i18n::t!("app_profile.more_benefits", n = l.benefits.len() - 5))))
+        list.when(l.benefits.len() > shown, |d| d.child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_SUBTLE), phoenix_i18n::t!("app_profile.more_benefits", n = l.benefits.len() - shown))))
     });
     let sku = l.sku;
     let clickable = !l.benefits.is_empty();
@@ -281,7 +390,7 @@ fn item_card<H: AppProfileHost>(app: u64, l: &Listing, owned: bool, price: Share
         .flex_col()
         .gap(z(10.))
         .child(text(16., 20., FontWeight::SEMIBOLD, tk(idx::TEXT_STRONG), l.name.clone()))
-        .when(!l.description.is_empty(), |d| d.child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_MUTED), l.description.clone()).h(z(36.)).overflow_hidden()));
+        .when(!l.description.is_empty(), |d| d.child(text(14., 18., FontWeight::NORMAL, tk(idx::TEXT_MUTED), l.description.clone()).h(z(36.)).overflow_hidden().text_ellipsis().line_clamp(2)));
     let footer = div()
         .p(z(16.))
         .border_t_1()
@@ -330,13 +439,20 @@ pub fn legal<H: AppProfileHost>(p: &Profile, cx: &mut Context<H>) -> Option<AnyE
     Some(row.into_any_element())
 }
 
-pub fn tab<H: AppProfileHost>(p: &Profile, store: &Storefront, plan: impl Fn(u64) -> Option<Plan>, owned: &[u64], cols: u16, cx: &mut Context<H>) -> AnyElement {
+pub fn store_standing(store: &Storefront, l: &Listing, tier: Option<&Plan>, plan: &impl Fn(u64) -> Option<Plan>, subs: &[AppSubscription]) -> Standing {
+    let group: Vec<u64> = store.subscriptions.iter().filter_map(|s| plan(s.sku)).flat_map(|p| p.ids).collect();
+    standing(l, tier.map_or(&[], |p| p.ids.as_slice()), &group, subs, !store.server_subscriptions)
+}
+
+pub fn tab<H: AppProfileHost>(p: &Profile, store: &Storefront, plan: impl Fn(u64) -> Option<Plan>, subs: &[AppSubscription], owned: &[u64], cols: u16, cx: &mut Context<H>) -> AnyElement {
     let mut out = div().flex().flex_col().gap(z(32.));
     if !store.subscriptions.is_empty() {
         let (key, glyph) = if store.server_subscriptions { ("app_profile.store_server_subs", "server/server") } else { ("app_profile.store_user_subs", "user") };
         let mut g = grid(cols);
         for l in by_price(&store.subscriptions, |l| plan(l.sku).map(|p| p.amount).or(l.amount).unwrap_or(0)) {
-            g = g.child(subscription_card(p.id, l, plan(l.sku).as_ref(), cx));
+            let tier = plan(l.sku);
+            let standing = store_standing(store, l, tier.as_ref(), &plan, subs);
+            g = g.child(subscription_card(p.id, l, tier.as_ref(), standing, cx));
         }
         out = out.child(div().flex().flex_col().gap(z(16.)).child(section_title(phoenix_i18n::t!(key), Some(glyph))).child(g));
     }
@@ -357,6 +473,7 @@ pub struct Detail<'a> {
     pub subscription: Option<bool>,
     pub plan: Option<Plan>,
     pub owned: bool,
+    pub state: SubState,
 }
 
 pub fn detail_card<H: AppProfileHost>(d: Detail, cx: &mut Context<H>) -> AnyElement {
@@ -440,7 +557,7 @@ pub fn detail_card<H: AppProfileHost>(d: Detail, cx: &mut Context<H>) -> AnyElem
         .on_click(cx.listener(move |_, _, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()))))
         .child(icon("link", 16., tk(idx::INTERACTIVE_TEXT_DEFAULT)));
     let buy = match d.subscription {
-        Some(_) => Some(purchase("app-store-detail-subscribe", subscribe_label(d.plan.as_ref()), true, cx)),
+        Some(_) => Some(subscribe_button("app-store-detail-subscribe", d.state, d.plan.as_ref(), cx)),
         None => l.price().map(|p| item_button("app-store-detail-buy", l, d.owned, p, cx)),
     };
     let footer = div().flex_none().p(z(16.)).flex().items_center().gap(z(12.)).child(legal_links).child(copy).children(buy);
@@ -464,6 +581,27 @@ pub fn detail_card<H: AppProfileHost>(d: Detail, cx: &mut Context<H>) -> AnyElem
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_held_subscription_disables_its_tier_and_dates_the_change() {
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2030, 1, d).unwrap();
+        let subs = parse_app_subscriptions(&json!([
+            {"status": 1, "current_period_end": "2030-01-12T12:00:00+00:00", "items": [{"plan_id": "111"}], "renewal_mutations": {"items": [{"plan_id": "121"}]}},
+            {"status": 4, "items": [{"plan_id": "999"}]}
+        ]));
+        assert_eq!(subs.len(), 1);
+        let listing = Listing::default();
+        let group = [111, 121, 131];
+        let held = |tier: u64, personal| standing(&listing, &[tier], &group, &subs, personal);
+        assert_eq!(held(111, true), Standing { state: SubState::Subscribed, note: Some(SubNote::Until(day(12))) });
+        assert_eq!(held(121, true), Standing { state: SubState::Upcoming, note: Some(SubNote::Starts(day(12))) });
+        assert_eq!(held(131, true), Standing::default());
+        assert_eq!(held(111, false).state, SubState::Available);
+        let canceled = [AppSubscription { canceled: true, upcoming: Vec::new(), ..subs[0].clone() }];
+        assert_eq!(standing(&listing, &[111], &group, &canceled, true), Standing { state: SubState::Subscribed, note: None });
+        let gone = Listing { unpublished: true, ..Listing::default() };
+        assert_eq!(standing(&gone, &[131], &group, &[], true).state, SubState::Unavailable);
+    }
 
     #[test]
     fn storefront_keeps_what_the_cards_and_sheets_show() {
