@@ -1838,12 +1838,16 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
 impl Dispatch<xdg_surface::XdgSurface, ObjectId> for WaylandClientStatePtr {
     fn event(
         state: &mut Self,
-        _: &xdg_surface::XdgSurface,
+        role: &xdg_surface::XdgSurface,
         event: xdg_surface::Event,
         surface_id: &ObjectId,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        // PHOENIX PATCH (hide window)
+        if !role.is_alive() {
+            return;
+        }
         let client = state.get_client();
         let mut state = client.borrow_mut();
         let Some(window) = get_window(&mut state, surface_id) else {
@@ -1857,12 +1861,16 @@ impl Dispatch<xdg_surface::XdgSurface, ObjectId> for WaylandClientStatePtr {
 impl Dispatch<xdg_toplevel::XdgToplevel, ObjectId> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,
-        _: &xdg_toplevel::XdgToplevel,
+        role: &xdg_toplevel::XdgToplevel,
         event: <xdg_toplevel::XdgToplevel as Proxy>::Event,
         surface_id: &ObjectId,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        // PHOENIX PATCH (hide window)
+        if !role.is_alive() {
+            return;
+        }
         let client = this.get_client();
         let mut state = client.borrow_mut();
         let Some(window) = get_window(&mut state, surface_id) else {
@@ -2865,12 +2873,16 @@ impl Dispatch<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1, ObjectId>
 {
     fn event(
         this: &mut Self,
-        _: &zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
+        role: &zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1,
         event: zxdg_toplevel_decoration_v1::Event,
         surface_id: &ObjectId,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        // PHOENIX PATCH (hide window)
+        if !role.is_alive() {
+            return;
+        }
         let client = this.get_client();
         let mut state = client.borrow_mut();
         let Some(window) = get_window(&mut state, surface_id) else {

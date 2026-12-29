@@ -2497,6 +2497,30 @@ impl WgpuRenderer {
         Ok(())
     }
 
+    // PHOENIX PATCH (hide window)
+    pub fn surface_released(&self) -> bool {
+        matches!(self.state, RendererState::Unconfigured { .. })
+    }
+
+    // PHOENIX PATCH (hide window)
+    #[cfg(not(target_family = "wasm"))]
+    pub fn restore_surface<W: HasWindowHandle>(&mut self, window: &W) -> anyhow::Result<()> {
+        let instance = self
+            .context
+            .as_ref()
+            .and_then(|context| context.borrow().as_ref().map(|c| c.instance.clone()))
+            .ok_or_else(|| anyhow::anyhow!("Cannot restore the surface: no GPU context"))?;
+        let config = WgpuSurfaceConfig {
+            size: gpui::Size {
+                width: gpui::DevicePixels(self.surface_config.width as i32),
+                height: gpui::DevicePixels(self.surface_config.height as i32),
+            },
+            transparent: self.surface_config.alpha_mode != wgpu::CompositeAlphaMode::Opaque,
+            preferred_present_mode: Some(self.surface_config.present_mode),
+        };
+        self.replace_surface(window, config, &instance)
+    }
+
     pub fn destroy(&mut self) {
         // Release surface-bound GPU resources eagerly so the underlying native
         // window can be destroyed before the renderer itself is dropped.

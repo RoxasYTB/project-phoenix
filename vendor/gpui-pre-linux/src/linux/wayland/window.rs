@@ -143,12 +143,20 @@ pub struct WaylandWindowState {
     client_inset: Option<Pixels>,
     client_corner_radii: Corners<Pixels>,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
+    // PHOENIX PATCH (hide window)
+    kind: WindowKind,
+    title: Option<String>,
+    min_size: Option<Size<Pixels>>,
+    requested_decorations: Option<WindowDecorations>,
+    input_region: Option<Vec<Bounds<Pixels>>>,
 }
 
 pub enum WaylandSurfaceState {
     Xdg(WaylandXdgSurfaceState),
     LayerShell(WaylandLayerSurfaceState),
     Popup(WaylandPopupSurfaceState),
+    // PHOENIX PATCH (hide window)
+    Hidden,
 }
 
 impl WaylandSurfaceState {
@@ -256,51 +264,68 @@ impl WaylandSurfaceState {
         }
 
         // All other WindowKinds result in a regular xdg surface
-        let xdg_surface = globals
-            .wm_base
-            .get_xdg_surface(&surface, &globals.qh, surface.id());
+        Ok(WaylandSurfaceState::Xdg(create_toplevel(
+            surface,
+            globals,
+            &params.kind,
+            params.window_min_size,
+            parent.as_ref(),
+        )))
+    }
+}
 
-        let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
-        let xdg_parent = parent.as_ref().and_then(|w| w.toplevel());
+// PHOENIX PATCH (hide window)
+fn create_toplevel(
+    surface: &wl_surface::WlSurface,
+    globals: &Globals,
+    kind: &WindowKind,
+    min_size: Option<Size<Pixels>>,
+    parent: Option<&WaylandWindowStatePtr>,
+) -> WaylandXdgSurfaceState {
+    let xdg_surface = globals
+        .wm_base
+        .get_xdg_surface(surface, &globals.qh, surface.id());
 
-        if params.kind == WindowKind::Floating || params.kind == WindowKind::Dialog {
-            toplevel.set_parent(xdg_parent.as_ref());
+    let toplevel = xdg_surface.get_toplevel(&globals.qh, surface.id());
+    let xdg_parent = parent.and_then(|w| w.toplevel());
+
+    if *kind == WindowKind::Floating || *kind == WindowKind::Dialog {
+        toplevel.set_parent(xdg_parent.as_ref());
+    }
+
+    let dialog = if *kind == WindowKind::Dialog {
+        let dialog = globals.dialog.as_ref().map(|dialog| {
+            let xdg_dialog = dialog.get_xdg_dialog(&toplevel, &globals.qh, ());
+            xdg_dialog.set_modal();
+            xdg_dialog
+        });
+
+        if let Some(parent) = parent {
+            parent.add_child(surface.id(), true);
         }
 
-        let dialog = if params.kind == WindowKind::Dialog {
-            let dialog = globals.dialog.as_ref().map(|dialog| {
-                let xdg_dialog = dialog.get_xdg_dialog(&toplevel, &globals.qh, ());
-                xdg_dialog.set_modal();
-                xdg_dialog
-            });
+        dialog
+    } else {
+        None
+    };
 
-            if let Some(parent) = parent.as_ref() {
-                parent.add_child(surface.id(), true);
-            }
+    if let Some(size) = min_size {
+        toplevel.set_min_size(f32::from(size.width) as i32, f32::from(size.height) as i32);
+    }
 
-            dialog
-        } else {
-            None
-        };
+    // Attempt to set up window decorations based on the requested configuration
+    let decoration = globals
+        .decoration_manager
+        .as_ref()
+        .map(|decoration_manager| {
+            decoration_manager.get_toplevel_decoration(&toplevel, &globals.qh, surface.id())
+        });
 
-        if let Some(size) = params.window_min_size {
-            toplevel.set_min_size(f32::from(size.width) as i32, f32::from(size.height) as i32);
-        }
-
-        // Attempt to set up window decorations based on the requested configuration
-        let decoration = globals
-            .decoration_manager
-            .as_ref()
-            .map(|decoration_manager| {
-                decoration_manager.get_toplevel_decoration(&toplevel, &globals.qh, surface.id())
-            });
-
-        Ok(WaylandSurfaceState::Xdg(WaylandXdgSurfaceState {
-            xdg_surface,
-            toplevel,
-            decoration,
-            dialog,
-        }))
+    WaylandXdgSurfaceState {
+        xdg_surface,
+        toplevel,
+        decoration,
+        dialog,
     }
 }
 
@@ -387,6 +412,7 @@ impl WaylandSurfaceState {
             WaylandSurfaceState::Popup(WaylandPopupSurfaceState { xdg_surface, .. }) => {
                 xdg_surface.ack_configure(serial);
             }
+            WaylandSurfaceState::Hidden => {}
         }
     }
 
@@ -414,7 +440,7 @@ impl WaylandSurfaceState {
             WaylandSurfaceState::Popup(WaylandPopupSurfaceState { xdg_surface, .. }) => {
                 Some(xdg_surface)
             }
-            WaylandSurfaceState::LayerShell(_) => None,
+            WaylandSurfaceState::LayerShell(_) | WaylandSurfaceState::Hidden => None,
         }
     }
 
@@ -440,6 +466,7 @@ impl WaylandSurfaceState {
             WaylandSurfaceState::Popup(WaylandPopupSurfaceState { xdg_surface, .. }) => {
                 xdg_surface.set_window_geometry(x, y, width, height);
             }
+            WaylandSurfaceState::Hidden => {}
         }
     }
 
@@ -541,6 +568,7 @@ impl WaylandSurfaceState {
                 xdg_popup.destroy();
                 xdg_surface.destroy();
             }
+            WaylandSurfaceState::Hidden => {}
         }
     }
 }
@@ -569,15 +597,7 @@ impl WaylandWindowState {
         parent: Option<WaylandWindowStatePtr>,
     ) -> anyhow::Result<Self> {
         let renderer = {
-            let raw_window = RawWindow {
-                window: surface.id().as_ptr().cast::<c_void>(),
-                display: surface
-                    .backend()
-                    .upgrade()
-                    .unwrap()
-                    .display_ptr()
-                    .cast::<c_void>(),
-            };
+            let raw_window = raw_window(&surface);
             let config = WgpuSurfaceConfig {
                 size: Size {
                     width: DevicePixels(f32::from(options.bounds.size.width) as i32),
@@ -590,9 +610,14 @@ impl WaylandWindowState {
             WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
         };
 
+        let title = options
+            .titlebar
+            .and_then(|titlebar| titlebar.title)
+            .map(|title| title.to_string());
+
         if let WaylandSurfaceState::Xdg(ref xdg_state) = surface_state {
-            if let Some(title) = options.titlebar.and_then(|titlebar| titlebar.title) {
-                xdg_state.toplevel.set_title(title.to_string());
+            if let Some(title) = title.clone() {
+                xdg_state.toplevel.set_title(title);
             }
 
             if let Some(app_id) = options.app_id.as_ref() {
@@ -608,6 +633,11 @@ impl WaylandWindowState {
         }
 
         Ok(Self {
+            kind: options.kind,
+            title,
+            min_size: options.window_min_size,
+            requested_decorations: None,
+            input_region: None,
             surface_state,
             parent,
             children: FxHashMap::default(),
@@ -762,6 +792,18 @@ enum FrameLoop {
     Scheduled,
     RetryScheduled,
     Parked,
+}
+
+fn raw_window(surface: &wl_surface::WlSurface) -> RawWindow {
+    RawWindow {
+        window: surface.id().as_ptr().cast::<c_void>(),
+        display: surface
+            .backend()
+            .upgrade()
+            .unwrap()
+            .display_ptr()
+            .cast::<c_void>(),
+    }
 }
 
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
@@ -945,7 +987,117 @@ impl WaylandWindowStatePtr {
         state.children.values().any(|&blocking| blocking)
     }
 
+    // PHOENIX PATCH (hide window)
+    fn is_hidden(&self) -> bool {
+        matches!(
+            self.state.borrow().surface_state,
+            WaylandSurfaceState::Hidden
+        )
+    }
+
+    fn unmap(&self) {
+        self.unmap_popups();
+
+        let mut state = self.state.borrow_mut();
+        if let Some(renderer) = &mut state.renderer {
+            renderer.unconfigure_surface();
+        }
+        if let Some(decoration) = state.surface_state.decoration() {
+            decoration.destroy();
+        }
+        state.surface_state.destroy();
+        state.surface_state = WaylandSurfaceState::Hidden;
+        state.surface.attach(None, 0, 0);
+        state.surface.commit();
+        self.frame_loop.set(FrameLoop::Unconfigured);
+        self.scheduled_frame_at.set(None);
+        state.pending_frame_callback = None;
+        state.in_progress_configure = None;
+        state.resize_throttle = false;
+        state.visibility = WindowVisibility::Hidden;
+    }
+
+    fn unmap_popups(&self) {
+        let state = self.state.borrow();
+        let Some(client) = state.client.try_get_client() else {
+            return;
+        };
+        let children = state.children.keys().cloned().collect::<Vec<_>>();
+        let executor = state.globals.executor.clone();
+        drop(state);
+
+        for child in children {
+            let window = get_window(&mut client.borrow_mut(), &child);
+            let Some(child) = window else {
+                continue;
+            };
+            if !matches!(
+                child.state.borrow().surface_state,
+                WaylandSurfaceState::Popup(_)
+            ) {
+                continue;
+            }
+            child.unmap();
+            executor.spawn(async move { child.close() }).detach();
+        }
+    }
+
+    fn report_visibility_later(&self) {
+        let this = self.clone();
+        let executor = self.state.borrow().globals.executor.clone();
+        executor
+            .spawn(async move {
+                let visibility = this.state.borrow().visibility;
+                this.report_visibility(visibility);
+            })
+            .detach();
+    }
+
+    fn remap(&self) {
+        let mut state = self.state.borrow_mut();
+        if !matches!(state.surface_state, WaylandSurfaceState::Hidden) {
+            return;
+        }
+        let parent = state.parent.clone();
+        let xdg = create_toplevel(
+            &state.surface,
+            &state.globals,
+            &state.kind,
+            state.min_size,
+            parent.as_ref(),
+        );
+        if let Some(title) = state.title.clone() {
+            xdg.toplevel.set_title(title);
+        }
+        if let Some(app_id) = state.app_id.clone() {
+            xdg.toplevel.set_app_id(app_id);
+        }
+        if let Some(renderer) = &state.renderer {
+            let max_texture_size = renderer.max_texture_size() as i32;
+            xdg.toplevel
+                .set_max_size(max_texture_size, max_texture_size);
+        }
+        if state.maximized {
+            xdg.toplevel.set_maximized();
+        }
+        if state.fullscreen {
+            xdg.toplevel.set_fullscreen(None);
+        }
+        if let (Some(decoration), Some(requested)) = (&xdg.decoration, state.requested_decorations)
+        {
+            decoration.set_mode(requested.to_xdg());
+        }
+        state.surface_state = WaylandSurfaceState::Xdg(xdg);
+        state.redraw_requested = true;
+        state.presentation = PresentationState::RetryBeforeFirstPresent;
+        apply_input_region(&state);
+        state.surface.commit();
+    }
+
     pub fn frame(&self, signal_at: Option<Instant>, signal_source: FrameRequestSource) {
+        if self.is_hidden() {
+            return;
+        }
         self.frame_loop.set(FrameLoop::Ticking);
         let mut state = self.state.borrow_mut();
         state.resize_throttle = false;
@@ -976,7 +1128,10 @@ impl WaylandWindowStatePtr {
         let mut state = self.state.borrow_mut();
 
         let frame_loop = self.frame_loop.get();
-        if frame_loop == FrameLoop::AwaitingCallback {
+        if matches!(
+            frame_loop,
+            FrameLoop::AwaitingCallback | FrameLoop::Unconfigured
+        ) {
             return;
         }
 
@@ -1096,6 +1251,9 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn handle_xdg_surface_event(&self, event: xdg_surface::Event) {
+        if self.is_hidden() {
+            return;
+        }
         if let xdg_surface::Event::Configure { serial } = event {
             {
                 let mut state = self.state.borrow_mut();
@@ -1443,6 +1601,9 @@ impl WaylandWindowStatePtr {
             }
             wl_surface::Event::Leave { output } => {
                 state.outputs.remove(&output.id());
+                if matches!(state.surface_state, WaylandSurfaceState::Hidden) {
+                    return;
+                }
 
                 let previous_display = state.display.as_ref().map(|(id, _)| id.clone());
                 let scale = state.primary_output_scale();
@@ -1901,9 +2062,11 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn set_title(&mut self, title: &str) {
-        if let Some(toplevel) = self.borrow().surface_state.toplevel() {
+        let mut state = self.borrow_mut();
+        if let Some(toplevel) = state.surface_state.toplevel() {
             toplevel.set_title(title.to_string());
         }
+        state.title = Some(title.to_string());
     }
 
     fn set_app_id(&mut self, app_id: &str) {
@@ -1936,6 +2099,26 @@ impl PlatformWindow for WaylandWindow {
             .borrow()
             .as_ref()
             .is_some_and(|ctx| ctx.supports_dual_source_blending())
+    }
+
+    // PHOENIX PATCH (hide window)
+    fn can_hide(&self) -> bool {
+        matches!(
+            self.borrow().surface_state,
+            WaylandSurfaceState::Xdg(_) | WaylandSurfaceState::Hidden
+        )
+    }
+
+    fn hide(&self) {
+        if !matches!(self.borrow().surface_state, WaylandSurfaceState::Xdg(_)) {
+            return;
+        }
+        self.0.unmap();
+        self.0.report_visibility_later();
+    }
+
+    fn show(&self) {
+        self.0.remap();
     }
 
     fn minimize(&self) {
@@ -2024,21 +2207,18 @@ impl PlatformWindow for WaylandWindow {
     fn draw(&self, scene: &Scene) {
         let mut state = self.borrow_mut();
         let state = &mut *state;
+        // PHOENIX PATCH (hide window)
+        if matches!(state.surface_state, WaylandSurfaceState::Hidden)
+            || self.0.frame_loop.get() == FrameLoop::Unconfigured
+        {
+            return;
+        }
         let Some(renderer) = &mut state.renderer else {
             return;
         };
 
         if renderer.device_lost() {
-            let raw_window = RawWindow {
-                window: state.surface.id().as_ptr().cast::<std::ffi::c_void>(),
-                display: state
-                    .surface
-                    .backend()
-                    .upgrade()
-                    .unwrap()
-                    .display_ptr()
-                    .cast::<std::ffi::c_void>(),
-            };
+            let raw_window = raw_window(&state.surface);
             match renderer.recover(&raw_window) {
                 Ok(()) => {}
                 Err(err) => {
@@ -2046,6 +2226,15 @@ impl PlatformWindow for WaylandWindow {
                 }
             }
 
+            state.redraw_requested = true;
+            return;
+        }
+
+        // PHOENIX PATCH (hide window)
+        if renderer.surface_released()
+            && let Err(err) = renderer.restore_surface(&raw_window(&state.surface))
+        {
+            log::warn!("surface restore failed, will retry on next frame: {err}");
             state.redraw_requested = true;
             return;
         }
@@ -2145,30 +2334,9 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        let state = self.borrow();
-        match region {
-            // No region means the whole surface receives input.
-            None => state.surface.set_input_region(None),
-            // A region restricts input to its rectangles. An empty region
-            // receives no input at all.
-            Some(rects) => {
-                let wl_region = state
-                    .globals
-                    .compositor
-                    .create_region(&state.globals.qh, ());
-                for rect in rects {
-                    let rect = rect.map(|pixels| f32::from(pixels) as i32);
-                    wl_region.add(
-                        rect.origin.x,
-                        rect.origin.y,
-                        rect.size.width,
-                        rect.size.height,
-                    );
-                }
-                state.surface.set_input_region(Some(&wl_region));
-                wl_region.destroy();
-            }
-        }
+        let mut state = self.borrow_mut();
+        state.input_region = region.map(<[_]>::to_vec);
+        apply_input_region(&state);
 
         // Commit so the new input region applies immediately. Otherwise it
         // waits for the next frame, which could be the very click we want to
@@ -2188,6 +2356,11 @@ impl PlatformWindow for WaylandWindow {
 
     fn request_decorations(&self, decorations: WindowDecorations) {
         let mut state = self.borrow_mut();
+        // PHOENIX PATCH (hide window)
+        state.requested_decorations = Some(decorations);
+        if matches!(state.surface_state, WaylandSurfaceState::Hidden) {
+            return;
+        }
         match state.surface_state.decoration().as_ref() {
             Some(decoration) => {
                 decoration.set_mode(decorations.to_xdg());
@@ -2432,6 +2605,32 @@ mod rounded_rect_tests {
         for dimensions in [size(0, 10), size(10, 0), size(-1, 10), size(10, -1)] {
             let area = Bounds::new(point(10, 20), dimensions);
             assert!(rectangles(area, Corners::all(px(4.0))).is_empty());
+        }
+    }
+}
+
+fn apply_input_region(state: &WaylandWindowState) {
+    match &state.input_region {
+        // No region means the whole surface receives input.
+        None => state.surface.set_input_region(None),
+        // A region restricts input to its rectangles. An empty region
+        // receives no input at all.
+        Some(rects) => {
+            let wl_region = state
+                .globals
+                .compositor
+                .create_region(&state.globals.qh, ());
+            for rect in rects {
+                let rect = rect.map(|pixels| f32::from(pixels) as i32);
+                wl_region.add(
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                );
+            }
+            state.surface.set_input_region(Some(&wl_region));
+            wl_region.destroy();
         }
     }
 }

@@ -25,7 +25,7 @@ CSS: ~/discord-phoenix-ref/current-client/css/300559.*.css. Dump: vanilla-guild-
 | Windows buttons | Electron `frame: false` on win32, `winButton_` | min / max-restore / close | native caption actions | `cfg!(windows)`: buttons always drawn, each one is a `WindowControlArea` (`HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE`), so gpui-pre-windows minimizes, toggles maximize and restore, and posts `WM_CLOSE` (tray rule in `on_window_should_close`); free bar = `WindowControlArea::Drag` (`HTCAPTION`). `Window::zoom_window` only maximizes on Windows, so it is not used there | ✅ code / ⚠ not run on Windows here (#14) |
 
 State coverage: default, hover, active (min/max), close hover. No focus/tooltip on window buttons in the client.
-| close button | client "Minimize to tray" (default on) | behaviour | hide to tray | title_bar win-close and the window manager close → `tray::close_to_tray` hides the window when the tray is up; tray.rs SNI Open/Quit | ✅ X11 (run under xfwm4 in mock mode) / ⚠ Wayland still minimises: see "Hide to tray" below |
+| close button | client "Minimize to tray" (default on) | behaviour | hide to tray | title_bar win-close and the window manager close → `tray::close_to_tray` hides the window when the tray is up; tray.rs SNI Open/Quit | ✅ X11 (xfwm4) and Wayland (weston 10), mock mode; KWin and Mutter not tried: see "Hide to tray" below |
 
 ## System tray (`tray.rs`)
 
@@ -54,8 +54,12 @@ The client hides its window (`BrowserWindow.hide()`) when "Minimize to tray" is 
 * **Lost tray:** the tray thread follows the watcher's bus name and its host registration. Without one the
   close button quits again; after 5 s hidden windows are shown, and the item registers again when the
   watcher comes back.
-* **Wayland:** still minimises. GPUI has no unmap and remap for an `xdg_toplevel` yet (null buffer,
-  commit, then a new initial configure).
+* **Wayland:** the role objects (decoration, `xdg_toplevel`, `xdg_surface`) are destroyed and a null
+  buffer committed; showing creates them again on the same `wl_surface` (`gpui-patches.md` section 42).
+  The compositor chooses the position again. Run on 2026-12-29 under weston 10 (desktop-shell, x11
+  backend on a private Xvfb) and the fake watcher: draft, focus, scroll, maximized or windowed size kept,
+  quit while hidden, no protocol error. KWin and Mutter were not tried, and weston 10 has no
+  `xdg_activation`.
 * **macOS:** minimises. **Windows:** GPUI hides and shows, but Phoenix has no tray there, so the close
   button does not use it.
 
