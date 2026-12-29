@@ -1907,7 +1907,7 @@ impl Backend for MockBackend {
                 "messages": {"quest_name": "Phoenix", "game_title": "Ferris Quest", "game_publisher": "Phoenix"},
                 "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700, "messages": {"name": "700 Orbs"}}]},
                 "task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 900}}}},
-                "user_status": {"enrolled_at": "2026-11-20T00:00:00+00:00", "completed_at": null, "claimed_at": null, "dismissed_quest_content": 0,
+                "user_status": {"enrolled_at": "2026-11-20T00:00:00+00:00", "completed_at": (p >= 1.).then_some("2026-11-21T00:00:00+00:00"), "claimed_at": null, "dismissed_quest_content": 0,
                 "progress": {"PLAY_ON_DESKTOP": {"value": 900. * p}}}}]})
         });
         Box::pin(async move { Ok(v) })
@@ -1924,7 +1924,7 @@ impl Backend for MockBackend {
                 "messages": {"quest_name": "Phoenix", "game_title": "Ferris Quest", "game_publisher": "Phoenix"},
                 "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700, "messages": {"name": "700 Orbs"}}]},
                 "task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 900}}}}},
-                "user_status": {"quest_id": "1", "enrolled_at": "2026-11-20T00:00:00+00:00", "completed_at": null, "claimed_at": null, "dismissed_quest_content": 0,
+                "user_status": {"quest_id": "1", "enrolled_at": "2026-11-20T00:00:00+00:00", "completed_at": (p >= 1.).then_some("2026-11-21T00:00:00+00:00"), "claimed_at": null, "dismissed_quest_content": 0,
                 "progress": {"PLAY_ON_DESKTOP": {"value": 900. * p}}}})
         });
         Box::pin(async move { Ok(v.or(enrolled).unwrap_or(serde_json::Value::Null)) })

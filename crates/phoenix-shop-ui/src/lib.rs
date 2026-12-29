@@ -1,6 +1,7 @@
 pub mod buy;
 pub mod catalog;
 pub mod collection;
+mod confetti;
 pub mod daily;
 pub mod flair;
 pub mod game_shop;
