@@ -34,7 +34,7 @@ pub use profile_edit::bodies as profile_edit_bodies;
 pub mod store;
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -368,72 +368,55 @@ async fn connect_while(inner: Arc<Inner>, token: Secret, remember: bool, wanted:
         phoenix_base::perf::mark("gateway_resume_attempt");
     }
     let (mut gateway, mut rx) = Gateway::spawn(cfg);
-    if let Err(e) = rest.get_me().await {
-        gateway.shutdown();
-        return Err(match e {
-            ApiError::Http(e) => {
-                tracing_warn(&format!("Discord unreachable: {e}"));
-                BackendError::offline(phoenix_i18n::t!("login.network_error"))
-            }
-            e if e.is_unauthorized() => {
-                tracing::warn!(status = 401, "session refused by GET /users/@me, gateway stopped");
-                session_refused()
-            }
-            e => {
-                match &e {
-                    ApiError::Api { status, body, .. } => tracing::warn!(status, code = body.code, "GET /users/@me failed, gateway stopped"),
-                    _ => tracing::warn!("GET /users/@me failed, gateway stopped"),
-                }
-                api_err(e)
-            }
-        });
-    }
-    phoenix_base::perf::span("rest_get_me", t0);
+    let mut early = None;
     if let (Some(h), Some(identify)) = (hint, identify) {
         let core = tokio::task::spawn_blocking(move || snapshot::take_core(&h)).await.ok().flatten();
         if let Some(snapshot::Core { cache, ready, adapter, .. }) = core {
-            let data = convert::build_ready(&cache, &ready, &adapter.prefs);
-            phoenix_base::perf::span("resume_session_built", t0);
-            if inner.commits.load(std::sync::atomic::Ordering::SeqCst) != commits {
-                gateway.shutdown();
-                return Err(BackendError::superseded());
-            }
-            inner.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            release();
-            return Ok(start_session(&inner, rest, gateway, cache, &ready, adapter, rx, data));
-        }
-        gateway.shutdown();
-        (gateway, rx) = Gateway::spawn(identify);
-    }
-    let cache = Cache::default();
-
-    let ready = tokio::time::timeout(READY_TIMEOUT, async {
-        while let Some(ev) = rx.recv().await {
-            cache.apply(&ev);
-            match ev {
-                GatewayEvent::Ready(r) => {
-                    phoenix_base::perf::span("gateway_ready", t0);
-                    return Ok(r);
+            let held = match await_start(&mut rx, true).await {
+                Ok(held) => held,
+                Err(e) => {
+                    gateway.shutdown();
+                    return Err(e);
                 }
-                GatewayEvent::Fatal { code, reason } => return Err(err(convert::fatal_message(code, &reason))),
-                _ => {}
+            };
+            if matches!(held.back(), Some(GatewayEvent::Resumed)) {
+                let data = convert::build_ready(&cache, &ready, &adapter.prefs);
+                phoenix_base::perf::span("resume_session_built", t0);
+                if inner.commits.load(std::sync::atomic::Ordering::SeqCst) != commits {
+                    gateway.shutdown();
+                    return Err(BackendError::superseded());
+                }
+                inner.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                release();
+                return Ok(start_session(&inner, rest, gateway, cache, &ready, adapter, held, rx, data));
             }
+            early = Some(held);
+        } else {
+            gateway.shutdown();
+            (gateway, rx) = Gateway::spawn(identify);
         }
-        Err(err("Gateway closed before READY."))
-    })
-    .await
-    .map_err(|_| {
-        tracing::warn!(timeout = ?READY_TIMEOUT, "timed out waiting for READY");
-        err("Timed out waiting for Discord.")
-    })
-    .flatten();
-    let ready = match ready {
-        Ok(r) => r,
+    }
+
+    let started = match early {
+        Some(held) => Ok(held),
+        None => await_start(&mut rx, false).await,
+    };
+    let mut held = match started {
+        Ok(held) => held,
         Err(e) => {
             gateway.shutdown();
             return Err(e);
         }
     };
+    let cache = Cache::default();
+    for ev in &held {
+        cache.apply(ev);
+    }
+    let Some(GatewayEvent::Ready(ready)) = held.pop_back() else {
+        gateway.shutdown();
+        return Err(err("Gateway closed before READY."));
+    };
+    phoenix_base::perf::span("gateway_ready", t0);
     let _ = tokio::task::spawn_blocking(snapshot::settle).await;
 
     if !wanted() || (!remember && inner.commits.load(std::sync::atomic::Ordering::SeqCst) != commits) {
@@ -473,11 +456,64 @@ async fn connect_while(inner: Arc<Inner>, token: Secret, remember: bool, wanted:
     phoenix_base::perf::span("ready_built", t0);
     let mut adapter = Adapter::new(ready.user.id, prefs);
     adapter.note_ready_status(&ready);
-    let data = start_session(&inner, rest, gateway, cache, &ready, adapter, rx, data);
+    let data = start_session(&inner, rest, gateway, cache, &ready, adapter, VecDeque::new(), rx, data);
     if let Some(s) = inner.session.lock().clone() {
         self_presence::resend(&s);
     }
     Ok(data)
+}
+
+async fn await_start(rx: &mut UnboundedReceiver<GatewayEvent>, resuming: bool) -> Result<VecDeque<GatewayEvent>, BackendError> {
+    let mut held = VecDeque::new();
+    let mut connected = false;
+    let unreachable = || {
+        tracing_warn("Discord unreachable");
+        BackendError::offline(phoenix_i18n::t!("login.network_error"))
+    };
+    let decided = tokio::time::timeout(READY_TIMEOUT, async {
+        while let Some(ev) = rx.recv().await {
+            match &ev {
+                GatewayEvent::Ready(_) => {
+                    held.push_back(ev);
+                    return Ok(());
+                }
+                GatewayEvent::Resumed if resuming => {
+                    held.push_back(ev);
+                    return Ok(());
+                }
+                GatewayEvent::Fatal { code, reason } => {
+                    if *code == 4004 {
+                        tracing::warn!(status = 4004, "session refused by the gateway");
+                    }
+                    return Err(err(convert::fatal_message(*code, reason)));
+                }
+                GatewayEvent::Connected { .. } => connected = true,
+                GatewayEvent::Reconnecting { attempt, .. } if *attempt >= 2 => return Err(unreachable()),
+                _ => {}
+            }
+            held.push_back(ev);
+        }
+        Err(if connected { err("Gateway closed before READY.") } else { unreachable() })
+    })
+    .await;
+    match decided {
+        Ok(res) => res.map(|()| held),
+        Err(_) => {
+            tracing::warn!(timeout = ?READY_TIMEOUT, "timed out waiting for READY");
+            Err(if connected { err("Timed out waiting for Discord.") } else { unreachable() })
+        }
+    }
+}
+
+async fn forget_token(inner: &Arc<Inner>, token: Secret) -> bool {
+    let cleared = store_op(&inner.store, move |s| {
+        if !s.load()?.is_some_and(|t| t.expose() == token.expose()) {
+            return Ok(false);
+        }
+        s.clear().map(|()| true)
+    })
+    .await;
+    cleared == Ok(true)
 }
 
 async fn replace_session(inner: &Arc<Inner>) {
@@ -505,6 +541,7 @@ fn start_session(
     cache: Cache,
     ready: &api_ready::Ready,
     adapter: Adapter,
+    held: VecDeque<GatewayEvent>,
     rx: UnboundedReceiver<GatewayEvent>,
     data: ReadyData,
 ) -> ReadyData {
@@ -548,7 +585,7 @@ fn start_session(
         convert::voice_flag_events(&session.cache, Some(g.id)).into_iter().for_each(|e| inner.emit(e));
     }
     history::warm_recent(inner, &session);
-    tokio::spawn(pump(inner.clone(), session, rx));
+    tokio::spawn(pump(inner.clone(), session, held, rx));
     data
 }
 
@@ -619,10 +656,10 @@ fn ui_only(ev: &GatewayEvent) -> bool {
     matches!(ev, GatewayEvent::PresenceUpdate(_) | GatewayEvent::GuildMemberListUpdate(_) | GatewayEvent::TypingStart(_) | GatewayEvent::HeartbeatAck { .. })
 }
 
-async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<GatewayEvent>) {
-    let mut derived = std::collections::VecDeque::new();
+async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut held: VecDeque<GatewayEvent>, mut rx: UnboundedReceiver<GatewayEvent>) {
+    let mut derived = VecDeque::new();
     loop {
-        let ev = match derived.pop_front() {
+        let ev = match derived.pop_front().or_else(|| held.pop_front()) {
             Some(ev) => ev,
             None => match rx.recv().await {
                 Some(ev) => ev,
@@ -734,10 +771,21 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
             inner.emit(e);
         }
         if let GatewayEvent::Fatal { code: 4004, .. } = ev {
-            let _ = store_op(&inner.store, |st| st.clear()).await;
+            tracing::warn!(status = 4004, "session refused by the gateway");
+            s.science.shutdown();
+            let commits = inner.commits.load(std::sync::atomic::Ordering::SeqCst);
+            if let Some(token) = s.rest.token()
+                && forget_token(&inner, Secret::new(token)).await
+                && inner.commits.load(std::sync::atomic::Ordering::SeqCst) == commits
+            {
+                forget_cached_account().await;
+            }
         }
         if fatal {
-            inner.session.lock().take();
+            let mut current = inner.session.lock();
+            if current.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &s)) {
+                current.take();
+            }
             return;
         }
         if let Some(t0) = t0 {
@@ -900,17 +948,10 @@ impl Backend for DiscordBackend {
             };
             if let Err(e) = &res
                 && e.0 == session_refused().0
+                && forget_token(&inner, tok).await
+                && !superseded()
             {
-                let cleared = store_op(&inner.store, move |s| {
-                    if !s.load()?.is_some_and(|t| t.expose() == tok.expose()) {
-                        return Ok(false);
-                    }
-                    s.clear().map(|()| true)
-                })
-                .await;
-                if cleared == Ok(true) && !superseded() {
-                    forget_cached_account().await;
-                }
+                forget_cached_account().await;
             }
             if res.is_err() && superseded() {
                 return Err(BackendError::superseded());

@@ -785,6 +785,25 @@ mod trap_tests {
     }
 
     #[gpui::test]
+    fn a_refused_session_goes_back_to_login_with_its_reason(cx: &mut gpui::TestAppContext) {
+        use super::Screen;
+        use crate::backend::AppEvent;
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                assert!(app.screen == Screen::Main);
+                app.handle_event(AppEvent::Disconnected("refused".into()), cx);
+                assert!(app.screen == Screen::Login);
+                assert_eq!(app.login.error.clone(), Some("refused".into()));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn an_empty_token_is_refused_before_any_request(cx: &mut gpui::TestAppContext) {
         let backend = Arc::new(MockBackend::synchronous());
         cx.update(gpui_component::init);

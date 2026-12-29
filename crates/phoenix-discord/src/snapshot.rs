@@ -458,6 +458,16 @@ pub fn preload() {
     }
 }
 
+#[cfg(test)]
+pub fn preload_here() {
+    let (tx, rx) = mpsc::channel();
+    let (hint_tx, hint_rx) = mpsc::channel();
+    let _ = tx.send(load(true, hint_tx));
+    *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Shared { rx: Some(rx), ..Default::default() });
+    *HINT.lock().unwrap_or_else(|e| e.into_inner()) = Some(hint_rx);
+    FRESH.store(true, Ordering::Relaxed);
+}
+
 pub fn preload_once() {
     if SHARED.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         preload();

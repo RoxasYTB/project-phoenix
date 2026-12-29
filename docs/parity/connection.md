@@ -58,7 +58,7 @@ that is the session reset after 5 failed attempts, and it fades out on the next 
 | stale headers | a late response could set `remaining` back up and let a burst through | within one window `remaining` only goes down | ✅ `stale_responses_do_not_give_back_spent_requests` |
 | user notes | `GET /users/@me/notes/:id` on every profile load (popout, call tiles, own profile) | cached per user with one request in flight (`tokio::sync::OnceCell`), updated by our PUT and by `USER_NOTE_UPDATE`; the client's UserNotesStore keeps notes the same way | ✅ |
 | settings-proto writes | each write does `GET /users/@me/settings-proto/1` then `PATCH` (the client only PATCHes) | writes are now batched and send only the changed fields (`proto_delta`), but each batch still GETs the proto first | ⚠ |
-| start-up `GET /users/@me` | Phoenix checks the token with it before the gateway; the client reads the user from READY | unchanged (token check for the cached-session start) | ⚠ |
+| start-up `GET /users/@me` | Phoenix checked the token with it before the gateway; the client reads the user from READY | not sent: the gateway answers (READY, RESUMED or a 4004 close), a cached session only opens after RESUMED, an unreachable gateway stays an offline error | ✅ `starting_up_never_asks_rest_who_the_user_is`, `an_unreachable_gateway_is_offline_and_keeps_the_token`, `a_cached_session_refused_on_resume_is_forgotten`, `resuming_keeps_every_event_in_order` |
 
 No live CDP capture of the client's network was possible on 26/11 (CDP port closed), so the client side above
 comes from the bundle only.

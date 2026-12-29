@@ -13,7 +13,6 @@ process start> <event> [<duration>ms]` on stderr:
 |---|---|
 | `main_window_opened`, `first_frame` | app start → window built / first frame (app binary only) |
 | `connect_start` | token loaded from the keyring, connect begins |
-| `rest_get_me` | token check (GET /users/@me), from `connect_start` |
 | `gateway_ready` | `connect_start` → READY parsed |
 | `ready_built` | `connect_start` → READY converted to UI data |
 | `snapshot_loaded` / `snapshot_applied` | READY snapshot read from disk / drawn |
