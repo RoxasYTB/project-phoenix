@@ -33,6 +33,7 @@ pub mod subscriptions;
 pub use profile_edit::bodies as profile_edit_bodies;
 pub mod store;
 
+use phoenix_backend::types::auth::WebauthnFailure;
 use std::{
     collections::{HashSet, VecDeque},
     sync::Arc,
@@ -194,6 +195,8 @@ struct Inner {
     mfa_instance: Mutex<Option<String>>,
     mfa_opts: Mutex<phoenix_backend::types::auth::MfaOptions>,
     mfa_webauthn: Mutex<Option<String>>,
+    key_cancel: Mutex<Arc<std::sync::atomic::AtomicBool>>,
+    key_lane: Arc<Mutex<()>>,
     suspended_token: Mutex<Option<Secret>>,
     remote_auth: Mutex<Option<tokio::task::AbortHandle>>,
     pre_rest: Mutex<Option<RestClient>>,
@@ -273,6 +276,8 @@ impl DiscordBackend {
                 mfa_instance: Mutex::new(None),
                 mfa_opts: Mutex::new(Default::default()),
                 mfa_webauthn: Mutex::new(None),
+                key_cancel: Default::default(),
+                key_lane: Default::default(),
                 suspended_token: Mutex::new(None),
                 remote_auth: Mutex::new(None),
                 pre_rest: Mutex::new(None),
@@ -1000,6 +1005,15 @@ impl Backend for DiscordBackend {
         self.inner.mfa_ticket.lock().take();
         self.inner.mfa_instance.lock().take();
         self.inner.mfa_webauthn.lock().take();
+        self.webauthn_cancel();
+    }
+
+    fn webauthn_assert(&self, pin: Option<String>, _window: Option<isize>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, WebauthnFailure>> + Send + 'static>> {
+        self.webauthn_impl(pin)
+    }
+
+    fn webauthn_cancel(&self) {
+        self.inner.key_cancel.lock().store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn remote_auth(&self) -> Option<BoxFuture<ReadyData>> {
@@ -1451,6 +1465,7 @@ impl Backend for DiscordBackend {
             inner.mfa_ticket.lock().take();
             inner.mfa_instance.lock().take();
             inner.mfa_webauthn.lock().take();
+            inner.key_cancel.lock().store(true, std::sync::atomic::Ordering::SeqCst);
             inner.suspended_token.lock().take();
             inner.pre_rest.lock().take();
             let session = inner.session.lock().take();

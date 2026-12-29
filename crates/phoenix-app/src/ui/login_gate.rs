@@ -169,7 +169,7 @@ mod tests {
         let generic = phoenix_i18n::t!("login_mfa.error_generic");
         for (who, key, methods) in [
             ("key@phoenix.demo", "login_mfa.key_unsupported", 1),
-            ("key-pin@phoenix.demo", "login_mfa.key_pin_required", 4),
+            ("key-offline@phoenix.demo", "login.network_error", 1),
             ("key-denied@phoenix.demo", "login_mfa.key_refused_because", 3),
         ] {
             let (_, window) = window_for(who, cx);
@@ -193,6 +193,87 @@ mod tests {
                 })
                 .unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn a_security_key_pin_is_masked_counted_and_never_kept(cx: &mut gpui::TestAppContext) {
+        use phoenix_backend::types::auth::MfaSlide;
+        let (_, window) = window_for("key-pin@phoenix.demo", cx);
+        act(window, cx, LoginAction::MfaWebauthn);
+        window
+            .update(cx, |app, window, cx| {
+                let flow = &app.login_ui.mfa;
+                assert_eq!((flow.slide, flow.pin_left, flow.error.clone()), (MfaSlide::KeyPin, Some(8), None));
+                crate::auth::sync(app, window, cx);
+                app.login.mfa.update(cx, |s, cx| s.set_value("0000", window, cx));
+                crate::auth::submit_mfa(app, cx);
+                crate::auth::sync(app, window, cx);
+                assert!(app.login.mfa.read(cx).value().is_empty());
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                let flow = &app.login_ui.mfa;
+                assert_eq!(flow.slide, MfaSlide::KeyPin);
+                assert!(!flow.submitting);
+                assert_eq!(flow.error.clone().unwrap(), phoenix_i18n::t!("login_mfa.key_pin_invalid", count = 7));
+                app.login.mfa.update(cx, |s, cx| s.set_value("1234", window, cx));
+                crate::auth::submit_mfa(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window.update(cx, |app, _, _| assert!(app.screen == crate::app::Screen::Main)).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failure_after_a_correct_pin_offers_retry_and_other_ways(cx: &mut gpui::TestAppContext) {
+        use phoenix_backend::types::auth::MfaSlide;
+        for (who, key) in [("key-pin-offline@phoenix.demo", "login.network_error"), ("key-pin-denied@phoenix.demo", "login_mfa.key_refused_because")] {
+            let (_, window) = window_for(who, cx);
+            act(window, cx, LoginAction::MfaWebauthn);
+            window
+                .update(cx, |app, window, cx| {
+                    assert_eq!(app.login_ui.mfa.slide, MfaSlide::KeyPin, "{who}");
+                    crate::auth::sync(app, window, cx);
+                    app.login.mfa.update(cx, |s, cx| s.set_value("1234", window, cx));
+                    crate::auth::submit_mfa(app, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |app, window, cx| {
+                    crate::auth::sync(app, window, cx);
+                    let flow = &app.login_ui.mfa;
+                    assert_eq!(flow.slide, MfaSlide::Webauthn, "{who}");
+                    assert!(flow.key_failed && !flow.submitting && app.login.mfa_step);
+                    assert_eq!(flow.error.clone().unwrap(), phoenix_i18n::t!(key, message = "Invalid security key"));
+                    assert_eq!(flow.methods.len(), 2);
+                    assert!(app.login.mfa.read(cx).value().is_empty());
+                })
+                .unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn an_expired_ticket_goes_back_to_the_password(cx: &mut gpui::TestAppContext) {
+        let (_, window) = window_for("key-expired@phoenix.demo", cx);
+        act(window, cx, LoginAction::MfaWebauthn);
+        window
+            .update(cx, |app, _, _| {
+                assert!(!app.login.mfa_step);
+                assert_eq!(app.login.error.clone(), Some(phoenix_i18n::t!("login_mfa.ticket_expired")));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn the_passkey_link_explains_the_other_way(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        act(window, cx, LoginAction::Passkey);
+        window.update(cx, |app, _, _| assert!(app.login_ui.passkey_note)).unwrap();
     }
 
     #[gpui::test]

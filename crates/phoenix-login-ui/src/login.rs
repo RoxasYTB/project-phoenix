@@ -416,6 +416,20 @@ fn qr_body(text: SharedString) -> impl IntoElement {
         .child(styled)
 }
 
+fn passkey_note() -> impl IntoElement {
+    let text = phoenix_i18n::t!("login.passkey_unavailable");
+    phoenix_ui_kit::a11y::announce_changed("qr-passkey-note", Some(&text));
+    let spoken = text.clone();
+    phoenix_ui_kit::a11y::named(div().id("qr-passkey-note"), gpui::Role::Alert, || spoken)
+        .tag(|| "qr-passkey-note".into())
+        .w_full()
+        .text_size(z(14.))
+        .line_height(z(18.))
+        .text_color(c(tok(idx::TEXT_DEFAULT)))
+        .text_center()
+        .child(text)
+}
+
 fn qr_box(inner: AnyElement) -> impl IntoElement {
     phoenix_ui_kit::a11y::named(div().id("qr-image"), gpui::Role::Image, || phoenix_i18n::t!("login.qr_title"))
         .tag(|| "qr-box".into())
@@ -460,7 +474,14 @@ pub fn qr_panel<H: LoginHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement 
             col.child(qr_box(inner))
                 .child(qr_heading(phoenix_i18n::t!("login.qr_title")))
                 .child(qr_body(phoenix_i18n::t!("login.qr_hint")))
-                .child(div().p(z(8.)).flex().justify_center().child(text_link("qr-passkey", phoenix_i18n::t!("login.passkey")).tag(|| "qr-passkey".into())))
+                .child(
+                    div().p(z(8.)).flex().justify_center().child(
+                        text_link("qr-passkey", phoenix_i18n::t!("login.passkey"))
+                            .tag(|| "qr-passkey".into())
+                            .on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Passkey, w, cx))),
+                    ),
+                )
+                .children(app.login_ui().passkey_note.then(passkey_note))
         }
     }
 }

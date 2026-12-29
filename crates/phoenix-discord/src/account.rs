@@ -3,7 +3,15 @@ use phoenix_api::{
     rest::settings::{self as api_settings, PreloadedUserSettings, SettingChange, Theme},
 };
 
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
 use super::*;
+use phoenix_backend::types::auth::WebauthnFailure;
+use zeroize::Zeroizing;
 use phoenix_theme::Density;
 use phoenix_backend::types::auth::BirthdayFailure;
 use phoenix_backend::types::auth::MfaMethod;
@@ -165,10 +173,35 @@ fn suspended_client(inner: &Inner) -> Result<(Secret, RestClient), BackendError>
     Ok((token, RestClient::with_base(None, inner.props.clone(), inner.api_base.clone()).without_retries()))
 }
 
+fn key_failure(e: phoenix_webauthn::Error) -> WebauthnFailure {
+    use phoenix_webauthn::Error as Key;
+    match e {
+        Key::Unsupported => WebauthnFailure::Unsupported,
+        Key::NoDevice => WebauthnFailure::NoDevice,
+        Key::NoAnswer => WebauthnFailure::NoAnswer,
+        Key::NoAccess => WebauthnFailure::NoAccess,
+        Key::NoCredential => WebauthnFailure::NoCredential,
+        Key::PinRequired(left) => WebauthnFailure::PinRequired(left),
+        Key::PinNotSet => WebauthnFailure::PinNotSet,
+        Key::PinInvalid(left) => WebauthnFailure::PinInvalid(left),
+        Key::PinBlocked => WebauthnFailure::PinBlocked,
+        Key::PinUnplug => WebauthnFailure::PinUnplug,
+        Key::Timeout => WebauthnFailure::Timeout,
+        Key::Cancelled => WebauthnFailure::Cancelled,
+        Key::Other => WebauthnFailure::Other,
+    }
+}
+
+const INVALID_TICKET: u32 = 60006;
+
 fn mfa_err(e: ApiError) -> BackendError {
     match &e {
-        ApiError::CaptchaRequired { .. } | ApiError::RateLimited { .. } => api_err(e),
+        ApiError::RateLimited { .. } => BackendError::rate_limited(api_err(e)),
+        ApiError::CaptchaRequired { .. } => api_err(e),
+        ApiError::Api { body, .. } if body.code == INVALID_TICKET => BackendError::expired_ticket(&body.message),
+        ApiError::Api { status: 400..=499, body, .. } if !body.message.is_empty() => BackendError::rejected(&body.message),
         ApiError::Api { body, .. } if !body.message.is_empty() => err(body.message.clone()),
+        ApiError::Http(_) => BackendError::offline(phoenix_i18n::t!("login.network_error")),
         _ => err(phoenix_i18n::t!("login_mfa.error_generic").to_string()),
     }
 }
@@ -372,6 +405,23 @@ impl DiscordBackend {
             inner.mfa_webauthn.lock().take();
             connect(inner, Secret::new(token), true).await
         })
+    }
+
+    pub(super) fn webauthn_impl(&self, pin: Option<String>) -> Pin<Box<dyn Future<Output = Result<String, WebauthnFailure>> + Send + 'static>> {
+        let pin = pin.map(Zeroizing::new);
+        let Some(challenge) = self.inner.mfa_webauthn.lock().clone() else {
+            return Box::pin(async { Err(WebauthnFailure::Other) });
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        std::mem::replace(&mut *self.inner.key_cancel.lock(), cancel.clone()).store(true, Ordering::SeqCst);
+        let lane = self.inner.key_lane.clone();
+        let (done, wait) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _one_at_a_time = lane.lock();
+            let pin = pin.as_ref().map(|p| p.as_str());
+            let _ = done.send(phoenix_webauthn::sign_in(&challenge, pin, &cancel).map_err(key_failure));
+        });
+        Box::pin(async move { wait.await.unwrap_or(Err(WebauthnFailure::Other)) })
     }
 
     pub(super) fn authorize_ip_impl(&self, login: String, code: String) -> BoxFuture<()> {
@@ -980,11 +1030,14 @@ mod mfa_tests {
 
     #[test]
     fn login_mfa_errors_show_what_the_client_shows() {
-        assert_eq!(mfa_err(api(400, 60008, "Invalid two-factor code")).0, "Invalid two-factor code");
-        assert_eq!(mfa_err(api(400, 60006, "Invalid two-factor auth ticket")).0, "Invalid two-factor auth ticket");
+        let refused = mfa_err(api(400, 60008, "Invalid two-factor code"));
+        assert!(refused.is_rejected());
+        assert_eq!(refused.user_message(), "Invalid two-factor code");
+        assert!(mfa_err(api(400, 60006, "Invalid two-factor auth ticket")).is_expired_ticket());
+        assert!(!mfa_err(api(500, 0, "boom")).is_rejected());
         assert_eq!(mfa_err(api(401, 0, "")).0, phoenix_i18n::t!("login_mfa.error_generic").to_string());
         let limited = mfa_err(ApiError::RateLimited { retry_after: std::time::Duration::from_secs(30), global: false });
-        assert!(limited.0.contains("30"));
+        assert!(limited.is_rate_limited() && limited.0.contains("30"));
         let captcha = mfa_err(ApiError::CaptchaRequired { sitekey: None, body: Box::default() });
         assert!(captcha.0.contains("captcha"));
     }

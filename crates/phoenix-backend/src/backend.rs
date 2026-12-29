@@ -27,6 +27,7 @@ const FIELDS: &str = "\u{2}fields\u{2}";
 const ACCOUNT: &str = "\u{3}account\u{3}";
 const OFFLINE: &str = "\u{4}offline\u{4}";
 const RATE_LIMITED: &str = "\u{5}rate-limited\u{5}";
+const TICKET_EXPIRED: &str = "\u{7}ticket-expired\u{7}";
 const SUPERSEDED: &str = "\u{6}superseded\u{6}";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +177,12 @@ impl BackendError {
     pub fn is_rate_limited(&self) -> bool {
         self.0.starts_with(RATE_LIMITED)
     }
+    pub fn expired_ticket(msg: impl std::fmt::Display) -> Self {
+        Self(format!("{TICKET_EXPIRED}{msg}"))
+    }
+    pub fn is_expired_ticket(&self) -> bool {
+        self.0.starts_with(TICKET_EXPIRED)
+    }
     pub fn superseded() -> Self {
         Self(SUPERSEDED.to_owned())
     }
@@ -189,7 +196,7 @@ impl BackendError {
         self.0.starts_with(OFFLINE)
     }
     pub fn user_message(&self) -> &str {
-        [OFFLINE, REJECTED, RATE_LIMITED].iter().find_map(|m| self.0.strip_prefix(m)).unwrap_or(&self.0)
+        [OFFLINE, REJECTED, RATE_LIMITED, TICKET_EXPIRED].iter().find_map(|m| self.0.strip_prefix(m)).unwrap_or(&self.0)
     }
 }
 
@@ -457,6 +464,7 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("login_mfa.error_generic").to_string())) })
     }
     fn reset_mfa(&self) {}
+    fn webauthn_cancel(&self) {}
     fn webauthn_assert(&self, _pin: Option<String>, _window: Option<isize>) -> Pin<Box<dyn Future<Output = Result<String, crate::types::auth::WebauthnFailure>> + Send + 'static>> {
         Box::pin(async { Err(crate::types::auth::WebauthnFailure::Unsupported) })
     }

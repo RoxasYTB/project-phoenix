@@ -30,7 +30,9 @@ pub fn end(a: &mut PhoenixApp) {
     a.backend.reset_mfa();
     a.login_ui.qr = crate::auth::QrState::Idle;
     a.login_ui.qr_retry_gen += 1;
-    a.login_ui.mfa = Default::default();
+    let generation = a.login_ui.mfa.generation + 1;
+    a.login_ui.mfa = crate::auth::MfaFlow { generation, ..Default::default() };
+    a.login_ui.passkey_note = false;
     a.login_ui.reveal_password = false;
     a.login.mfa_step = false;
     a.login.account = None;

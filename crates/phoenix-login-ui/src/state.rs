@@ -27,6 +27,8 @@ pub struct MfaFlow {
     pub error: Option<SharedString>,
     pub submitting: bool,
     pub key_failed: bool,
+    pub key_unsupported: bool,
+    pub pin_left: Option<u8>,
     pub sms_phone: Option<SharedString>,
     pub sms_sending: bool,
     pub backup_wait: u8,
@@ -46,14 +48,16 @@ impl MfaFlow {
     }
 
     pub fn enter(&mut self, slide: MfaSlide) {
+        self.pending_input = slide.has_input() || self.slide == MfaSlide::KeyPin;
         self.slide = slide;
         self.error = None;
         self.submitting = false;
         self.key_failed = false;
+        self.key_unsupported = false;
+        self.pin_left = None;
         self.sms_phone = None;
         self.sms_sending = false;
         self.backup_wait = if slide == MfaSlide::Backup { BACKUP_WAIT } else { 0 };
-        self.pending_input = slide.has_input();
         self.generation += 1;
     }
 }
@@ -111,6 +115,7 @@ pub struct LoginUi {
     pub qr_backoff_ms: u64,
     pub qr_retry_gen: u64,
     pub reveal_password: bool,
+    pub passkey_note: bool,
     pub adding: bool,
     pub clear_fields: bool,
     pub logged_out: bool,
@@ -348,6 +353,10 @@ mod tests {
         assert_eq!(MfaSlide::Totp.payload("123456"), Some((MfaMethod::Totp, "123456".into())));
         assert_eq!(MfaSlide::Backup.payload("abcd1234"), None);
         assert_eq!(MfaSlide::Webauthn.payload("x"), None);
+        assert_eq!(MfaSlide::KeyPin.payload("1234"), None);
+        assert!(MfaSlide::KeyPin.can_submit("1234"));
+        assert!(!MfaSlide::KeyPin.can_submit("123"));
+        assert!(!MfaSlide::KeyPin.can_submit(&"1".repeat(64)));
         assert_eq!(clamp_code("123 456", 6).as_deref(), Some("123 45"));
         assert_eq!(clamp_code("123456", 6), None);
         assert_eq!(clamp_code("abcd-1234-x", 11), None);
