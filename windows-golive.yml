@@ -1,0 +1,148 @@
+name: Windows Go Live picker
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  golive:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo build --release --locked -p phoenix-app --bin discord-phoenix
+      - name: Open the picker and check each tab
+        shell: powershell
+        env:
+          PHOENIX_MOCK: "1"
+          PHOENIX_MOCK_AUTOLOGIN: "1"
+          PHX_AGENT: "1"
+        run: |
+         $ErrorActionPreference = 'Stop'
+         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+         Add-Type -Name U -Namespace W -MemberDefinition '
+         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+         [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+         [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);'
+         $null = [W.U]::SetProcessDPIAware()
+         try { $null = Set-DisplayResolution 1920 1080 -Force } catch { "resolution unchanged: $_" }
+         foreach ($h in 'discord.com','gateway.discord.gg','discord.gg','cdn.discordapp.com','media.discordapp.net','discordapp.com') {
+          Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "0.0.0.0 $h`n:: $h"
+         }
+         $null = mkdir proof
+         function Shot($n) {
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object Drawing.Bitmap $b.Width, $b.Height
+          [Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $img.Save("$PWD\proof\$n.png")
+         }
+         function Windows {
+          $c = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
+          [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $c)
+         }
+         function Elements {
+          foreach ($w in Windows) {
+           foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
+            try { $c = $e.Current; [pscustomobject]@{ Name = $c.Name; Type = $c.ControlType.ProgrammaticName.Substring(12); Rect = $c.BoundingRectangle } } catch {}
+           }
+          }
+         }
+         function Find($name, $type = '.', $tries = 60) {
+          while ($tries--) {
+           $hit = Elements | ? { $_.Name -match $name -and $_.Type -match $type } | Select -First 1
+           if ($hit) { return $hit }
+           sleep 1
+          }
+         }
+         function Need($name, $type = '.') {
+          $hit = Find $name $type
+          if (!$hit) { throw "not in the accessibility tree: $name ($type)" }
+          $hit
+         }
+         function Click($el) {
+          $r = $el.Rect
+          $null = [W.U]::SetCursorPos($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
+          sleep -m 300
+          [W.U]::mouse_event(2, 0, 0, 0, 0)
+          sleep -m 80
+          [W.U]::mouse_event(4, 0, 0, 0, 0)
+          sleep 2
+         }
+         function Options { Elements | ? Type -eq 'ListItem' | % Name }
+         function Dump($n) { Elements | % { "$($_.Type) | $($_.Name)" } | Set-Content -Encoding utf8 "proof\$n-tree.txt" }
+         function Log($m) { $m | Tee-Object -Append proof\result.txt }
+         function Record($tab) {
+          Shot $tab
+          Dump $tab
+          Log "$tab options: $(@(Options) -join '; ')"
+         }
+         
+         $marker = 'phoenix-golive-marker'
+         Set-Content "$env:TEMP\$marker.txt" 'Go Live test window'
+         Start-Process notepad "$env:TEMP\$marker.txt"
+         sleep 5
+         $app = Start-Process target\release\discord-phoenix.exe 'discord://-/channels/100/1006' -PassThru -RedirectStandardError proof\stderr.log
+         try {
+          sleep 20
+          if ($app.HasExited) { throw "the app exited with code $($app.ExitCode)" }
+          $w = Windows | sort { $_.Current.BoundingRectangle.Width } | Select -Last 1
+          if (!$w) { throw 'no app window' }
+          $null = [W.U]::ShowWindow([IntPtr]$w.Current.NativeWindowHandle, 3)
+         
+          $lounge = Find '^Lounge \(voice channel\)' '.' 20
+          if (!$lounge) {
+           Click (Need 'Rust Programming')
+           $lounge = Need '^Lounge \(voice channel\)'
+          }
+          Click $lounge
+          Shot 'joined'
+          Click (Need '^Share Your Screen$' 'Button')
+         
+          $null = Need '^Applications$' 'TabItem'
+          $null = Need $marker 'ListItem'
+          Record 'applications'
+         
+          Click (Need '^Screens$' 'TabItem')
+          $null = Need '^Screen \d+$' 'ListItem'
+          if (@(Options) -match $marker) { throw 'a window is listed under Screens' }
+          Record 'screens'
+         
+          Click (Need '^Devices$' 'TabItem')
+          sleep 5
+          if (@(Options) -match "$marker|^Screen \d+$") { throw 'Devices still lists windows or screens' }
+          Record 'devices'
+          Log 'PASS picker open, notepad and screens listed, three tabs captured'
+         } catch {
+          Log "FAIL $_"
+          Shot 'failure'
+          Dump 'failure'
+          throw
+         } finally {
+          if (!$app.HasExited) { Stop-Process $app.Id -Force }
+         }
+      - name: Collect and summarize
+        if: always()
+        shell: bash
+        run: |
+         mkdir -p proof
+         find "$(cygpath "$LOCALAPPDATA")" -name phoenix.log -exec cp {} proof/ \; || true
+         {
+          echo "## Go Live on Windows, ${{ job.status }}, $GITHUB_SHA"
+          cat proof/result.txt || true
+         } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-golive-proof
+          path: proof/
+          if-no-files-found: warn
+          retention-days: 30
