@@ -60,6 +60,7 @@ pub mod paths {
 }
 pub use phoenix_base::perf;
 pub use phoenix_base::prefs;
+pub use phoenix_base::web_client;
 pub mod presence;
 pub use phoenix_text::richtext;
 pub use phoenix_model::saved_accounts;

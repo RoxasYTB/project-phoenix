@@ -40,14 +40,14 @@ Set `PHX_NO_UPDATE_CHECK=1` to skip the GitHub update check entirely (local buil
 All user paths go through a single entry point: `phoenix_api::paths` (re-exported in the app as `phoenix_app::paths`). No module reads `HOME`, `XDG_*`, `APPDATA` or `LOCALAPPDATA` by itself anymore.
 
 - `config_dir()`: `settings.json`, `voice.json`, `voice-hidden-names.txt`, `navigation.txt`, `menu-pins.txt`, `expressions.json`, `sidebar_width`.
-- `cache_dir()`: `icons/`, `fonts/`, `sounds/`, `session/`, `messages/`, `media/`, `build_info.json`.
+- `cache_dir()`: `icons/`, `fonts/`, `sounds/`, `session/`, `messages/`, `media/`, `web-client/` (public files of the web client, downloaded when no installed Discord provides them), `build_info.json`.
 - `home()` and `env_dir()`: discovery of the Discord client (`Cache_Data` cache, `build_info`, tray icons), autostart and the Downloads folder.
 
 Sandbox mode: it is on by default in `cargo test` (`cfg(test)` in both crates, armed before `main` in the `phoenix-app` test binary). It also turns on when `PHOENIX_DATA_DIR` is set, or through a call to `paths::sandbox()`. In this mode:
 - each test thread gets its own `phoenix-sandbox-<pid>-<n>` folder, under `PHOENIX_DATA_DIR` or the temp folder. That folder acts as `HOME` and is deleted when the thread ends;
 - `HOME`, `XDG_*`, `APPDATA`, `PHOENIX_AUTOSTART_DIR` and `PHOENIX_TTS_SINK` are ignored;
 - the keyring is never opened: `load` returns `None`, `save` fails, `clear` does nothing;
-- no `fc-match` (it would read `~/.config/fontconfig`), no `spd-say`, no speech synthesis. Discord icons, fonts and sounds fall back to their built-in defaults, since the Discord cache cannot be found;
+- no `fc-match` (it would read `~/.config/fontconfig`), no `spd-say`, no speech synthesis. Discord icons, fonts and sounds fall back to their built-in defaults, since the Discord cache cannot be found and nothing is downloaded (only the app allows the web client download, never the demo, the tests or offline mode);
 - in tests, `PHOENIX_LOCALE` is ignored: the interface stays in English.
 
 Outside this mode the app behaves the same. One difference: a relative or empty `XDG_CONFIG_HOME`/`XDG_CACHE_HOME` is now ignored, as the XDG spec requires (it used to create files relative to the current folder).

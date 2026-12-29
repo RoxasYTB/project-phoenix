@@ -167,27 +167,56 @@ pub fn read_bytes(entry: &Path) -> Option<Vec<u8>> {
     Some(b.get(start..end)?.to_vec())
 }
 
+const MAX_BODY: usize = 64 * 1024 * 1024;
+
+pub(crate) fn inflate(body: &[u8], max: usize) -> Option<String> {
+    if let Ok(s) = std::str::from_utf8(body) {
+        return (s.len() <= max).then(|| s.to_owned());
+    }
+    let limit = max as u64 + 1;
+    let mut out = Vec::with_capacity((body.len() * 5).min(max));
+    if brotli_decompressor::Decompressor::new(body, 4096).take(limit).read_to_end(&mut out).is_ok() {
+        if out.len() > max {
+            return None;
+        }
+        if let Ok(s) = String::from_utf8(out) {
+            return Some(s);
+        }
+    }
+    let mut out = String::new();
+    flate2::read::GzDecoder::new(body).take(limit).read_to_string(&mut out).ok()?;
+    (out.len() <= max).then_some(out)
+}
+
+pub(crate) fn entry_bytes(name: &str, body: &[u8]) -> Vec<u8> {
+    let key = format!("1/0/https://discord.com/assets/{name}");
+    let mut b = MAGIC.to_vec();
+    b.extend_from_slice(&5u32.to_le_bytes());
+    b.extend_from_slice(&(key.len() as u32).to_le_bytes());
+    b.extend_from_slice(&[0; 8]);
+    b.extend_from_slice(key.as_bytes());
+    b.extend_from_slice(body);
+    b.extend_from_slice(&EOF_MAGIC);
+    b
+}
+
 pub fn read_body(entry: &Path) -> Option<String> {
     let b = std::fs::read(entry).ok()?;
     let kl = u32::from_le_bytes(b.get(12..16)?.try_into().ok()?) as usize;
     let start = 24 + kl;
     let end = find(&b, &EOF_MAGIC, start).unwrap_or(b.len());
-    let body = b.get(start..end)?;
-    if let Ok(s) = std::str::from_utf8(body) {
-        return Some(s.to_owned());
-    }
-    let mut out = Vec::with_capacity(body.len() * 5);
-    if brotli_decompressor::Decompressor::new(body, 4096).read_to_end(&mut out).is_ok()
-        && let Ok(s) = String::from_utf8(out)
-    {
-        return Some(s);
-    }
-    let mut out = String::new();
-    flate2::read::GzDecoder::new(body).read_to_string(&mut out).ok()?;
-    Some(out)
+    inflate(b.get(start..end)?, MAX_BODY)
 }
 
 pub fn discord_caches() -> Vec<PathBuf> {
+    let mut out = native_caches();
+    if let Some(p) = crate::web_client::cache_path().filter(|p| p.is_dir()) {
+        out.push(p);
+    }
+    out
+}
+
+pub fn native_caches() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(h) = crate::paths::home() {
         roots.push(h.join(".config"));
