@@ -1008,8 +1008,8 @@ impl Backend for DiscordBackend {
         self.webauthn_cancel();
     }
 
-    fn webauthn_assert(&self, pin: Option<String>, _window: Option<isize>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, WebauthnFailure>> + Send + 'static>> {
-        self.webauthn_impl(pin)
+    fn webauthn_assert(&self, pin: Option<String>, window: Option<isize>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, WebauthnFailure>> + Send + 'static>> {
+        self.webauthn_impl(pin, window)
     }
 
     fn webauthn_cancel(&self) {

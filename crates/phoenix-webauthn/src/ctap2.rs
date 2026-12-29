@@ -144,5 +144,6 @@ pub(crate) fn get_assertion(channel: &mut Channel, query: Query, deadline: Insta
         authenticator_data: bytes(field(&reply, 2)).ok_or(Error::Other)?,
         signature: bytes(field(&reply, 3)).ok_or(Error::Other)?,
         user_handle: field(&reply, 4).and_then(|u| named(u, "id")).and_then(|v| v.as_bytes().cloned()),
+        attachment: "cross-platform",
     }))
 }

@@ -95,6 +95,7 @@ pub(crate) struct Assertion {
     pub authenticator_data: Vec<u8>,
     pub signature: Vec<u8>,
     pub user_handle: Option<Vec<u8>>,
+    pub attachment: &'static str,
 }
 
 #[derive(Serialize)]
@@ -126,7 +127,7 @@ impl Assertion {
         }
         let id = encode(&self.credential);
         serde_json::to_string(&Code {
-            authenticator_attachment: "cross-platform",
+            authenticator_attachment: self.attachment,
             client_extension_results: Default::default(),
             raw_id: id.clone(),
             id,

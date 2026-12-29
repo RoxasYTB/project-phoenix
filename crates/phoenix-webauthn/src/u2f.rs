@@ -48,7 +48,7 @@ pub(crate) fn sign(channel: &mut Channel, client_data_hash: &[u8; 32], handle: &
             OK if reply.len() > 5 => {
                 let mut authenticator_data = rp_id_hash().to_vec();
                 authenticator_data.extend_from_slice(&reply[..5]);
-                return Ok(Assertion { credential: handle.to_vec(), authenticator_data, signature: reply[5..].to_vec(), user_handle: None });
+                return Ok(Assertion { credential: handle.to_vec(), authenticator_data, signature: reply[5..].to_vec(), user_handle: None, attachment: "cross-platform" });
             }
             CONDITIONS_NOT_SATISFIED => {
                 if cancel.load(Ordering::SeqCst) {

@@ -8353,6 +8353,7 @@ dependencies = [
  "base64 0.23.1",
  "cbc",
  "ciborium",
+ "core-foundation-sys",
  "getrandom 0.3.4",
  "hkdf 0.12.4",
  "hmac 0.12.1",
@@ -8360,6 +8361,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

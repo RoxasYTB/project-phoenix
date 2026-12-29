@@ -237,16 +237,16 @@ fn key_failed<H: LoginHost>(app: &mut H, text: SharedString, cx: &mut Context<H>
     cx.notify();
 }
 
-pub fn webauthn<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
-    ask_key(app, None, cx);
+pub fn webauthn<H: LoginHost>(app: &mut H, window: Option<isize>, cx: &mut Context<H>) {
+    ask_key(app, None, window, cx);
 }
 
-fn ask_key<H: LoginHost>(app: &mut H, pin: Option<String>, cx: &mut Context<H>) {
+fn ask_key<H: LoginHost>(app: &mut H, pin: Option<String>, window: Option<isize>, cx: &mut Context<H>) {
     if app.login_ui().mfa.submitting {
         return;
     }
     let generation = app.login_ui().mfa.generation;
-    let assertion = app.backend().webauthn_assert(pin, None);
+    let assertion = app.backend().webauthn_assert(pin, window);
     let flow = &mut app.login_ui_mut().mfa;
     flow.submitting = true;
     flow.key_failed = false;
@@ -308,7 +308,7 @@ pub fn submit_mfa<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     if flow.slide == MfaSlide::KeyPin {
         if flow.slide.can_submit(&code) {
             app.login_ui_mut().mfa.pending_input = true;
-            ask_key(app, Some(code), cx);
+            ask_key(app, Some(code), None, cx);
         }
         return;
     }

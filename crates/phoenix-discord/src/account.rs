@@ -407,7 +407,7 @@ impl DiscordBackend {
         })
     }
 
-    pub(super) fn webauthn_impl(&self, pin: Option<String>) -> Pin<Box<dyn Future<Output = Result<String, WebauthnFailure>> + Send + 'static>> {
+    pub(super) fn webauthn_impl(&self, pin: Option<String>, window: Option<isize>) -> Pin<Box<dyn Future<Output = Result<String, WebauthnFailure>> + Send + 'static>> {
         let pin = pin.map(Zeroizing::new);
         let Some(challenge) = self.inner.mfa_webauthn.lock().clone() else {
             return Box::pin(async { Err(WebauthnFailure::Other) });
@@ -419,7 +419,7 @@ impl DiscordBackend {
         std::thread::spawn(move || {
             let _one_at_a_time = lane.lock();
             let pin = pin.as_ref().map(|p| p.as_str());
-            let _ = done.send(phoenix_webauthn::sign_in(&challenge, pin, &cancel).map_err(key_failure));
+            let _ = done.send(phoenix_webauthn::sign_in(&challenge, pin, window, &cancel).map_err(key_failure));
         });
         Box::pin(async move { wait.await.unwrap_or(Err(WebauthnFailure::Other)) })
     }

@@ -1,5 +1,19 @@
 use super::*;
 
+#[cfg(windows)]
+fn native_window(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+fn native_window(_window: &Window) -> Option<isize> {
+    None
+}
+
 impl phoenix_login_ui::host::LoginHost for PhoenixApp {
     fn login(&self) -> &crate::auth::LoginForm {
         &self.login
@@ -28,7 +42,7 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
             A::MfaBack => auth::go_back(self, cx),
             A::MfaSlide(slide) => auth::set_slide(self, slide, cx),
             A::MfaSubmit => auth::submit_mfa(self, cx),
-            A::MfaWebauthn => auth::webauthn(self, cx),
+            A::MfaWebauthn => auth::webauthn(self, native_window(window), cx),
             A::Passkey => {
                 self.login_ui.passkey_note = !self.login_ui.passkey_note;
                 cx.notify();
