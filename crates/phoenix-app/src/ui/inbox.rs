@@ -316,6 +316,9 @@ impl PhoenixApp {
     }
 
     pub fn save_message(&mut self, channel: Id, id: Id, cx: &mut Context<Self>) {
+        if self.is_local_message(channel, id) {
+            return;
+        }
         self.parity_request(ParityRequest::SetSaved { channel, message: id, saved: true }, cx, |a, r, cx| {
             if r.is_ok() {
                 a.parity_toast(crate::t!("inbox.saved_toast"), cx);

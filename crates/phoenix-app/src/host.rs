@@ -257,6 +257,11 @@ impl AppHost for PhoenixApp {
 
     fn remind_message(&mut self, channel: Id, msg: Id, due_unix: u64, cx: &mut Context<Self>) {
         let found = phoenix_chat_ui::actions::ChatActionsHost::find_msg(self, channel, msg).cloned();
+        if found.as_ref().is_some_and(crate::ui::chat::pending::is_local) {
+            self.chat.menu = None;
+            cx.notify();
+            return;
+        }
         phoenix_actions::message::remind_message(self, channel, msg, due_unix, found, cx);
     }
 

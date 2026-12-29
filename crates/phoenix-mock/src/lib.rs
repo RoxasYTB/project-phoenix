@@ -123,6 +123,7 @@ struct Inner {
     activity_calls: Vec<String>,
     activity_bodies: Vec<serde_json::Value>,
     member_searches: usize,
+    write_calls: Vec<String>,
 }
 
 impl Inner {
@@ -177,6 +178,16 @@ impl MockBackend {
             && let Some(g) = i.guilds.iter_mut().find(|g| g.id == guild)
         {
             g.owner = Some(ME);
+        }
+    }
+
+    pub fn write_calls(&self) -> Vec<String> {
+        self.inner.lock().map(|i| i.write_calls.clone()).unwrap_or_default()
+    }
+
+    fn record_write(&self, call: String) {
+        if let Ok(mut i) = self.inner.lock() {
+            i.write_calls.push(call);
         }
     }
 
@@ -564,6 +575,7 @@ impl MockBackend {
                 activity_calls: Vec::new(),
                 activity_bodies: Vec::new(),
                 member_searches: 0,
+                write_calls: Vec::new(),
             })),
             latency: Duration::from_millis(120),
             registration: true,
@@ -2651,6 +2663,7 @@ impl Backend for MockBackend {
         nonce: u64,
         progress: Option<UploadProgress>,
     ) -> BoxFuture<Message> {
+        self.record_write("send_message_ex".into());
         let total: u64 = files.iter().map(|f| f.bytes.len() as u64).sum();
         if let Some(p) = &progress
             && !(p(0, total) && p(total, total))
@@ -2762,7 +2775,20 @@ impl Backend for MockBackend {
         })
     }
 
+    fn set_reaction(&self, _channel: Id, _msg: Id, _emoji: Reaction, _add: bool) -> BoxFuture<()> {
+        self.record_write("set_reaction".into());
+        Box::pin(async { Ok(()) })
+    }
+    fn set_pinned(&self, _channel: Id, _msg: Id, _pinned: bool) -> BoxFuture<()> {
+        self.record_write("set_pinned".into());
+        Box::pin(async { Ok(()) })
+    }
+    fn mark_unread(&self, _channel: Id, last_read: Id) -> BoxFuture<()> {
+        self.record_write(format!("mark_unread {}", last_read.0));
+        Box::pin(async { Ok(()) })
+    }
     fn set_message_flags(&self, channel: Id, id: Id, flags: u64) -> BoxFuture<Message> {
+        self.record_write("set_message_flags".into());
         let inner = self.inner.clone();
         Box::pin(async move {
             let mut i = inner.lock().map_err(|_| BackendError("poisoned".into()))?;
@@ -2803,6 +2829,7 @@ impl Backend for MockBackend {
         Box::pin(async { Ok(()) })
     }
     fn delete_message(&self, channel: Id, id: Id) -> BoxFuture<()> {
+        self.record_write("delete_message".into());
         if let Some(h) = self.inner.lock().unwrap().history.get_mut(&channel) {
             h.retain(|m| m.id != id);
         }
@@ -2810,6 +2837,7 @@ impl Backend for MockBackend {
         Box::pin(async { Ok(()) })
     }
     fn action(&self, req: phoenix_backend::types::actions::ActionRequest) -> BoxFuture<phoenix_backend::types::actions::ActionReply> {
+        self.record_write("action".into());
         if let phoenix_backend::types::actions::ActionRequest::Stage(call) = &req
             && crate::stage::enabled()
         {
@@ -3052,6 +3080,7 @@ impl Backend for MockBackend {
     }
 
     fn parity(&self, req: phoenix_backend::types::commands::ParityRequest) -> BoxFuture<phoenix_backend::types::commands::ParityReply> {
+        self.record_write("parity".into());
         use phoenix_backend::types::commands::ForumPost;
         use phoenix_backend::types::commands::ParityReply;
         use phoenix_backend::types::commands::ParityRequest;

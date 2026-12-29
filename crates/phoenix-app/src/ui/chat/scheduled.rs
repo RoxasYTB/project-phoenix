@@ -66,6 +66,10 @@ impl PhoenixApp {
 
     pub fn open_custom_reminder(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>) {
         self.chat.menu = None;
+        if self.is_local_message(channel, msg) {
+            cx.notify();
+            return;
+        }
         let at = Local::now().timestamp();
         open_modal(
             Modal::Schedule(Picker {

@@ -274,7 +274,10 @@ impl PhoenixApp {
     pub fn mark_unread_from(&mut self, channel: Id, id: Id, cx: &mut Context<Self>) {
         let Some(entry) = self.messages.get(&channel) else { return };
         let Some(ix) = entry.msgs.iter().position(|m| m.id == id) else { return };
-        let last_read = ix.checked_sub(1).map(|p| entry.msgs[p].id).unwrap_or(Id(id.0.saturating_sub(1)));
+        if super::pending::is_local(&entry.msgs[ix]) {
+            return;
+        }
+        let last_read = entry.msgs[..ix].iter().rev().find(|m| !super::pending::is_local(m)).map(|m| m.id).unwrap_or(Id(id.0.saturating_sub(1)));
         let old = self.chat.unread_marker.replace((channel, id));
         if let Some((c, m)) = old {
             self.refresh_row(c, m);

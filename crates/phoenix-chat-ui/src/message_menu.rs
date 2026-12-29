@@ -6,7 +6,7 @@ use phoenix_backend::{
     reminders::{REMINDERS, due_for, next_monday_9am},
 };
 use phoenix_i18n::t;
-use phoenix_model::{Id, Message, Reaction, SendState};
+use phoenix_model::{FLAG_EPHEMERAL, Id, Message, Reaction, SendState};
 use phoenix_theme::{generated::idx, z};
 use phoenix_ui_kit::{
     context_menu::{self, MenuItem},
@@ -171,6 +171,11 @@ fn reminder_items<H: MenuHost>(e: &Entity<H>, ch: Id, id: Id) -> Vec<MenuItem> {
 }
 
 pub fn message_menu<H: crate::favorites::ReactionPickerHost>(app: &H, m: MenuState, cx: &mut Context<H>) -> AnyElement {
+    let items = message_items(app, m, cx);
+    context_menu::render(m.pos, items, dismiss(&cx.entity()))
+}
+
+pub fn message_items<H: crate::favorites::ReactionPickerHost>(app: &H, m: MenuState, cx: &mut Context<H>) -> Vec<MenuItem> {
     let e = cx.entity();
     let (ch, id) = (m.channel, m.msg);
     let msg = app.menu_message(ch, id);
@@ -178,8 +183,10 @@ pub fn message_menu<H: crate::favorites::ReactionPickerHost>(app: &H, m: MenuSta
     let pinned = msg.is_some_and(|x| x.pinned);
     let has_text = msg.is_some_and(|x| !x.content.is_empty());
     let ic = |i: ChatIcon| Some(i.path());
-    if let Some(local) = msg.filter(|x| H::menu_is_local(x)) {
-        return context_menu::render(m.pos, local_items(&e, ch, id, has_text, local.send_state), dismiss(&e));
+    let local = msg.filter(|x| H::menu_is_local(x));
+    let failed = local.is_some_and(|x| x.send_state == SendState::Failed && x.flags & FLAG_EPHEMERAL == 0);
+    if let Some(local) = local.filter(|_| !failed) {
+        return local_items(&e, ch, id, has_text, local.send_state);
     }
 
     let has_reactions = msg.is_some_and(|x| !x.reactions.is_empty());
@@ -220,14 +227,15 @@ pub fn message_menu<H: crate::favorites::ReactionPickerHost>(app: &H, m: MenuSta
         .map(|a| a.url.clone());
     let editable = msg.is_some_and(|m| app.menu_can_edit(m));
     let threadable = rules.thread && in_guild && msg.is_some_and(|m| m.thread.is_none());
-    let forwardable = rules.forward && voice_file.is_none();
-    if editable || rules.reply || forwardable || threadable {
+    let forwardable = !failed && rules.forward && voice_file.is_none();
+    let replyable = !failed && rules.reply;
+    if editable || replyable || forwardable || threadable {
         items.push(MenuItem::Separator);
         if editable {
             let ee = e.clone();
             items.push(MenuItem::action(t!("msg.edit"), ic(ChatIcon::Edit), move |_, w, cx| ee.update(cx, |a, cx| phoenix_host::AppHost::start_edit(a, id, w, cx))));
         }
-        if rules.reply {
+        if replyable {
             let ee = e.clone();
             items.push(MenuItem::action(t!("msg.reply"), Some(Icon::Reply.path()), move |_, w, cx| ee.update(cx, |a, cx| a.menu_reply(id, w, cx))));
         }
@@ -246,7 +254,7 @@ pub fn message_menu<H: crate::favorites::ReactionPickerHost>(app: &H, m: MenuSta
         items.push(item(t!("msg.copy_text"), ic(ChatIcon::Copy), act(&e, move |a, cx| a.copy_message_text(ch, id, cx))));
     }
     let manage = app.has_permission(guild, MANAGE_MESSAGES);
-    if rules.pin && (guild.is_none() || app.has_permission(guild, MANAGE_MESSAGES | PIN_MESSAGES)) {
+    if !failed && rules.pin && (guild.is_none() || app.has_permission(guild, MANAGE_MESSAGES | PIN_MESSAGES)) {
         let ee = e.clone();
         items.push(MenuItem::action(if pinned { t!("msg.unpin") } else { t!("msg.pin") }, Some(Icon::Pin.path()), move |ev, _, cx| {
             let skip = ev.modifiers().shift;
@@ -260,6 +268,9 @@ pub fn message_menu<H: crate::favorites::ReactionPickerHost>(app: &H, m: MenuSta
     let apps = app.menu_app_items(ch, id, cx);
     let apps = if apps.is_empty() { vec![MenuItem::disabled(t!("menu.apps_none"), None)] } else { apps };
     items.push(MenuItem::submenu_with_icon(t!("menu.apps"), "apps", apps));
+    if failed {
+        items.push(item(t!("msg.resend"), ic(ChatIcon::Retry), closing(&e, move |a, cx| a.menu_retry_send(ch, id, cx))));
+    }
     items.push(item(t!("msg.mark_unread"), ic(ChatIcon::Unread), act(&e, move |a, cx| a.menu_mark_unread(ch, id, cx))));
     if let Some(g) = guild.filter(|_| rules.configure && app.has_permission(guild, MANAGE_GUILD)) {
         items.push(item(t!("tb.configure"), Some(phoenix_theme::icons::path("help")), closing(&e, move |a, cx| a.menu_configure(g, cx))));
@@ -304,5 +315,5 @@ pub fn message_menu<H: crate::favorites::ReactionPickerHost>(app: &H, m: MenuSta
         items.push(danger(t!("msg.report"), Some(phoenix_theme::icons::path("flag")), act(&e, move |a, cx| a.report_message(ch, id, cx))));
     }
     items.extend(app.menu_tail_items(id, voice_file, cx));
-    context_menu::render(m.pos, items, dismiss(&e))
+    items
 }

@@ -127,7 +127,14 @@ impl PhoenixApp {
         true
     }
 
+    pub fn is_local_message(&self, channel: Id, id: Id) -> bool {
+        self.messages.get(&channel).and_then(|e| e.index_of(id).map(|i| &e.msgs[i])).is_some_and(ui::chat::pending::is_local)
+    }
+
     pub fn start_reply(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sel.channel.is_some_and(|ch| self.is_local_message(ch, id)) {
+            return;
+        }
         self.composing.replying_to = Some(id);
         self.composing.editing = None;
         self.composer.update(cx, |s, cx| s.focus(window, cx));

@@ -32,6 +32,9 @@ pub(crate) fn app_menu_items(app: &PhoenixApp, commands: &[SlashCommand], run: p
 }
 
 pub fn run_message_command(app: &mut PhoenixApp, cmd: SlashCommand, ch: Id, target: Id, cx: &mut Context<PhoenixApp>) {
+    if app.is_local_message(ch, target) {
+        return;
+    }
     let guild = app.channels.get(&ch).and_then(|c| c.guild);
     let nonce = next_nonce();
     let bot = cmd.bot_id.or(cmd.app_id).unwrap_or(Id(0));

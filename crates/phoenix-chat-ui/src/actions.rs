@@ -263,6 +263,10 @@ pub trait ChatActionsHost: ChatStateHost {
 
     fn request_pin(&mut self, channel: Id, id: Id, skip_confirm: bool, cx: &mut Context<Self>) {
         self.chat_mut().menu = None;
+        if self.find_msg(channel, id).is_some_and(Self::is_local) {
+            cx.notify();
+            return;
+        }
         if skip_confirm {
             self.toggle_pin(channel, id, cx);
         } else if let Some(m) = self.find_msg(channel, id).cloned() {
@@ -333,6 +337,9 @@ pub trait ChatActionsHost: ChatStateHost {
 
     fn toggle_pin(&mut self, channel: Id, id: Id, cx: &mut Context<Self>) {
         let Some(mut m) = self.find_msg(channel, id).cloned() else { return };
+        if Self::is_local(&m) {
+            return;
+        }
         m.pinned = !m.pinned;
         let pinned = m.pinned;
         if let Some(p) = self.chat_mut().pins.as_mut().filter(|p| p.channel == channel) {
