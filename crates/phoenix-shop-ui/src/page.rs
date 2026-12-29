@@ -494,7 +494,14 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
                 .child(pill("shop-wishlist").w(z(32.)).border_1().border_color(tk(idx::BORDER_MUTED)).node("button", || "shop-wishlist".into()).child(glyph("heart", 16., tk(idx::INTERACTIVE_TEXT_DEFAULT))))
                 .child(
                     pill("shop-orbs")
+                        .relative()
                         .node("button", || "shop-balance".into())
+                        .a11y_button(|| phoenix_i18n::t!("a11y.orbs_balance"))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            crate::balance::toggle();
+                            cx.notify();
+                        }))
+                        .child(crate::balance::anchor())
                         .px(z(12.))
                         .gap(z(2.))
                         .whitespace_nowrap()
@@ -510,6 +517,7 @@ fn header<H: ShopHost>(width: f32, window: &mut Window, cx: &mut Context<H>) -> 
                 ),
         )
         .children(menu)
+        .children(crate::balance::popover(ORBS.with(Cell::get), window, cx))
 }
 
 fn head_menu(which: HeadMenu, hidden: &[HeadTab], shops: &[GameShop], label: impl Fn(&HeadTab) -> SharedString) -> Option<AnyElement> {

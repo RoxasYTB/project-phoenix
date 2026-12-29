@@ -64,7 +64,10 @@ impl EscapeHost for PhoenixApp {
                 ui::boost_layer::dismiss(cx);
                 true
             },
-            Step::EmojiPopout => ui::chat::emoji_popout::close(),
+            Step::EmojiPopout => ui::chat::emoji_popout::close() || phoenix_shop_ui::balance::close() && {
+                cx.notify();
+                true
+            },
             Step::TagPopout => app.people.tag_popout.take().is_some(),
             Step::PeopleOverlays => app.people.any_overlay() && {
                 app.people.close_overlays();

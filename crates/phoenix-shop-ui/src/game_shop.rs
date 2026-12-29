@@ -2,6 +2,7 @@ use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, img, prelude::*};
 use serde_json::Value;
@@ -40,6 +41,27 @@ pub struct Item {
     pub icon: Option<u64>,
     pub exclusive: bool,
     pub orbs: Option<OrbPrice>,
+    pub description: SharedString,
+    pub media: Vec<Media>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Media {
+    pub asset: u64,
+    pub thumbnail: Option<u64>,
+    pub background: Option<u64>,
+    pub label: SharedString,
+    pub label_icon: Option<u64>,
+    pub title: SharedString,
+    pub description: SharedString,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Banner {
+    pub text: SharedString,
+    pub nitro: bool,
+    pub ends_at: Option<i64>,
+    pub earned: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +98,8 @@ pub struct Storefront {
     pub icon: Option<SharedString>,
     pub pages: Vec<Page>,
     pub items: HashMap<u64, Item>,
+    pub logo: Option<u64>,
+    pub banner: Option<Banner>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +120,59 @@ thread_local! {
     static ARMED: Cell<bool> = const { Cell::new(true) };
     static BALANCE: Cell<Option<u64>> = const { Cell::new(None) };
     static HOVERED: RefCell<Option<SharedString>> = const { RefCell::new(None) };
+    static TWEENS: RefCell<HashMap<String, Tween>> = RefCell::new(HashMap::new());
+    static MOVING: Cell<bool> = const { Cell::new(false) };
+    static TICKING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub const CARD_MS: u64 = 500;
+pub const GLOW_MS: u64 = 300;
+const CSS_EASE: gpui::CubicBezier = gpui::CubicBezier(0.25, 0.1, 0.25, 1.0);
+
+#[derive(Clone, Copy, Debug)]
+pub struct Tween {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+impl Tween {
+    pub fn rest(now: Instant) -> Self {
+        Self { from: 0., to: 0., start: now }
+    }
+
+    pub fn value(&self, now: Instant, ms: u64, curve: gpui::CubicBezier) -> f32 {
+        let t = (now.saturating_duration_since(self.start).as_secs_f32() / (ms as f32 / 1000.)).min(1.);
+        if t >= 1. { self.to } else { self.from + (self.to - self.from) * curve.at(t) }
+    }
+
+    pub fn aim(&mut self, to: f32, now: Instant, ms: u64, curve: gpui::CubicBezier) {
+        if self.to != to {
+            *self = Self { from: self.value(now, ms, curve), to, start: now };
+        }
+    }
+}
+
+fn tween(key: String, on: bool, ms: u64, curve: gpui::CubicBezier) -> f32 {
+    let to = if on { 1. } else { 0. };
+    if phoenix_base::prefs::reduced_motion() {
+        return to;
+    }
+    let now = Instant::now();
+    TWEENS.with(|t| {
+        let mut t = t.borrow_mut();
+        let w = t.entry(key).or_insert_with(|| Tween::rest(now));
+        w.aim(to, now, ms, curve);
+        let v = w.value(now, ms, curve);
+        if v != to {
+            MOVING.with(|m| m.set(true));
+        }
+        v
+    })
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
 }
 
 pub const HOVER_DELAY_MS: u64 = 100;
@@ -171,6 +248,62 @@ pub fn parse_item(v: &Value) -> Option<Item> {
         icon: meta.and_then(|m| m.pointer("/carousel_items/0/label_icon_asset_id")).and_then(id_of),
         exclusive: sku.get("exclusive").and_then(Value::as_bool).unwrap_or(false),
         orbs: None,
+        description: text_of(sku, "description"),
+        media: meta.and_then(|m| m.get("carousel_items")).and_then(Value::as_array).into_iter().flatten().filter_map(parse_media).collect(),
+    })
+}
+
+fn text_of(v: &Value, key: &str) -> SharedString {
+    v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned().into()
+}
+
+fn parse_media(v: &Value) -> Option<Media> {
+    let asset = |key| v.get(key).and_then(id_of);
+    Some(Media {
+        asset: asset("asset_id")?,
+        thumbnail: asset("thumbnail_asset_id"),
+        background: asset("background_asset_id"),
+        label: text_of(v, "label"),
+        label_icon: asset("label_icon_asset_id"),
+        title: text_of(v, "title"),
+        description: text_of(v, "description"),
+    })
+}
+
+const NITRO_PROMOTION: &str = "1560319795629527231";
+
+pub fn parse_banner(promotions: &Value) -> Option<Banner> {
+    let p = match promotions {
+        Value::Array(a) => a.first(),
+        Value::Object(o) => o.values().next(),
+        _ => None,
+    }?;
+    let text: SharedString = p.pointer("/storefront/header_text").and_then(Value::as_str).filter(|t| !t.is_empty())?.to_owned().into();
+    let flavor = p.get("flavor").and_then(Value::as_str);
+    Some(Banner {
+        text,
+        nitro: flavor.map_or_else(|| p.get("id").and_then(Value::as_str) == Some(NITRO_PROMOTION), |f| f == "nitro"),
+        ends_at: p.get("ends_at").and_then(Value::as_str).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp()),
+        earned: p.get("reward_status").and_then(Value::as_u64) == Some(REWARD_EARNED),
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Countdown {
+    None,
+    Days(i64),
+    Clock(i64, i64, i64),
+}
+
+pub fn banner_countdown(b: &Banner, now: i64) -> Option<Countdown> {
+    let Some(end) = b.ends_at else { return Some(Countdown::None) };
+    let left = end - now;
+    if left <= 0 {
+        return b.earned.then_some(Countdown::None);
+    }
+    Some(match left / 86_400 {
+        0 => Countdown::Clock(left / 3600, left % 3600 / 60, left % 60),
+        d => Countdown::Days(d),
     })
 }
 
@@ -232,6 +365,8 @@ pub fn parse_storefront(v: &Value) -> Option<Storefront> {
         icon: a.and_then(|a| a.get("icon")).and_then(Value::as_str).map(|h| format!("https://cdn.discordapp.com/app-icons/{app}/{h}.webp?size=32").into()),
         pages,
         items,
+        logo: v.get("logo_asset_id").and_then(id_of),
+        banner: v.get("promotions").and_then(parse_banner),
     })
 }
 
@@ -317,6 +452,7 @@ pub fn medium_columns(inner: f32, n: usize) -> (usize, f32) {
 
 fn clear_hover() {
     HOVERED.with(|h| h.borrow_mut().take());
+    TWEENS.with(|t| t.borrow_mut().clear());
 }
 
 pub fn open_game_shop(app: u64) {
@@ -403,7 +539,7 @@ fn shop_items(shops: &[GameShop], current: Option<u64>) -> Vec<phoenix_ui_kit::c
         .collect()
 }
 
-fn header<H: ShopHost>(front: &Storefront, page: usize, window_w: f32, shops: &[GameShop], orbs: Option<u64>, cx: &mut Context<H>) -> AnyElement {
+fn header<H: ShopHost>(front: &Storefront, page: usize, window_w: f32, shops: &[GameShop], orbs: Option<u64>, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     let open_menu = MENU.with(Cell::get);
     let underline = |d: gpui::Stateful<gpui::Div>, on: bool| {
         d.h_full().flex().items_center().border_b_1().pt(z(1.)).border_color(if on { tk(idx::ICON_STRONG) } else { gpui::transparent_black() }).hover(|s| s.border_color(tk(idx::BRAND_500)))
@@ -511,6 +647,17 @@ fn header<H: ShopHost>(front: &Storefront, page: usize, window_w: f32, shops: &[
                 })))
                 .child(
                     div()
+                        .id("game-shop-orbs")
+                        .relative()
+                        .node("button", || "game-shop-orbs".into())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(tk(idx::BACKGROUND_MOD_NORMAL)))
+                        .a11y_button(|| phoenix_i18n::t!("a11y.orbs_balance"))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            crate::balance::toggle();
+                            cx.notify();
+                        }))
+                        .child(crate::balance::anchor())
                         .flex_none()
                         .h(z(32.))
                         .px(z(12.))
@@ -527,7 +674,92 @@ fn header<H: ShopHost>(front: &Storefront, page: usize, window_w: f32, shops: &[
                 })),
         )
         .children(menu)
+        .children(crate::balance::popover(orbs, window, cx))
         .into_any_element()
+}
+
+const BANNER_PAD_X: f32 = 24.;
+
+fn clock(h: i64, m: i64, s: i64) -> gpui::Div {
+    let digits = |n: i64, fixed: bool| {
+        format!("{n:02}").chars().map(move |c| {
+            div()
+                .flex()
+                .justify_center()
+                .rounded(z(4.))
+                .py(z(4.))
+                .map(|d| if fixed { d.w(z(16.)) } else { d.px(z(4.)) })
+                .bg(tk(idx::BACKGROUND_BASE_LOWEST))
+                .text_size(z(14.))
+                .line_height(z(18.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tk(idx::TEXT_STRONG))
+                .child(c.to_string())
+        })
+        .collect::<Vec<_>>()
+    };
+    let colon = || div().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::SEMIBOLD).text_color(tk(idx::BACKGROUND_BASE_LOWEST)).child(":");
+    div().flex().items_center().gap(z(2.)).children(digits(h, false)).child(colon()).children(digits(m, false)).child(colon()).children(digits(s, true))
+}
+
+fn banner_view(b: &Banner, left: Countdown) -> gpui::Div {
+    let white = gpui::white();
+    let wash = div().absolute().inset_0();
+    let wash = if b.nitro {
+        wash.bg(gpui::linear_gradient(90., gpui::linear_color_stop(tk(idx::EXPRESSIVE_GRADIENT_NITRO_PINK_START), 0.), gpui::linear_color_stop(tk(idx::EXPRESSIVE_GRADIENT_NITRO_PINK_END), 1.)))
+    } else {
+        wash.bg(gpui::linear_gradient(90., gpui::linear_color_stop(gpui::black().opacity(0.6), 0.), gpui::linear_color_stop(gpui::black().opacity(0.), 0.8)))
+    };
+    let end = match left {
+        Countdown::None => None,
+        Countdown::Days(n) => Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(z(4.))
+                .child(glyph("inbox/clock", 16., white))
+                .child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::MEDIUM).child(phoenix_i18n::t!("game_shop.days_left", days = n.to_string()))),
+        ),
+        Countdown::Clock(h, m, s) => Some(clock(h, m, s)),
+    };
+    div()
+        .relative()
+        .flex_none()
+        .w_full()
+        .min_h(z(32.))
+        .px(z(BANNER_PAD_X))
+        .py(z(10.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(z(10.))
+        .bg(if b.nitro { tk(idx::BACKGROUND_SURFACE_HIGHEST) } else { tk(idx::BRAND_500) })
+        .text_color(white)
+        .child(wash)
+        .child(
+            div()
+                .relative()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(z(4.))
+                .child(glyph(if b.nitro { "nitro" } else { "tag" }, 16., white))
+                .child(div().min_w_0().text_size(z(14.)).line_height(z(18.)).child(b.text.clone())),
+        )
+        .children(end.map(|e| div().relative().flex_none().child(e)))
+        .node("banner", || "game-shop-banner".into())
+}
+
+fn tick<H: ShopHost>(cx: &mut Context<H>) {
+    if TICKING.with(|t| t.replace(true)) {
+        return;
+    }
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+        TICKING.with(|t| t.set(false));
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
 }
 
 fn band(top: f32, h: f32, from: f32, to: f32) -> gpui::Div {
@@ -547,7 +779,7 @@ fn shaded(full: bool, d: gpui::Div) -> gpui::Div {
     d.when(full, |d| d.bg(tk(idx::OPACITY_BLACK_28)).rounded(z(4.)))
 }
 
-fn redeem_label(amount: u64) -> gpui::Div {
+pub(crate) fn redeem_label(amount: u64) -> gpui::Div {
     let text = phoenix_i18n::t!("game_shop.redeem_orbs", orbs = "\u{1}", price = amount.to_string()).replace("orbIcon", "\u{1}");
     let (before, after) = text.split_once('\u{1}').unwrap_or((text.as_str(), ""));
     div()
@@ -559,8 +791,8 @@ fn redeem_label(amount: u64) -> gpui::Div {
         .children((!after.trim().is_empty()).then(|| after.trim().to_owned()))
 }
 
-fn price_line(fiat: String, orbs: Option<OrbPrice>, tag: impl Fn() -> String + 'static) -> gpui::Div {
-    let strong = |t: String| div().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::SEMIBOLD).text_color(tk(idx::TEXT_OVERLAY_LIGHT)).whitespace_nowrap().child(t);
+fn price_line(fiat: String, orbs: Option<OrbPrice>, k: f32, tag: impl Fn() -> String + 'static) -> gpui::Div {
+    let strong = move |t: String| div().text_size(z(16. * k)).line_height(z(20. * k)).font_weight(FontWeight::SEMIBOLD).text_color(tk(idx::TEXT_OVERLAY_LIGHT)).whitespace_nowrap().child(t);
     let line = div().flex().items_center().min_w_0().overflow_hidden();
     match orbs {
         Some(o) => line.child(
@@ -571,7 +803,7 @@ fn price_line(fiat: String, orbs: Option<OrbPrice>, tag: impl Fn() -> String + '
                 .gap(z(4.))
                 .child(glyph("orbs", 16., tk(idx::TEXT_OVERLAY_LIGHT)))
                 .child(strong(o.amount.to_string()))
-                .child(div().text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::MEDIUM).text_color(tk(idx::TEXT_MUTED)).child(phoenix_i18n::t!("game_shop.or").trim().to_owned()))
+                .child(div().text_size(z(16. * k)).line_height(z(20. * k)).font_weight(FontWeight::MEDIUM).text_color(tk(idx::TEXT_MUTED)).child(phoenix_i18n::t!("game_shop.or").trim().to_owned()))
                 .child(strong(fiat)),
         ),
         None => line.child(strong(fiat).node("text", tag)),
@@ -595,28 +827,28 @@ fn set_hovered(group: &SharedString, on: bool) {
     });
 }
 
-fn slot(card: AnyElement, glow: Option<bool>, w: f32, h: f32) -> AnyElement {
+fn slot(card: AnyElement, glow: Option<f32>, w: f32, h: f32) -> AnyElement {
     let spread = crate::flair::SPREAD;
     div()
         .relative()
         .flex_none()
         .w(z(w))
         .h(z(h))
-        .children(glow.map(|on| {
+        .children(glow.map(|opacity| {
             div()
                 .absolute()
                 .left(z(-spread))
                 .top(z(-spread))
                 .w(z(w + 2. * spread))
                 .h(z(h + 2. * spread))
-                .opacity(if on { 0.9 } else { 0. })
+                .opacity(0.9 * opacity)
                 .child(img(crate::flair::image(w, h)).size_full().object_fit(gpui::ObjectFit::Fill))
         }))
         .child(card)
         .into_any_element()
 }
 
-fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Option<AnyElement> {
+fn card<H: ShopHost>(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize, cx: &mut Context<H>) -> Option<AnyElement> {
     let it = front.items.get(&sku)?;
     let full = variant == Variant::Full;
     let h = match variant {
@@ -626,11 +858,9 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
     };
     let group: SharedString = format!("game-shop-card-{n}-{sku}").into();
     let on = hovered(&group);
-    let scale = match (on && !phoenix_base::prefs::reduced_motion(), full) {
-        (false, _) => 1.,
-        (true, false) => HOVER_SCALE,
-        (true, true) => 1.01,
-    };
+    let t = tween(group.to_string(), on, CARD_MS, CSS_EASE);
+    let glow_t = tween(format!("{group}-glow"), on, GLOW_MS, gpui::CubicBezier::EASE_IN_OUT);
+    let scale = if phoenix_base::prefs::reduced_motion() { 1. } else { lerp(1., if full { 1.01 } else { HOVER_SCALE }, t) };
     let (rest_w, rest_h) = (w, h);
     let (w, h) = (w * scale, h * scale);
     let (iw, ih) = (w - 4., h - 4.);
@@ -642,14 +872,16 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
     };
     let redeem = it.orbs.filter(|o| o.can_redeem(BALANCE.with(Cell::get)));
     let orbs = it.orbs;
-    let glow = it.exclusive.then_some(on);
+    let glow = it.exclusive.then_some(glow_t);
+    let product = crate::game_pdp::Product { app: front.app, logo: front.logo, item: it.clone() };
+    let (heart_sku, heart) = (sku, crate::page::wished(sku));
     let hover = group.clone();
     let hair = phoenix_ui_kit::viewport::hairline_css();
     let btn_h = 38. + hair * 2.;
     let dark = !phoenix_theme::is_light();
     let wished = crate::page::wished(sku).is_some();
     let tag = move |part: &'static str| move || format!("game-shop-card-{n}{part}");
-    let text = |t: SharedString, weight: FontWeight| div().min_w_0().truncate().text_size(z(16.)).line_height(z(20.)).font_weight(weight).text_color(tk(idx::TEXT_OVERLAY_LIGHT)).child(t);
+    let text = |t: SharedString, weight: FontWeight| div().min_w_0().truncate().text_size(z(16. * scale)).line_height(z(20. * scale)).font_weight(weight).text_color(tk(idx::TEXT_OVERLAY_LIGHT)).child(t);
     let body = div()
             .id(group.clone())
             .group(group.clone())
@@ -668,7 +900,15 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
             .node("card", tag(""))
             .border_color(tk(idx::BORDER_SUBTLE))
             .bg(tk(if dark { idx::BACKGROUND_SURFACE_HIGH } else { idx::BACKGROUND_BASE_LOW }))
-            .when(dark, |d| d.hover(|s| s.shadow(vec![gpui::BoxShadow { color: tk(idx::PRIMARY_700), offset: gpui::point(z(0.), z(0.)), blur_radius: z(15.), spread_radius: z(1.), inset: false }])))
+            .when(dark && t > 0., |d| {
+                let color = tk(idx::PRIMARY_700);
+                d.shadow(vec![gpui::BoxShadow { color: color.opacity(color.a * t), offset: gpui::point(z(0.), z(0.)), blur_radius: z(15.), spread_radius: z(1.), inset: false }])
+            })
+            .a11y_button({
+                let name = it.name.clone();
+                move || name.clone()
+            })
+            .on_click(cx.listener(move |a, _, _, cx| a.open_game_product(product.clone(), cx)))
             .cursor_pointer()
             .flex()
             .flex_col()
@@ -676,28 +916,25 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
             .children(it.card_background.map(|a| {
                 div()
                     .absolute()
-                    .left(z(-0.05 * iw))
-                    .top(z(-0.05 * ih))
-                    .w(z(1.1 * iw))
-                    .h(z(1.1 * ih))
-                    .when(on, |d| d.left(z(0.)).top(z(0.)).w(z(iw)).h(z(ih)))
+                    .left(z(lerp(-0.05, 0., t) * iw))
+                    .top(z(lerp(-0.05, 0., t) * ih))
+                    .w(z(lerp(1.1, 1., t) * iw))
+                    .h(z(lerp(1.1, 1., t) * ih))
                     .child(img(store_asset(front.app, a, bg_size)).size_full().object_fit(gpui::ObjectFit::Cover))
             }))
             .children(it.card_image.map(|a| {
                 div()
                     .absolute()
-                    .left_0()
-                    .top_0()
-                    .w(z(iw))
-                    .h(z(ih))
-                    .when(on, |d| d.left(z(-0.025 * iw)).top(z(-0.025 * ih)).w(z(1.05 * iw)).h(z(1.05 * ih)))
+                    .left(z(-0.025 * t * iw))
+                    .top(z(-0.025 * t * ih))
+                    .w(z(lerp(1., 1.05, t) * iw))
+                    .h(z(lerp(1., 1.05, t) * ih))
                     .child(img(store_asset(front.app, a, fg_size)).size_full().object_fit(gpui::ObjectFit::Cover))
             }))
             .child(
                 card_gradient(variant)
-                    .top(z(0.25 * ih))
-                    .bottom(z(-0.25 * ih))
-                    .when(on, |d| d.top(z(0.1 * ih)).bottom(z(-0.1 * ih))),
+                    .top(z(lerp(0.25, 0.1, t) * ih))
+                    .bottom(z(lerp(-0.25, -0.1, t) * ih)),
             )
             .child(
                 div()
@@ -718,6 +955,11 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                             .items_center()
                             .justify_center()
                             .when(!wished, |d| d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
+                            .a11y_button(|| phoenix_i18n::t!("a11y.wishlist"))
+                            .on_click(cx.listener(move |a, _, _, cx| {
+                                cx.stop_propagation();
+                                a.write_wish(heart_sku, heart.as_ref(), cx);
+                            }))
                             .child(if wished { glyph("heart", 20., gpui::rgb(crate::model::WISH_PINK).into()) } else { glyph("heart-outline", 20., tk(idx::ICON_STRONG)) }),
                     ),
             )
@@ -729,18 +971,18 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                     .flex()
                     .flex_col()
                     .gap(z(4.))
-                    .when(full && on, |d| d.pb(z(68.)).gap(z(0.)))
+                    .when(full, |d| d.pb(z(lerp(16., 68., t))).gap(z(lerp(4., 0., t))))
                     .child(
                         div()
                             .relative()
                             .flex()
                             .gap(z(4.))
-                            .when(!full && on, |d| d.top(z(-20.)))
+                            .when(!full, |d| d.top(z(-20. * t)))
                             .child(
                                 div().absolute().left_0().bottom(gpui::relative(1.)).pb(z(4.)).child(
                                     shaded(full, div().node("label", tag("-label")).flex().items_center().gap(z(4.)))
-                                        .text_size(z(14.))
-                                        .line_height(z(18.))
+                                        .text_size(z(14. * scale))
+                                        .line_height(z(18. * scale))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(tk(idx::TEXT_OVERLAY_LIGHT))
                                         .whitespace_nowrap()
@@ -756,9 +998,10 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                             .flex()
                             .items_center()
                             .gap(z(4.))
-                            .h(z(20.))
-                            .when(on, |d| if full { d.h(z(0.)).opacity(0.) } else { d.opacity(0.).top(z(10.)) })
-                            .child(price_line(p, orbs, tag("-price")))
+                            .h(z(if full { lerp(20., 0., t) } else { 20. * scale }))
+                            .opacity(1. - t)
+                            .when(!full, |d| d.top(z(10. * t)))
+                            .child(price_line(p, orbs, scale, tag("-price")))
                     })),
             )
             .child(
@@ -766,7 +1009,7 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                     .absolute()
                     .left(z(16.))
                     .when(!full, |d| d.right(z(16.)))
-                    .bottom(z(if on { 16. } else { 16. - 1.5 * btn_h }))
+                    .bottom(z(lerp(16. - 1.5 * btn_h, 16., t)))
                     .node("group", tag("-buttons"))
                     .flex()
                     .gap(z(8.))
@@ -776,7 +1019,11 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                             .children(redeem.map(|o| redeem_label(o.amount)))
                             .when_some(redeem, |b, o| b.a11y_button(move || phoenix_i18n::t!("game_shop.redeem_orbs_label", price = o.amount.to_string())))
                             .min_w(z(0.))
-                            .when(!full, |d| d.flex_1()),
+                            .when(!full, |d| d.flex_1())
+                            .on_click(cx.listener(|a, _, _, cx| {
+                                cx.stop_propagation();
+                                crate::game_pdp::unavailable(a, cx);
+                            })),
                     )
                     .child(
                         phoenix_ui_kit::controls::button(SharedString::from(format!("game-shop-gift-{n}-{sku}")), SharedString::default(), phoenix_ui_kit::controls::BtnKind::Primary)
@@ -784,14 +1031,18 @@ fn card(front: &Storefront, sku: u64, variant: Variant, w: f32, n: usize) -> Opt
                             .min_w(z(0.))
                             .px(z(0.))
                             .w(z(btn_h))
-                            .child(glyph("gift", 20., gpui::white())),
+                            .child(glyph("gift", 20., gpui::white()))
+                            .on_click(cx.listener(|a, _, _, cx| {
+                                cx.stop_propagation();
+                                crate::game_pdp::unavailable(a, cx);
+                            })),
                     ),
             )
             .into_any_element();
     Some(slot(body, glow, rest_w, rest_h))
 }
 
-fn grid(front: &Storefront, skus: &[u64], variant: Variant, inner: f32, top: f32, base: usize) -> AnyElement {
+fn grid<H: ShopHost>(front: &Storefront, skus: &[u64], variant: Variant, inner: f32, top: f32, base: usize, cx: &mut Context<H>) -> AnyElement {
     let (cols, w) = match variant {
         Variant::Small => small_columns(inner),
         Variant::Medium => medium_columns(inner, skus.len()),
@@ -802,18 +1053,15 @@ fn grid(front: &Storefront, skus: &[u64], variant: Variant, inner: f32, top: f32
     for (r, row) in shown.chunks(cols).enumerate() {
         let mut line = div().w_full().flex().gap(z(GRID_GAP)).when(variant == Variant::Medium, |d| d.justify_center());
         for (k, s) in row.iter().enumerate() {
-            line = line.children(card(front, *s, variant, w, base + r * cols + k));
+            line = line.children(card(front, *s, variant, w, base + r * cols + k, cx));
         }
         col = col.child(line);
     }
     col.into_any_element()
 }
 
-fn section(front: &Storefront, title: &SharedString, skus: &[u64], variant: Variant, inner: f32, base: usize) -> Option<AnyElement> {
-    section_with(front, title, skus, variant, inner, base, true)
-}
-
-fn section_with(front: &Storefront, title: &SharedString, skus: &[u64], variant: Variant, inner: f32, base: usize, top_margin: bool) -> Option<AnyElement> {
+#[allow(clippy::too_many_arguments)]
+fn section<H: ShopHost>(front: &Storefront, title: &SharedString, skus: &[u64], variant: Variant, inner: f32, base: usize, top_margin: bool, cx: &mut Context<H>) -> Option<AnyElement> {
     if skus.is_empty() {
         return None;
     }
@@ -833,7 +1081,7 @@ fn section_with(front: &Storefront, title: &SharedString, skus: &[u64], variant:
                         .child(title.clone()),
                 )
             })
-            .child(grid(front, skus, variant, inner, if titled { TITLE_GRID_TOP } else if top_margin { GRID_GAP } else { 0. }, base))
+            .child(grid(front, skus, variant, inner, if titled { TITLE_GRID_TOP } else if top_margin { GRID_GAP } else { 0. }, base, cx))
             .into_any_element(),
     )
 }
@@ -861,7 +1109,7 @@ pub fn render<H: ShopHost>(app: &mut H, shops: &[GameShop], orbs: Option<u64>, w
         );
     };
     let page = page.min(front.pages.len().saturating_sub(1));
-    let head = header(&front, page, window_w, shops, orbs, cx);
+    let head = header(&front, page, window_w, shops, orbs, window, cx);
     let Some(p) = front.pages.get(page) else {
         return Some(div().size_full().flex().flex_col().bg(tk(idx::BACKGROUND_BASE_LOWEST)).child(head).into_any_element());
     };
@@ -872,18 +1120,28 @@ pub fn render<H: ShopHost>(app: &mut H, shops: &[GameShop], orbs: Option<u64>, w
     let empty = SharedString::default();
     let mut base = 0;
     if wide {
-        body = body.children(section_with(&front, &empty, &p.skus, Variant::Full, inner, base, false));
+        body = body.children(section(&front, &empty, &p.skus, Variant::Full, inner, base, false, cx));
         base += p.skus.len();
     } else {
         let (featured, rest) = split_featured(&p.skus, content_w, p.leaderboard);
-        body = body.children(section(&front, &empty, &featured, Variant::Medium, inner, base));
+        body = body.children(section(&front, &empty, &featured, Variant::Medium, inner, base, true, cx));
         base += featured.len();
-        body = body.children(section(&front, &empty, &rest, Variant::Small, inner, base));
+        body = body.children(section(&front, &empty, &rest, Variant::Small, inner, base, true, cx));
         base += rest.len();
     }
     for s in &p.sections {
-        body = body.children(section(&front, &s.title, &s.skus, Variant::Small, inner, base));
+        body = body.children(section(&front, &s.title, &s.skus, Variant::Small, inner, base, true, cx));
         base += s.skus.len();
+    }
+    let banner = front.banner.as_ref().and_then(|b| {
+        let left = banner_countdown(b, chrono::Utc::now().timestamp())?;
+        if left != Countdown::None {
+            tick(cx);
+        }
+        Some(banner_view(b, left))
+    });
+    if MOVING.with(|m| m.replace(false)) {
+        window.request_animation_frame();
     }
     let bg_color = tk(idx::BACKGROUND_BASE_LOWEST);
     let hero = wide.then_some(p.background).flatten().map(|a| {
@@ -924,6 +1182,7 @@ pub fn render<H: ShopHost>(app: &mut H, shops: &[GameShop], orbs: Option<u64>, w
             .flex_col()
             .bg(bg_color)
             .child(head)
+            .children(banner)
             .child(
                 phoenix_ui_kit::scrollbar::host(phoenix_ui_kit::scrollbar::Bar::Thin)
                     .flex_1()
@@ -1037,6 +1296,49 @@ mod tests {
         assert_eq!(small_columns(300.).0, 1);
         assert_eq!(medium_columns(1008., 1), (1, 516.));
         assert_eq!(medium_columns(1008., 2), (2, 492.));
+    }
+
+    #[test]
+    fn product_media_and_logo_come_from_the_storefront() {
+        let mut v = front();
+        v["logo_asset_id"] = json!("77");
+        v["store_listings"][0]["sku"]["description"] = json!("About");
+        v["store_listings"][0]["sku"]["tenant_metadata"]["social_layer"]["carousel_items"] = json!([{"asset_id": "31", "thumbnail_asset_id": "32", "label": "Skin", "title": "Cape"}, {"label": "no asset"}]);
+        let f = parse_storefront(&v).unwrap();
+        assert_eq!(f.logo, Some(77));
+        let one = &f.items[&1];
+        assert_eq!(one.description.as_ref(), "About");
+        assert_eq!(one.media.len(), 1);
+        assert_eq!((one.media[0].asset, one.media[0].thumbnail, one.media[0].title.as_ref()), (31, Some(32), "Cape"));
+    }
+
+    #[test]
+    fn the_promotion_banner_counts_down_and_leaves_when_over() {
+        let mut v = front();
+        v["promotions"] = json!({"9": {"id": "9", "ends_at": "2026-01-03T00:00:00Z", "storefront": {"header_text": "Sale"}}});
+        let b = parse_storefront(&v).unwrap().banner.unwrap();
+        assert_eq!((b.text.as_ref(), b.nitro, b.earned), ("Sale", false, false));
+        let end = b.ends_at.unwrap();
+        assert_eq!(banner_countdown(&b, end - 2 * 86_400 - 5), Some(Countdown::Days(2)));
+        assert_eq!(banner_countdown(&b, end - 3_723), Some(Countdown::Clock(1, 2, 3)));
+        assert_eq!(banner_countdown(&b, end), None);
+        assert_eq!(banner_countdown(&Banner { earned: true, ..b.clone() }, end), Some(Countdown::None));
+        assert!(parse_banner(&json!([{"id": "9", "storefront": null}])).is_none());
+        assert!(parse_banner(&json!([{"id": NITRO_PROMOTION, "storefront": {"header_text": "x"}}])).unwrap().nitro);
+        assert!(parse_banner(&json!({})).is_none());
+    }
+
+    #[test]
+    fn card_hover_eases_over_half_a_second() {
+        let start = Instant::now();
+        let mut t = Tween::rest(start);
+        t.aim(1., start, CARD_MS, CSS_EASE);
+        assert_eq!(t.value(start, CARD_MS, CSS_EASE), 0.);
+        let mid = t.value(start + std::time::Duration::from_millis(250), CARD_MS, CSS_EASE);
+        assert!(mid > 0.5 && mid < 1.);
+        assert_eq!(t.value(start + std::time::Duration::from_millis(500), CARD_MS, CSS_EASE), 1.);
+        t.aim(0., start + std::time::Duration::from_millis(250), CARD_MS, CSS_EASE);
+        assert_eq!(t.value(start + std::time::Duration::from_millis(250), CARD_MS, CSS_EASE), mid);
     }
 
     #[test]

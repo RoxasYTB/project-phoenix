@@ -37,6 +37,14 @@ impl ShopHost for PhoenixApp {
         PhoenixApp::open_shop_product(self, look, cx);
     }
 
+    fn open_game_product(&mut self, product: phoenix_shop_ui::game_pdp::Product, cx: &mut Context<Self>) {
+        crate::ui::extra_menus::close();
+        self.people.popout = None;
+        phoenix_shop_ui::game_pdp::reset();
+        crate::ui::modals::simple(product, phoenix_shop_ui::game_pdp::render).open(None);
+        cx.notify();
+    }
+
     fn open_shop_purchase(&mut self, look: LookSku, gift: bool, cx: &mut Context<Self>) {
         crate::ui::extra_menus::close();
         self.people.popout = None;

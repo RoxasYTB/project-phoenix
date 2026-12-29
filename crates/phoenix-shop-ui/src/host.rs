@@ -10,6 +10,7 @@ pub trait ShopHost: AppHost + phoenix_host::SharedHost {
     fn write_wish(&mut self, sku: u64, current: Option<&WishItem>, cx: &mut Context<Self>);
     fn confirm_shop_purchase(&mut self, cx: &mut Context<Self>);
     fn edit_purchase(f: impl FnOnce(&mut crate::buy::State));
+    fn open_game_product(&mut self, product: crate::game_pdp::Product, cx: &mut Context<Self>);
     fn shop_friends(&self) -> Vec<phoenix_model::Id>;
 }
 

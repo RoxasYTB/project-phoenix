@@ -3,6 +3,7 @@ use std::cell::{Cell, RefCell};
 use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div, img, prelude::*, rgba};
 
 use phoenix_model::Id;
+use phoenix_modals_ui::color_popout;
 use phoenix_modals_ui::server_settings::{roles::GRADIENTS, section_index};
 use phoenix_text::fonts::{name_paint, role_fill};
 use phoenix_theme::{c, generated::idx, icons::clan_badges, tok, z};
@@ -23,7 +24,33 @@ const SAMPLE_TAG: &str = "GGEZ";
 thread_local! {
     static OPEN: RefCell<Option<String>> = const { RefCell::new(None) };
     static BADGE: Cell<u32> = const { Cell::new(HEART_BADGE) };
-    static GRADIENT: Cell<usize> = const { Cell::new(0) };
+    static COLORS: Cell<RoleSample> = const { Cell::new(RoleSample::DEFAULT) };
+}
+
+const DEFAULT_ROLE_COLOR: u32 = 0x99AAB5;
+const POPOUT_KEYS: [&str; 2] = ["perk-role-0", "perk-role-1"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoleSample {
+    pub primary: u32,
+    pub secondary: Option<u32>,
+}
+
+impl RoleSample {
+    pub const DEFAULT: Self = Self { primary: DEFAULT_ROLE_COLOR, secondary: None };
+
+    pub fn preset(i: usize) -> Self {
+        let (_, a, b) = GRADIENTS[i % GRADIENTS.len()];
+        Self { primary: a, secondary: Some(b) }
+    }
+
+    pub fn picked(self, end: usize, color: u32) -> Self {
+        let secondary = self.secondary.unwrap_or(self.primary);
+        match end {
+            0 => Self { primary: color, secondary: Some(secondary) },
+            _ => Self { primary: self.primary, secondary: Some(color) },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,11 +79,14 @@ pub fn open(sku: &str) {
     OPEN.with(|o| *o.borrow_mut() = Some(sku.to_owned()));
     BADGE.with(|b| b.set(HEART_BADGE));
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize / 1000);
-    GRADIENT.with(|g| g.set(seed % GRADIENTS.len()));
+    COLORS.with(|c| c.set(RoleSample::preset(seed)));
 }
 
 pub fn close() {
     OPEN.with(|o| *o.borrow_mut() = None);
+    if POPOUT_KEYS.iter().any(|k| color_popout::is_open(k)) {
+        color_popout::close();
+    }
 }
 
 pub fn opened() -> Option<String> {
@@ -116,9 +146,43 @@ fn tag_example<H: BoostHost>(cx: &mut Context<H>) -> gpui::Div {
     div().flex().flex_col().items_center().gap(z(32.)).child(message).child(rows)
 }
 
+fn pick_color<H: BoostHost>(end: usize, window: &mut Window, cx: &mut Context<H>) {
+    let now = COLORS.with(Cell::get);
+    let current = if end == 0 { now.primary } else { now.secondary.unwrap_or(now.primary) };
+    color_popout::toggle(
+        POPOUT_KEYS[end],
+        current,
+        true,
+        move |v, cx| {
+            COLORS.with(|c| c.set(c.get().picked(end, v)));
+            cx.refresh_windows();
+        },
+        window,
+        cx,
+    );
+    cx.notify();
+}
+
+fn dropper<H: BoostHost>(end: usize, color: u32, cx: &mut Context<H>) -> gpui::Stateful<gpui::Div> {
+    let label = move || phoenix_i18n::t!(if end == 0 { "a11y.color_primary" } else { "a11y.color_secondary" });
+    div()
+        .id(("boost-perk-dropper", end))
+        .relative()
+        .size(z(34.))
+        .p(z(1.))
+        .rounded_full()
+        .bg(gpui::white())
+        .cursor_pointer()
+        .tag(move || format!("boost-perk-dropper-{end}"))
+        .a11y_button(label)
+        .on_click(cx.listener(move |_, _, window, cx| pick_color(end, window, cx)))
+        .child(div().size_full().rounded_full().bg(gpui::rgb(color)).flex().items_center().justify_center().child(gpui::svg().path(phoenix_theme::icons::path("server/dropper")).size(z(14.)).text_color(gpui::white())))
+        .children(color_popout::render(POPOUT_KEYS[end], (34., 34.)))
+}
+
 fn role_example<H: BoostHost>(cx: &mut Context<H>) -> gpui::Div {
-    let selected = GRADIENT.with(Cell::get);
-    let (_, a, b) = GRADIENTS[selected];
+    let colors = COLORS.with(Cell::get);
+    let (a, b) = (colors.primary, colors.secondary.unwrap_or(colors.primary));
     let name = name_paint::NameText::new("Cherry".into(), z(0.), Some(role_fill([a, b, a], z(100.))));
     let message = div()
         .flex()
@@ -128,14 +192,44 @@ fn role_example<H: BoostHost>(cx: &mut Context<H>) -> gpui::Div {
             div()
                 .flex()
                 .flex_col()
-                .child(div().flex().tag(move || format!("boost-perk-name-{selected}")).text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                .child(div().flex().tag(move || format!("boost-perk-name-{a:06x}")).text_size(z(16.)).line_height(z(20.)).font_weight(FontWeight::SEMIBOLD).child(name))
                 .child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_DEFAULT, phoenix_i18n::t!("boost.pw.sample"))),
         );
+    let plain = colors == RoleSample::DEFAULT;
+    let default_pill = div()
+        .id("boost-perk-default-color")
+        .w(z(56.))
+        .h(z(72.))
+        .flex_none()
+        .rounded(z(8.))
+        .border_2()
+        .border_color(if plain { tk(idx::TEXT_STRONG) } else { gpui::transparent_black() })
+        .bg(gpui::rgb(DEFAULT_ROLE_COLOR))
+        .cursor_pointer()
+        .tag(|| "boost-perk-default-color".into())
+        .a11y_toggle(gpui::Role::RadioButton, plain, || phoenix_i18n::t!("boost.pw.default_color"))
+        .on_click(cx.listener(|_, _, _, cx| {
+            COLORS.with(|c| c.set(RoleSample::DEFAULT));
+            cx.notify();
+        }));
+    let custom = div()
+        .w(z(100.))
+        .h(z(72.))
+        .flex_none()
+        .rounded(z(8.))
+        .bg(gpui::linear_gradient(90., gpui::linear_color_stop(gpui::rgb(a), 0.), gpui::linear_color_stop(gpui::rgb(b), 1.)))
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(z(10.))
+        .child(dropper(0, a, cx))
+        .child(dropper(1, b, cx));
     let mut rows = div().flex().flex_col().gap(z(8.));
     for (r, list) in GRADIENTS.chunks(6).enumerate() {
         let mut row = div().flex().gap(z(8.));
         for (n, &(label, a, b)) in list.iter().enumerate() {
             let i = r * 6 + n;
+            let on = colors == RoleSample::preset(i);
             row = row.child(
                 div()
                     .id(("boost-perk-gradient", i))
@@ -143,19 +237,20 @@ fn role_example<H: BoostHost>(cx: &mut Context<H>) -> gpui::Div {
                     .size(z(32.))
                     .rounded(z(8.))
                     .border_2()
-                    .border_color(if i == selected { tk(idx::TEXT_STRONG) } else { gpui::transparent_black() })
+                    .border_color(if on { tk(idx::TEXT_STRONG) } else { gpui::transparent_black() })
                     .bg(gpui::linear_gradient(180., gpui::linear_color_stop(gpui::rgb(a), 0.), gpui::linear_color_stop(gpui::rgb(b), 1.)))
                     .cursor_pointer()
-                    .a11y_toggle(gpui::Role::RadioButton, i == selected, move || label.into())
+                    .a11y_toggle(gpui::Role::RadioButton, on, move || label.into())
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        GRADIENT.with(|g| g.set(i));
+                        COLORS.with(|c| c.set(RoleSample::preset(i)));
                         cx.notify();
                     })),
             );
         }
         rows = rows.child(row);
     }
-    div().flex().flex_col().items_center().gap(z(32.)).child(message).child(rows)
+    let picker = div().flex().gap(z(8.)).child(default_pill).child(custom).child(rows);
+    div().flex().flex_col().items_center().gap(z(32.)).child(message).child(picker)
 }
 
 fn cooldown_label(days: u64) -> SharedString {
@@ -336,11 +431,19 @@ mod tests {
     #[test]
     fn the_modal_opens_with_the_client_defaults_and_closes() {
         BADGE.with(|b| b.set(0));
+        COLORS.with(|c| c.set(RoleSample::DEFAULT));
         open(SERVER_TAG_SKU);
         assert_eq!(opened().as_deref(), Some(SERVER_TAG_SKU));
         assert_eq!(BADGE.with(Cell::get), HEART_BADGE);
-        assert!(GRADIENT.with(Cell::get) < GRADIENTS.len());
+        assert!((0..GRADIENTS.len()).any(|i| COLORS.with(Cell::get) == RoleSample::preset(i)));
         close();
         assert_eq!(opened(), None);
+    }
+
+    #[test]
+    fn a_picked_color_replaces_one_end_of_the_sample() {
+        let start = RoleSample::DEFAULT;
+        assert_eq!(start.picked(0, 0x112233), RoleSample { primary: 0x112233, secondary: Some(DEFAULT_ROLE_COLOR) });
+        assert_eq!(RoleSample::preset(0).picked(1, 0x112233), RoleSample { primary: 0xAA3B3B, secondary: Some(0x112233) });
     }
 }
