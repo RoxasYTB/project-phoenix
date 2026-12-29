@@ -1,6 +1,7 @@
 use gpui::Context;
 use phoenix_backend::backend::BackendError;
 use phoenix_backend::state::Slices as _;
+use phoenix_backend::types::account::age_may_block;
 use phoenix_backend::types::home::Membership;
 use phoenix_backend::types::synced::SettingsPatch;
 
@@ -139,6 +140,10 @@ pub(super) fn accept(app: &mut PhoenixApp, age_confirmed: bool, cx: &mut Context
             if let Some(t) = joined_route(&preview) {
                 crate::deeplink::route_when_ready(this, t, cx);
             }
+        }
+        Err(e) if age_may_block(preview.nsfw_level) && with_modal(|m| is_for(m, &code)) => {
+            invite_age::open_refused(&e.0);
+            cx.notify();
         }
         Err(e) => with_modal(|m| {
             if let Some(Modal::AcceptInvite(s)) = m

@@ -62,6 +62,10 @@ pub fn info() -> AccountInfo {
     INFO.read().clone().unwrap_or_default()
 }
 
+pub fn age_may_block(nsfw_level: u8) -> bool {
+    matches!(nsfw_level, 1 | 3) && !matches!(info().age_status, Some(3 | 4))
+}
+
 static ACTIVITY_RESTRICTED: RwLock<Vec<u64>> = RwLock::new(Vec::new());
 
 pub fn set_activity_restricted(ids: Vec<u64>) {

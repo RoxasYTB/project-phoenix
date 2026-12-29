@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, IntoElement, div, prelude::*};
+use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*};
 use phoenix_api::rest::experiments::{AGE_GATE_INVITE, apex, bucket};
 use phoenix_backend::types::account::AccountInfo;
 use phoenix_login_ui::register::AGE_GATE_ARTICLE;
@@ -28,7 +28,7 @@ pub enum AgeGroup {
 }
 
 pub enum Resume {
-    Embed { code: String, guild: Option<Id>, channel: Option<Id> },
+    Embed { code: String, nsfw_level: u8, guild: Option<Id>, channel: Option<Id> },
     Window(Box<accept_invite::State>),
 }
 
@@ -90,8 +90,8 @@ pub fn confirm(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
         return;
     }
     match take() {
-        Some(Resume::Embed { code, guild, channel }) => {
-            app.join_embed_invite(code, guild, channel, cx);
+        Some(Resume::Embed { code, nsfw_level, guild, channel }) => {
+            app.join_embed_invite(code, nsfw_level, guild, channel, cx);
         }
         Some(Resume::Window(s)) => {
             open_modal(Modal::AcceptInvite(s), None);
@@ -121,8 +121,8 @@ fn render(_: &PhoenixApp, _: &Prompt, cx: &mut Context<PhoenixApp>) -> AnyElemen
     let group = age_group(crate::ui::settings::account::info().age_status);
     let (subtitle, label) = match group {
         AgeGroup::Adult => (crate::t!("invite.age.adult"), crate::t!("invite.age.continue")),
-        AgeGroup::Teen => (crate::t!("invite.age.teen"), crate::t!("invite.age.confirm")),
-        AgeGroup::Unverified => (crate::t!("invite.age.unverified"), crate::t!("invite.age.confirm")),
+        AgeGroup::Teen => (with_help(crate::t!("invite.age.teen")), crate::t!("invite.age_help.learn")),
+        AgeGroup::Unverified => (with_help(crate::t!("invite.age.unverified")), crate::t!("invite.age_help.learn")),
     };
     let teen = group == AgeGroup::Teen;
     let kinds = if teen { (BtnKind::Primary, BtnKind::Secondary) } else { (BtnKind::Secondary, BtnKind::Primary) };
@@ -139,6 +139,56 @@ fn render(_: &PhoenixApp, _: &Prompt, cx: &mut Context<PhoenixApp>) -> AnyElemen
     let owner = cx.entity();
     let dismiss: phoenix_ui_kit::modal::Action = std::rc::Rc::new(move |_, cx| owner.update(cx, back));
     super::card_with(WIDTH, crate::t!("invite.age.title"), Some(subtitle), div().into_any_element(), Some(footer.into_any_element()), dismiss)
+}
+
+fn with_help(text: SharedString) -> SharedString {
+    format!("{text} {}", crate::t!("invite.age_help.verify")).into()
+}
+
+struct Refusal {
+    error: String,
+}
+
+pub fn open_refused(error: &str) {
+    super::simple(Refusal { error: error.to_owned() }, render_refused).exposed().open(None);
+}
+
+#[cfg(test)]
+pub fn refusal() -> Option<String> {
+    with_modal(|m| match m {
+        Some(Modal::View(v)) => v.state()?.downcast_ref::<Refusal>().map(|r| r.error.clone()),
+        _ => None,
+    })
+}
+
+pub fn learn_more(cx: &mut Context<PhoenixApp>) {
+    cx.open_url(AGE_GATE_ARTICLE);
+    close_modal();
+    cx.notify();
+}
+
+fn render_refused(_: &PhoenixApp, r: &Refusal, cx: &mut Context<PhoenixApp>) -> AnyElement {
+    let dismiss_button = button("invite-refused-back", crate::t!("invite.age.back"), BtnKind::Secondary)
+        .debug_selector(|| "invite-refused-back".into())
+        .flex_1()
+        .on_click(cx.listener(|_, _, _, cx| {
+            close_modal();
+            cx.notify();
+        }));
+    let learn = button("invite-refused-learn", crate::t!("invite.age_help.learn"), BtnKind::Primary)
+        .debug_selector(|| "invite-refused-learn".into())
+        .flex_1()
+        .on_click(cx.listener(|_, _, _, cx| learn_more(cx)));
+    let footer = div().flex_1().flex().gap(phoenix_theme::z(8.)).child(dismiss_button).child(learn);
+    let owner = cx.entity();
+    let dismiss: phoenix_ui_kit::modal::Action = std::rc::Rc::new(move |_, cx| {
+        owner.update(cx, |_, cx| {
+            close_modal();
+            cx.notify();
+        })
+    });
+    let text = crate::t!("invite.age_help.refused", error = r.error);
+    super::card_with(WIDTH, crate::t!("invite.age.title"), Some(text), div().into_any_element(), Some(footer.into_any_element()), dismiss)
 }
 
 #[cfg(test)]

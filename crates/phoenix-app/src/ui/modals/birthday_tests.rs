@@ -91,6 +91,62 @@ fn the_birthday_is_asked_only_while_the_age_is_unknown(cx: &mut gpui::TestAppCon
         })
         .unwrap();
     an_age_restricted_invite_sends_nothing_before_confirmation(&window, cx);
+    a_refused_adult_server_explains_and_links_the_article(&window, cx);
+}
+
+fn a_refused_adult_server_explains_and_links_the_article(window: &gpui::WindowHandle<PhoenixApp>, cx: &mut gpui::TestAppContext) {
+    let preview = |app: &mut PhoenixApp| {
+        let Ok(NavReply::Invite(mut p)) = app.backend.nav(NavRequest::FetchInvite("phoenix-error".into())).now_or_never().unwrap() else { panic!("no preview") };
+        p.nsfw_level = 3;
+        *p
+    };
+    window
+        .update(cx, |app, _, cx| {
+            crate::actions::close_modal();
+            phoenix_backend::types::account::update_from_user(&info_teen());
+            phoenix_backend::types::account::set_age_gated(false);
+            app.accept_embed_invite("phoenix-error".into(), 3, Some(Id(9100)), None, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |app, _, cx| {
+            assert!(invite_age::refusal().is_some());
+            invite_age::learn_more(cx);
+            assert_eq!(invite_age::refusal(), None);
+            let p = preview(app);
+            accept_invite::open_loading("phoenix-error");
+            accept_invite::show("phoenix-error", Ok(p));
+            accept_invite::AcceptInviteHost::accept_invite(app, cx);
+        })
+        .unwrap();
+    assert_eq!(cx.opened_url().as_deref(), Some(phoenix_login_ui::register::AGE_GATE_ARTICLE));
+    cx.run_until_parked();
+    window
+        .update(cx, |app, _, cx| {
+            assert!(invite_age::refusal().is_some());
+            crate::actions::close_modal();
+            let p = preview(app);
+            app.nav.invite_code = Some("phoenix-error".into());
+            app.nav.invite_preview = Some(Ok(p));
+            phoenix_home_ui::invite::join_invite(app, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |app, _, cx| {
+            assert!(invite_age::refusal().is_some());
+            crate::actions::close_modal();
+            phoenix_backend::types::account::update_from_user(&info_adult());
+            app.accept_embed_invite("phoenix-error".into(), 3, Some(Id(9100)), None, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window.update(cx, |_, _, _| assert_eq!(invite_age::refusal(), None)).unwrap();
+}
+
+fn info_teen() -> phoenix_api::models::User {
+    phoenix_api::models::User { id: phoenix_api::models::Snowflake(1), age_verification_status: Some(5), nsfw_allowed: Some(false), ..Default::default() }
 }
 
 fn an_age_restricted_invite_sends_nothing_before_confirmation(window: &gpui::WindowHandle<PhoenixApp>, cx: &mut gpui::TestAppContext) {

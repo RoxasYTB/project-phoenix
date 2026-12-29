@@ -145,6 +145,7 @@ fn quick_strip<H: MenuHost>(e: &Entity<H>, ch: Id, id: Id, quick: Vec<QuickReact
                 .on_click(move |_, _, cx| {
                     e.update(cx, |a, cx| {
                         a.menu_close();
+                        cx.notify();
                         a.menu_react(ch, id, q.emoji.clone(), q.id, cx);
                     })
                 }),

@@ -1,3 +1,4 @@
+use phoenix_backend::types::account::age_may_block;
 use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
@@ -30,6 +31,7 @@ pub trait InviteHost: FriendsHost {
     fn guild_removed(&mut self, guild: Id, cx: &mut Context<Self>);
     fn hides_invites(&self) -> bool;
     fn can_grant_role(&self, guild: Id, role: &Role) -> bool;
+    fn show_age_refusal(&mut self, error: &str);
     fn render_join_server(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement;
     fn render_guild_template(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement;
 }
@@ -81,8 +83,9 @@ pub fn join_invite<H: InviteHost>(app: &mut H, cx: &mut Context<H>) {
         app.select_guild(Some(g), cx);
         return;
     }
+    let nsfw_level = app.nav().invite_preview.as_ref().and_then(|p| p.as_ref().ok()).map_or(0, |p| p.nsfw_level);
     app.nav_mut().busy = true;
-    app.nav_request(NavRequest::AcceptInvite(code, "Join Guild"), cx, |this, res, cx| {
+    app.nav_request(NavRequest::AcceptInvite(code, "Join Guild"), cx, move |this, res, cx| {
         this.nav_mut().busy = false;
         match res {
             Ok(_) => {
@@ -91,6 +94,10 @@ pub fn join_invite<H: InviteHost>(app: &mut H, cx: &mut Context<H>) {
                 if let Some(g) = g.filter(|g| has_guild(this, *g)) {
                     this.select_guild(Some(g), cx);
                 }
+            }
+            Err(e) if age_may_block(nsfw_level) => {
+                this.close_overlay(cx);
+                this.show_age_refusal(&e.0);
             }
             Err(e) => this.nav_mut().invite_preview = Some(Err(e.0.into())),
         }
