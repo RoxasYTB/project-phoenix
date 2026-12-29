@@ -988,6 +988,7 @@ pub fn guild(g: &api::Guild, channels: &[phoenix_model::Channel], muted: bool) -
         system_channel_flags: g.properties.system_channel_flags.unwrap_or(0),
         rules_channel: g.properties.rules_channel_id.map(id),
         member_count: g.member_count,
+        joined_at: g.joined_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp()),
         splash: g.properties.splash.clone().map(Into::into),
         age_restricted: guild_age_restricted(&g.properties),
     }

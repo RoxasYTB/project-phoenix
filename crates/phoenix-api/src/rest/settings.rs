@@ -490,19 +490,12 @@ pub fn with_guild_join_sound(raw: &[u8], guild: u64, sound: Option<JoinSound>) -
 }
 
 pub fn with_guild_restrictions(raw: &[u8], guild: u64, dms: Option<bool>, activity: Option<bool>) -> Vec<u8> {
-    let privacy: Vec<(u32, u8, u64, &[u8])> = fields(raw).into_iter().filter(|f| f.0 == 8 && f.1 == 2).flat_map(|f| fields(f.3)).collect();
+    let privacy = privacy_fields(raw);
     let edits: Vec<(u32, Vec<u64>)> = [(3, dms), (13, activity)]
         .into_iter()
         .filter_map(|(tag, allowed)| {
             let allowed = allowed?;
-            let mut ids = Vec::new();
-            for &(t, wire, number, data) in &privacy {
-                match wire {
-                    1 if t == tag => ids.push(number),
-                    2 if t == tag => ids.extend(data.as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b))),
-                    _ => {}
-                }
-            }
+            let mut ids = id_list(&privacy, tag);
             if ids.contains(&guild) != allowed {
                 return None;
             }
@@ -514,11 +507,37 @@ pub fn with_guild_restrictions(raw: &[u8], guild: u64, dms: Option<bool>, activi
             Some((tag, ids))
         })
         .collect();
+    with_privacy_lists(raw, &privacy, edits)
+}
+
+pub fn with_activity_restricted(raw: &[u8], guilds: &[u64]) -> Vec<u8> {
+    let privacy = privacy_fields(raw);
+    let edits = if id_list(&privacy, 13) == guilds { Vec::new() } else { vec![(13, guilds.to_vec())] };
+    with_privacy_lists(raw, &privacy, edits)
+}
+
+fn privacy_fields(raw: &[u8]) -> Vec<(u32, u8, u64, &[u8])> {
+    fields(raw).into_iter().filter(|f| f.0 == 8 && f.1 == 2).flat_map(|f| fields(f.3)).collect()
+}
+
+fn id_list(privacy: &[(u32, u8, u64, &[u8])], tag: u32) -> Vec<u64> {
+    let mut ids = Vec::new();
+    for &(t, wire, number, data) in privacy {
+        match wire {
+            1 if t == tag => ids.push(number),
+            2 if t == tag => ids.extend(data.as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b))),
+            _ => {}
+        }
+    }
+    ids
+}
+
+fn with_privacy_lists(raw: &[u8], privacy: &[(u32, u8, u64, &[u8])], edits: Vec<(u32, Vec<u64>)>) -> Vec<u8> {
     if edits.is_empty() {
         return raw.to_vec();
     }
     let mut out = Vec::new();
-    for &(tag, wire, number, data) in &privacy {
+    for &(tag, wire, number, data) in privacy {
         if !edits.iter().any(|e| e.0 == tag) {
             reencode(tag, wire, number, data, &mut out);
         }
@@ -1243,6 +1262,28 @@ mod tests {
         assert!(kept.iter().any(|f| (f.0, f.2) == (4, 1)) && kept.iter().any(|f| (f.0, f.2) == (15, 2)));
         assert!(kept.iter().any(|f| f.0 == 29 && f.3 == b"act"));
         assert_eq!(lists(&with_guild_restrictions(&raw, 9, Some(true), Some(true))).1, Vec::<u64>::new());
+    }
+
+    #[test]
+    fn toggle_all_replaces_only_the_activity_list() {
+        let mut privacy = Vec::new();
+        field_fixed64(3, 7, &mut privacy);
+        field_bytes(13, &9u64.to_le_bytes(), &mut privacy);
+        field_varint(15, 2, &mut privacy);
+        let mut raw = Vec::new();
+        field_bytes(8, &privacy, &mut raw);
+        let lists = |raw: &[u8]| {
+            let p = PreloadedUserSettings::decode_raw(raw).unwrap().privacy.unwrap();
+            (p.restricted_guild_ids, p.activity_restricted_guild_ids)
+        };
+        let off = with_activity_restricted(&raw, &[100, 101]);
+        assert_eq!(lists(&off), (vec![7], vec![100, 101]));
+        assert!(!proto_delta(&raw, &off).is_empty());
+        assert!(proto_delta(&off, &with_activity_restricted(&off, &[100, 101])).is_empty());
+        let on = with_activity_restricted(&off, &[]);
+        assert_eq!(lists(&on), (vec![7], Vec::new()));
+        assert!(!proto_delta(&off, &on).is_empty());
+        assert!(fields(fields(&on)[0].3).iter().any(|f| (f.0, f.2) == (15, 2)));
     }
 
     #[test]

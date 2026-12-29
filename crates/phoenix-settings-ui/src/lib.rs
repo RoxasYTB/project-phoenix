@@ -1,4 +1,5 @@
 pub mod account_view;
+pub mod activity_guilds;
 pub mod appearance;
 pub mod art;
 pub mod billing;
@@ -26,6 +27,7 @@ pub mod rewards;
 pub mod sessions;
 pub mod slider;
 pub mod state;
+mod sticky;
 pub mod subscriptions;
 pub mod system_view;
 pub mod test_mode;

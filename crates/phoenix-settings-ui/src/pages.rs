@@ -18,6 +18,7 @@ pub trait PagesHost: SettingsViewHost + crate::keybinds_view::KeybindsHost {
     const OVERLAY: &'static [B<Self>];
     fn connections(&self, cx: &mut Context<Self>) -> AnyElement;
     fn authorized_apps(&self, cx: &mut Context<Self>) -> AnyElement;
+    fn guild_order(&self) -> Vec<phoenix_model::Id>;
     fn open_update(window: &mut Window);
 }
 
@@ -355,12 +356,14 @@ impl<H: PagesHost> Pages<H> {
         B::Divider,
         B::Title("sp.at.t2"),
         B::Radios("act-where", "sp.at.auto", "sp.at.auto_d", &[("sp.at.a_all", ""), ("sp.at.a_small", ""), ("sp.at.a_none", "")], Pick::Proto),
+        B::Custom("sp.at.guilds_search", crate::activity_guilds::list::<H>),
         B::Related("shield-lock", "settings.page.privacy", "sp.data.t2_d", Page::DataPrivacy),
         B::Divider,
         B::Title("sp.at.t3"),
         B::Lead("sp.at.t3_d"),
         B::Switch("act-friends", "sp.at.friends", "sp.at.friends_d", Bind::Proto),
         B::Switch("act-voice", "sp.at.voice", "sp.at.voice_d", Bind::Proto),
+        B::Custom("sp.at.guilds_blurb", crate::activity_guilds::blurb::<H>),
     ];
 
     pub const CONNECTIONS: &'static [B<H>] = &[

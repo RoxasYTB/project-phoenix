@@ -800,6 +800,7 @@ fn add_guild(i: &mut Inner, gid: Id, name: gpui::SharedString, members: u32) -> 
         rules_channel: None,
         member_count: Some(members),
         splash: None,
+        joined_at: None,
         age_restricted: false,
     };
     let me = Member {

@@ -75,6 +75,7 @@ pub struct Guild {
     pub system_channel_flags: u64,
     pub rules_channel: Option<Id>,
     pub member_count: Option<u32>,
+    pub joined_at: Option<i64>,
     pub splash: Option<SharedString>,
     pub age_restricted: bool,
 }

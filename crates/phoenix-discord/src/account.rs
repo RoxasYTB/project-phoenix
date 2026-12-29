@@ -632,6 +632,11 @@ impl DiscordBackend {
                 let raw = s.rest.edit_settings_proto(move |raw| api_settings::with_guild_restrictions(&raw, guild, dms, activity)).await.map_err(api_err)?;
                 return read(&raw);
             }
+            if let SettingsPatch::ActivityRestricted(ids) = &patch {
+                let ids = ids.clone();
+                let raw = s.rest.edit_settings_proto(move |raw| api_settings::with_activity_restricted(&raw, &ids)).await.map_err(api_err)?;
+                return read(&raw);
+            }
             if let SettingsPatch::RaidAlerts(g, a) = &patch {
                 let raw = s.rest.save_guild_raid_alerts(*g, *a).await.map_err(api_err)?;
                 return read(&raw);
@@ -646,7 +651,7 @@ impl DiscordBackend {
                 SettingsPatch::DeveloperMode(b) => SettingChange::DeveloperMode(*b),
                 SettingsPatch::Locale(l) => SettingChange::Locale(l.to_string()),
                 SettingsPatch::AllowServerDms(b) => SettingChange::DefaultGuildsRestricted(!*b),
-                SettingsPatch::Rest(..) | SettingsPatch::UnsubscribeMarketing | SettingsPatch::Favorites(..) | SettingsPatch::RaidAlerts(..) | SettingsPatch::JoinSound(..) | SettingsPatch::GuildPrivacy { .. } => unreachable!("handled above"),
+                SettingsPatch::Rest(..) | SettingsPatch::UnsubscribeMarketing | SettingsPatch::Favorites(..) | SettingsPatch::RaidAlerts(..) | SettingsPatch::JoinSound(..) | SettingsPatch::GuildPrivacy { .. } | SettingsPatch::ActivityRestricted(..) => unreachable!("handled above"),
                 SettingsPatch::Proto(id, v) => {
                     phoenix_backend::types::synced_map::change(id, *v).ok_or_else(|| err(format!("unknown setting {id}")))?
                 }

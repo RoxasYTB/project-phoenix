@@ -562,6 +562,7 @@ pub fn go_to_page<H: SettingsViewHost>(a: &mut H, p: Page, cx: &mut Context<H>) 
         s.active_section = 0;
         s.scroll.set_offset(gpui::Point::default());
         s.game_picker_open = false;
+        s.activity = Default::default();
     }
     a.page_opened(p, cx);
     cx.notify();
@@ -1118,6 +1119,19 @@ pub fn render<H: SettingsViewHost>(app: &H, window: &mut Window, cx: &mut Contex
                 if let Some(s) = a.settings_mut() {
                     s.search = Some(input);
                     s.search_sub = Some(sub);
+                }
+                cx.notify();
+            }
+        });
+    }
+    if s.page == Page::ActivityPrivacy && s.activity.search.is_none() {
+        cx.defer_in(window, |a, window, cx| {
+            if a.settings().is_some_and(|s| s.page == Page::ActivityPrivacy && s.activity.search.is_none()) {
+                let input = cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(phoenix_i18n::t!("sp.at.guilds_search")));
+                let sub = cx.observe(&input, |_, _, cx| cx.notify());
+                if let Some(s) = a.settings_mut() {
+                    s.activity.search = Some(input);
+                    s.activity.sub = Some(sub);
                 }
                 cx.notify();
             }

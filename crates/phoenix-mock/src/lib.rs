@@ -369,7 +369,8 @@ impl MockBackend {
                 system_channel: None,
                 system_channel_flags: 0,
                 rules_channel: None,
-                member_count: None,
+                member_count: Some([1284, 342, 57, 5210, 891, 76, 2043, 415, 128, 12][gi]),
+                joined_at: Some(1_600_000_000 + [3, 9, 1, 7, 5, 8, 2, 10, 4, 6][gi] * 1_000_000),
                 splash: None,
                 age_restricted: false,
             });
@@ -537,6 +538,17 @@ impl MockBackend {
             }
             if parity::layout_wanted() {
                 parity::add_layout(&mut channels);
+            }
+        }
+
+        if std::env::var_os("PHX_MOCK_EXTRA_GUILDS").is_some() {
+            for (k, name) in ["Board Games", "Retro Computing"].into_iter().enumerate() {
+                let mut extra = guilds[k].clone();
+                extra.id = Id(190 + k as u64);
+                extra.name = name.into();
+                extra.acronym = acronym(name);
+                extra.unread = false;
+                guilds.push(extra);
             }
         }
 
@@ -914,6 +926,7 @@ impl MockBackend {
                 system_channel_flags: 0,
                 rules_channel: None,
                 member_count: Some(1),
+                joined_at: None,
                 splash: None,
                 age_restricted: false,
             };

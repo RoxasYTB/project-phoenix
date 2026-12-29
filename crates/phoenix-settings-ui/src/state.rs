@@ -143,6 +143,7 @@ pub struct SettingsState {
     pub open_select: Option<&'static str>,
     pub search: Option<gpui::Entity<gpui_component::input::InputState>>,
     pub search_sub: Option<gpui::Subscription>,
+    pub activity: crate::activity_guilds::ActivityList,
     pub profile: Option<crate::editor::EditorState>,
     pub scroll: gpui::ScrollHandle,
     pub nested: Option<Nested>,

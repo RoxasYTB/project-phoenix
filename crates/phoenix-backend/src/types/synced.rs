@@ -58,6 +58,7 @@ pub enum SettingsPatch {
     RaidAlerts(u64, phoenix_api::rest::settings::RaidAlerts),
     JoinSound(u64, Option<phoenix_api::rest::settings::JoinSound>),
     GuildPrivacy { guild: u64, dms: Option<bool>, activity: Option<bool> },
+    ActivityRestricted(Vec<u64>),
 }
 
 impl SyncedSettings {
@@ -104,6 +105,7 @@ impl SyncedSettings {
                 }
             }
             SettingsPatch::GuildPrivacy { guild, dms, activity } => super::account::restrict_guild(*guild, *dms, *activity),
+            SettingsPatch::ActivityRestricted(ids) => super::account::set_activity_restricted(ids.clone()),
         }
     }
     pub fn favorites_writable(&self) -> bool {

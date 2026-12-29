@@ -25,6 +25,11 @@ pub fn save<H: SettingsHost>(app: &mut H, patch: SettingsPatch, cx: &mut Context
         return;
     }
     let before = app.prefs().synced.clone();
+    let activity = matches!(patch, SettingsPatch::GuildPrivacy { activity: Some(_), .. } | SettingsPatch::ActivityRestricted(_))
+        .then(phoenix_backend::types::account::activity_restricted);
+    if let Some(st) = app.settings_mut().filter(|_| activity.is_some()) {
+        st.activity.error = None;
+    }
     app.prefs_mut().synced.apply(&patch);
     let fut = phoenix_backend::backend::Backend::save_settings(&**app.backend(), patch);
     cx.notify();
@@ -43,8 +48,15 @@ pub fn save<H: SettingsHost>(app: &mut H, patch: SettingsPatch, cx: &mut Context
             Err(e) => {
                 phoenix_i18n::set_locale(&before.locale);
                 this.prefs_mut().synced = before;
+                let failed = activity.map(|list| {
+                    phoenix_backend::types::account::set_activity_restricted(list);
+                    phoenix_i18n::t!("sp.at.guilds_save_failed", e = e.0)
+                });
                 if let Some(st) = this.settings_mut() {
-                    st.error = Some(e.0.into());
+                    match failed {
+                        Some(text) => st.activity.error = Some(text),
+                        None => st.error = Some(e.0.into()),
+                    }
                 }
             }
         }
