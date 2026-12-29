@@ -2,7 +2,7 @@ use gpui::{
     AnyElement, Context, Focusable, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
 
-use phoenix_backend::types::auth::MfaSlide;
+use phoenix_backend::types::auth::{MfaMethod, MfaSlide};
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{BtnKind, button};
 
@@ -118,6 +118,33 @@ fn footer<H: LoginHost>(flow: &MfaFlow, trailing: Option<AnyElement>, cx: &mut C
     Some(div().px(z(24.)).pb(z(24.)).flex().flex_col().gap(z(8.)).children(other).children(trailing).into_any_element())
 }
 
+fn key_fallback<H: LoginHost>(flow: &MfaFlow, cx: &mut Cx<H>) -> AnyElement {
+    let note = |t: SharedString| text(t, 14., 18., FontWeight::NORMAL, idx::TEXT_DEFAULT).mt(z(8.)).into_any_element();
+    let retry = action("mfa-webauthn", phoenix_i18n::t!("common.retry"), BtnKind::Primary, true, false, LoginAction::MfaWebauthn, cx);
+    let mut parts = vec![retry];
+    let others: Vec<_> = flow
+        .methods
+        .iter()
+        .filter_map(|&m| {
+            let id = match m {
+                MfaMethod::Webauthn => return None,
+                MfaMethod::Totp => "mfa-key-totp",
+                MfaMethod::Backup => "mfa-key-backup",
+                MfaMethod::Sms => "mfa-key-sms",
+            };
+            Some((id, m))
+        })
+        .collect();
+    if others.is_empty() {
+        parts.push(note(phoenix_i18n::t!("login_mfa.key_qr_hint")));
+        parts.push(action("mfa-key-qr", phoenix_i18n::t!("login_mfa.key_qr"), BtnKind::Secondary, true, false, LoginAction::MfaBack, cx));
+    } else {
+        parts.push(note(phoenix_i18n::t!("login_mfa.key_other_ways")));
+        parts.extend(others.into_iter().map(|(id, m)| action(id, phoenix_i18n::t!(m.choice_key()), BtnKind::Secondary, true, false, LoginAction::MfaSlide(m.slide()), cx)));
+    }
+    div().px(z(24.)).pb(z(24.)).flex().flex_col().gap(z(8.)).children(parts).into_any_element()
+}
+
 fn confirm<H: LoginHost>(app: &H, cx: &mut Cx<H>) -> AnyElement {
     let flow = &app.login_ui().mfa;
     let code = app.login().mfa.read(cx).value().to_string();
@@ -184,9 +211,14 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Cx<H>) -> Any
     let slide = flow.slide;
     let (subtitle, body, foot): (Option<SharedString>, Option<AnyElement>, Option<AnyElement>) = match slide {
         MfaSlide::Select => (Some(phoenix_i18n::t!("login_mfa.select_subtitle")), Some(list(app, cx)), None),
-        MfaSlide::Webauthn => {
+        MfaSlide::Webauthn if flow.key_failed => {
             let body = error(flow).map(|e| content(vec![e.into_any_element()]));
-            let key = action("mfa-webauthn", phoenix_i18n::t!("login_mfa.webauthn"), BtnKind::Primary, true, false, LoginAction::MfaWebauthn, cx);
+            (None, body, Some(key_fallback(flow, cx)))
+        }
+        MfaSlide::Webauthn => {
+            let waiting = flow.submitting;
+            let body = waiting.then(|| content(vec![text(phoenix_i18n::t!("login_mfa.key_waiting"), 16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT).into_any_element()]));
+            let key = action("mfa-webauthn", phoenix_i18n::t!("login_mfa.webauthn"), BtnKind::Primary, true, waiting, LoginAction::MfaWebauthn, cx);
             (None, body, footer(&app.login_ui().mfa, Some(key), cx))
         }
         MfaSlide::Totp | MfaSlide::BackupAck => {

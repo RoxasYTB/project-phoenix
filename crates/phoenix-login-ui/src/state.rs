@@ -26,6 +26,7 @@ pub struct MfaFlow {
     pub slide: MfaSlide,
     pub error: Option<SharedString>,
     pub submitting: bool,
+    pub key_failed: bool,
     pub sms_phone: Option<SharedString>,
     pub sms_sending: bool,
     pub backup_wait: u8,
@@ -48,6 +49,7 @@ impl MfaFlow {
         self.slide = slide;
         self.error = None;
         self.submitting = false;
+        self.key_failed = false;
         self.sms_phone = None;
         self.sms_sending = false;
         self.backup_wait = if slide == MfaSlide::Backup { BACKUP_WAIT } else { 0 };

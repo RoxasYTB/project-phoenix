@@ -304,7 +304,8 @@ mod tests {
         .await;
         let res = timeout(rest.login("a@b.c", "pw")).await.unwrap();
         let LoginResponse::MfaRequired { ticket, totp, sms, backup, webauthn, login_instance_id, .. } = res else { panic!() };
-        assert_eq!((ticket.as_str(), totp, sms, backup, webauthn), ("tkt", true, true, true, true));
+        assert_eq!((ticket.as_str(), totp, sms, backup), ("tkt", true, true, true));
+        assert_eq!(webauthn.as_deref(), Some(r#"{"publicKey":{}}"#));
         assert_eq!(login_instance_id.as_deref(), Some("inst"));
         let token = timeout(rest.login_mfa(LoginMfaType::Totp, &ticket, "123456", login_instance_id.as_deref())).await.unwrap();
         assert_eq!(token, "fresh");

@@ -18,6 +18,20 @@ impl MfaOptions {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebauthnFailure {
+    Unsupported,
+    NoDevice,
+    NoAccess,
+    NoCredential,
+    PinRequired,
+    PinInvalid(u8),
+    PinBlocked,
+    Timeout,
+    Cancelled,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MfaMethod {
     Webauthn,
     Totp,

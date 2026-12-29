@@ -163,6 +163,51 @@ mod tests {
             .unwrap();
     }
 
+    #[gpui::test]
+    fn a_security_key_failure_explains_itself_and_offers_another_way(cx: &mut gpui::TestAppContext) {
+        use phoenix_backend::types::auth::MfaSlide;
+        let generic = phoenix_i18n::t!("login_mfa.error_generic");
+        for (who, key, methods) in [
+            ("key@phoenix.demo", "login_mfa.key_unsupported", 1),
+            ("key-pin@phoenix.demo", "login_mfa.key_pin_required", 4),
+            ("key-denied@phoenix.demo", "login_mfa.key_refused_because", 3),
+        ] {
+            let (_, window) = window_for(who, cx);
+            act(window, cx, LoginAction::MfaWebauthn);
+            window
+                .update(cx, |app, _, _| {
+                    let flow = &app.login_ui.mfa;
+                    assert!(flow.key_failed && !flow.submitting, "{who}");
+                    let shown = flow.error.clone().unwrap();
+                    assert_eq!(shown, phoenix_i18n::t!(key, message = "Invalid security key"));
+                    assert_ne!(shown, generic);
+                    assert_eq!(flow.methods.len(), methods);
+                    assert!(app.login.mfa_step);
+                })
+                .unwrap();
+            act(window, cx, if methods > 1 { LoginAction::MfaSlide(MfaSlide::Totp) } else { LoginAction::MfaBack });
+            window
+                .update(cx, |app, _, _| {
+                    assert!(!app.login_ui.mfa.key_failed && app.login_ui.mfa.error.is_none());
+                    assert_eq!(app.login.mfa_step, methods > 1);
+                })
+                .unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_security_key_signs_in(cx: &mut gpui::TestAppContext) {
+        let (backend, window) = window_for("key-ok@phoenix.demo", cx);
+        act(window, cx, LoginAction::MfaWebauthn);
+        window
+            .update(cx, |app, _, _| {
+                assert!(!app.login.mfa_step);
+                assert!(app.screen == crate::app::Screen::Main);
+                assert!(!crate::backend::Backend::needs_mfa(backend.as_ref()));
+            })
+            .unwrap();
+    }
+
     fn age_status(app: &PhoenixApp) -> Option<AgeStatus> {
         app.login_ui.suspended.age.status.clone()
     }

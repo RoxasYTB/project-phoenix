@@ -264,7 +264,7 @@ pub enum LoginResponse {
         totp: bool,
         sms: bool,
         backup: bool,
-        webauthn: bool,
+        webauthn: Option<String>,
         login_instance_id: Option<String>,
     },
 }
@@ -282,7 +282,7 @@ impl std::fmt::Debug for LoginResponse {
                 .field("totp", totp)
                 .field("sms", sms)
                 .field("backup", backup)
-                .field("webauthn", webauthn)
+                .field("webauthn", &webauthn.as_ref().map(|_| "<redacted>"))
                 .finish(),
         }
     }
@@ -1098,7 +1098,11 @@ fn parse_login(raw: RawLogin) -> Result<LoginResponse> {
             totp: raw.totp,
             sms: raw.sms,
             backup: raw.backup,
-            webauthn: raw.webauthn.is_some_and(|v| !v.is_null()),
+            webauthn: raw.webauthn.and_then(|v| match v {
+                Value::Null => None,
+                Value::String(s) => Some(s),
+                other => Some(other.to_string()),
+            }),
             login_instance_id: raw.login_instance_id,
         });
     }
@@ -1158,10 +1162,14 @@ mod tests {
             LoginResponse::MfaRequired { ticket, totp, webauthn, .. } => {
                 assert_eq!(ticket, "tkt");
                 assert!(totp);
-                assert!(!webauthn);
+                assert!(webauthn.is_none());
             }
             _ => panic!(),
         }
+        let o: RawLogin = serde_json::from_str(r#"{"mfa":true,"ticket":"tkt","webauthn":{"publicKey":{"challenge":"c2VjcmV0"}}}"#).unwrap();
+        let o = parse_login(o).unwrap();
+        assert!(!format!("{o:?}").contains("c2VjcmV0"));
+        assert!(matches!(o, LoginResponse::MfaRequired { webauthn: Some(c), .. } if c == r#"{"publicKey":{"challenge":"c2VjcmV0"}}"#));
     }
 
     #[test]

@@ -15,10 +15,11 @@ use phoenix_theme::AppTheme;
 use phoenix_backend::types::synced::SettingsPatch;
 use phoenix_backend::types::synced::SyncedSettings;
 
-pub(super) fn mfa_required(inner: &Inner, ticket: String, login_instance_id: Option<String>, opts: MfaOptions) -> Result<ReadyData, BackendError> {
+pub(super) fn mfa_required(inner: &Inner, ticket: String, login_instance_id: Option<String>, opts: MfaOptions, webauthn: Option<String>) -> Result<ReadyData, BackendError> {
     *inner.mfa_ticket.lock() = Some(Secret::new(ticket));
     *inner.mfa_instance.lock() = login_instance_id;
     *inner.mfa_opts.lock() = opts;
+    *inner.mfa_webauthn.lock() = webauthn;
     Err(err(""))
 }
 
@@ -368,6 +369,7 @@ impl DiscordBackend {
                 })?;
             inner.mfa_ticket.lock().take();
             inner.mfa_instance.lock().take();
+            inner.mfa_webauthn.lock().take();
             connect(inner, Secret::new(token), true).await
         })
     }

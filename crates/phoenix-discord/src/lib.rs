@@ -193,6 +193,7 @@ struct Inner {
     mfa_ticket: Mutex<Option<Secret>>,
     mfa_instance: Mutex<Option<String>>,
     mfa_opts: Mutex<phoenix_backend::types::auth::MfaOptions>,
+    mfa_webauthn: Mutex<Option<String>>,
     suspended_token: Mutex<Option<Secret>>,
     remote_auth: Mutex<Option<tokio::task::AbortHandle>>,
     pre_rest: Mutex<Option<RestClient>>,
@@ -271,6 +272,7 @@ impl DiscordBackend {
                 mfa_ticket: Mutex::new(None),
                 mfa_instance: Mutex::new(None),
                 mfa_opts: Mutex::new(Default::default()),
+                mfa_webauthn: Mutex::new(None),
                 suspended_token: Mutex::new(None),
                 remote_auth: Mutex::new(None),
                 pre_rest: Mutex::new(None),
@@ -918,7 +920,7 @@ impl Backend for DiscordBackend {
                     match res.map_err(login_err)? {
                         LoginResponse::Token { token, .. } => connect(inner, Secret::new(token), true).await,
                         LoginResponse::MfaRequired { ticket, totp, sms, backup, webauthn, login_instance_id, .. } => {
-                            account::mfa_required(&inner, ticket, login_instance_id, phoenix_backend::types::auth::MfaOptions { totp, sms, backup, webauthn })
+                            account::mfa_required(&inner, ticket, login_instance_id, phoenix_backend::types::auth::MfaOptions { totp, sms, backup, webauthn: webauthn.is_some() }, webauthn)
                         }
                     }
                 }
@@ -997,6 +999,7 @@ impl Backend for DiscordBackend {
     fn reset_mfa(&self) {
         self.inner.mfa_ticket.lock().take();
         self.inner.mfa_instance.lock().take();
+        self.inner.mfa_webauthn.lock().take();
     }
 
     fn remote_auth(&self) -> Option<BoxFuture<ReadyData>> {
@@ -1447,6 +1450,7 @@ impl Backend for DiscordBackend {
             inner.saved_token.lock().take();
             inner.mfa_ticket.lock().take();
             inner.mfa_instance.lock().take();
+            inner.mfa_webauthn.lock().take();
             inner.suspended_token.lock().take();
             inner.pre_rest.lock().take();
             let session = inner.session.lock().take();

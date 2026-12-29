@@ -457,6 +457,9 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("login_mfa.error_generic").to_string())) })
     }
     fn reset_mfa(&self) {}
+    fn webauthn_assert(&self, _pin: Option<String>, _window: Option<isize>) -> Pin<Box<dyn Future<Output = Result<String, crate::types::auth::WebauthnFailure>> + Send + 'static>> {
+        Box::pin(async { Err(crate::types::auth::WebauthnFailure::Unsupported) })
+    }
     fn send_mfa_sms(&self) -> BoxFuture<String> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.sms_unavailable").to_string())) })
     }

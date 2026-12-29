@@ -1193,15 +1193,28 @@ pub fn mock_mfa(login: &str) -> Option<phoenix_backend::types::auth::MfaOptions>
         "mfa" => Some(MfaOptions { totp: true, sms: true, backup: true, webauthn: true }),
         "totp" | "suspended-mfa" => Some(MfaOptions { totp: true, backup: true, ..Default::default() }),
         "sms" => Some(MfaOptions { sms: true, ..Default::default() }),
-        "key" => Some(MfaOptions { webauthn: true, ..Default::default() }),
+        "key" | "key-ok" => Some(MfaOptions { webauthn: true, ..Default::default() }),
+        "key-pin" => Some(MfaOptions { totp: true, sms: true, backup: true, webauthn: true }),
+        "key-denied" => Some(MfaOptions { totp: true, backup: true, webauthn: true, ..Default::default() }),
         _ => None,
+    }
+}
+
+pub fn mock_webauthn(login: &str) -> Result<String, phoenix_backend::types::auth::WebauthnFailure> {
+    use phoenix_backend::types::auth::WebauthnFailure;
+    match login {
+        "key-ok@phoenix.demo" => Ok("mock-assertion".into()),
+        "key-denied@phoenix.demo" => Ok("mock-denied".into()),
+        "key-pin@phoenix.demo" => Err(WebauthnFailure::PinRequired),
+        _ => Err(WebauthnFailure::Unsupported),
     }
 }
 
 pub fn mock_mfa_check(method: phoenix_backend::types::auth::MfaMethod, code: &str) -> Result<(), String> {
     use phoenix_backend::types::auth::MfaMethod;
     match (method, code) {
-        (MfaMethod::Totp | MfaMethod::Sms, "123456") | (MfaMethod::Backup, "abcd1234") => Ok(()),
+        (MfaMethod::Totp | MfaMethod::Sms, "123456") | (MfaMethod::Backup, "abcd1234") | (MfaMethod::Webauthn, "mock-assertion") => Ok(()),
+        (MfaMethod::Webauthn, _) => Err("Invalid security key".into()),
         (_, "999999") => Err("Invalid two-factor auth ticket".into()),
         _ => Err("Invalid two-factor code".into()),
     }
@@ -2203,6 +2216,15 @@ impl Backend for MockBackend {
         }
         let fut = self.login(Credentials::Token("mock-token".into()));
         Box::pin(async move { fut.await.map(Ok) })
+    }
+
+    fn webauthn_assert(&self, _pin: Option<String>, _window: Option<isize>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, phoenix_backend::types::auth::WebauthnFailure>> + Send + 'static>> {
+        let login = self.inner.lock().ok().and_then(|i| i.mfa_login.clone()).unwrap_or_default();
+        let wait = self.delayed(|| ());
+        Box::pin(async move {
+            wait.await.map_err(|_| phoenix_backend::types::auth::WebauthnFailure::Other)?;
+            mock_webauthn(&login)
+        })
     }
 
     fn send_mfa_sms(&self) -> BoxFuture<String> {

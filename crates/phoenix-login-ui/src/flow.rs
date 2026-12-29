@@ -1,7 +1,7 @@
-use gpui::{Context, Window};
+use gpui::{Context, SharedString, Window};
 use phoenix_backend::{
     backend::{Backend as _, BackendError, ReadyData},
-    types::auth::{MfaSlide, RemoteAuthUpdate},
+    types::auth::{MfaMethod, MfaSlide, RemoteAuthUpdate, WebauthnFailure},
 };
 
 use crate::{
@@ -91,7 +91,8 @@ pub fn start_mfa<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     app.login_ui_mut().qr = QrState::Idle;
     app.login_mut().error = None;
     app.login_mut().mfa_step = true;
-    let flow = MfaFlow::new(app.backend().mfa_options());
+    let mut flow = MfaFlow::new(app.backend().mfa_options());
+    flow.generation = app.login_ui().mfa.generation;
     let slide = flow.slide;
     app.login_ui_mut().mfa = flow;
     set_slide(app, slide, cx);
@@ -185,15 +186,68 @@ pub fn on_code_change<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut C
 pub fn go_back<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     app.backend().reset_mfa();
     app.login_mut().mfa_step = false;
-    app.login_ui_mut().mfa = MfaFlow::default();
+    let generation = app.login_ui().mfa.generation + 1;
+    app.login_ui_mut().mfa = MfaFlow { generation, ..Default::default() };
     app.login_mut().error = None;
     app.login_mut().busy = false;
     cx.notify();
 }
 
-pub fn webauthn<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
-    app.login_ui_mut().mfa.error = Some(phoenix_i18n::t!("login_mfa.error_generic"));
+fn key_failure_text(failure: WebauthnFailure) -> SharedString {
+    match failure {
+        WebauthnFailure::Unsupported => phoenix_i18n::t!("login_mfa.key_unsupported"),
+        WebauthnFailure::NoDevice => phoenix_i18n::t!("login_mfa.key_no_device"),
+        WebauthnFailure::NoAccess => phoenix_i18n::t!("login_mfa.key_no_access"),
+        WebauthnFailure::NoCredential => phoenix_i18n::t!("login_mfa.key_no_credential"),
+        WebauthnFailure::PinRequired => phoenix_i18n::t!("login_mfa.key_pin_required"),
+        WebauthnFailure::PinInvalid(left) => phoenix_i18n::t!("login_mfa.key_pin_invalid", count = left),
+        WebauthnFailure::PinBlocked => phoenix_i18n::t!("login_mfa.key_pin_blocked"),
+        WebauthnFailure::Timeout => phoenix_i18n::t!("login_mfa.key_timeout"),
+        WebauthnFailure::Cancelled => phoenix_i18n::t!("login_mfa.key_cancelled"),
+        WebauthnFailure::Other => phoenix_i18n::t!("login_mfa.key_other"),
+    }
+}
+
+fn key_refused_text(message: &str) -> SharedString {
+    if message.is_empty() || message == phoenix_i18n::t!("login_mfa.error_generic").as_ref() {
+        phoenix_i18n::t!("login_mfa.key_refused")
+    } else {
+        phoenix_i18n::t!("login_mfa.key_refused_because", message = message)
+    }
+}
+
+fn key_failed<H: LoginHost>(app: &mut H, text: SharedString, cx: &mut Context<H>) {
+    let flow = &mut app.login_ui_mut().mfa;
+    flow.submitting = false;
+    flow.key_failed = true;
+    flow.error = Some(text);
     cx.notify();
+}
+
+pub fn webauthn<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
+    if app.login_ui().mfa.submitting {
+        return;
+    }
+    let generation = app.login_ui().mfa.generation;
+    let assertion = app.backend().webauthn_assert(None, None);
+    let flow = &mut app.login_ui_mut().mfa;
+    flow.submitting = true;
+    flow.key_failed = false;
+    flow.error = None;
+    cx.notify();
+    cx.spawn(async move |this, cx| {
+        let res = assertion.await;
+        let _ = this.update(cx, |this, cx| {
+            if this.login_ui().mfa.generation != generation {
+                return;
+            }
+            match res {
+                Ok(code) => send_code(this, MfaMethod::Webauthn, code, cx),
+                Err(failure) => key_failed(this, key_failure_text(failure), cx),
+            }
+        });
+    })
+    .detach();
 }
 
 pub fn submit_mfa<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
@@ -203,7 +257,11 @@ pub fn submit_mfa<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
     }
     let code = app.login().mfa.read(cx).value().to_string();
     let Some((method, data)) = flow.slide.payload(&code) else { return };
-    let generation = flow.generation;
+    send_code(app, method, data, cx);
+}
+
+fn send_code<H: LoginHost>(app: &mut H, method: MfaMethod, data: String, cx: &mut Context<H>) {
+    let generation = app.login_ui().mfa.generation;
     let fut = app.backend().login_mfa(method, data);
     app.login_ui_mut().mfa.submitting = true;
     app.login_ui_mut().mfa.error = None;
@@ -224,6 +282,7 @@ pub fn submit_mfa<H: LoginHost>(app: &mut H, cx: &mut Context<H>) {
                         go_back(this, cx);
                         this.account_refused(status, cx);
                     }
+                    None if method == MfaMethod::Webauthn => key_failed(this, key_refused_text(e.user_message()), cx),
                     None => {
                         this.login_ui_mut().mfa.submitting = false;
                         this.login_ui_mut().mfa.error = Some(e.user_message().to_owned().into());

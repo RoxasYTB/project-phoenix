@@ -85,6 +85,7 @@ fn backend(api_base: String, gateway_url: String, store: Arc<dyn TokenStore>) ->
         mfa_ticket: Mutex::new(None),
         mfa_instance: Mutex::new(None),
         mfa_opts: Mutex::new(Default::default()),
+        mfa_webauthn: Mutex::new(None),
         suspended_token: Mutex::new(None),
         remote_auth: Mutex::new(None),
         pre_rest: Mutex::new(None),
