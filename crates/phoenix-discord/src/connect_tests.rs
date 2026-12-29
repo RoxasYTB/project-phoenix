@@ -345,6 +345,7 @@ async fn register_creates_the_account_then_connects() {
     let store = Arc::new(Accounts::default());
     let (rest, requests) = register_rest("200 OK").await;
     let b = backend(rest, ready_gateway().await, store.clone());
+    assert!(!b.registration_available());
     let meta = b.location_metadata().await.unwrap();
     assert!(!meta.consent_required);
     assert!(meta.promo_email.is_some_and(|p| p.required && p.pre_checked));

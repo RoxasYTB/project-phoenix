@@ -919,6 +919,10 @@ impl Backend for DiscordBackend {
         }))
     }
 
+    fn registration_available(&self) -> bool {
+        false
+    }
+
     fn location_metadata(&self) -> BoxFuture<phoenix_backend::types::auth::LocationMetadata> {
         self.location_metadata_impl()
     }

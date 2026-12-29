@@ -143,9 +143,14 @@ fn demo_arrivals() -> HashMap<Id, phoenix_backend::types::home::Membership> {
 pub struct MockBackend {
     inner: Arc<Mutex<Inner>>,
     latency: Duration,
+    registration: bool,
 }
 
 impl MockBackend {
+    pub fn without_registration(self) -> Self {
+        Self { registration: false, ..self }
+    }
+
     pub fn drop_premium(&self) {
         if let Ok(mut i) = self.inner.lock() {
             i.writes.no_premium = true;
@@ -556,6 +561,7 @@ impl MockBackend {
                 member_searches: 0,
             })),
             latency: Duration::from_millis(120),
+            registration: true,
         }
     }
 
@@ -2141,6 +2147,10 @@ impl Backend for MockBackend {
                 _ => Err(BackendError(phoenix_i18n::t!("login.appeal.error").to_string())),
             }
         })
+    }
+
+    fn registration_available(&self) -> bool {
+        self.registration
     }
 
     fn location_metadata(&self) -> BoxFuture<phoenix_backend::types::auth::LocationMetadata> {

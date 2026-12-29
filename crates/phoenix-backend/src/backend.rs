@@ -463,6 +463,9 @@ pub trait Backend: Send + Sync + 'static {
     fn remote_auth(&self) -> Option<BoxFuture<ReadyData>> {
         None
     }
+    fn registration_available(&self) -> bool {
+        true
+    }
     fn location_metadata(&self) -> BoxFuture<crate::types::auth::LocationMetadata> {
         Box::pin(async { Ok(crate::types::auth::LocationMetadata::default()) })
     }

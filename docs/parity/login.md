@@ -266,7 +266,7 @@ calls `switchAccountToken`, which only then dispatches `LOGOUT {isSwitchingAccou
 
 # Registration and under-age gate (16a, 02/12)
 
-Registration is abandoned by decision of the repository owner (28/12/2026): accounts have to be created with the official client. The rows below count as done; what they mark ➖ will not be built, and the real submission is not proven.
+Registration is abandoned by decision of the repository owner (28/12/2026): accounts have to be created with the official client. The rows below count as done; what they mark ➖ will not be built, and the real submission is not proven. On the real backend the register screen only sends to the official client (button opening `https://discord.com/register`, link back to the login, no request); the form remains in the demo (test `without_registration_the_screen_sends_to_the_official_client`).
 
 Reference: module `341010` (`ViewsWithAuth`: register action `ni`, desktop form `lG`, invite variants `lQ`/`nh`/`nN`, under-age
 page `lk`, `AgeGateStore`), date of birth input `201505`, username rules `493527.attemptUsername` + `576326`, age gate actions

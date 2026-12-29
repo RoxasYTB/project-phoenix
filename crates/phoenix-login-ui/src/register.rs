@@ -25,6 +25,7 @@ use crate::{
     state::TOS_LINK,
 };
 
+pub const REGISTER_LINK: &str = "https://discord.com/register";
 pub const PRIVACY_LINK: &str = "https://discord.com/privacy";
 pub const AGE_GATE_ARTICLE: &str = "https://support.discord.com/hc/articles/360040724612";
 pub const UNDERAGE_LOCK: Duration = Duration::from_secs(2 * 60 * 60);
@@ -94,6 +95,7 @@ pub enum RegisterAction {
     OpenDob(DobPart),
     PickDob(DobPart, i32),
     LearnMore,
+    OpenOfficial,
 }
 
 pub fn dob_order(locale: &str) -> [DobPart; 3] {
@@ -168,6 +170,7 @@ pub fn can_submit(meta_loaded: bool, consent: bool, rate_limited: bool) -> bool 
 }
 
 pub struct RegisterForm {
+    pub official_only: bool,
     pub email: Entity<InputState>,
     pub global_name: Entity<InputState>,
     pub username: Entity<InputState>,
@@ -264,10 +267,14 @@ pub fn open<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>)
         watch(&username, "username", window, cx),
         watch(&password, "password", window, cx),
     ];
-    email.update(cx, |s, cx| s.focus(window, cx));
+    let official_only = !app.backend().registration_available();
+    if !official_only {
+        email.update(cx, |s, cx| s.focus(window, cx));
+    }
     app.backend().cancel_remote_auth();
     app.login_ui_mut().qr = crate::state::QrState::Idle;
     app.login_ui_mut().register = Some(RegisterForm {
+        official_only,
         email,
         global_name,
         username,
@@ -287,6 +294,10 @@ pub fn open<H: LoginHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>)
         reveal: false,
         _subs: subs,
     });
+    if official_only {
+        cx.notify();
+        return;
+    }
     let fut = app.backend().location_metadata();
     cx.spawn(async move |this, cx| {
         let meta = fut.await.unwrap_or_default();
@@ -418,6 +429,7 @@ pub fn action<H: LoginHost>(app: &mut H, action: RegisterAction, window: &mut Wi
         RegisterAction::Close => close(app, window, cx),
         RegisterAction::Submit => submit(app, cx),
         RegisterAction::LearnMore => cx.open_url(AGE_GATE_ARTICLE),
+        RegisterAction::OpenOfficial => cx.open_url(REGISTER_LINK),
         RegisterAction::ToggleConsent | RegisterAction::TogglePromo | RegisterAction::OpenDob(_) | RegisterAction::PickDob(..) => {
             let Some(f) = app.login_ui_mut().register.as_mut() else { return };
             match action {
@@ -768,7 +780,53 @@ pub fn underage_page<H: LoginHost>(min_age: Option<u32>, cx: &mut Context<H>) ->
         .into_any_element()
 }
 
+fn back_to_login<H: LoginHost>(cx: &mut Context<H>) -> gpui::Div {
+    div()
+        .mt(z(20.))
+        .flex()
+        .child(text_link("register-login", phoenix_i18n::t!("register.have_account")).tag(|| "register-login".into()).debug_selector(|| "register-login".into()).on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::Close), w, cx))))
+}
+
+fn official_page<H: LoginHost>(cx: &mut Context<H>) -> AnyElement {
+    let open = button("register-official-open", phoenix_i18n::t!("register.official_open"), BtnKind::Primary)
+        .tag(|| "register-official-open".into()).debug_selector(|| "register-official-open".into())
+        .w_full()
+        .gap(z(4.))
+        .child(gpui::svg().path(phoenix_theme::icons::path("link-external")).flex_none().size(z(16.)).text_color(gpui::white()))
+        .on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::OpenOfficial), w, cx)));
+    card()
+        .id("register-official")
+        .tag(|| "register-official".into()).debug_selector(|| "register-official".into())
+        .w(z(480.))
+        .p(z(32.))
+        .flex()
+        .flex_col()
+        .child(
+            phoenix_ui_kit::a11y::named(div().id("register-official-title"), gpui::Role::Heading, || phoenix_i18n::t!("register.title"))
+                .mb(z(8.))
+                .text_size(z(24.))
+                .line_height(z(32.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c(tok(idx::TEXT_STRONG)))
+                .child(phoenix_i18n::t!("register.title")),
+        )
+        .child(
+            div()
+                .mb(z(24.))
+                .text_size(z(16.))
+                .line_height(z(20.))
+                .text_color(c(tok(idx::TEXT_DEFAULT)))
+                .child(phoenix_i18n::t!("register.official_body")),
+        )
+        .child(open)
+        .child(back_to_login(cx))
+        .into_any_element()
+}
+
 pub fn render<H: LoginHost>(f: &RegisterForm, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
+    if f.official_only {
+        return official_page(cx);
+    }
     if is_underage_anonymous() || f.api_error("date_of_birth").is_some() {
         return underage_page(f.meta.and_then(|m| m.minimum_age), cx);
     }
@@ -828,15 +886,10 @@ pub fn render<H: LoginHost>(f: &RegisterForm, window: &mut Window, cx: &mut Cont
         .child(consent_block(f, cx))
         .child(div().mt(z(20.)).child(submit))
         .children(message)
-        .child(
-            div()
-                .mt(z(20.))
-                .flex()
-                .child(text_link("register-login", phoenix_i18n::t!("register.have_account")).tag(|| "register-login".into()).on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Register(RegisterAction::Close), w, cx)))),
-        );
+        .child(back_to_login(cx));
     card()
         .id("register-card")
-        .tag(|| "register-card".into())
+        .tag(|| "register-card".into()).debug_selector(|| "register-card".into())
         .w(z(480.))
         .p(z(32.))
         .flex()
