@@ -31,7 +31,7 @@ Legend: ✅ implemented and tested, ⚠ partial, ❌ missing.
 | session reset | after a close, when the backoff has failed more than 4 times: drop session and seq (`_reset`, dispatches `CONNECTION_CLOSED`) | same, emits `GatewayEvent::SessionReset` | ✅ mock `five_failed_attempts_reset_the_session_and_identify` |
 | zlib-stream | new inflater per socket | `ZlibStream::new()` per connection; the mock uses a fresh encoder per socket, so a reused inflater would fail the tests | ✅ |
 | op 37 after a new session | subscriptions flushed again on `CONNECTION_OPEN` | `Resync` re-selects the open channel, which sends op 37 again (`subscribed` is cleared on READY) | ✅ |
-| commands while down | sent only when the session is established (dropped otherwise) | queued and flushed after READY/RESUMED | ⚠ different on purpose (no lost voice/subscription command) |
+| commands while down | sent only when the session is established (dropped otherwise) | queued and flushed after READY/RESUMED | ➖ kept by owner decision 29/12: queued on purpose, so no voice or subscription command is lost |
 
 ## Connection indicator (`ui/boot.rs`)
 
