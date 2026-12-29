@@ -548,6 +548,7 @@ fn start_session(
     phoenix_backend::session::set_session_id(&ready.session_id);
     let adapter = Arc::new(Mutex::new(adapter));
     let science = science::ScienceSession::start(rest.clone(), ready);
+    rest.seed_settings_proto(ready.user_settings_proto.as_deref(), !matches!(held.back(), Some(GatewayEvent::Resumed)));
     let session = Arc::new(Session {
         rest,
         gateway,
@@ -708,12 +709,17 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut held: VecDeque<GatewayEven
         pins::on_gateway(&ev);
         forum_unreads::on_gateway(&ev);
         match &ev {
-            GatewayEvent::Resumed => self_presence::resend(&s),
+            GatewayEvent::Resumed => {
+                s.rest.set_settings_proto_live(true);
+                self_presence::resend(&s);
+            }
+            GatewayEvent::Disconnected { .. } | GatewayEvent::Reconnecting { .. } | GatewayEvent::SessionReset => s.rest.set_settings_proto_live(false),
             GatewayEvent::Unknown { name, data } if name == "USER_SETTINGS_PROTO_UPDATE" => self_presence::on_settings_update(&s, data),
             _ => {}
         }
         if let GatewayEvent::Ready(r) = &ev {
             s.science.on_ready(r);
+            s.rest.seed_settings_proto(r.user_settings_proto.as_deref(), true);
             *s.presence.lock() = self_presence::Local::from_base64(r.user_settings_proto.as_deref());
             self_presence::send(&s);
             pins::init(&s.cache);

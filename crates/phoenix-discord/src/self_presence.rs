@@ -322,6 +322,8 @@ pub(super) fn watch_idle(inner: &Arc<super::Inner>, afk_timeout: Option<u32>) {
 }
 
 pub(super) fn on_settings_update(s: &Arc<super::Session>, data: &Value) {
+    let Some((proto, partial)) = settings_dispatch(data) else { return };
+    s.rest.apply_settings_proto(proto, partial);
     let Some((raw, partial)) = settings_update(data) else { return };
     let changed = {
         let mut l = s.presence.lock();
@@ -334,14 +336,19 @@ pub(super) fn on_settings_update(s: &Arc<super::Session>, data: &Value) {
     }
 }
 
-fn settings_update(data: &Value) -> Option<(Vec<u8>, bool)> {
-    use base64::Engine;
+pub(super) fn settings_dispatch(data: &Value) -> Option<(Option<&str>, bool)> {
     let s = data.get("settings")?;
     if s.get("type").and_then(Value::as_u64) != Some(1) {
         return None;
     }
-    let raw = base64::engine::general_purpose::STANDARD.decode(s.get("proto")?.as_str()?.trim()).ok()?;
-    Some((raw, data.get("partial").and_then(Value::as_bool).unwrap_or(false)))
+    Some((s.get("proto").and_then(Value::as_str), data.get("partial").and_then(Value::as_bool).unwrap_or(false)))
+}
+
+fn settings_update(data: &Value) -> Option<(Vec<u8>, bool)> {
+    use base64::Engine;
+    let (proto, partial) = settings_dispatch(data)?;
+    let raw = base64::engine::general_purpose::STANDARD.decode(proto?.trim()).ok()?;
+    Some((raw, partial))
 }
 
 #[cfg(test)]

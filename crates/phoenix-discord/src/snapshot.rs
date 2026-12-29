@@ -12,9 +12,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use phoenix_api::{
     Cache, GatewayEvent,
     gateway::{RawDispatchHook, RawPayload, ResumeState, events::Ready, expand, parse_dispatch},
+    rest::settings::merge_settings_proto,
 };
 
 use phoenix_backend::backend::AppEvent;
@@ -24,7 +26,7 @@ use phoenix_backend::types::home::NavEvent;
 
 use super::{
     convert::{self, Adapter},
-    nav,
+    nav, self_presence,
 };
 
 const NAMES: [&str; 2] = ["READY", "READY_SUPPLEMENTAL"];
@@ -324,9 +326,10 @@ fn load(fresh: bool, hint_tx: mpsc::Sender<Option<ResumeState>>) -> Option<Loade
     };
     phoenix_base::perf::span("snapshot_read", t0);
     let _ = hint_tx.send(hint(fresh, &raw, journal.as_deref()));
-    let GatewayEvent::Ready(ready) = parse_dispatch("READY", &raw) else { return None };
+    let GatewayEvent::Ready(mut ready) = parse_dispatch("READY", &raw) else { return None };
     phoenix_base::perf::span("snapshot_parsed", t0);
     drop(raw);
+    let settings_known = journal.as_deref().is_none_or(|j| replay_settings(&mut ready.user_settings_proto, j));
     let cache = Cache::default();
     let ev = GatewayEvent::Ready(ready);
     cache.apply(&ev);
@@ -353,7 +356,7 @@ fn load(fresh: bool, hint_tx: mpsc::Sender<Option<ResumeState>>) -> Option<Loade
     phoenix_api::rest::experiments::set_apex(ready.apex_experiments.as_ref());
     events.extend(nav::snapshot(&cache, &ready));
     events.extend(people);
-    let resume = (fresh && !other_owner())
+    let resume = (fresh && settings_known && !other_owner())
         .then_some(last_seq)
         .flatten()
         .map(|seq| ResumeState { session_id: ready.session_id.clone(), resume_url: ready.resume_gateway_url.clone(), seq });
@@ -398,6 +401,35 @@ fn journal_records(journal: &[u8]) -> impl Iterator<Item = (&str, &str, &str)> {
         let mut parts = line?.splitn(3, '\t');
         Some((parts.next()?, parts.next()?, parts.next()?))
     })
+}
+
+fn replay_settings(settings: &mut Option<String>, journal: &[u8]) -> bool {
+    let decode = |b64: &str| STANDARD.decode(b64.trim()).ok();
+    let mut bytes = settings.as_deref().and_then(decode);
+    let mut changed = false;
+    let mut known = true;
+    for (_, name, raw) in journal_records(journal) {
+        if name != "USER_SETTINGS_PROTO_UPDATE" {
+            continue;
+        }
+        let Ok(data) = serde_json::from_str::<serde_json::Value>(raw) else {
+            known = false;
+            continue;
+        };
+        let Some((proto, partial)) = self_presence::settings_dispatch(&data) else { continue };
+        match proto.and_then(decode).and_then(|u| merge_settings_proto(bytes.as_deref(), &u, partial)) {
+            Some(next) => {
+                known |= !partial;
+                changed = true;
+                bytes = Some(next);
+            }
+            None => known = false,
+        }
+    }
+    if changed {
+        *settings = bytes.map(|b| STANDARD.encode(b));
+    }
+    known
 }
 
 fn replay(journal: &[u8], cache: &Cache, adapter: &mut Adapter, people: &mut Vec<AppEvent>, me: Id) -> Option<u64> {
@@ -591,6 +623,27 @@ mod tests {
             }
             assert_eq!(got, want, "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn replayed_settings_updates_reach_the_cached_ready() {
+        let update = |kind: u8, proto: &[u8], partial: bool| {
+            let proto = STANDARD.encode(proto);
+            format!("1\tUSER_SETTINGS_PROTO_UPDATE\t{{\"settings\":{{\"type\":{kind},\"proto\":\"{proto}\"}},\"partial\":{partial}}}\n")
+        };
+        let start = Some(STANDARD.encode([0x6a, 0x02, 0x08, 0x01, 0x72, 0x02, 0x08, 0x01]));
+        let mut settings = start.clone();
+        assert!(replay_settings(&mut settings, b"1\tTYPING_STOP\t{}\n"));
+        assert_eq!(settings, start);
+        let journal = update(1, &[0x6a, 0x02, 0x08, 0x02], true) + &update(2, &[0x72, 0x00], false);
+        assert!(replay_settings(&mut settings, journal.as_bytes()));
+        assert_eq!(settings, Some(STANDARD.encode([0x6a, 0x02, 0x08, 0x02, 0x72, 0x02, 0x08, 0x01])));
+        let mut settings = start.clone();
+        assert!(!replay_settings(&mut settings, update(1, &[0x6a, 0x09], true).as_bytes()));
+        assert_eq!(settings, start);
+        let mut missing = None;
+        assert!(!replay_settings(&mut missing, update(1, &[0x72, 0x00], true).as_bytes()));
+        assert_eq!(missing, None);
     }
 
     #[test]

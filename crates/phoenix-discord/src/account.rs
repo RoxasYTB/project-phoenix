@@ -516,7 +516,7 @@ impl DiscordBackend {
 
     pub(super) fn load_settings_impl(&self) -> BoxFuture<SyncedSettings> {
         self.with_session(move |inner, s| async move {
-            let raw = s.rest.get_settings_proto_raw().await;
+            let raw = s.rest.settings_proto().await;
             let json = match raw {
                 Ok(_) => None,
                 Err(_) => Some(s.rest.get_settings_json().await.map_err(api_err)?),
@@ -556,7 +556,7 @@ impl DiscordBackend {
                     Some(Rest::Email(k)) => s.rest.patch_email_setting(k, *v).await.map(|_| ()).map_err(api_err)?,
                     None => return Err(err(format!("unknown setting {id}"))),
                 }
-                let raw = s.rest.get_settings_proto_raw().await.map_err(api_err)?;
+                let raw = s.rest.settings_proto().await.map_err(api_err)?;
                 let mut out = read(&raw)?;
                 out.rest.insert(*id, *v);
                 return Ok(out);
@@ -565,7 +565,7 @@ impl DiscordBackend {
                 use phoenix_backend::types::synced_map::MARKETING_EMAILS;
                 use phoenix_backend::types::synced_map::marketing_categories;
                 s.rest.unsubscribe_marketing_emails(&marketing_categories()).await.map_err(api_err)?;
-                let raw = s.rest.get_settings_proto_raw().await.map_err(api_err)?;
+                let raw = s.rest.settings_proto().await.map_err(api_err)?;
                 let mut out = read(&raw)?;
                 for id in MARKETING_EMAILS {
                     out.rest.insert(id, false);
