@@ -1291,6 +1291,16 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         answers: &[PromptButton],
     ) -> Option<oneshot::Receiver<usize>>;
     fn activate(&self);
+    // PHOENIX PATCH (hide window)
+    fn can_hide(&self) -> bool {
+        false
+    }
+    fn hide(&self) {
+        self.minimize();
+    }
+    fn show(&self) {
+        self.activate();
+    }
     /// Requests that the operating system draw attention to this window.
     fn request_attention(&self) {}
     fn is_active(&self) -> bool;

@@ -151,7 +151,7 @@ impl DesktopHost for PhoenixApp {
                 }
                 cx.notify();
             }
-            Cmd::Quit | Cmd::Open | Cmd::Acknowledgements => {}
+            Cmd::Quit | Cmd::Open | Cmd::Acknowledgements | Cmd::Lost => {}
         }
     }
 

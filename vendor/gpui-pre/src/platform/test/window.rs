@@ -56,6 +56,8 @@ pub(crate) struct TestWindowState {
     text_input_configurations: Vec<TextInputConfiguration>,
     text_input_state_changes: Vec<TextInputStateChange>,
     is_fullscreen: bool,
+    // PHOENIX PATCH (hide window)
+    hidden: bool,
     scale_factor: f32,
     appearance: WindowAppearance,
     external_drag_files: Vec<(PathBuf, bool)>,
@@ -132,6 +134,7 @@ impl TestWindow {
             text_input_configurations: Vec::new(),
             text_input_state_changes: Vec::new(),
             is_fullscreen: false,
+            hidden: false,
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
@@ -477,6 +480,19 @@ impl PlatformWindow for TestWindow {
 
     fn minimize(&self) {
         unimplemented!()
+    }
+
+    // PHOENIX PATCH (hide window)
+    fn can_hide(&self) -> bool {
+        true
+    }
+
+    fn hide(&self) {
+        self.0.lock().hidden = true;
+    }
+
+    fn show(&self) {
+        self.0.lock().hidden = false;
     }
 
     fn zoom(&self) {

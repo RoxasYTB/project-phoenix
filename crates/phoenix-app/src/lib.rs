@@ -82,6 +82,9 @@ pub mod tray {
         false
     }
     pub fn spawn(_: &mut gpui::App) {}
+    pub fn close_to_tray(_: bool, _: &gpui::Window) -> bool {
+        false
+    }
     pub fn set_target(_: &mut gpui::App, _: gpui::WeakEntity<crate::app::PhoenixApp>) {}
 }
 pub mod ui;
@@ -153,20 +156,17 @@ pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Opt
         ui::device_suggest::watch(view.downgrade(), cx);
         tts::enable_output();
         let weak = view.downgrade();
-        window.on_window_should_close(cx, move |w, cx| {
-            if let Some(view) = weak.upgrade() {
-                view.update(cx, |app, _| app.persist_chat_position());
-            }
-            let hide = tray::running() && w.window_controls().minimize && weak.upgrade().is_some_and(|v| v.read(cx).prefs.local.minimize_to_tray);
-            if hide {
-                w.minimize_window();
-            }
-            !hide
-        });
+        window.on_window_should_close(cx, move |w, cx| window_should_close(&weak, w, cx));
         window.observe_window_visibility(|visibility, _, cx| ui::chat::video_player::set_hidden(!visibility.is_visible(), cx)).detach();
         view.read(cx).focus.clone().focus(window, cx);
         cx.new(|cx| Root::new(view, window, cx))
     })
     .ok()
     .map(Into::into)
+}
+
+fn window_should_close(view: &gpui::WeakEntity<app::PhoenixApp>, window: &mut gpui::Window, cx: &mut gpui::App) -> bool {
+    let Some(view) = view.upgrade() else { return true };
+    view.update(cx, |app, _| app.persist_chat_position());
+    !tray::close_to_tray(view.read(cx).prefs.local.minimize_to_tray, window)
 }

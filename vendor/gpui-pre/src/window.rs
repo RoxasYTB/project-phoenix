@@ -1394,6 +1394,8 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    // PHOENIX PATCH (hide window)
+    hidden: Rc<Cell<bool>>,
     pub(crate) smooth_scrolls: RefCell<Vec<crate::smooth_scroll::SmoothScroll>>,
     pub(crate) smooth_scroll_ticking: Cell<bool>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
@@ -1843,6 +1845,8 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        // PHOENIX PATCH (hide window)
+        let hidden = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
 
@@ -2008,6 +2012,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            let hidden = hidden.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
@@ -2025,6 +2030,11 @@ impl Window {
                     });
                     (foreground_turn, window_id)
                 };
+                // PHOENIX PATCH (hide window)
+                if hidden.get() {
+                    deferred_force_render |= request_frame_options.force_render;
+                    return;
+                }
                 // This must be checked before accessing App: if this request
                 // arrived re-entrantly while a draw is on this thread's stack
                 // (e.g. via a nested message pump in the Windows window
@@ -2544,6 +2554,7 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
+            hidden,
             smooth_scrolls: RefCell::new(Vec::new()),
             smooth_scroll_ticking: Cell::new(false),
             input_rate_tracker,
@@ -7771,6 +7782,33 @@ impl Window {
         self.platform_window.minimize();
     }
 
+    // PHOENIX PATCH (hide window)
+    pub fn can_hide_window(&self) -> bool {
+        self.platform_window.can_hide()
+    }
+
+    pub fn hide_window(&self) {
+        if self.hidden.get() {
+            return;
+        }
+        self.hidden.set(self.platform_window.can_hide());
+        self.platform_window.hide();
+    }
+
+    pub fn show_window(&self) {
+        if !self.hidden.replace(false) {
+            return;
+        }
+        self.needs_present.set(true);
+        self.platform_window.show();
+        self.platform_window.schedule_frame();
+        self.invalidator.wake_platform();
+    }
+
+    pub fn is_window_hidden(&self) -> bool {
+        self.hidden.get()
+    }
+
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();
@@ -9294,6 +9332,41 @@ mod tests {
                 .expect("inspect presented frame");
             assert_eq!(callback_ran.get(), schedule_callback);
         }
+    }
+
+    // PHOENIX PATCH (hide window)
+    #[gpui::test]
+    fn test_hidden_window_draws_nothing_and_presents_on_return(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let test_window = cx.test_window(window.into());
+        let ran = Rc::new(Cell::new(false));
+        let draws = window
+            .update(cx, {
+                let ran = ran.clone();
+                move |_, window, _| {
+                    window.hide_window();
+                    window.hide_window();
+                    assert!(window.is_window_hidden());
+                    window.on_next_frame(move |_, _| ran.set(true));
+                    window.draw_count
+                }
+            })
+            .unwrap();
+        assert!(test_window.simulate_scheduled_frame());
+        window
+            .update(cx, |_, window, _| {
+                assert_eq!(window.draw_count, draws);
+                assert!(!ran.get());
+                window.show_window();
+                assert!(!window.is_window_hidden());
+                assert!(window.needs_present.get());
+            })
+            .unwrap();
+        assert!(test_window.simulate_scheduled_frame());
+        assert!(ran.get());
+        window
+            .update(cx, |_, window, _| assert!(!window.needs_present.get()))
+            .unwrap();
     }
 
     /// Visibility transitions reach observers exactly once each, with the new

@@ -7644,6 +7644,7 @@ dependencies = [
 name = "phoenix-desktop"
 version = "0.1.0-beta.3.3"
 dependencies = [
+ "async-io",
  "brotli-decompressor 6.4.1",
  "chrono",
  "futures",

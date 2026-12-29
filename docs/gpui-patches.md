@@ -906,6 +906,14 @@ saturate matrices), `backdrop_blur::tests` (region rounding and clamping), wgpu
 - **What.** Bytes that are neither UTF-8 nor gzip (`svgz`) return `ImageCacheError::Asset("unrecognized image format")`.
 - **Tests.** `media_that_is_no_image_reports_it_instead_of_an_svg_error` in `img.rs`.
 
+## 42. Hide and show a window (`src/platform.rs`, `src/window.rs`, `gpui-pre-linux` `x11/window.rs`, `gpui-pre-windows` `window.rs`)
+
+- **Cause.** `PlatformWindow` could minimize, activate and remove a window, not take it off the screen and bring it back with its state.
+- **What.** `PlatformWindow::{can_hide, hide, show}`, by default `false`, `minimize` and `activate` (Wayland, macOS, web). `Window::{can_hide_window, hide_window, show_window, is_window_hidden}`, idempotent; a frame request for a hidden window runs nothing (no draw, no next-frame callback) and `show_window` marks the scene for presentation.
+- **X11.** Hide is the ICCCM withdrawal (unmap and synthetic `UnmapNotify` to the root). The maximized and fullscreen states, which the window manager removes, are kept and written back to `_NET_WM_STATE` before the map, with the position in `WM_NORMAL_HINTS`. The last geometry seen while neither maximized nor fullscreen is configured first, so a later unmaximize still restores it.
+- **Windows.** `SW_HIDE`; show is `SW_RESTORE` for an iconic window, else `SW_SHOW`. Not run on Windows.
+- **Tests.** `test_hidden_window_draws_nothing_and_presents_on_return` in `window.rs`. Search `PHOENIX PATCH (hide window)`.
+
 ## Running the vendored tests
 
 The lib tests of both crates run from a small test-only workspace, `vendor/Cargo.toml`

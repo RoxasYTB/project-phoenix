@@ -948,6 +948,22 @@ impl PlatformWindow for WindowsWindow {
         unsafe { ShowWindowAsync(self.0.hwnd, SW_MINIMIZE).ok().log_err() };
     }
 
+    // PHOENIX PATCH (hide window)
+    fn can_hide(&self) -> bool {
+        true
+    }
+
+    fn hide(&self) {
+        unsafe { ShowWindowAsync(self.0.hwnd, SW_HIDE).ok().log_err() };
+    }
+
+    fn show(&self) {
+        unsafe {
+            let command = if IsIconic(self.0.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW };
+            ShowWindowAsync(self.0.hwnd, command).ok().log_err();
+        }
+    }
+
     fn zoom(&self) {
         unsafe {
             if IsWindowVisible(self.0.hwnd).as_bool() {
