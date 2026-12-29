@@ -1,0 +1,89 @@
+name: macOS discord links
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  links:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      OPUS_NO_PKG_CONFIG: "1"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: brew install autoconf automake libtool
+      - run: cargo build --release --locked -p phoenix-app --bin discord-phoenix
+      - name: Bundle, register, check the handler
+        run: |
+          packaging/macos/bundle.sh 0.0.0 target/release/discord-phoenix dist ci
+          APP="/Applications/Discord Phoenix.app"
+          ditto -x -k dist/*.app.zip /Applications
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
+          HANDLER=$(swift -e 'import AppKit; print(NSWorkspace.shared.urlForApplication(toOpen: URL(string: "discord://-/")!)?.path ?? "none")')
+          echo "discord:// handler: $HANDLER" | tee handler.txt
+          test "$HANDLER" = "$APP"
+      - name: Open links, app closed then running
+        run: |
+          for h in discord.com gateway.discord.gg discord.gg cdn.discordapp.com media.discordapp.net discordapp.com; do
+            printf '0.0.0.0 %s\n:: %s\n' "$h" "$h"
+          done | sudo tee -a /etc/hosts >/dev/null
+          launchctl setenv PHOENIX_MOCK 1
+          launchctl setenv PHOENIX_MOCK_AUTOLOGIN 1
+          launchctl setenv PHX_AGENT 1
+          count() { cat "$HOME"/Library/Caches/*/logs/phoenix.log 2>/dev/null | grep -cF "open url target=Some(\"$1\")" || true; }
+          expect() {
+            for _ in $(seq 90); do
+              [ "$(count "$1")" -ge "$2" ] && return 0
+              sleep 1
+            done
+            echo "::error::missing log line: target $1, occurrence $2"
+            return 1
+          }
+          if pgrep -x discord-phoenix; then echo "::error::app already running"; exit 1; fi
+          open 'discord://-/channels/@me'
+          expect home 1
+          PID=$(pgrep -x discord-phoenix)
+          ps eww -o command= -p "$PID" | grep -q 'PHOENIX_MOCK=1' || { echo "::error::app is not in mock mode"; exit 1; }
+          echo "PASS closed app: started (pid $PID) and received home" >> result.txt
+          sleep 5
+          screencapture -x cold.png || true
+          open 'discord://-/channels/@me'
+          expect home 2
+          echo "PASS running app: received home again" >> result.txt
+          open 'discord://-/invite/phoenix-ci'
+          expect invite 1
+          test "$(pgrep -x discord-phoenix)" = "$PID"
+          echo "PASS running app: received invite, same single process" >> result.txt
+          sleep 5
+          screencapture -x running.png || true
+      - name: Collect and summarize
+        if: always()
+        run: |
+          mkdir -p proof
+          cp handler.txt result.txt cold.png running.png proof/ 2>/dev/null || true
+          cp "$HOME"/Library/Caches/*/logs/phoenix.log proof/ 2>/dev/null || true
+          cp "$HOME"/Library/Logs/DiagnosticReports/discord-phoenix* proof/ 2>/dev/null || true
+          {
+            echo "## discord:// on $(sw_vers -productName) $(sw_vers -productVersion) $(uname -m), commit $GITHUB_SHA"
+            echo "Job status: ${{ job.status }}"
+            echo '```'
+            cat proof/handler.txt proof/result.txt 2>/dev/null || true
+            grep -E 'starting|open url|ERROR|panic' proof/phoenix.log 2>/dev/null | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          pkill -x discord-phoenix || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: macos-links-proof
+          path: proof/
+          if-no-files-found: warn
+          retention-days: 30
