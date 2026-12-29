@@ -16,7 +16,7 @@ use crate::{
     results::{Search, SearchHistory, SearchState, close, live_bar, run, results_shown, close_dm_menu, close_sort_menu},
 };
 
-pub fn open<H: SearchHost>(_app: &mut H, window: &mut Window, cx: &mut Context<H>) {
+pub fn open<H: SearchHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) {
     if let Some(s) = cx.try_global::<Search>().and_then(|s| s.0.as_ref()) {
         let input = s.input.clone();
         if let Some(s) = cx.global_mut::<Search>().0.as_mut() {
@@ -35,6 +35,7 @@ pub fn open<H: SearchHost>(_app: &mut H, window: &mut Window, cx: &mut Context<H
     input.update(cx, |s, cx| s.focus(window, cx));
     cx.set_global(Search(Some(SearchState {
         input,
+        home: (app.sel().guild, app.sel().channel),
         request: None,
         page: None,
         loading: false,

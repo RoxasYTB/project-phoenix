@@ -36,19 +36,33 @@ pub fn kept_state_mut(cx: &mut App, seq: u64) -> Option<&mut SearchState> {
     cx.global_mut::<Kept>().0.iter_mut().find(|s| s.seq == seq)
 }
 
+fn belongs(state: &SearchState, guild: Option<Id>, channel: Option<Id>, cross: bool) -> bool {
+    match &state.request {
+        Some(req) => matches(req, guild, channel),
+        None => {
+            let (home_guild, home_channel) = state.home;
+            home_guild == guild && (guild.is_some() || home_channel == channel || cross && home_channel.is_some() && channel.is_some())
+        }
+    }
+}
+
 pub fn on_context_change<H: Slices>(app: &H, cx: &mut App) {
     let (guild, channel) = (app.sel().guild, app.sel().channel);
-    let current = cx.try_global::<Search>().and_then(|s| s.0.as_ref()).map(|s| s.request.as_ref().map(|r| matches(r, guild, channel)));
-    if matches!(current, Some(None | Some(true))) {
+    let cross = cross_dm(app);
+    let current = cx.try_global::<Search>().and_then(|s| s.0.as_ref()).map(|s| belongs(s, guild, channel, cross));
+    if current == Some(true) {
         return;
     }
-    let kept = cx.try_global::<Kept>().and_then(|k| k.0.iter().position(|s| s.request.as_ref().is_some_and(|r| matches(r, guild, channel))));
+    let kept = cx.try_global::<Kept>().and_then(|k| k.0.iter().position(|s| belongs(s, guild, channel, cross)));
     if current.is_none() && kept.is_none() {
         return;
     }
     let restored = kept.map(|i| cx.default_global::<Kept>().0.remove(i));
     let old = std::mem::replace(&mut cx.default_global::<Search>().0, restored);
-    if let Some(old) = old {
+    if let Some(mut old) = old.filter(|s| s.request.is_some() || !s.input.read(cx).value().trim().is_empty()) {
+        old.idle = true;
+        old.sort_menu = false;
+        old.dm_menu = false;
         let list = &mut cx.default_global::<Kept>().0;
         list.insert(0, old);
         list.truncate(KEPT_MAX);

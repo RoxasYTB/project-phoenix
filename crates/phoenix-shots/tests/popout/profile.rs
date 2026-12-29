@@ -2,7 +2,7 @@ use super::*;
 
 #[gpui::test]
 fn own_status_sent_before_ready_reaches_the_user_panel(cx: &mut TestAppContext) {
-    let probe = Arc::new(Probe { mock: MockBackend::synchronous(), acks: AtomicUsize::new(0), leaves: AtomicUsize::new(0), unreads: Mutex::new(Vec::new()) });
+    let probe = Arc::new(Probe { mock: MockBackend::synchronous(), acks: AtomicUsize::new(0), leaves: AtomicUsize::new(0), searches: AtomicUsize::new(0), unreads: Mutex::new(Vec::new()) });
     let ready = futures::executor::block_on(probe.mock.login(Credentials::Token("x".into()))).unwrap();
     cx.update(gpui_component::init);
     let backend: Arc<dyn Backend> = probe.clone();

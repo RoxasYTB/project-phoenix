@@ -26,6 +26,7 @@ struct Probe {
     mock: MockBackend,
     acks: AtomicUsize,
     leaves: AtomicUsize,
+    searches: AtomicUsize,
     unreads: Mutex<Vec<Entry>>,
 }
 
@@ -86,6 +87,10 @@ impl Backend for Probe {
     fn parity(&self, req: phoenix_app::commands::ParityRequest) -> BoxFuture<phoenix_app::commands::ParityReply> {
         self.mock.parity(req)
     }
+    fn search_messages(&self, _req: phoenix_app::ui::search::SearchRequest) -> BoxFuture<phoenix_app::ui::search::SearchPage> {
+        let indexing = (self.searches.fetch_add(1, Ordering::SeqCst) == 0).then_some(2.0);
+        Box::pin(async move { Ok(phoenix_app::ui::search::SearchPage { indexing, ..Default::default() }) })
+    }
     fn load_pins(&self, channel: Id) -> BoxFuture<Vec<Message>> {
         self.mock.load_pins(channel)
     }
@@ -102,7 +107,7 @@ struct Harness {
 }
 
 fn setup(cx: &mut TestAppContext) -> Harness {
-    let probe = Arc::new(Probe { mock: MockBackend::synchronous(), acks: AtomicUsize::new(0), leaves: AtomicUsize::new(0), unreads: Mutex::new(Vec::new()) });
+    let probe = Arc::new(Probe { mock: MockBackend::synchronous(), acks: AtomicUsize::new(0), leaves: AtomicUsize::new(0), searches: AtomicUsize::new(0), unreads: Mutex::new(Vec::new()) });
     let ready = futures::executor::block_on(probe.mock.login(Credentials::Token("x".into()))).unwrap();
     cx.update(gpui_component::init);
     let backend: Arc<dyn Backend> = probe.clone();

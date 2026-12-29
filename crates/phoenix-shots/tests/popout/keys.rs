@@ -223,3 +223,55 @@ fn escape_closes_the_search_and_brings_the_hidden_thread_back(cx: &mut TestAppCo
     assert!(!h.ask(|_, _, cx| phoenix_app::ui::search::is_open(cx)), "Esc did not close the search");
     assert!(h.read(|a| a.chat.thread.as_ref().is_some_and(|p| p.thread.id == t)), "Esc closed the thread hidden behind the search");
 }
+
+fn search_text(h: &mut Harness) -> Option<String> {
+    h.ask(|_, _, cx| cx.global::<phoenix_app::ui::search::Search>().0.as_ref().map(|s| s.input.read(cx).value().to_string()))
+}
+
+fn type_search(h: &mut Harness, text: &'static str) {
+    h.act(phoenix_app::ui::search::open);
+    h.act(|_, w, cx| {
+        let input = cx.global::<phoenix_app::ui::search::Search>().0.as_ref().unwrap().input.clone();
+        input.update(cx, |s, cx| s.set_value(text, w, cx));
+    });
+    h.act(|a, w, cx| a.composer.update(cx, |s, cx| s.focus(w, cx)));
+}
+
+#[gpui::test]
+fn coming_back_to_a_server_shows_its_search_again_without_a_request(cx: &mut TestAppContext) {
+    let mut h = keyed(cx);
+    let (first, second) = h.read(|a| (a.guilds[0].id, a.guilds[1].id));
+    type_search(&mut h, "mire");
+    h.act(|_, _, cx| {
+        if let Some(s) = cx.global_mut::<phoenix_app::ui::search::Search>().0.as_mut() {
+            s.request = Some(phoenix_app::ui::search::SearchRequest { guild: Some(first), content: Some("mire".into()), ..Default::default() });
+            s.page = Some(phoenix_app::ui::search::SearchPage::default());
+        }
+    });
+    h.act(|a, _, cx| a.select_guild(Some(second), cx));
+    assert_eq!(search_text(&mut h), None);
+    type_search(&mut h, "lac");
+    h.act(|a, _, cx| a.select_guild(Some(first), cx));
+    assert!(h.ask(|_, _, cx| phoenix_app::ui::search::results_shown(cx)), "the results did not come back");
+    assert_eq!(search_text(&mut h).as_deref(), Some("mire"));
+    h.act(|a, _, cx| a.select_guild(Some(second), cx));
+    assert!(!h.ask(|_, _, cx| phoenix_app::ui::search::results_shown(cx)));
+    assert_eq!(search_text(&mut h).as_deref(), Some("lac"));
+    assert!(h.ask(|_, w, cx| !phoenix_app::ui::search::is_focused(w, cx) && cx.global::<phoenix_app::ui::search::Search>().0.as_ref().is_some_and(|s| s.idle)));
+    assert_eq!(h.probe.searches.load(Ordering::SeqCst), 0);
+}
+
+#[gpui::test]
+fn a_search_still_indexing_finishes_while_another_server_is_shown(cx: &mut TestAppContext) {
+    let mut h = keyed(cx);
+    let (first, second) = h.read(|a| (a.guilds[0].id, a.guilds[1].id));
+    type_search(&mut h, "mire");
+    h.act(|a, _, cx| phoenix_app::ui::search::submit(a, cx));
+    assert_eq!(h.probe.searches.load(Ordering::SeqCst), 1);
+    h.act(|a, _, cx| a.select_guild(Some(second), cx));
+    h.vcx.executor().advance_clock(std::time::Duration::from_secs(3));
+    h.vcx.run_until_parked();
+    h.act(|a, _, cx| a.select_guild(Some(first), cx));
+    assert_eq!(h.probe.searches.load(Ordering::SeqCst), 2);
+    assert!(h.ask(|_, _, cx| cx.global::<phoenix_app::ui::search::Search>().0.as_ref().is_some_and(|s| s.page.as_ref().is_some_and(|p| p.indexing.is_none()))));
+}

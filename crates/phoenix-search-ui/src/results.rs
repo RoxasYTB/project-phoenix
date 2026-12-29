@@ -23,6 +23,7 @@ use crate::parts::{
 
 pub struct SearchState {
     pub input: Entity<InputState>,
+    pub home: (Option<Id>, Option<Id>),
     pub request: Option<SearchRequest>,
     pub page: Option<SearchPage>,
     pub loading: bool,
@@ -72,11 +73,19 @@ pub fn close<H: AppHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) 
 }
 
 pub fn run<H: AppHost>(app: &mut H, req: SearchRequest, cx: &mut Context<H>) {
-    run_attempt(app, req, 0, cx);
+    let Some(seq) = cx.try_global::<Search>().and_then(|s| s.0.as_ref()).map(|s| s.seq) else { return };
+    run_attempt(app, seq, req, 0, cx);
 }
 
-fn run_attempt<H: AppHost>(app: &mut H, req: SearchRequest, attempts: u32, cx: &mut Context<H>) {
-    let Some(s) = cx.global_mut::<Search>().0.as_mut() else { return };
+fn state_mut(cx: &mut App, seq: u64) -> Option<&mut SearchState> {
+    if cx.try_global::<Search>().and_then(|s| s.0.as_ref()).is_some_and(|s| s.seq == seq) {
+        return cx.global_mut::<Search>().0.as_mut();
+    }
+    crate::scope::kept_state_mut(cx, seq)
+}
+
+fn run_attempt<H: AppHost>(app: &mut H, target: u64, req: SearchRequest, attempts: u32, cx: &mut Context<H>) {
+    let Some(s) = state_mut(cx, target) else { return };
     s.seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let seq = s.seq;
     s.loading = attempts == 0;
@@ -91,8 +100,7 @@ fn run_attempt<H: AppHost>(app: &mut H, req: SearchRequest, attempts: u32, cx: &
                 if let Ok(p) = &res {
                     app.adopt_search_threads(p, cx);
                 }
-                let live = cx.global::<Search>().0.as_ref().is_some_and(|s| s.seq == seq);
-                let s = if live { cx.global_mut::<Search>().0.as_mut()? } else { crate::scope::kept_state_mut(cx, seq)? };
+                let s = state_mut(cx, seq)?;
                 s.loading = false;
                 let mut retry = None;
                 match res {
@@ -116,9 +124,7 @@ fn run_attempt<H: AppHost>(app: &mut H, req: SearchRequest, attempts: u32, cx: &
         let Some((wait, attempts)) = retry else { return };
         cx.background_executor().timer(std::time::Duration::from_secs_f64(wait)).await;
         let _ = this.update(cx, |app, cx| {
-            if cx.try_global::<Search>().and_then(|s| s.0.as_ref()).is_some_and(|s| s.seq == seq) {
-                run_attempt(app, req, attempts, cx);
-            }
+            run_attempt(app, seq, req, attempts, cx);
         });
     })
     .detach();
