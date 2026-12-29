@@ -74,6 +74,7 @@ pub fn merge_commands(indexes: &[CommandIndex]) -> Vec<SlashCommand> {
                     name: phoenix_backend::slash::display_name(&raw, &path),
                     description: if path.is_empty() { c.description.clone() } else { phoenix_backend::slash::description(&leaf).to_owned() },
                     app_name: app_name.clone(),
+                    app_description: app.map(|a| a.description.clone()).unwrap_or_default(),
                     app_icon: app_icon.clone(),
                     raw: raw.clone(),
                     id: c.id.to_string(),

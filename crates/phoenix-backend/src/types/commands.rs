@@ -9,6 +9,7 @@ pub struct SlashCommand {
     pub name: String,
     pub description: String,
     pub app_name: String,
+    pub app_description: String,
     pub app_icon: Option<String>,
     pub raw: Value,
     pub id: String,

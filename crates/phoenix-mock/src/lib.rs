@@ -3037,6 +3037,10 @@ impl Backend for MockBackend {
                 let list = bot.map(demo_commands::list).unwrap_or_default();
                 Box::pin(async move { Ok(ParityReply::Commands(list)) })
             }
+            ParityRequest::Commands { guild: Some(_), .. } => {
+                let list = demo_commands::message_commands();
+                Box::pin(async move { Ok(ParityReply::Commands(list)) })
+            }
             ParityRequest::ContentInventory if parity::load().is_some() => {
                 let entries = parity::feed(now());
                 Box::pin(async move { Ok(ParityReply::Inventory(entries)) })

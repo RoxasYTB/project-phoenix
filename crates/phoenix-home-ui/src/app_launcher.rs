@@ -288,6 +288,7 @@ mod tests {
             name: "ping".into(),
             description: "Check latency".into(),
             app_name: "HelperBot".into(),
+            app_description: String::new(),
             app_icon: None,
             raw: serde_json::json!({"application_id": "20"}),
             ..Default::default()
@@ -304,6 +305,7 @@ mod tests {
             name: name.into(),
             description: desc.into(),
             app_name: app.into(),
+            app_description: String::new(),
             app_icon: None,
             raw: Value::Null,
             ..Default::default()

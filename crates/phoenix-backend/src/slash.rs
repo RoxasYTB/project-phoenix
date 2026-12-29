@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use crate::types::commands::SlashCommand;
+
 pub const SUB: u64 = 1;
 pub const GROUP: u64 = 2;
 pub const STRING: u64 = 3;
@@ -393,6 +395,39 @@ pub fn score(name: &str, description: &str, opts: &[Value], q: &str) -> Option<u
     None
 }
 
+fn subsequence(needle: &str, hay: &str) -> bool {
+    let mut it = hay.chars();
+    needle.chars().all(|n| it.by_ref().any(|h| h == n))
+}
+
+pub fn search_score(cmd: &SlashCommand, q: &str) -> Option<u8> {
+    let q = q.to_lowercase();
+    let names = [Some(cmd.name.as_str()), cmd.raw.get("name_default").and_then(Value::as_str)];
+    let names: Vec<&str> = names.into_iter().flatten().collect();
+    let opts = cmd.options();
+    let description = cmd.description.to_lowercase();
+    let command = names.iter().filter_map(|n| score(n, &cmd.description, opts, &q)).min().or_else(|| {
+        if names.iter().any(|n| subsequence(&q, &n.to_lowercase())) {
+            Some(9)
+        } else if opts.iter().any(|o| subsequence(&q, &name_lc(o))) {
+            Some(10)
+        } else {
+            subsequence(&q, &description).then_some(12)
+        }
+    });
+    let app = cmd.app_name.to_lowercase();
+    let app = if app.starts_with(&q) {
+        Some(5)
+    } else if app.contains(&q) {
+        Some(6)
+    } else if cmd.app_description.to_lowercase().contains(&q) {
+        Some(8)
+    } else {
+        subsequence(&q, &app).then_some(11)
+    };
+    command.into_iter().chain(app).min()
+}
+
 fn name_lc(o: &Value) -> String {
     name(o).to_lowercase()
 }
@@ -480,6 +515,28 @@ mod tests {
         assert_eq!(score("xping", "", &[], "pi"), Some(2));
         assert_eq!(score("id", "", &[json!({"name":"member"})], "mem"), Some(3));
         assert_eq!(score("id", "", &[], "zz"), None);
+    }
+
+    #[test]
+    fn command_search_scores_like_the_client() {
+        let cmd = SlashCommand {
+            name: "Citer".into(),
+            description: String::new(),
+            app_name: "Polyglot".into(),
+            app_description: "Traduit les messages".into(),
+            app_icon: None,
+            raw: json!({ "name_default": "Quote it" }),
+            id: "1".into(),
+            app_id: None,
+            bot_id: None,
+            kind: 3,
+            path: Vec::new(),
+            leaf: json!({}),
+            guild_scoped: false,
+            nsfw: false,
+        };
+        let scores = ["cit", "quote i", "quo i", "ite", "poly", "glot", "messages", "ctr", "pgt", "zz"].map(|q| search_score(&cmd, q));
+        assert_eq!(scores, [Some(0), Some(0), Some(1), Some(2), Some(5), Some(6), Some(8), Some(9), Some(11), None]);
     }
 
     #[test]

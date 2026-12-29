@@ -14,6 +14,7 @@ pub mod burst;
 pub mod channel_unread_bar;
 pub mod burst_tip;
 pub mod app_launcher;
+pub mod app_menu;
 pub mod attach;
 pub mod command_msg;
 pub mod composer;

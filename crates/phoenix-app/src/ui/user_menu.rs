@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{Context, Entity, Pixels, Point, SharedString, Window};
+use gpui::{Context, Entity, Pixels, Point, Window};
 
 use crate::{
     app::PhoenixApp,
@@ -72,21 +72,14 @@ impl UserMenuHost for PhoenixApp {
     fn app_command_items(&self, e: &Entity<Self>, user: Id, guild: Id, dismiss: context_menu::Dismiss, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let Some(ch) = self.sel.channel.filter(|c| self.channels.get(c).is_some_and(|c| c.guild == Some(guild))) else { return Vec::new() };
         crate::ui::chat::slash::ensure_loaded(self, cx);
-        crate::ui::chat::slash::user_commands(self, cx)
-            .into_iter()
-            .map(|c| {
-                let ee = e.clone();
-                let dismiss = dismiss.clone();
-                let icon = crate::ui::chat::slash::app_icon(&c, 20.);
-                let label: SharedString = c.name.clone().into();
-                let run: context_menu::Handler = Rc::new(move |_, w, cx| {
-                    let c = c.clone();
-                    dismiss(w, cx);
-                    ee.update(cx, |a, cx| crate::ui::chat::slash::run_message_command(a, c, ch, user, cx))
-                });
-                MenuItem::leading(label, icon, None, Some(run))
-            })
-            .collect()
+        let commands = crate::ui::chat::slash::user_commands(self, cx);
+        let e = e.clone();
+        let run: phoenix_chat_ui::app_menu::RunCommand = Rc::new(move |c, w, cx| {
+            let c = c.clone();
+            dismiss(w, cx);
+            e.update(cx, |a, cx| crate::ui::chat::slash::run_message_command(a, c, ch, user, cx))
+        });
+        crate::ui::chat::slash::app_menu_items(self, &commands, run, cx)
     }
 
     fn moderation_items(&self, user: Id, guild: Option<Id>, e: &Entity<Self>) -> Vec<MenuItem> {

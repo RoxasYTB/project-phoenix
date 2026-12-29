@@ -17,6 +17,7 @@ fn make(id: &str, name: &str, desc: &str, options: Vec<Value>) -> SlashCommand {
         name: name.to_owned(),
         description: desc.to_owned(),
         app_name: phoenix_i18n::t!("slash.built_in").to_string(),
+        app_description: String::new(),
         app_icon: None,
         raw: leaf.clone(),
         id: id.to_owned(),

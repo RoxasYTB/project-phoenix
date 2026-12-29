@@ -64,6 +64,8 @@ fn one() -> u8 {
 pub struct CommandApplication {
     pub id: Snowflake,
     pub name: String,
+    #[serde(default, deserialize_with = "null_default")]
+    pub description: String,
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]

@@ -108,22 +108,15 @@ impl phoenix_chat_ui::message_menu::MenuHost for PhoenixApp {
         }
         super::slash::ensure_loaded(self, cx);
         let e = cx.entity();
-        super::slash::message_commands(self, cx)
-            .into_iter()
-            .map(|c| {
-                let ee = e.clone();
-                let icon = super::slash::app_icon(&c, 20.);
-                let label: SharedString = c.name.clone().into();
-                let run: context_menu::Handler = Rc::new(move |_, _, cx| {
-                    let c = c.clone();
-                    ee.update(cx, |a, cx| {
-                        a.chat.menu = None;
-                        super::slash::run_message_command(a, c, ch, id, cx)
-                    })
-                });
-                context_menu::MenuItem::leading(label, icon, None, Some(run))
+        let commands = super::slash::message_commands(self, cx);
+        let run: phoenix_chat_ui::app_menu::RunCommand = Rc::new(move |c, _, cx| {
+            let c = c.clone();
+            e.update(cx, |a, cx| {
+                a.chat.menu = None;
+                super::slash::run_message_command(a, c, ch, id, cx)
             })
-            .collect()
+        });
+        super::slash::app_menu_items(self, &commands, run, cx)
     }
 
     fn menu_interaction_item(&self, id: crate::model::Id, e: &Entity<Self>) -> Option<context_menu::MenuItem> {
