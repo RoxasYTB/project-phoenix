@@ -2,11 +2,10 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, Context, ListOffset, ParentElement, SharedString, Styled, Window, div, list, prelude::*, px};
 use phoenix_backend::backend::Backend;
-use phoenix_media::emoji::emoji_element;
-use phoenix_text::emoji_table as emoji;
 use phoenix_theme::generated::idx;
 use phoenix_ui_kit::{icon::{Icon, icon}, scrollbar, tooltip::Tipped as _};
 
+use crate::parts::CATEGORY_GLYPH;
 use crate::{
     grid::{BURST_EDU_DELAY, BURST_EDU_KEY, CellEvents, PickItem, Row, SectionIcon, begin_burst_education, burst_education_started, inspector, item_element, newly_badge, popular_badge, rail, rail_guild_icon, rail_item, rail_lock, rail_shell, render_row},
     host::{PickerHost, with_host},
@@ -94,7 +93,14 @@ pub fn render_body<H: PickerHost>(cx: &mut Context<H>) -> AnyElement {
                 ),
                 SectionIcon::Category(cat) => {
                     first_unicode.get_or_insert(first);
-                    (false, div().when(!is_active, |d| d.opacity(0.6)).child(emoji_element(emoji::CATEGORY_ICON[*cat], 24.)).into_any_element())
+                    (
+                        false,
+                        gpui::svg()
+                            .path(phoenix_theme::icons::path(CATEGORY_GLYPH[*cat]))
+                            .size(px(24.))
+                            .text_color(tk(if is_active { idx::INTERACTIVE_TEXT_ACTIVE } else { idx::INTERACTIVE_TEXT_DEFAULT }))
+                            .into_any_element(),
+                    )
                 }
                 SectionIcon::Guild(icon, acr) => (true, rail_guild_icon(icon, acr)),
             };

@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, Div, Entity, IntoElement, ParentElement, Pixels, Point, SharedString, Stateful, Styled, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Pixels, Point, SharedString, Stateful, Styled, Window, div, prelude::*};
 
 use phoenix_backend::backend::Backend as _;
 use phoenix_backend::types::home::RelationshipKind;
@@ -11,7 +11,7 @@ use phoenix_ui_kit::{controls, scrollbar, tag::Tag as _, tooltip::tip};
 
 use crate::card::{self, TAB_BOARD, TAB_FRIENDS, TAB_SERVERS, TAB_WISHLIST};
 use crate::header::{HeaderHost, avatar_block, banner, bio_block, ensure_avatar_colour, info, info_with, mod_view_allowed, mutual_guilds_in_rail_order, mutuals_row, name_block_clickable};
-use crate::parts::{Info, ModalActions, activity_block, banner_button, mana_button, modal_actions, modal_box, modal_profile_w, mutual_tab_label, section_heading};
+use crate::parts::{Info, ModalActions, activity_block, banner_button, mana_button, mana_button_icon, modal_actions, modal_box, modal_profile_w, mutual_tab_label, section_heading};
 use crate::roles::{RolesHost, roles_block};
 use crate::sections::{SectionsHost, connections_section, member_since_row, mutual_row, wishlist_panel};
 use crate::toolbar::{self, Layout, ToolbarHost};
@@ -37,12 +37,44 @@ pub trait ProfileViewHost: HeaderHost + SectionsHost + RolesHost + ToolbarHost +
     fn profile_failed(&self, user: Id) -> bool;
     fn retry_profile(&mut self, user: Id, cx: &mut Context<Self>);
     fn open_mutual_profile(&mut self, user: Id, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>);
+    fn popout_commands(&self, user: Id, cx: &mut Context<Self>) -> Vec<(SharedString, SharedString)>;
+    fn popout_pick_command(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>);
+    fn popout_add_app(&mut self, app_id: u64, window: &mut Window, cx: &mut Context<Self>);
 }
 
 pub fn voice_activity_card<H: VoiceCardHost>(app: &H, user: Id, entity: Entity<H>) -> Option<AnyElement> {
     let themed = profile_theme::active_scheme().is_some();
     let card = voice::card(app, user, voice::Colors::popout(themed), entity)?;
     Some(div().id(("profile-voice-card", user.0)).pb(z(8.)).child(card).into_any_element())
+}
+
+fn popout_commands_row<H: ProfileViewHost>(app: &H, uid: Id, cx: &mut Context<H>) -> Option<Div> {
+    let list = app.popout_commands(uid, cx);
+    if list.is_empty() {
+        return None;
+    }
+    let e = cx.entity();
+    let chips = list.into_iter().enumerate().map(|(n, (id, name))| {
+        let e = e.clone();
+        let label: SharedString = format!("/{name}").into();
+        let spoken = label.clone();
+        phoenix_ui_kit::a11y::named(div().id(("profile-command", uid.0.wrapping_mul(64).wrapping_add(n as u64))), gpui::Role::Button, || spoken)
+            .h(z(32.))
+            .px(z(12.))
+            .flex()
+            .items_center()
+            .rounded(z(8.))
+            .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
+            .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))))
+            .cursor_pointer()
+            .text_size(z(14.))
+            .line_height(z(18.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(c(tok(idx::TEXT_DEFAULT)))
+            .on_click(move |_, window, cx| e.update(cx, |a, cx| a.popout_pick_command(id.clone(), window, cx)))
+            .child(label)
+    });
+    Some(div().flex().flex_col().gap(z(8.)).child(crate::bot::heading(t!("launcher.commands"))).child(div().flex().flex_wrap().gap(z(6.)).children(chips)))
 }
 
 fn note_section<H: ProfileViewHost>(p: &Profile, uid: Id, cx: &mut Context<H>) -> Div {
@@ -75,7 +107,7 @@ pub fn banner_buttons<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, e
             cx.notify();
         }))
     });
-    let mod_view = (uid != app.me().id && mod_view_allowed(app, guild)).then(|| {
+    let mod_view = (uid != app.me().id && !app.user(uid).is_some_and(|u| u.bot) && mod_view_allowed(app, guild)).then(|| {
         phoenix_ui_kit::a11y::named(banner_button(("profile-mod-view", uid.0), "moderation"), gpui::Role::Button, || t!("profile.open_mod_view")).tooltip(tip(t!("profile.open_mod_view"))).on_click(cx.listener(move |a: &mut H, _, _, cx| {
             if let Some(g) = guild {
                 ProfileViewHost::open_mod_view(a, g, uid, cx);
@@ -102,8 +134,11 @@ pub fn popout_card<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, cx: 
 fn popout_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, cx: &mut Context<H>) -> Div {
     ensure_avatar_colour(app, uid, cx);
     let me = uid == app.me().id;
-    let i = info(app, uid, guild);
+    let mut i = info(app, uid, guild);
     let bot = i.user.as_deref().is_some_and(|u| u.bot);
+    if bot && let Some(d) = i.prof.and_then(|p| p.discriminator.as_deref()) {
+        i.username = format!("{}#{d}", i.username).into();
+    }
     let theme = i.prof.and_then(|p| p.theme);
     let bg = theme.map(|t| profile_theme::composite(t, t.0)).unwrap_or(tok(idx::BACKGROUND_SURFACE_HIGH));
     let e = cx.entity();
@@ -160,8 +195,17 @@ fn popout_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, cx
             if !me {
                 body = body.children(mutuals_row(p, uid, app, &cx.entity()));
             }
+            if bot && !me {
+                body = body.child(
+                    mana_button_icon(("profile-add-app", uid.0), t!("profile.add_app"), Some("plus"), false, false)
+                        .on_click(cx.listener(move |a: &mut H, _, window, cx| a.popout_add_app(uid.0, window, cx))),
+                );
+            }
             if !p.bio.is_empty() {
                 body = body.child(bio_block::<H>(p.bio.clone(), true, Some((uid, e.clone()))));
+            }
+            if bot {
+                body = body.children(popout_commands_row(app, uid, cx));
             }
         }
     }
@@ -199,7 +243,12 @@ fn popout_card_inner<H: ProfileViewHost>(app: &H, uid: Id, guild: Option<Id>, cx
         body = body.child(div().pb(z(8.)).child(s));
     }
     if guild.is_some_and(|g| !i.roles.is_empty() || app.can_manage_roles(g)) {
-        body = body.child(roles_block(app, guild, uid, i.roles.clone(), false, cx));
+        let block = roles_block(app, guild, uid, i.roles.clone(), false, cx);
+        body = body.child(if bot {
+            div().flex().flex_col().gap(z(8.)).child(crate::bot::heading(t!("profile.roles"))).child(block)
+        } else {
+            block
+        });
     }
 
     let footer = if me { Some(card::popout_footer_column(H::edit_profile_button(uid, guild, cx).node("button", || "profile-edit-btn".into()))) } else { None };

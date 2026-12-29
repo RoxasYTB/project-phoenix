@@ -10,6 +10,17 @@ const COMMANDS: [(u64, &str, &str); 3] = [
     (9202, "poll", "Start a quick poll."),
 ];
 
+pub fn named(bot: Id, id: u64, name: &str) -> Option<SlashCommand> {
+    let mut c = list(bot).into_iter().next()?;
+    let raw = json!({ "id": id.to_string(), "name": name, "type": 1, "options": [] });
+    c.id = id.to_string();
+    c.name = name.to_owned();
+    c.description = String::new();
+    c.raw = raw.clone();
+    c.leaf = raw;
+    Some(c)
+}
+
 pub fn list(bot: Id) -> Vec<SlashCommand> {
     COMMANDS
         .iter()

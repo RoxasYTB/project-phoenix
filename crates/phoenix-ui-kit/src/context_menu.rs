@@ -1059,6 +1059,13 @@ pub fn render_hover_popout(trigger: Bounds<Pixels>, corner: gpui::Anchor, items:
     phoenix_media::lru::deferred_full(menu).with_priority(10).into_any_element()
 }
 
+pub fn note_view_height(w: &mut gpui::Window) {
+    let view_h = f32::from(w.viewport_size().height) / f32::from(z(1.));
+    if VIEW_H.with(|v| v.replace(view_h)) != view_h {
+        w.on_next_frame(|w, _| w.refresh());
+    }
+}
+
 fn key_scope(pos: Point<Pixels>, items: &[MenuItem], dismiss: Dismiss) -> (impl IntoElement + use<>, Dismiss) {
     let inner = dismiss;
     let dismiss: Dismiss = Rc::new(move |w, cx| {
@@ -1076,7 +1083,7 @@ fn key_scope(pos: Point<Pixels>, items: &[MenuItem], dismiss: Dismiss) -> (impl 
                 let focused = w.focused(cx);
                 BEFORE_FIELD.with(|f| *f.borrow_mut() = focused);
             }
-            VIEW_H.with(|v| v.set(f32::from(w.viewport_size().height) / f32::from(z(1.))));
+            note_view_height(w);
             VIEWPORT.with(|v| v.set(Some(w.viewport_size())));
             HAIRLINE.with(|h| h.set(1. / w.scale_factor().max(1.)));
             ACTIVE.with(|a| *a.borrow_mut() = Some((nav, pos, kd)));

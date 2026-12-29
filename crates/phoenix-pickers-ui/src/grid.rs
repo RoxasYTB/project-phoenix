@@ -12,6 +12,7 @@ use phoenix_theme::generated::idx;
 use phoenix_ui_kit::{icon::{Icon, icon}, tag::Tag as _};
 
 pub use crate::item::PickItem;
+use crate::parts::CATEGORY_GLYPH;
 use crate::{
     parts::{section_header, tk},
     state::Pickers,
@@ -169,7 +170,7 @@ pub fn section_icon(icon: &SectionIcon) -> Option<AnyElement> {
         SectionIcon::Frequent => Some(gpui::svg().path(phoenix_theme::icons::path("picker/clock")).size(px(16.)).flex_none().text_color(fg).into_any_element()),
         SectionIcon::Guild(ImageRef::Url(u), _) => Some(img(u.clone()).size(px(16.)).rounded(px(4.)).flex_none().into_any_element()),
         SectionIcon::Guild(..) => None,
-        SectionIcon::Category(cat) => Some(emoji_element(emoji::CATEGORY_ICON[*cat], 16.)),
+        SectionIcon::Category(cat) => Some(gpui::svg().path(phoenix_theme::icons::path(CATEGORY_GLYPH[*cat])).size(px(16.)).flex_none().text_color(fg).into_any_element()),
     }
 }
 

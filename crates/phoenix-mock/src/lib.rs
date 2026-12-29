@@ -11,6 +11,7 @@ pub mod forum_mock;
 pub mod automod_mock;
 pub mod moderation_mock;
 pub mod parity;
+mod parity_server;
 pub mod server_mock;
 pub mod showcase;
 pub mod stage;
@@ -507,11 +508,15 @@ impl MockBackend {
             roles.push((gid, role_list));
         }
         let mut users = users;
+        parity_server::apply(&mut users, &mut guilds, &mut channels, &mut roles, &mut members);
         let mut settings = phoenix_backend::types::synced::SyncedSettings { loaded: true, ..Default::default() };
+        if let Some(on) = parity_server::developer_mode() {
+            settings.developer_mode = on;
+        }
         if let Some(d) = std::env::var("PHX_MOCK_DENSITY").ok().and_then(|d| phoenix_theme::Density::from_key(&d)) {
             settings.density = d;
         }
-        if let Some(p) = parity::load() {
+        if let Some(p) = parity::load().filter(|_| !parity_server::loaded()) {
             parity::apply(p, &mut users, &mut guilds, &mut channels, &mut roles, &mut members, &mut settings);
             if parity::streaming() {
                 parity::add_streamer(&mut users, &mut roles, &mut members);
@@ -670,7 +675,7 @@ impl MockBackend {
             let media = media_posts(&users).into_iter().find(|p| p.thread == channel).and_then(|p| p.first_message);
             let mut h = match media {
                 Some(first) => vec![first],
-                None => match forum_mock::thread_history(&users, channel) {
+                None => match parity_server::history(channel).or_else(|| forum_mock::thread_history(&users, channel)) {
                     Some(h) => h,
                     None => Self::generate_history(inner, channel),
                 },
@@ -1709,8 +1714,15 @@ impl Backend for MockBackend {
         ]);
         Box::pin(async move { Ok(v) })
     }
+    fn channel_is_new(&self, channel: Id) -> bool {
+        parity_server::is_new(channel)
+    }
+
     fn notify_prefs(&self) -> Option<Arc<phoenix_backend::types::notify_prefs::NotifyPrefs>> {
         static PREFS: std::sync::OnceLock<Arc<phoenix_backend::types::notify_prefs::NotifyPrefs>> = std::sync::OnceLock::new();
+        if let Some(p) = parity_server::notify_prefs() {
+            return Some(p);
+        }
         Some(PREFS.get_or_init(|| {
             let mut p = phoenix_backend::types::notify_prefs::NotifyPrefs::default();
             p.update(&serde_json::json!({
@@ -1867,6 +1879,7 @@ impl Backend for MockBackend {
                 }
                 p.effect_sku = applied.get(phoenix_backend::types::collectibles::Kind::Effect);
                 p.frame_sku = applied.get(phoenix_backend::types::collectibles::Kind::Frame);
+                parity_server::profile(&mut p);
                 p.applied = applied;
                 p.guild = guild;
                 if guild.is_some() {
@@ -2303,7 +2316,7 @@ impl Backend for MockBackend {
             if matches!(peer.as_deref(), Some("game" | "provisional")) {
                 self.emit_later(Duration::from_millis(35), || AppEvent::Nav(phoenix_backend::types::home::NavEvent::GameRequests(vec![(Id(2), Id(50))])));
             }
-            let thread = inner.lock().ok().and_then(|i| demo_thread(&i.channels));
+            let thread = inner.lock().ok().filter(|_| !parity_server::loaded()).and_then(|i| demo_thread(&i.channels));
             let folders = if std::env::var("PHX_MOCK_FOLDERS").is_ok_and(|v| v == "first") {
                 let rest: Vec<Id> = inner.lock().map(|i| i.guilds.iter().map(|g| g.id).filter(|g| !(100..104).contains(&g.0)).collect()).unwrap_or_default();
                 std::iter::once(phoenix_backend::types::home::GuildFolder { id: Some(1), name: None, color: None, guilds: (100..104).map(Id).collect() })
@@ -2340,6 +2353,9 @@ impl Backend for MockBackend {
                 }
             }
         }
+        if ok && let Some(presence) = parity_server::own_presence() {
+            self.emit_later(Duration::from_millis(30), move || AppEvent::PresenceUpdate { user: ME, presence });
+        }
         if ok && parity::group_call() {
             self.emit_later(Duration::from_millis(45), || AppEvent::VoiceStateUpdate { guild: None, channel: Some(GROUP_DM), user: ME, own: true });
             self.emit_later(Duration::from_millis(50), || AppEvent::Voice(phoenix_backend::types::voice::VoiceUiEvent::Status(phoenix_backend::types::voice::VoiceStatus::Connected)));
@@ -2363,7 +2379,7 @@ impl Backend for MockBackend {
                 return Err(BackendError("Login or password is invalid.".into()));
             }
             let mut i = inner.lock().map_err(|_| BackendError("poisoned".into()))?;
-            let mut dm_channels: Vec<Channel> = i.users[1..8]
+            let mut dm_channels: Vec<Channel> = i.users[1..i.users.len().min(8)]
                 .iter()
                 .chain(i.users.get(WAVE_DM_PEER))
                 .enumerate()
@@ -2446,6 +2462,7 @@ impl Backend for MockBackend {
                     .collect(),
             };
             i.accounts.enter(&key, &mut ready);
+            parity_server::ready(&mut ready);
             Ok(ready)
         })
     }
@@ -2454,6 +2471,13 @@ impl Backend for MockBackend {
         if let Some(g) = guild {
             let members = self.inner.lock().ok().and_then(|i| i.members.get(&g).cloned());
             if let Some(members) = members {
+                if parity_server::loaded() {
+                    self.emit_later(Duration::from_millis(60), move || AppEvent::GuildMembers { guild: g, members });
+                    for (user, activity) in parity_server::activities() {
+                        self.emit_later(Duration::from_millis(80), move || AppEvent::Activities { user, activities: vec![activity] });
+                    }
+                    return Box::pin(async { Ok(()) });
+                }
                 let playing: Vec<Id> = members.iter().filter(|m| m.presence != Presence::Offline && !(m.user == ME && crate::parity::load().is_some())).map(|m| m.user).take(3).collect();
                 self.emit_later(Duration::from_millis(60), move || AppEvent::GuildMembers { guild: g, members });
                 if let Some(text) = parity::custom_status() {
@@ -2930,9 +2954,16 @@ impl Backend for MockBackend {
     }
 
     fn guild_features(&self, guild: Id) -> Vec<String> {
+        if let Some(features) = parity_server::features(guild) {
+            return features;
+        }
         let mut f = vec!["COMMUNITY".to_owned()];
         if let Some(m) = self.my_membership(guild) {
-            f.push(if m.joined_at.is_some() { "GUILD_ONBOARDING" } else { "MEMBER_VERIFICATION_GATE_ENABLED" }.into());
+            if m.joined_at.is_some() {
+                f.extend(["GUILD_ONBOARDING".into(), "GUILD_ONBOARDING_HAS_PROMPTS".into()]);
+            } else {
+                f.push("MEMBER_VERIFICATION_GATE_ENABLED".into());
+            }
         }
         if self.inner.lock().is_ok_and(|i| i.channels.iter().any(|c| c.guild == Some(guild) && c.kind == ChannelKind::Announcement)) {
             f.push("NEWS".into());
@@ -3038,7 +3069,7 @@ impl Backend for MockBackend {
                 Box::pin(async move { Ok(ParityReply::Commands(list)) })
             }
             ParityRequest::Commands { guild: Some(_), .. } => {
-                let list = demo_commands::message_commands();
+                let list = demo_commands::message_commands().into_iter().chain(parity_server::guild_commands()).collect();
                 Box::pin(async move { Ok(ParityReply::Commands(list)) })
             }
             ParityRequest::ContentInventory if parity::load().is_some() => {

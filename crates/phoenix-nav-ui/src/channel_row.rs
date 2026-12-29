@@ -22,6 +22,7 @@ pub struct ChannelRowParts {
     pub selected: bool,
     pub is_dm: bool,
     pub unread: bool,
+    pub new_channel: bool,
     pub guild_dim: bool,
     pub dm_dim: bool,
     pub fg: gpui::Hsla,
@@ -45,7 +46,7 @@ pub struct ChannelRowParts {
 
 pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyElement {
     let Some(p) = app.channel_row_parts(entity, id) else { return div().into_any_element() };
-    let ChannelRowParts { kind, guild, mentions, voice_users, selected, is_dm, unread, guild_dim, dm_dim, fg, lead, .. } = p;
+    let ChannelRowParts { kind, guild, mentions, voice_users, selected, is_dm, unread, new_channel, guild_dim, dm_dim, fg, lead, .. } = p;
     let e = entity.clone();
     let group = SharedString::from(format!("chrow{}", id.0));
     let action = move |i: Icon, path: Option<&'static str>| {
@@ -304,6 +305,23 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
                             )
                         }),
                 )
+                .when(new_channel && !selected && mentions == 0, |d| {
+                    d.child(
+                        div()
+                            .id(("ch-new", id.0))
+                            .flex_none()
+                            .group_hover(SharedString::from(format!("chrow{}", id.0)), |s| s.hidden())
+                            .h(z(16.))
+                            .px(z(8.))
+                            .rounded_full()
+                            .bg(t(idx::BACKGROUND_BRAND))
+                            .text_size(z(12.))
+                            .line_height(z(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::white())
+                            .child(phoenix_i18n::t!("chat.new").to_uppercase()),
+                    )
+                })
                 .when(mentions > 0, |d| d.child(badge(mentions).bg(c(Palette::NOTIFICATION))))
                 .when(mentions == 0, |d| d.children(invite_hover.map(|h| top_line(h, status_line))))
                 .children(timer.map(|t| top_line(t, status_line)))

@@ -172,6 +172,10 @@ pub fn channel_row_parts<H: ChannelRowHost>(app: &H, entity: &Entity<H>, id: Id)
                 .child(l)
                 .into_any_element()
         });
+    let new_channel = !is_dm && matches!(ch.kind, ChannelKind::Text | ChannelKind::Announcement | ChannelKind::Forum) && app.backend().channel_is_new(id);
+    if new_channel && selected && ch.mentions == 0 {
+        app.backend().dismiss_new_channel(id);
+    }
     Some(ChannelRowParts {
         kind: ch.kind,
         guild: ch.guild,
@@ -180,6 +184,7 @@ pub fn channel_row_parts<H: ChannelRowHost>(app: &H, entity: &Entity<H>, id: Id)
         selected,
         is_dm,
         unread,
+        new_channel,
         guild_dim,
         dm_dim,
         fg: c(fg),

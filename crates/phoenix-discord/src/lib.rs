@@ -1122,6 +1122,31 @@ impl Backend for DiscordBackend {
         Some(s.adapter.lock().prefs.mutes.opted_in.contains(&channel.0))
     }
 
+    fn channel_is_new(&self, channel: Id) -> bool {
+        use phoenix_backend::types::inbox::is_recent_channel;
+        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        if !is_recent_channel(channel.0, 0, now) {
+            return false;
+        }
+        let Ok(s) = self.inner.session() else { return false };
+        let Some(c) = s.cache.channel(sf(channel)) else { return false };
+        let Some(g) = c.guild_id.and_then(|g| s.cache.guild(g)) else { return false };
+        let joined = g.joined_at.as_deref().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+        let Some(joined) = joined.map(|at| at.timestamp_millis().max(0) as u64) else { return false };
+        if !g.properties.features.iter().any(|f| f == "COMMUNITY") || !is_recent_channel(channel.0, joined, now) {
+            return false;
+        }
+        let a = s.adapter.lock();
+        !a.prefs.reads.contains_key(&channel.0)
+            && !a.prefs.mutes.opted_in.contains(&channel.0)
+            && !c.parent_id.is_some_and(|p| a.prefs.mutes.opted_in.contains(&p.0))
+    }
+
+    fn dismiss_new_channel(&self, channel: Id) {
+        let Ok(s) = self.inner.session() else { return };
+        s.adapter.lock().mark_read(channel.0, channel.0);
+    }
+
     fn inbox_unreads(&self, guild_order: &[Id]) -> Vec<phoenix_backend::types::inbox::Entry> {
         let Ok(s) = self.inner.session() else { return Vec::new() };
         let notify = s.notify.lock().clone();

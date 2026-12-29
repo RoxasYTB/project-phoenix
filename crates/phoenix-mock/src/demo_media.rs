@@ -159,6 +159,9 @@ impl HttpClient for AliasClient {
         {
             return Box::pin(async move { Ok(Response::builder().header("Content-Type", "image/gif").body(AsyncBody::from(bytes))?) });
         }
+        if let Some((mime, bytes)) = crate::parity_server::media(&req.uri().to_string()) {
+            return Box::pin(async move { Ok(Response::builder().header("Content-Type", mime).body(AsyncBody::from(bytes))?) });
+        }
         if req.uri().path().starts_with(DEMO_PATH) {
             let path = req.uri().path().to_owned();
             return Box::pin(async move {

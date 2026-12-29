@@ -19,6 +19,7 @@ pub struct Entry {
 }
 
 const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
+const NEW_CHANNEL_MS: u64 = 7 * 24 * 3600 * 1000;
 const DAY_MS: u64 = 86_400_000;
 pub const FETCH_LIMIT: u32 = 30;
 pub const SHOWN: usize = 25;
@@ -54,6 +55,11 @@ pub struct Candidate {
 
 pub fn snowflake_ms(id: u64) -> u64 {
     (id >> 22) + DISCORD_EPOCH_MS
+}
+
+pub fn is_recent_channel(channel: u64, joined_ms: u64, now_ms: u64) -> bool {
+    let created = (channel >> 22) + DISCORD_EPOCH_MS;
+    created > now_ms.saturating_sub(NEW_CHANNEL_MS) && created > joined_ms
 }
 
 pub fn snowflake_from_ms(ms: u64) -> u64 {
@@ -283,5 +289,20 @@ mod tests {
         let (shown, more) = shown_messages(&e, many);
         assert_eq!(shown.len(), SHOWN);
         assert!(more);
+    }
+}
+
+#[cfg(test)]
+mod new_channel_tests {
+    use super::{is_recent_channel, snowflake_from_ms};
+
+    #[test]
+    fn a_channel_is_recent_for_a_week_after_joining() {
+        let now = 1_800_000_000_000;
+        let day = 24 * 3600 * 1000;
+        let id = snowflake_from_ms(now - 2 * day);
+        assert!(is_recent_channel(id, now - 30 * day, now));
+        assert!(!is_recent_channel(id, now - day, now));
+        assert!(!is_recent_channel(snowflake_from_ms(now - 8 * day), now - 30 * day, now));
     }
 }

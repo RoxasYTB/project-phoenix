@@ -53,7 +53,7 @@ pub fn tabs(mutual: usize) -> [(u8, SharedString); 3] {
     [(TAB_BIO, phoenix_i18n::t!("profile.bot_bio")), (TAB_SERVERS, servers), (TAB_DATA, phoenix_i18n::t!("profile.bot_data_access"))]
 }
 
-fn heading(t: SharedString) -> Div {
+pub(crate) fn heading(t: SharedString) -> Div {
     div().text_size(z(12.)).line_height(z(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(tok(idx::TEXT_DEFAULT))).child(t)
 }
 

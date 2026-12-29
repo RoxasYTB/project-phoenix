@@ -286,6 +286,22 @@ impl ProfileViewHost for PhoenixApp {
         self.people.modal = None;
         self.open_profile(user, None, at, window, cx);
     }
+
+    fn popout_commands(&self, user: Id, cx: &mut Context<Self>) -> Vec<(SharedString, SharedString)> {
+        phoenix_profile_ui::dm_view::DmProfileHost::popular_commands(self, user, cx).into_iter().map(|(id, name, _)| (id, name)).collect()
+    }
+
+    fn popout_pick_command(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.people.close_overlays();
+        phoenix_profile_ui::dm_view::DmProfileHost::pick_popular_command(self, id, window, cx);
+        cx.notify();
+    }
+
+    fn popout_add_app(&mut self, app_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.people.close_overlays();
+        phoenix_profile_ui::bot::BotHost::bot_add_app(self, app_id, window, cx);
+        cx.notify();
+    }
 }
 
 impl CardHost for PhoenixApp {
