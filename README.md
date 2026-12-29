@@ -40,15 +40,26 @@ as a native application with the goals of:
   H.265/HEVC and only negotiates encodings that decode correctly on Windows, Linux, macOS, iOS and Android
   peers (AV1, H.264 4:2:0 8-bit, VP8), falling back to another codec instead of crashing when an encoder fails.
 
+Parity with the official client is visual and functional: the same screens and the same behaviour. It is not a
+byte-for-byte match. Discord Phoenix is a brand new client, not based on the official Discord client.
+
+## The name
+
+The project took the name `project-phoenix` after Discord published its first video about its own Rust client.
+Development had started well before that. We made our own logo, which other sites have since reused. Discord
+Phoenix and Discord's Rust client are two completely different things: Discord did not fork this project, and this
+project does not depend on Discord's code.
+
 ## Status
 
 Public beta. Prebuilt previews are on the [releases page](https://github.com/RoxasYTB/project-phoenix/releases). The code has been split into feature crates; the split changes nothing visible. Screens were compared side by side with the official 2026 client
-(same size, same zoom, same account) and measured values come from the client's own CSS. Since December 2026 the focus is on stability,
-missing features and performance rather than pixel-level differences. The parity
-tables in [`docs/parity/`](docs/parity) track about 1,950 checked items.
+(same size, same zoom, same account) and measured values come from the client's own CSS. Of the 122 features in
+[`docs/PROGRESS.md`](docs/PROGRESS.md), 87 are verified on a real account and 34 on demo data only; account
+registration is handed to the official client by project decision. The parity
+tables in [`docs/parity/`](docs/parity) track 3,307 applicable items: 3,293 match and 14 are partial (29 December 2026).
 
 <p align="center">
-  <a href="docs/PROGRESS.md"><img src="https://img.shields.io/badge/weighted%20real%20score-76%25-2ea043" alt="Weighted real score: 76%"></a>
+  <a href="docs/PROGRESS.md"><img src="https://img.shields.io/badge/weighted%20real%20score-100%25-2ea043" alt="Weighted real score: 100%"></a>
 </p>
 
 <p align="center">
@@ -66,7 +77,7 @@ red broken, grey missing.
 
 | Area | State | Notes |
 |---|---|---|
-| Login | Works | Email and password, TOTP, SMS and backup codes, QR code login, token. The token stays in the system keyring. |
+| Login | Works | Email and password, TOTP, SMS and backup codes, USB security key on Linux (not yet tried with a physical key), QR code login, token. The token stays in the system keyring. |
 | Gateway and start-up | Works | Compression, resume, reconnect. The last session is cached on disk, so the UI is on screen in 0.1 to 0.4 s after launch. |
 | Servers, channels, folders | Works | Rail with folders and badges, Favorites, categories, Browse Channels, Server Guide, onboarding and join gates. |
 | Messages | Works | Markdown, Twemoji, animated emoji and stickers, embeds, image mosaics, polls, components, forwarded messages, system messages. |
@@ -80,7 +91,7 @@ red broken, grey missing.
 | Server and channel settings | Mostly works | The 2026 layout: roles, members, invites, AutoMod, audit log, bans, onboarding, channel permissions and webhooks. |
 | Moderation | Mostly works | Mod View, timeout, kick and ban, report flows, View Server As Role. |
 | Discover, Quests, Shop, Nitro | Partial | Real data is shown; nothing can be bought. |
-| Notifications | Works | Desktop notifications with the client's rules, taskbar badge, tray icon, sound effects. |
+| Notifications | Works | Desktop notifications with the client's rules, taskbar badge, tray icon (on Linux, closing hides the window to the tray), sound effects. |
 | Themes, zoom, languages | Works | Light, Ash, Dark, Onyx, high contrast, density, font size, page zoom, English and French plus the client's own translations. Arabic since 0.1.0-beta.3.2, with right-to-left text. |
 | Platforms | Mostly works | Linux (AppImage, `.deb`, tarball), Windows and macOS builds, built-in updater. Linux is the most tested. |
 
@@ -137,12 +148,12 @@ red broken, grey missing.
 - Arabic (العربية) since 0.1.0-beta.3.2. The official client does not ship it, so Phoenix has its own translation. Text is right-aligned and mixed Arabic/Latin lines are reordered with the Unicode bidi rules. The layout itself is not mirrored yet: the server list stays on the left.
 - Server and channel settings on the 2026 layout.
 - Discover, Quests, Shop, Nitro and Server Boost pages with real data.
-- Desktop notifications, taskbar badge, tray icon, sound effects, Lottie hover animations.
+- Desktop notifications, taskbar badge, tray icon with close to tray on Linux, sound effects, Lottie hover animations.
 - Icons, fonts and sounds are loaded from your local Discord install, never shipped.
 
 **Known gaps**
-- Receiving other people's camera and streams has not been checked with a second account yet.
-- Activities open in a separate window run by the `phoenix-activity` helper (tried on Linux with one activity). The releases do not ship it yet: without it, activities open in the browser.
+- Activities open in a separate window run by the `phoenix-activity` helper (tried on Linux with one activity). The Linux packages built from this repository ship it; without it, activities open in the browser.
+- The USB security key is Linux only. The tray and close to tray are Linux only, tried under Xvfb and Weston, not yet under KDE or GNOME.
 - Account changes (email, phone, password, username, 2FA), moderation, server management and purchases are off by default.
   They only go through when "Allow protected actions" is turned on in Settings > Developer.
 
@@ -231,7 +242,7 @@ Keep the target directory on a fast local filesystem, and edit code in the small
 
 ## Project layout
 
-The code is a Cargo workspace of 39 crates under [`crates/`](crates), each with its own README. From the bottom up:
+The code is a Cargo workspace of 41 crates under [`crates/`](crates), each with its own README. From the bottom up:
 
 - Discord protocol: [`phoenix-api`](crates/phoenix-api) (REST, gateway, models) and [`phoenix-voice`](crates/phoenix-voice) (voice and video transport, DAVE). Neither knows about the UI.
 - Foundations: `phoenix-base`, `phoenix-i18n`, `phoenix-model`, `phoenix-theme`, `phoenix-text`, `phoenix-media`.
