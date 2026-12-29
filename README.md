@@ -56,7 +56,7 @@ Public beta. Prebuilt previews are on the [releases page](https://github.com/Rox
 (same size, same zoom, same account) and measured values come from the client's own CSS. Of the 122 features in
 [`docs/PROGRESS.md`](docs/PROGRESS.md), 87 are verified on a real account and 34 on demo data only; account
 registration is handed to the official client by project decision. The parity
-tables in [`docs/parity/`](docs/parity) track 3,306 applicable items: 3,296 match, 9 are partial and 1 is missing (29 December 2026).
+tables in [`docs/parity/`](docs/parity) track 3,306 applicable items: 3,297 match and 9 are partial (29 December 2026).
 
 <p align="center">
   <a href="docs/PROGRESS.md"><img src="https://img.shields.io/badge/weighted%20real%20score-100%25-2ea043" alt="Weighted real score: 100%"></a>

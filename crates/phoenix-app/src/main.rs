@@ -10,6 +10,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 fn main() {
     #[cfg(target_os = "linux")]
     disable_transparent_huge_pages();
+    shorten_allocator_purge_delay();
     phoenix_app::perf::start();
     phoenix_app::logging::init();
     let restarted = phoenix_desktop::updater::wait_for_restarted_instance();
@@ -103,6 +104,17 @@ fn main() {
         })
         .detach();
     });
+}
+
+fn shorten_allocator_purge_delay() {
+    const PURGE_DELAY_OPTION: std::ffi::c_int = 15;
+    const PURGE_DELAY_MS: std::ffi::c_long = 50;
+    unsafe extern "C" {
+        fn mi_option_set_default(option: std::ffi::c_int, value: std::ffi::c_long);
+    }
+    // SAFETY: mimalloc is linked in as the global allocator; the call only takes integers, ignores
+    // unknown options and leaves a value given by MIMALLOC_PURGE_DELAY in place.
+    unsafe { mi_option_set_default(PURGE_DELAY_OPTION, PURGE_DELAY_MS) };
 }
 
 #[cfg(target_os = "linux")]

@@ -49,6 +49,7 @@ pub enum LoginAction {
 
 pub trait LoginHost: AppHost {
     fn login(&self) -> &LoginForm;
+    fn covered_by_boot(&self) -> bool;
     fn login_mut(&mut self) -> &mut LoginForm;
     fn login_ui(&self) -> &LoginUi;
     fn login_ui_mut(&mut self) -> &mut LoginUi;

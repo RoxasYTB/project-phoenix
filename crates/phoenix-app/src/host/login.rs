@@ -19,6 +19,10 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
         &self.login
     }
 
+    fn covered_by_boot(&self) -> bool {
+        self.login.busy && self.boot.showing()
+    }
+
     fn login_mut(&mut self) -> &mut crate::auth::LoginForm {
         &mut self.login
     }

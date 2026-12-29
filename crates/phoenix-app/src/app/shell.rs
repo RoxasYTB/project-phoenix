@@ -10,6 +10,9 @@ where
 
 impl PhoenixApp {
     pub(super) fn root_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.screen != Screen::Login {
+            phoenix_login_ui::login::release_artwork(window, cx);
+        }
         match self.screen {
             Screen::Login => ui::login::render(self, window, cx).into_any_element(),
             Screen::Main if self.login.account == Some(crate::backend::AccountStatus::Suspended) => ui::login_gate::suspended_page(self, cx),

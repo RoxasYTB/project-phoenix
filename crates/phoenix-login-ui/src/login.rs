@@ -1,6 +1,8 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, FontWeight, HighlightStyle, IntoElement, ObjectFit, ParentElement, SharedString,
-    StyledText, Styled, Window, div, img, prelude::*, px, rgba,
+    ImageSource, ImgResourceLoader, StyledText, Styled, Window, div, img, prelude::*, px, rgba,
 };
 use gpui_component::input::{Input, InputContentType, InputState};
 
@@ -176,7 +178,27 @@ pub fn text_link(id: &'static str, text: SharedString) -> gpui::Stateful<gpui::D
         .child(text)
 }
 
-pub(crate) fn backdrop() -> gpui::Div {
+static ARTWORK_USED: AtomicBool = AtomicBool::new(false);
+
+pub fn release_artwork(window: &mut Window, cx: &mut App) {
+    if !ARTWORK_USED.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    window.defer(cx, |window, cx| {
+        let ImageSource::Resource(artwork) = ImageSource::from(ARTWORK) else { return };
+        if let Some(Ok(image)) = cx.fetch_asset::<ImgResourceLoader>(&artwork) {
+            cx.drop_image(image, Some(window));
+        }
+        cx.remove_asset::<ImgResourceLoader>(&artwork);
+    });
+}
+
+fn artwork() -> gpui::Img {
+    ARTWORK_USED.store(true, Ordering::Relaxed);
+    img(ARTWORK)
+}
+
+pub(crate) fn backdrop(covered: bool) -> gpui::Div {
     div()
         .relative()
         .size_full()
@@ -188,7 +210,7 @@ pub(crate) fn backdrop() -> gpui::Div {
             gpui::linear_color_stop(c(0x1C0C6B), 0.),
             gpui::linear_color_stop(c(0x0B7FF5), 1.),
         ))
-        .child(img(ARTWORK).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill))
+        .when(!covered, |d| d.child(artwork().absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill)))
         .child(div().absolute().top(z(48.)).left(z(48.)).w(z(124.)).h(z(24.)).child(img(LOGO).size_full()).tag(|| "login-logo".into()))
 }
 
@@ -227,18 +249,18 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
     if let Some(form) = app.login_ui().register.as_ref()
         && !app.login().with_token
     {
-        return backdrop().child(crate::register::render(form, window, cx)).into_any_element();
+        return backdrop(app.covered_by_boot()).child(crate::register::render(form, window, cx)).into_any_element();
     }
     if app.login().mfa_step && !app.login().with_token {
-        return backdrop().child(crate::mfa::render(app, window, cx)).into_any_element();
+        return backdrop(app.covered_by_boot()).child(crate::mfa::render(app, window, cx)).into_any_element();
     }
     if let Some(status) = app.login().account
         && !app.login().with_token
     {
         return match status {
-            phoenix_backend::backend::AccountStatus::PhoneAuthorization => backdrop().child(crate::gate::phone_form(app, window, cx)).into_any_element(),
+            phoenix_backend::backend::AccountStatus::PhoneAuthorization => backdrop(app.covered_by_boot()).child(crate::gate::phone_form(app, window, cx)).into_any_element(),
             phoenix_backend::backend::AccountStatus::Suspended => crate::gate::suspended_page(app, cx),
-            _ => backdrop().child(account_status(app, status, cx)).into_any_element(),
+            _ => backdrop(app.covered_by_boot()).child(account_status(app, status, cx)).into_any_element(),
         };
     }
     let err: Option<&str> = app.login().error.as_ref().map(AsRef::<str>::as_ref);
@@ -362,7 +384,7 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .child(header)
         .child(div().w_full().min_w_0().mt(z(20.)).flex().flex_col().child(fields).child(submit).child(footer).when(show_toggle, |d| d.child(div().flex().child(toggle))));
 
-    backdrop()
+    backdrop(app.covered_by_boot())
         .child(
             div()
                 .tag(|| "login-card".into())
@@ -681,5 +703,39 @@ mod tests {
                 assert_eq!(*role, Some(gpui::Role::PasswordInput), "{id} revealed={revealed}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod artwork_tests {
+    use super::*;
+    use gpui::Render;
+
+    struct Screen {
+        login: bool,
+    }
+
+    impl Render for Screen {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if self.login {
+                return backdrop(false).into_any_element();
+            }
+            release_artwork(window, cx);
+            div().into_any_element()
+        }
+    }
+
+    #[gpui::test]
+    fn the_artwork_is_dropped_once_the_login_screen_is_left(cx: &mut gpui::TestAppContext) {
+        let ImageSource::Resource(artwork) = ImageSource::from(ARTWORK) else { panic!("artwork is a resource") };
+        let (view, cx) = cx.add_window_view(|_, _| Screen { login: true });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| cx.has_asset::<ImgResourceLoader>(&artwork)));
+        view.update(cx, |screen, cx| {
+            screen.login = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| cx.has_asset::<ImgResourceLoader>(&artwork)));
     }
 }
