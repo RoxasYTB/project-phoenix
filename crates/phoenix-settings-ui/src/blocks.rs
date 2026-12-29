@@ -424,8 +424,8 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
         B::Lead(t) => out.push(div().mt(z(-21.)).pb(z(15.)).child(desc_text(tr(t))).into_any_element()),
         B::Legend(t) => out.push(
             div()
-                .pt(z(10.))
-                .pb(z(6.))
+                .pt(z(7.))
+                .pb(z(9.))
                 .text_size(z(16.))
                 .line_height(z(20.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -601,7 +601,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
             }
         }
         B::KeyGroup(l, d, rows) => out.push(key_group(l, d, rows).into_any_element()),
-        B::Divider => out.push(div().mt(z(crate::view::divider_gap())).mb(z(crate::view::divider_gap() - phoenix_theme::space::xs())).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE))).into_any_element()),
+        B::Divider => out.push(div().mt(z(crate::view::divider_gap() - phoenix_theme::space::xs())).mb(z(crate::view::divider_gap() - phoenix_theme::space::xs())).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE))).into_any_element()),
         B::Custom(_, f) => out.push(f(app, cx)),
     }
 }

@@ -242,7 +242,7 @@ pub fn theme_title<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
         .flex()
         .items_center()
         .justify_between()
-        .pb(z(phoenix_theme::space::lg() - 9.))
+        .pb(z(phoenix_theme::space::lg() - 7.))
         .child(div().node_opt("heading", hid).text_size(z(24.)).line_height(z(32.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_STRONG))).child(title))
         .child(controls::button(eid("theme-preview"), tr("sp.ap.theme_preview"), BtnKind::Secondary))
         .into_any_element()

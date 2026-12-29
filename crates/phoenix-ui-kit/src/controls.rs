@@ -34,7 +34,7 @@ pub fn marker_slider(
     let pos = |i: usize| pos_v.get(i).copied().unwrap_or(1.);
     let frac = pos(current.min(n - 1));
 
-    let mut marks = div().absolute().top_0().left_0().size_full();
+    let mut marks = div().absolute().top_0().bottom_0().left(z(5.)).right(z(5.));
     for (i, l) in labels.iter().enumerate() {
         let is_def = default == Some(i);
         marks = marks.child(
@@ -55,9 +55,9 @@ pub fn marker_slider(
                         .text_color(c(tok(if is_def { idx::TEXT_DEFAULT } else { idx::TEXT_SUBTLE })))
                         .child(l.clone());
                     if i == 0 {
-                        div().w(z(0.)).flex().justify_start().child(label.ml(z(-1.)))
+                        div().w(z(0.)).flex().justify_start().child(label.ml(z(-5.)))
                     } else if i + 1 == labels.len() {
-                        div().w(z(0.)).flex().justify_end().child(label)
+                        div().w(z(0.)).flex().justify_end().child(label.mr(z(-4.)))
                     } else {
                         div().child(label)
                     }
@@ -66,7 +66,7 @@ pub fn marker_slider(
         );
     }
 
-    let mut hits = div().absolute().top_0().left_0().size_full().flex();
+    let mut hits = div().absolute().top_0().bottom_0().left(z(5.)).right(z(5.)).flex();
     for i in 0..n {
         let lo = if i == 0 { 0. } else { (pos(i - 1) + pos(i)) / 2. };
         let hi = if i == n - 1 { 1. } else { (pos(i) + pos(i + 1)) / 2. };
@@ -91,23 +91,25 @@ pub fn marker_slider(
         .relative()
         .w_full()
         .h(z(48.))
-        .mx(z(8.))
         .mb(z(20.))
         .child(marks)
         .child(
             div()
                 .absolute()
-                .top(z(32.))
+                .top(z(34.))
                 .left_0()
                 .w_full()
                 .h(z(4.))
                 .rounded(z(2.))
                 .bg(c(tok(idx::SLIDER_TRACK_BACKGROUND)))
-                .child(div().h_full().w(relative(frac)).rounded(z(2.)).bg(c(tok(idx::SLIDER_INDICATOR_BACKGROUND)))),
+                .flex()
+                .child(div().h_full().flex_none().w(z(5.)).rounded_l(z(2.)).bg(c(tok(idx::SLIDER_INDICATOR_BACKGROUND))))
+                .child(div().h_full().flex_1().child(div().h_full().w(relative(frac)).rounded_r(z(2.)).bg(c(tok(idx::SLIDER_INDICATOR_BACKGROUND)))))
+                .child(div().flex_none().w(z(5.))),
         )
         .child(hits)
         .child(
-            div().absolute().top(z(26.)).left(relative(frac)).w(z(0.)).flex().justify_center().child(
+            div().absolute().top(z(28.)).left(z(5.)).right(z(5.)).child(div().relative().left(relative(frac)).w(z(0.)).flex().justify_center().child(
                 div()
                     .id(ElementId::Name(format!("{id}-grab").into()))
                     .when(crate::a11y::on(), |d| {
@@ -127,7 +129,7 @@ pub fn marker_slider(
                     .shadow_sm()
                     .cursor_pointer()
                     .hover(|d| d.size(z(20.)).m(z(-2.))),
-            ),
+            )),
         )
 }
 

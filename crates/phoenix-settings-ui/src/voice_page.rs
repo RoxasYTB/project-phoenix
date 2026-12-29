@@ -627,7 +627,7 @@ fn mic_test_controls<H: VoicePageHost>(place: MicTestPlace, in_call: bool, cx: &
         .when(!compact, |d| {
             d.child(
                 div()
-                    .mt(z(34.))
+                    .mt(z(phoenix_theme::space::xxl() + 4.))
                     .flex()
                     .gap(z(4.))
                     .text_size(z(14.))
@@ -667,7 +667,7 @@ pub fn render_top<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> Div {
         .when(top[0], |d| {
             d.child(
                 div()
-                    .mt(z(11.))
+                    .mt(z(phoenix_theme::space::xs() - 3.))
                     .flex()
                     .gap(z(16.))
                     .child(column([
@@ -683,7 +683,7 @@ pub fn render_top<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> Div {
         .when(top[1], |d| {
             d.child(
                 div()
-                    .mt(z(30.))
+                    .mt(z(phoenix_theme::space::xl()))
                     .flex()
                     .gap(z(16.))
                     .child(column([
@@ -697,9 +697,9 @@ pub fn render_top<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> Div {
             )
         })
         .when(top[2], |d| {
-            d.child(div().mt(z(35.)).child(mic_test_controls(MicTestPlace::Settings, app.voice_connected(), cx)))
+            d.child(div().mt(z(phoenix_theme::space::xl() + 4.)).child(mic_test_controls(MicTestPlace::Settings, app.voice_connected(), cx)))
         })
-        .when(top.iter().any(|v| *v), |d| d.child(div().mt(z(61.)).mb(z(41.)).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE)))))
+        .when(top.iter().any(|v| *v), |d| d.child(div().mt(z(phoenix_theme::space::xxl() + 16.)).mb(z(phoenix_theme::space::xxl() - 2.)).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE)))))
 }
 
 pub fn adv_divider<H: VoicePageHost>(_: &H, _: &mut Context<H>) -> AnyElement {
@@ -709,7 +709,7 @@ pub fn adv_divider<H: VoicePageHost>(_: &H, _: &mut Context<H>) -> AnyElement {
 pub fn profile_row<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
     let p = prefs().lock().clone();
     let opts: [(&str, &str); 3] = [("sp.vo.iso", "sp.vo.iso_d"), ("sp.vo.studio", "sp.vo.studio_d"), ("sp.vo.custom", "sp.vo.custom_d")];
-    let group = div().pt(z(17.)).flex().flex_col().gap(z(16.)).children(opts.iter().enumerate().map(|(i, (t, d))| {
+    let group = div().pt(z(phoenix_theme::space::md())).flex().flex_col().gap(z(16.)).children(opts.iter().enumerate().map(|(i, (t, d))| {
         let sel = p.audio_profile == i as u32;
         div()
             .id(eid(format!("vo-profile-{i}")))
