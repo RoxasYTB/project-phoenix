@@ -130,13 +130,13 @@ fn content_filters<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement 
         .gap(z(4.))
         .child(title_text(tr("sp.cs.sensitive")))
         .child(crate::widgets::linked_desc(format!("{} [{}]", tr("sp.cs.sensitive_d"), tr("sp.learn_more")).into()));
-    let tabs = div().w(z(226.)).flex_none().pt(z(12.)).flex().flex_col().gap(z(20.)).children(TABS.iter().enumerate().map(|(i, (t, _))| {
+    let tabs = div().w(z(222.)).flex_none().pt(z(12.)).flex().flex_col().gap(z(20.)).children(TABS.iter().enumerate().map(|(i, (t, _))| {
         let on = i == tab;
         div()
             .id(eid(format!("cf-tab-{i}")))
             .a11y_selected(gpui::Role::Tab, on, || tr(t))
-            .h(z(40.))
-            .px(z(10.))
+            .h(z(36.))
+            .px(z(8.))
             .flex()
             .items_center()
             .cursor_pointer()

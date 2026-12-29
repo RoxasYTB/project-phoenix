@@ -148,8 +148,8 @@ pub fn render_picker<H: PickerHost>(app: &H, window: &mut Window, cx: &mut Conte
             (x, y)
         }
         (None, None) => {
-            let right = 34. + app.picker_side_width();
-            ((vw - right - PICKER_W).max(8.), (vh - 75. - ph).max(8.))
+            let right = 33. + app.picker_side_width();
+            ((vw - right - PICKER_W).max(8.), (vh - 74. - ph).max(8.))
         }
     };
     let ph = if embed.is_some() { ph } else { picker_height(ph, top, vh) };

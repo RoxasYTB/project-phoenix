@@ -355,7 +355,7 @@ impl<H: PagesHost> Pages<H> {
         B::Divider,
         B::Title("sp.at.t2"),
         B::Radios("act-where", "sp.at.auto", "sp.at.auto_d", &[("sp.at.a_all", ""), ("sp.at.a_small", ""), ("sp.at.a_none", "")], Pick::Proto),
-        B::Related("lock", "settings.page.privacy", "sp.data.t2_d", Page::DataPrivacy),
+        B::Related("shield-lock", "settings.page.privacy", "sp.data.t2_d", Page::DataPrivacy),
         B::Divider,
         B::Title("sp.at.t3"),
         B::Lead("sp.at.t3_d"),
