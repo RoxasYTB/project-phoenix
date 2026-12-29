@@ -366,7 +366,7 @@ pub fn page<H: AppHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
     let plan = Plan::for_account(app);
     let page = phoenix_text::fonts::ui_root(div().w_full().flex().flex_col().gap(z(40.)));
     if matches!(plan, Plan::Nitro | Plan::Basic) {
-        page.pt(z(10.)).child(gift_banner(cx)).child(member_banner(app, plan, cx)).child(member_comparison(plan))
+        page.pt(z(phoenix_theme::space::xs() + 1.)).child(gift_banner(cx)).child(member_banner(app, plan, cx)).child(member_comparison(plan))
     } else {
         page.child(div().flex().flex_col().gap(z(12.)).child(status_card(app)).child(plan_actions(cx)))
             .child(comparison(plan))

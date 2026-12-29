@@ -610,7 +610,7 @@ pub fn render<H: SettingsHost>(app: &H, blocks: &'static [B<H>], cx: &mut Contex
     let q = query(app, cx);
     let mut out = Vec::new();
     let kept: Vec<&'static B<H>> = filter(blocks, &q).into_iter().filter(|b| shown(app, b, cx)).collect();
-    let mut it = kept.into_iter().peekable();
+    let mut it = kept.into_iter().skip_while(|b| matches!(b, B::Divider)).peekable();
     while let Some(b) = it.next() {
         if let (B::Title(t), Some(B::Lead(l))) = (b, it.peek()) {
             let lead = desc_text(tr(l)).into_any_element();
@@ -623,7 +623,10 @@ pub fn render<H: SettingsHost>(app: &H, blocks: &'static [B<H>], cx: &mut Contex
     div().flex().flex_col().gap(z(phoenix_theme::space::xs())).children(out)
 }
 
-const GATED: &[(&str, &str)] = &[("act-status", phoenix_api::rest::experiments::NOTIFY_FRIENDS_ON_CUSTOM_STATUS)];
+const GATED: &[(&str, &str)] = &[
+    ("act-status", phoenix_api::rest::experiments::NOTIFY_FRIENDS_ON_CUSTOM_STATUS),
+    ("sp.gi.buy", phoenix_api::rest::experiments::GIFT_CARDS_MARKETING),
+];
 
 thread_local! {
     static EXPERIMENTS: std::cell::RefCell<Option<Vec<(u32, i64)>>> = const { std::cell::RefCell::new(None) };
@@ -631,7 +634,7 @@ thread_local! {
 }
 
 fn shown<H: SettingsHost>(app: &H, b: &B<H>, cx: &mut Context<H>) -> bool {
-    let B::Switch(id, ..) = b else { return true };
+    let (B::Switch(id, ..) | B::Custom(id, _)) = b else { return true };
     let Some(&(_, name)) = GATED.iter().find(|(g, _)| g == id) else { return true };
     let on = EXPERIMENTS.with(|e| e.borrow().as_ref().map(|l| phoenix_api::rest::experiments::bucket(l, name) == 1));
     if on.is_none() && !FETCHING.with(|f| f.replace(true)) {

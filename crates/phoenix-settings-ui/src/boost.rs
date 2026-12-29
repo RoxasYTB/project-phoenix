@@ -54,7 +54,7 @@ pub fn page<H: AppHost>(app: &H, _: &mut Context<'_, H>) -> AnyElement {
         .flex()
         .flex_col()
         .w_full()
-        .pt(z(11.))
+        .pt(z(phoenix_theme::space::xs() + 1.))
         .child(header())
         .child(notice())
         .child(
