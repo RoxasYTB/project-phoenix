@@ -883,7 +883,11 @@ mod tests {
 
     fn touch_dir(dir: &Path, secs: u64) {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
-        std::fs::File::open(dir).unwrap().set_modified(t).unwrap();
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(options.write(true), 0x0200_0000);
+        options.open(dir).unwrap().set_modified(t).unwrap();
     }
 
     #[test]
