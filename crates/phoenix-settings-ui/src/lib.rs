@@ -40,6 +40,7 @@ pub mod voice_video;
 pub mod widgets;
 
 pub fn drop_account_data() {
+    activity_guilds::UNSAVED.lock().clear();
     authorized_apps::drop_account_data();
     billing::drop_account_data();
     blocks::drop_account_data();

@@ -58,9 +58,14 @@ impl State {
     fn settle(&mut self, reply: Option<Option<PartnerPerk>>, now: Instant) {
         self.loaded = true;
         self.failed = reply.is_none();
-        if let Some(perk) = reply {
+        if let Some(mut perk) = reply {
+            let kept = self.perk.as_ref().and_then(|p| p.redirect.clone()).filter(|_| stage(self.perk.as_ref()) == Stage::Activating);
+            let pending = perk.as_mut().filter(|p| p.redirect.is_none() && stage(Some(p)) == Stage::Activating);
+            match pending.zip(kept) {
+                Some((p, url)) => p.redirect = Some(url),
+                None => self.received = Some(now),
+            }
             self.perk = perk;
-            self.received = Some(now);
         }
     }
 
@@ -414,6 +419,20 @@ mod tests {
         let s = State { loaded: true, perk: Some(perk(2, Some("https://a"))), received: Some(at), ..Default::default() };
         assert_eq!(s.fresh_redirect(at + Duration::from_secs(299)).as_deref(), Some("https://a"));
         assert_eq!(s.fresh_redirect(at + REDIRECT_FRESH), None);
+    }
+
+    #[test]
+    fn a_pending_read_keeps_the_redirect_and_its_age() {
+        let at = Instant::now();
+        let later = at + Duration::from_secs(60);
+        let mut s = State::default();
+        s.settle(Some(Some(perk(1, Some("https://a")))), at);
+        s.settle(Some(Some(perk(2, None))), later);
+        assert_eq!(s.perk, Some(perk(2, Some("https://a"))));
+        assert_eq!(s.fresh_redirect(later).as_deref(), Some("https://a"));
+        assert_eq!(s.fresh_redirect(at + REDIRECT_FRESH), None);
+        s.settle(Some(Some(perk(3, None))), later);
+        assert_eq!(s.perk, Some(perk(3, None)));
     }
 
     #[test]

@@ -220,6 +220,7 @@ impl PhoenixApp {
         if account_changed {
             phoenix_settings_ui::drop_account_data();
             phoenix_pickers_ui::control::drop_account_data(cx);
+            crate::ui::app_profile::drop_account_data();
             self.settings = None;
             let old = std::mem::take(&mut self.prefs.synced);
             self.prefs.synced = crate::ui::settings::SyncedSettings {

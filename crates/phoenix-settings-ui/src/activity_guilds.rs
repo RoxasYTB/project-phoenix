@@ -39,9 +39,70 @@ fn shown(total: usize, query: &str, expanded: bool) -> usize {
     if query.is_empty() && !expanded { total.min(FIRST_SHOWN) } else { total }
 }
 
-fn toggle_all(restricted: &[u64], guilds: &[Id]) -> Vec<u64> {
-    if restricted.is_empty() { guilds.iter().map(|g| g.0).collect() } else { Vec::new() }
+fn any_off(restricted: &[u64], guilds: &[Id]) -> bool {
+    guilds.iter().any(|g| restricted.contains(&g.0))
 }
+
+fn toggle_all(restricted: &[u64], guilds: &[Id]) -> Vec<u64> {
+    if any_off(restricted, guilds) { Vec::new() } else { guilds.iter().map(|g| g.0).collect() }
+}
+
+fn arranged(order: Option<&[Id]>, server: &[Id]) -> Vec<Id> {
+    let Some(order) = order else { return server.to_vec() };
+    let kept = order.iter().filter(|id| server.contains(id));
+    let joined = server.iter().filter(|id| !order.contains(id));
+    kept.chain(joined).copied().collect()
+}
+
+fn patched(mut list: Vec<u64>, patch: &SettingsPatch) -> Vec<u64> {
+    match patch {
+        SettingsPatch::GuildPrivacy { guild, activity: Some(allowed), .. } => {
+            list.retain(|id| id != guild);
+            if !allowed {
+                list.push(*guild);
+            }
+            list
+        }
+        SettingsPatch::ActivityRestricted(ids) => ids.clone(),
+        _ => list,
+    }
+}
+
+pub(crate) struct Unsaved {
+    confirmed: Vec<u64>,
+    pending: Vec<(u64, SettingsPatch)>,
+    next: u64,
+}
+
+impl Unsaved {
+    const fn new() -> Self {
+        Self { confirmed: Vec::new(), pending: Vec::new(), next: 0 }
+    }
+
+    pub(crate) fn begin(&mut self, current: Vec<u64>, patch: SettingsPatch) -> u64 {
+        if self.pending.is_empty() {
+            self.confirmed = current;
+        }
+        self.next += 1;
+        self.pending.push((self.next, patch));
+        self.next
+    }
+
+    pub(crate) fn settle(&mut self, seq: u64, saved: Option<Vec<u64>>) -> Option<Vec<u64>> {
+        let at = self.pending.iter().position(|p| p.0 == seq)?;
+        self.pending.remove(at);
+        if let Some(list) = saved {
+            self.confirmed = list;
+        }
+        Some(self.pending.iter().fold(self.confirmed.clone(), |list, p| patched(list, &p.1)))
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.pending.clear();
+    }
+}
+
+pub(crate) static UNSAVED: parking_lot::Mutex<Unsaved> = parking_lot::Mutex::new(Unsaved::new());
 
 fn counted(one: &'static str, other: &'static str, n: usize) -> SharedString {
     phoenix_i18n::t(if n == 1 { one } else { other }, &[("n", &phoenix_i18n::number(n as i64))])
@@ -290,10 +351,7 @@ pub fn list<H: PagesHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
     let Some(state) = app.settings().map(|s| &s.activity) else { return div().into_any_element() };
     let server = in_server_order(app);
     let all: Vec<Id> = server.iter().map(|g| g.id).collect();
-    let ordered: Vec<&Guild> = match &state.order {
-        Some(order) => order.iter().filter_map(|id| server.iter().find(|g| g.id == *id).copied()).collect(),
-        None => server,
-    };
+    let ordered: Vec<&Guild> = arranged(state.order.as_deref(), &all).iter().filter_map(|id| server.iter().find(|g| g.id == *id).copied()).collect();
     let query = state.search.as_ref().map(|i| i.read(cx).value().to_lowercase()).unwrap_or_default();
     let found: Vec<&Guild> = ordered.into_iter().filter(|g| g.name.to_lowercase().contains(&query)).collect();
     let restricted = activity_restricted();
@@ -328,7 +386,7 @@ pub fn list<H: PagesHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
             .text_color(c(tok(idx::TEXT_DEFAULT)))
             .child(e)
     });
-    let all_label = tr(if restricted.is_empty() { "sp.at.guilds_all_off" } else { "sp.at.guilds_all_on" });
+    let all_label = tr(if any_off(&restricted, &all) { "sp.at.guilds_all_on" } else { "sp.at.guilds_all_off" });
     let spoken = all_label.clone();
     let controls_row = div()
         .min_h(z(32.))
@@ -409,6 +467,51 @@ mod tests {
     fn the_switch_for_all_turns_everything_off_then_back_on() {
         assert_eq!(toggle_all(&[], &ids(&[1, 2])), vec![1, 2]);
         assert_eq!(toggle_all(&[2], &ids(&[1, 2])), Vec::<u64>::new());
+    }
+
+    fn off(guild: u64) -> SettingsPatch {
+        SettingsPatch::GuildPrivacy { guild, dms: None, activity: Some(false) }
+    }
+
+    #[test]
+    fn two_failed_saves_go_back_to_what_was_saved() {
+        let mut unsaved = Unsaved::new();
+        let first = unsaved.begin(vec![], off(1));
+        let second = unsaved.begin(vec![1], off(2));
+        assert_eq!(unsaved.settle(first, None), Some(vec![2]));
+        assert_eq!(unsaved.settle(second, None), Some(vec![]));
+    }
+
+    #[test]
+    fn a_saved_change_stays_when_a_later_or_earlier_one_fails() {
+        let mut unsaved = Unsaved::new();
+        let first = unsaved.begin(vec![], off(1));
+        let second = unsaved.begin(vec![1], off(2));
+        let third = unsaved.begin(vec![1, 2], off(3));
+        assert_eq!(unsaved.settle(second, Some(vec![2])), Some(vec![2, 1, 3]));
+        assert_eq!(unsaved.settle(first, None), Some(vec![2, 3]));
+        assert_eq!(unsaved.settle(third, None), Some(vec![2]));
+        assert_eq!(unsaved.settle(third, None), None);
+    }
+
+    #[test]
+    fn a_saved_change_takes_the_list_of_the_server() {
+        let mut unsaved = Unsaved::new();
+        let first = unsaved.begin(vec![], off(1));
+        assert_eq!(unsaved.settle(first, Some(vec![9, 1])), Some(vec![9, 1]));
+    }
+
+    #[test]
+    fn a_server_joined_after_sorting_is_still_listed() {
+        assert_eq!(arranged(Some(&ids(&[2, 9, 1])), &ids(&[3, 1, 2])), ids(&[2, 1, 3]));
+        assert_eq!(arranged(None, &ids(&[3, 1])), ids(&[3, 1]));
+    }
+
+    #[test]
+    fn a_left_server_does_not_count_for_the_switch_for_all() {
+        assert!(!any_off(&[9], &ids(&[1, 2])));
+        assert!(any_off(&[9, 2], &ids(&[1, 2])));
+        assert_eq!(toggle_all(&[9], &ids(&[1, 2])), vec![1, 2]);
     }
 
     #[test]

@@ -26,14 +26,18 @@ pub fn save<H: SettingsHost>(app: &mut H, patch: SettingsPatch, cx: &mut Context
     }
     let before = app.prefs().synced.clone();
     let activity = matches!(patch, SettingsPatch::GuildPrivacy { activity: Some(_), .. } | SettingsPatch::ActivityRestricted(_))
-        .then(phoenix_backend::types::account::activity_restricted);
+        .then(|| crate::activity_guilds::UNSAVED.lock().begin(phoenix_backend::types::account::activity_restricted(), patch.clone()));
     if let Some(st) = app.settings_mut().filter(|_| activity.is_some()) {
         st.activity.error = None;
     }
     app.prefs_mut().synced.apply(&patch);
     let fut = phoenix_backend::backend::Backend::save_settings(&**app.backend(), patch);
     cx.notify();
-    phoenix_host::for_account(app, fut, cx, |this, res, cx| {
+    phoenix_host::for_account(app, fut, cx, move |this, res, cx| {
+        let list = activity.and_then(|seq| crate::activity_guilds::UNSAVED.lock().settle(seq, res.is_ok().then(phoenix_backend::types::account::activity_restricted)));
+        if let Some(list) = list {
+            phoenix_backend::types::account::set_activity_restricted(list);
+        }
         match res {
             Ok(mut s) => {
                 for (k, v) in &this.prefs().synced.proto {
@@ -48,10 +52,7 @@ pub fn save<H: SettingsHost>(app: &mut H, patch: SettingsPatch, cx: &mut Context
             Err(e) => {
                 phoenix_i18n::set_locale(&before.locale);
                 this.prefs_mut().synced = before;
-                let failed = activity.map(|list| {
-                    phoenix_backend::types::account::set_activity_restricted(list);
-                    phoenix_i18n::t!("sp.at.guilds_save_failed", e = e.0)
-                });
+                let failed = activity.map(|_| phoenix_i18n::t!("sp.at.guilds_save_failed", e = e.0));
                 if let Some(st) = this.settings_mut() {
                     match failed {
                         Some(text) => st.activity.error = Some(text),

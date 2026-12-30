@@ -266,6 +266,7 @@ struct State {
     subs: Fetches<(), Vec<AppSubscription>>,
     image: usize,
     expanded: bool,
+    account: u64,
 }
 
 impl State {
@@ -280,6 +281,13 @@ impl State {
 
     fn listings_loaded<E>(&mut self, id: u64, reply: Result<Value, E>) {
         self.listings.finish(id, reply.ok().filter(Value::is_array));
+    }
+
+    fn forget_account(&mut self) {
+        self.account += 1;
+        self.mutual = Fetches::default();
+        self.owned = Fetches::default();
+        self.subs = Fetches::default();
     }
 
     fn store(&self, id: u64) -> Option<Storefront> {
@@ -304,6 +312,14 @@ impl State {
             }
         }
     }
+}
+
+pub fn drop_account_data() {
+    STATE.with(|s| s.borrow_mut().forget_account());
+}
+
+fn account() -> u64 {
+    STATE.with(|s| s.borrow().account)
 }
 
 thread_local! {
@@ -392,10 +408,13 @@ fn ensure_owned<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
         return;
     }
     let fut = app.backend().directory_get(format!("/users/@me/applications/{id}/entitlements?exclude_consumed=false"));
+    let asked = account();
     cx.spawn(async move |this, cx| {
         let reply = fut.await;
         let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S").to_string();
-        STATE.with(|s| s.borrow_mut().owned.finish(id, reply.ok().filter(Value::is_array).map(|v| parse_owned(&v, &now))));
+        if asked == account() {
+            STATE.with(|s| s.borrow_mut().owned.finish(id, reply.ok().filter(Value::is_array).map(|v| parse_owned(&v, &now))));
+        }
         let _ = this.update(cx, |_, cx| cx.notify());
     })
     .detach();
@@ -406,9 +425,12 @@ fn ensure_subs<H: AppProfileHost>(app: &H, cx: &mut Context<H>) {
         return;
     }
     let fut = app.backend().directory_get("/users/@me/billing/subscriptions".to_owned());
+    let asked = account();
     cx.spawn(async move |this, cx| {
         let reply = fut.await;
-        STATE.with(|s| s.borrow_mut().subs.finish((), reply.ok().filter(|v| !v.is_null()).map(|v| parse_app_subscriptions(&v))));
+        if asked == account() {
+            STATE.with(|s| s.borrow_mut().subs.finish((), reply.ok().filter(|v| !v.is_null()).map(|v| parse_app_subscriptions(&v))));
+        }
         let _ = this.update(cx, |_, cx| cx.notify());
     })
     .detach();
@@ -438,9 +460,12 @@ fn ensure_mutual<H: AppProfileHost>(app: &H, cx: &mut Context<H>) {
         return;
     }
     let fut = app.backend().directory_get("/users/@me/guilds/integration-application-ids".to_owned());
+    let asked = account();
     cx.spawn(async move |this, cx| {
         let reply = fut.await;
-        STATE.with(|s| s.borrow_mut().mutual_loaded(reply));
+        if asked == account() {
+            STATE.with(|s| s.borrow_mut().mutual_loaded(reply));
+        }
         let _ = this.update(cx, |_, cx| cx.notify());
     })
     .detach();
@@ -1122,6 +1147,18 @@ mod tests {
         assert!(!s.profiles.begin(4) && !s.profiles.pending(&4));
         s.retry(4);
         assert!(s.profiles.begin(4));
+    }
+
+    #[test]
+    fn what_was_read_for_an_account_is_asked_again_after_a_change() {
+        let mut s = State::default();
+        assert!(s.subs.begin(()) && s.owned.begin(4) && s.mutual.begin(()) && s.stores.begin(4));
+        s.subs.finish((), Some(Vec::new()));
+        s.owned.finish(4, Some(vec![1]));
+        s.mutual_loaded(Ok::<_, ()>(json!({})));
+        s.forget_account();
+        assert!(s.subs.begin(()) && s.owned.begin(4) && s.mutual.begin(()));
+        assert!(!s.stores.begin(4));
     }
 
     #[test]
