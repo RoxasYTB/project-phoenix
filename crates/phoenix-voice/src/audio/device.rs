@@ -392,6 +392,10 @@ fn build_input(dev: &Device, tx: std_mpsc::Sender<Vec<f32>>) -> Option<(InputStr
 
 #[cfg(any(windows, target_os = "macos"))]
 pub fn open_loopback(tx: std_mpsc::Sender<Vec<f32>>) -> Option<(Stream, u32)> {
+    if crate::capture_guard::input_route() != crate::capture_guard::InputRoute::Devices {
+        tracing::info!("capture devices are forbidden in this session, the output loopback stays closed");
+        return None;
+    }
     let dev = host().default_output_device()?;
     let sc = dev.default_output_config().ok()?;
     let fmt = sc.sample_format();

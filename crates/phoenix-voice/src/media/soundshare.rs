@@ -7,6 +7,8 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::AudioEncoder;
 use super::opus::{FRAME_SAMPLES, OpusEncoder};
+#[cfg(any(test, all(windows, feature = "audio")))]
+use crate::capture_guard::InputRoute;
 use crate::connection::AudioOut;
 use crate::{Error, Result};
 
@@ -116,9 +118,55 @@ fn monitor_feed() -> Result<Feed> {
     Err(Error::Unsupported("system sound capture".into()))
 }
 
+#[cfg(any(test, all(windows, feature = "audio")))]
+fn send_frames(pending: &mut Vec<i16>, pcm: &[i16], send: &mut dyn FnMut(&[i16]) -> bool) -> bool {
+    pending.extend_from_slice(pcm);
+    let whole = pending.len() - pending.len() % (FRAME_SAMPLES * 2);
+    let go_on = pending[..whole].chunks(FRAME_SAMPLES * 2).all(send);
+    pending.drain(..whole);
+    go_on
+}
+
+#[cfg(any(test, all(windows, feature = "audio")))]
+#[derive(Debug, PartialEq, Eq)]
+enum Sound<C> {
+    Forbidden,
+    WithoutOwnOutput(C),
+    WholeOutput,
+}
+
+#[cfg(any(test, all(windows, feature = "audio")))]
+fn choose_sound<C, E: std::fmt::Display>(route: InputRoute, start: impl FnOnce() -> std::result::Result<C, E>) -> Sound<C> {
+    if route != InputRoute::Devices {
+        return Sound::Forbidden;
+    }
+    match start() {
+        Ok(capture) => Sound::WithoutOwnOutput(capture),
+        Err(e) => {
+            tracing::warn!(error = %e, "stream sound without the app's own output unavailable, capturing the whole output");
+            Sound::WholeOutput
+        }
+    }
+}
+
 #[cfg(all(any(windows, target_os = "macos"), feature = "audio"))]
 fn loopback_loop(stop: &AtomicBool, send: &mut dyn FnMut(&[i16]) -> bool) {
     use crate::audio::dsp::{Resampler, to_i16};
+    #[cfg(windows)]
+    match choose_sound(crate::capture_guard::input_route(), super::app_loopback::Capture::start) {
+        Sound::Forbidden => {
+            tracing::info!("capture devices are forbidden in this session, the stream has no sound");
+            return;
+        }
+        Sound::WithoutOwnOutput(capture) => {
+            let mut pending = Vec::new();
+            if let Err(e) = capture.run(stop, &mut |pcm| send_frames(&mut pending, pcm, send)) {
+                tracing::warn!(error = %e, "stream sound capture stopped");
+            }
+            return;
+        }
+        Sound::WholeOutput => {}
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let Some((stream, rate)) = crate::audio::device::open_loopback(tx) else {
         tracing::warn!("no output loopback for the stream sound");
@@ -410,6 +458,37 @@ mod capture {
 
 #[cfg(test)]
 mod tests {
+    use crate::capture_guard::InputRoute;
+
+    #[test]
+    fn packets_are_cut_into_whole_frames_and_stop_on_a_closed_sink() {
+        let frame = super::FRAME_SAMPLES * 2;
+        let (mut pending, mut sizes) = (Vec::new(), Vec::new());
+        let mut keep = |f: &[i16]| {
+            sizes.push(f.len());
+            true
+        };
+        assert!(super::send_frames(&mut pending, &vec![1; frame - 2], &mut keep));
+        assert!(super::send_frames(&mut pending, &vec![1; frame + 4], &mut keep));
+        assert_eq!((sizes, pending.len()), (vec![frame, frame], 2));
+        assert!(!super::send_frames(&mut pending, &vec![1; frame], &mut |_| false));
+    }
+
+    #[test]
+    fn the_whole_output_is_captured_only_when_the_capture_cannot_start() {
+        use super::{Sound, choose_sound};
+        assert_eq!(choose_sound(InputRoute::Devices, || Err::<u8, _>("unsupported")), Sound::WholeOutput);
+        assert_eq!(choose_sound(InputRoute::Devices, || Ok::<_, &str>(7)), Sound::WithoutOwnOutput(7));
+    }
+
+    #[test]
+    fn nothing_is_captured_when_devices_are_forbidden() {
+        for route in [InputRoute::Denied, InputRoute::QaNodeOnly] {
+            let start = || -> Result<(), &str> { panic!("a capture was started in a session without devices") };
+            assert_eq!(super::choose_sound(route, start), super::Sound::Forbidden);
+        }
+    }
+
     #[test]
     fn tone_frames_are_20ms_stereo() {
         let f = super::tone_frame(3);

@@ -1,3 +1,5 @@
+#[cfg(all(windows, feature = "audio"))]
+mod app_loopback;
 pub mod background;
 pub mod camera;
 #[cfg(windows)]
