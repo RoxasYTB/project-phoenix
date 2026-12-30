@@ -119,6 +119,7 @@ fn init_base(cx: &mut App) {
     perf::mark("component_init");
     gpui::set_smooth_wheel_scroll(std::env::var_os("PHX_INSTANT_WHEEL").is_none());
     Theme::change(ThemeMode::Dark, None, cx);
+    theme::rest_idle_caret(cx);
     app::bind_keys(cx);
     app_menu::install(cx);
     perf::mark("keys_bound");
