@@ -64,7 +64,7 @@ impl Soundshare {
                 };
                 match feed {
                     #[cfg(all(target_os = "linux", feature = "audio"))]
-                    Feed::Pulse => capture::run(&s2, &out, &mut send),
+                    Feed::Pulse => capture::run(&s2, &mut send),
                     Feed::Tone => {
                         let mut next = Instant::now();
                         let mut n = 0u64;
@@ -204,38 +204,73 @@ impl Drop for Soundshare {
 
 #[cfg(all(target_os = "linux", feature = "audio"))]
 mod capture {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet, VecDeque};
     use std::ffi::CString;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::mpsc::{Receiver, RecvTimeoutError};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use futures_util::FutureExt;
     use pulseaudio::protocol;
     use serde_json::Value;
-    use tokio::sync::mpsc::UnboundedSender;
 
     use super::FRAME_SAMPLES;
     use crate::audio::lock;
-    use crate::audio::pulse::{STREAM_SOUND_NAME, default_monitor, default_sink};
-    use crate::audio::qa_capture::{Refusal, check_outputs, pactl_list};
-    use crate::connection::AudioOut;
+    use crate::audio::pulse::{STREAM_SOUND_NAME, default_sink, monitor_of};
+    use crate::audio::qa_capture::{Refusal, check_outputs, named, pactl_list};
+    use crate::capture_guard::{InputRoute, input_route};
 
-    const FRAME_BYTES: usize = FRAME_SAMPLES * 4;
+    const FRAME: usize = FRAME_SAMPLES * 2;
+    const FRAME_BYTES: usize = FRAME * 2;
+    const PRIMED: usize = FRAME * 2;
+    const MAX_QUEUED: usize = FRAME * 5;
+    const MAX_APPLICATIONS: usize = 16;
+    const MIX_PERIOD: Duration = Duration::from_millis(20);
     const CONFIRM_PERIOD: Duration = Duration::from_millis(100);
     const CONFIRM_DEADLINE: Duration = Duration::from_secs(2);
-    const WATCH_PERIOD: Duration = Duration::from_millis(500);
+    const WATCH_PERIOD: Duration = Duration::from_millis(250);
+    const OUTPUT_LIFETIME: Duration = Duration::from_secs(2);
     const RETRY_DELAY: Duration = Duration::from_secs(1);
-    const STOP_SLICE: Duration = Duration::from_millis(50);
 
     #[derive(Default)]
-    struct Session {
-        done: AtomicBool,
-        confirmed: AtomicBool,
-        cut: AtomicBool,
-        cause: Mutex<Option<String>>,
+    struct Queue {
+        samples: VecDeque<i16>,
+        primed: bool,
     }
+
+    #[derive(Default)]
+    struct Track {
+        confirmed: AtomicBool,
+        queue: Mutex<Queue>,
+    }
+
+    impl Track {
+        fn push(&self, samples: impl Iterator<Item = i16>) {
+            if !self.confirmed.load(Ordering::SeqCst) {
+                return;
+            }
+            let mut queue = lock(&self.queue);
+            queue.samples.extend(samples);
+            let excess = queue.samples.len().saturating_sub(MAX_QUEUED);
+            queue.samples.drain(..excess.next_multiple_of(2));
+        }
+
+        fn mix_into(&self, frame: &mut [i16; FRAME]) {
+            if !self.confirmed.load(Ordering::SeqCst) {
+                return;
+            }
+            let mut queue = lock(&self.queue);
+            queue.primed = queue.samples.len() >= if queue.primed { FRAME } else { PRIMED };
+            if !queue.primed {
+                return;
+            }
+            for (out, sample) in frame.iter_mut().zip(queue.samples.drain(..FRAME)) {
+                *out = out.saturating_add(sample);
+            }
+        }
+    }
+
+    type Tracks = Mutex<HashMap<u32, Arc<Track>>>;
 
     struct Recorder {
         client: pulseaudio::Client,
@@ -249,6 +284,26 @@ mod capture {
                 None => drop(self.client.server_info().now_or_never()),
             }
         }
+    }
+
+    struct Capture {
+        _recorder: Recorder,
+        track: Arc<Track>,
+        name: String,
+        opened: Instant,
+    }
+
+    impl Drop for Capture {
+        fn drop(&mut self) {
+            self.track.confirmed.store(false, Ordering::SeqCst);
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Output {
+        sink: String,
+        sink_index: u32,
+        monitor_index: u32,
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -266,14 +321,18 @@ mod capture {
         }
     }
 
-    fn record_params(index: u32, name: CString) -> protocol::RecordStreamParams {
+    fn record_params(monitor: u32, input: u32, name: CString) -> protocol::RecordStreamParams {
         let mut props = protocol::Props::new();
         props.set(protocol::Prop::MediaName, name);
+        for key in [c"node.dont-reconnect", c"node.dont-fallback", c"node.dont-move"] {
+            props.set_bytes(key, c"true".to_bytes_with_nul());
+        }
         protocol::RecordStreamParams {
             sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::S16Le, channels: 2, sample_rate: 48_000 },
             channel_map: protocol::ChannelMap::stereo(),
-            source_index: Some(index),
+            source_index: Some(monitor),
             source_name: None,
+            direct_on_input_index: Some(input),
             buffer_attr: protocol::stream::BufferAttr { fragment_size: FRAME_BYTES as u32, ..Default::default() },
             flags: protocol::stream::StreamFlags { no_move: true, adjust_latency: true, ..Default::default() },
             props,
@@ -281,118 +340,224 @@ mod capture {
         }
     }
 
-    pub(super) fn run(stop: &AtomicBool, out: &UnboundedSender<AudioOut>, send: &mut dyn FnMut(&[i16]) -> bool) {
-        let mut warned = HashSet::new();
-        while !stop.load(Ordering::SeqCst) {
-            let cause = match capture(stop, send) {
-                Ok(cause) => cause,
-                Err(cause) => cause.to_string(),
-            };
-            if stop.load(Ordering::SeqCst) || out.send(AudioOut::End).is_err() {
-                return;
-            }
-            if warned.insert(cause.clone()) {
-                tracing::warn!(reason = %cause, "no system sound for the stream");
-            }
-            let retry = Instant::now() + RETRY_DELAY;
-            while !stop.load(Ordering::SeqCst) && Instant::now() < retry {
-                std::thread::sleep(STOP_SLICE);
-            }
-        }
+    fn number(v: &Value) -> Option<u32> {
+        v.as_u64().or_else(|| v.as_str()?.trim().parse().ok()).and_then(|n| u32::try_from(n).ok())
     }
 
-    fn capture(stop: &AtomicBool, send: &mut dyn FnMut(&[i16]) -> bool) -> Result<String, Refusal> {
-        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let unavailable = |e: &dyn std::fmt::Display| Refusal::Unavailable(e.to_string());
-        let (monitor, index) = default_monitor()?;
-        let name = format!("{STREAM_SOUND_NAME}-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed));
-        let media_name = CString::new(name.clone()).map_err(|e| unavailable(&e))?;
-        let client = pulseaudio::Client::from_env(c"phoenix-stream-sound").map_err(|e| unavailable(&e))?;
-        let mut recorder = Recorder { client, stream: None };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let sink = move |buf: &[u8]| {
-            let _ = tx.send(buf.to_vec());
-        };
-        let stream = futures_executor::block_on(recorder.client.create_record_stream(record_params(index, media_name), sink)).map_err(|e| unavailable(&e))?;
-        recorder.stream = Some(stream);
-        let session = Arc::new(Session::default());
-        let s2 = session.clone();
-        std::thread::Builder::new()
-            .name("phoenix-soundshare-watch".into())
-            .spawn(move || watch(&s2, &name, &monitor, index))
-            .map_err(|e| unavailable(&e))?;
-        pump(&rx, stop, &session, send);
-        session.done.store(true, Ordering::SeqCst);
-        let cause = lock(&session.cause).take();
-        Ok(cause.unwrap_or_else(|| "the record stream stopped".into()))
+    fn descends_from(pid: u32, ancestor: u32, parent: impl Fn(u32) -> Option<u32>) -> bool {
+        let mut current = pid;
+        for _ in 0..64 {
+            if current == ancestor {
+                return true;
+            }
+            match parent(current) {
+                Some(next) if next > 1 => current = next,
+                _ => return false,
+            }
+        }
+        false
     }
 
-    fn pump(pcm_in: &Receiver<Vec<u8>>, stop: &AtomicBool, session: &Session, send: &mut dyn FnMut(&[i16]) -> bool) {
-        let mut pending = Vec::new();
-        while !stop.load(Ordering::SeqCst) && !session.cut.load(Ordering::SeqCst) {
-            match pcm_in.recv_timeout(STOP_SLICE) {
-                Ok(chunk) => pending.extend_from_slice(&chunk),
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-            let (frames, _) = pending.as_chunks::<FRAME_BYTES>();
-            let whole = frames.len() * FRAME_BYTES;
-            for frame in frames {
-                if !session.confirmed.load(Ordering::SeqCst) || stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                let pcm: Vec<i16> = frame.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
-                if !send(&pcm) {
-                    return;
-                }
-            }
-            pending.drain(..whole);
-        }
+    fn parent_of(pid: u32) -> Option<u32> {
+        let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+        String::from_utf8_lossy(&stat).rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+    }
+
+    fn targets(inputs: &Value, sink_index: u32, is_ours: impl Fn(u32) -> bool) -> Vec<u32> {
+        inputs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|i| i.get("sink").and_then(number) == Some(sink_index))
+            .filter(|i| i.pointer("/properties/node.link-group").is_none())
+            .filter(|i| i.pointer("/properties/application.process.id").and_then(number).is_some_and(|pid| !is_ours(pid)))
+            .filter_map(|i| i.get("index").and_then(number))
+            .collect()
     }
 
     fn outputs_named(outputs: &Value, name: &str) -> Value {
         outputs.as_array().into_iter().flatten().filter(|o| o.pointer("/properties/media.name").and_then(Value::as_str) == Some(name)).cloned().collect()
     }
 
-    fn probe(name: &str, monitor: &str, index: u32) -> Result<(), Refusal> {
-        if format!("{}.monitor", default_sink()?) != monitor {
-            return Err(Refusal::Unavailable("the default output changed".into()));
+    fn check_binding(outputs: &Value, pid: u32, monitor: u32, input: u32) -> Result<(), Refusal> {
+        let ours = || outputs.as_array().into_iter().flatten();
+        if !ours().any(|o| o.pointer("/properties/client.api").is_some()) {
+            return check_outputs(outputs, pid, monitor);
         }
-        check_outputs(&outputs_named(&pactl_list("source-outputs")?, name), std::process::id(), index)
+        check_outputs(outputs, pid, u32::MAX)?;
+        let input = input.to_string();
+        if ours().all(|o| o.pointer("/properties/target.object").and_then(Value::as_str) == Some(input.as_str())) {
+            Ok(())
+        } else {
+            Err(Refusal::Unavailable("the record stream is not bound to its application".into()))
+        }
     }
 
-    fn watch(session: &Session, name: &str, monitor: &str, index: u32) {
-        let start = Instant::now();
-        loop {
-            let confirmed = session.confirmed.load(Ordering::SeqCst);
-            std::thread::sleep(if confirmed { WATCH_PERIOD } else { CONFIRM_PERIOD });
-            if session.done.load(Ordering::SeqCst) {
-                return;
-            }
-            let found = probe(name, monitor, index);
-            match judge(confirmed, start.elapsed(), &found) {
-                Step::Confirm => session.confirmed.store(true, Ordering::SeqCst),
-                Step::Wait => {}
-                Step::Cut => {
-                    session.confirmed.store(false, Ordering::SeqCst);
-                    *lock(&session.cause) = found.err().map(|e| e.to_string());
-                    session.cut.store(true, Ordering::SeqCst);
-                    return;
-                }
+    fn read_output(sink: String) -> Result<Output, Refusal> {
+        let missing = || Refusal::Missing(sink.clone());
+        let sink_index = named(&pactl_list("sinks")?, &sink).and_then(|s| s.get("index").and_then(number)).ok_or_else(missing)?;
+        let (_, monitor_index) = monitor_of(&sink, &pactl_list("sources")?).ok_or_else(missing)?;
+        Ok(Output { sink, sink_index, monitor_index })
+    }
+
+    #[derive(Default)]
+    struct Supervisor {
+        open: HashMap<u32, Capture>,
+        output: Option<(Output, Instant)>,
+        retry: HashMap<u32, Instant>,
+        warned: HashSet<String>,
+    }
+
+    impl Supervisor {
+        fn warn(&mut self, cause: String) {
+            if self.warned.insert(cause.clone()) {
+                tracing::warn!(reason = %cause, "no system sound for the stream");
             }
         }
+
+        fn output(&mut self) -> Result<Output, Refusal> {
+            let sink = default_sink()?;
+            if let Some((output, read)) = &self.output
+                && output.sink == sink
+                && read.elapsed() < OUTPUT_LIFETIME
+            {
+                return Ok(output.clone());
+            }
+            let output = read_output(sink)?;
+            if self.output.as_ref().is_none_or(|(old, _)| *old != output) {
+                self.open.clear();
+                self.retry.clear();
+            }
+            self.output = Some((output.clone(), Instant::now()));
+            Ok(output)
+        }
+
+        fn tick(&mut self) -> Result<(), Refusal> {
+            let output = self.output()?;
+            let me = std::process::id();
+            let wanted = targets(&pactl_list("sink-inputs")?, output.sink_index, |pid| descends_from(pid, me, parent_of));
+            self.open.retain(|input, _| wanted.contains(input));
+            self.verify(me, output.monitor_index)?;
+            for input in wanted {
+                if self.open.len() >= MAX_APPLICATIONS {
+                    break;
+                }
+                if self.open.contains_key(&input) || self.retry.get(&input).is_some_and(|at| Instant::now() < *at) {
+                    continue;
+                }
+                match Self::start(output.monitor_index, input) {
+                    Ok(capture) => {
+                        self.open.insert(input, capture);
+                    }
+                    Err(e) => {
+                        self.retry.insert(input, Instant::now() + RETRY_DELAY);
+                        self.warn(e.to_string());
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn verify(&mut self, pid: u32, monitor: u32) -> Result<(), Refusal> {
+            if self.open.is_empty() {
+                return Ok(());
+            }
+            let outputs = pactl_list("source-outputs")?;
+            let mut cut = Vec::new();
+            for (&input, capture) in &self.open {
+                let found = check_binding(&outputs_named(&outputs, &capture.name), pid, monitor, input);
+                match judge(capture.track.confirmed.load(Ordering::SeqCst), capture.opened.elapsed(), &found) {
+                    Step::Confirm => capture.track.confirmed.store(true, Ordering::SeqCst),
+                    Step::Wait => {}
+                    Step::Cut => cut.push((input, found.err().map(|e| e.to_string()).unwrap_or_default())),
+                }
+            }
+            for (input, cause) in cut {
+                self.open.remove(&input);
+                self.retry.insert(input, Instant::now() + RETRY_DELAY);
+                self.warn(cause);
+            }
+            Ok(())
+        }
+
+        fn start(monitor: u32, input: u32) -> Result<Capture, Refusal> {
+            static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+            let unavailable = |e: &dyn std::fmt::Display| Refusal::Unavailable(e.to_string());
+            let name = format!("{STREAM_SOUND_NAME}-{}", SEQUENCE.fetch_add(1, Ordering::Relaxed));
+            let media_name = CString::new(name.clone()).map_err(|e| unavailable(&e))?;
+            let client = pulseaudio::Client::from_env(c"phoenix-stream-sound").map_err(|e| unavailable(&e))?;
+            let mut recorder = Recorder { client, stream: None };
+            let track = Arc::new(Track::default());
+            let feed = track.clone();
+            let mut carry = Vec::new();
+            let sink = move |buf: &[u8]| {
+                carry.extend_from_slice(buf);
+                let (samples, _) = carry.as_chunks::<2>();
+                let whole = samples.len() * 2;
+                feed.push(samples.iter().map(|b| i16::from_le_bytes(*b)));
+                carry.drain(..whole);
+            };
+            let stream = futures_executor::block_on(recorder.client.create_record_stream(record_params(monitor, input, media_name), sink)).map_err(|e| unavailable(&e))?;
+            recorder.stream = Some(stream);
+            Ok(Capture { _recorder: recorder, track, name, opened: Instant::now() })
+        }
+
+        fn run(mut self, done: &AtomicBool, tracks: &Tracks) {
+            while !done.load(Ordering::SeqCst) {
+                if let Err(e) = self.tick() {
+                    self.open.clear();
+                    self.output = None;
+                    self.warn(e.to_string());
+                }
+                *lock(tracks) = self.open.iter().map(|(&input, c)| (input, c.track.clone())).collect();
+                let confirming = self.open.values().any(|c| !c.track.confirmed.load(Ordering::SeqCst));
+                std::thread::sleep(if confirming { CONFIRM_PERIOD } else { WATCH_PERIOD });
+            }
+        }
+    }
+
+    pub(super) fn run(stop: &AtomicBool, send: &mut dyn FnMut(&[i16]) -> bool) {
+        if input_route() != InputRoute::Devices {
+            tracing::info!("capture devices are forbidden in this session, the stream has no sound");
+            return;
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        let tracks = Arc::new(Tracks::default());
+        let (d2, t2) = (done.clone(), tracks.clone());
+        if let Err(e) = std::thread::Builder::new().name("phoenix-soundshare-watch".into()).spawn(move || Supervisor::default().run(&d2, &t2)) {
+            tracing::warn!(reason = %e, "no system sound for the stream");
+            return;
+        }
+        let mut next = Instant::now();
+        while !stop.load(Ordering::SeqCst) {
+            next += MIX_PERIOD;
+            let now = Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            } else {
+                next = now;
+            }
+            let mut frame = [0i16; FRAME];
+            lock(&tracks).values().for_each(|t| t.mix_into(&mut frame));
+            if !send(&frame) {
+                break;
+            }
+        }
+        done.store(true, Ordering::SeqCst);
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+        use serde_json::json;
 
         #[test]
-        fn the_record_stream_is_pinned_to_the_monitor() {
-            let p = record_params(52, c"phoenix-stream-sound-0".into());
-            assert_eq!(p.source_index, Some(52));
+        fn the_record_stream_is_bound_to_one_application_on_the_monitor() {
+            let p = record_params(52, 81, c"phoenix-stream-sound-0".into());
+            assert_eq!((p.source_index, p.direct_on_input_index), (Some(52), Some(81)));
             assert_eq!(p.source_name, None);
             assert!(p.flags.no_move);
+            assert_eq!(p.props.get_bytes(c"node.dont-reconnect"), Some(&b"true\0"[..]));
             assert_eq!(p.buffer_attr.fragment_size as usize, FRAME_BYTES);
         }
 
@@ -410,48 +575,81 @@ mod capture {
         }
 
         #[test]
+        fn only_other_applications_of_the_default_output_are_captured() {
+            let input = |index: u32, sink: u32, pid: &str| json!({ "index": index, "sink": sink, "properties": { "application.process.id": pid } });
+            let v = json!([
+                input(1, 5, "100"),
+                input(2, 6, "100"),
+                input(3, 5, "7"),
+                input(4, 5, "8"),
+                { "index": 5, "sink": 5, "properties": {} },
+                { "index": 6, "sink": 5, "properties": { "application.process.id": "100", "node.link-group": "loopback-1" } }
+            ]);
+            assert_eq!(targets(&v, 5, |pid| pid == 7 || pid == 8), [1]);
+        }
+
+        #[test]
+        fn descendants_of_the_application_are_its_own() {
+            let parent = |pid| match pid {
+                30 => Some(20),
+                20 => Some(10),
+                10 => Some(1),
+                40 => Some(40),
+                _ => None,
+            };
+            assert!(descends_from(10, 10, parent));
+            assert!(descends_from(30, 10, parent));
+            assert!(!descends_from(10, 30, parent));
+            assert!(!descends_from(40, 10, parent));
+            assert!(!descends_from(99, 10, parent));
+            assert_eq!(parent_of(std::process::id()), Some(std::os::unix::process::parent_id()));
+        }
+
+        #[test]
+        fn only_a_stream_bound_to_its_application_is_accepted() {
+            let pulse = json!([{ "source": 52, "properties": { "application.process.id": "7" } }]);
+            assert_eq!(check_binding(&pulse, 7, 52, 81), Ok(()));
+            assert!(check_binding(&pulse, 7, 53, 81).is_err());
+            let pipewire = |source: u32, target: &str| json!([{ "source": source, "properties": { "application.process.id": "7", "client.api": "pipewire-pulse", "target.object": target } }]);
+            assert_eq!(check_binding(&pipewire(u32::MAX, "81"), 7, 52, 81), Ok(()));
+            for refused in [pipewire(52, "81"), pipewire(66, "81"), pipewire(u32::MAX, "82")] {
+                assert!(check_binding(&refused, 7, 52, 81).is_err(), "{refused}");
+            }
+            assert_eq!(check_binding(&json!([]), 7, 52, 81), Err(Refusal::NoOutput(7)));
+        }
+
+        #[test]
         fn only_our_record_stream_is_checked_among_those_of_the_process() {
-            let v = serde_json::json!([
+            let v = json!([
                 { "source": 66, "properties": { "application.process.id": "7", "media.name": "mic" } },
                 { "source": 52, "properties": { "application.process.id": "7", "media.name": "phoenix-stream-sound-1" } }
             ]);
-            assert_eq!(check_outputs(&outputs_named(&v, "phoenix-stream-sound-1"), 7, 52), Ok(()));
-            assert_eq!(check_outputs(&outputs_named(&v, "phoenix-stream-sound-2"), 7, 52), Err(Refusal::NoOutput(7)));
+            assert_eq!(check_binding(&outputs_named(&v, "phoenix-stream-sound-1"), 7, 52, 1), Ok(()));
+            assert_eq!(check_binding(&outputs_named(&v, "phoenix-stream-sound-2"), 7, 52, 1), Err(Refusal::NoOutput(7)));
         }
 
         #[test]
-        fn nothing_is_sent_before_the_source_is_confirmed() {
-            let (stop, session) = (AtomicBool::new(false), Session::default());
-            let feed = || {
-                let (tx, rx) = std::sync::mpsc::channel();
-                for _ in 0..3 {
-                    tx.send(vec![1u8; FRAME_BYTES]).expect("receiver");
-                }
-                rx
-            };
-            let mut sent = 0;
-            pump(&feed(), &stop, &session, &mut |_| {
-                sent += 1;
-                true
-            });
-            assert_eq!(sent, 0);
-            session.confirmed.store(true, Ordering::SeqCst);
-            pump(&feed(), &stop, &session, &mut |_| {
-                sent += 1;
-                true
-            });
-            assert_eq!(sent, 3);
-        }
-
-        #[test]
-        fn a_silent_stream_is_left_on_stop_or_cut() {
-            let (_tx, rx) = std::sync::mpsc::channel();
-            let start = Instant::now();
-            pump(&rx, &AtomicBool::new(true), &Session::default(), &mut |_| true);
-            let session = Session::default();
-            session.cut.store(true, Ordering::SeqCst);
-            pump(&rx, &AtomicBool::new(false), &session, &mut |_| true);
-            assert!(start.elapsed() < Duration::from_secs(1));
+        fn confirmed_applications_are_mixed_with_a_bounded_queue() {
+            let (a, b) = (Track::default(), Track::default());
+            let mut frame = [0i16; FRAME];
+            a.push(std::iter::repeat_n(1, PRIMED));
+            assert!(lock(&a.queue).samples.is_empty());
+            for t in [&a, &b] {
+                t.confirmed.store(true, Ordering::SeqCst);
+            }
+            a.push(std::iter::repeat_n(30_000, FRAME));
+            a.mix_into(&mut frame);
+            assert_eq!(frame[0], 0);
+            a.push(std::iter::repeat_n(30_000, MAX_QUEUED));
+            assert_eq!(lock(&a.queue).samples.len(), MAX_QUEUED);
+            b.push(std::iter::repeat_n(10_000, PRIMED));
+            a.mix_into(&mut frame);
+            b.mix_into(&mut frame);
+            assert_eq!(frame, [i16::MAX; FRAME]);
+            b.confirmed.store(false, Ordering::SeqCst);
+            let mut frame = [0i16; FRAME];
+            b.mix_into(&mut frame);
+            assert_eq!(frame[0], 0);
         }
     }
 }

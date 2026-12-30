@@ -164,7 +164,7 @@ pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Vec<u8>, 
 
 pub(crate) fn pactl_list(kind: &str) -> Result<Value, Refusal> {
     let mut cmd = Command::new("pactl");
-    cmd.env("LC_ALL", "C").args(["-f", "json", "list", kind]);
+    cmd.env_remove("LC_ALL").env("LC_CTYPE", "C.UTF-8").env("LC_NUMERIC", "C").args(["-f", "json", "list", kind]);
     let out = run_with_timeout(cmd, PACTL_TIMEOUT)?;
     serde_json::from_slice(&out).map_err(|e| Refusal::Unavailable(e.to_string()))
 }
@@ -557,9 +557,8 @@ mod tests {
                 let _ = done_tx.send(e.clone());
             },
         );
-        std::thread::sleep(Duration::from_millis(20));
-        gate.push(vec![9.0]);
         assert_eq!(done_rx.recv_timeout(Duration::from_secs(2)).ok(), Some(Refusal::NoOutput(PID)));
+        gate.push(vec![9.0]);
         assert!(gate.is_cut());
         assert_eq!(rx.try_recv().ok(), Some(vec![1.0]));
         assert!(rx.try_recv().is_err());
