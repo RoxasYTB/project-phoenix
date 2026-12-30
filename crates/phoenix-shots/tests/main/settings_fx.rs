@@ -336,18 +336,6 @@ fn server_navigation_restores_its_last_channel_and_message_position(cx: &mut Tes
     });
 }
 
-#[cfg(target_os = "linux")]
-#[used]
-#[unsafe(link_section = ".init_array")]
-static ARM_BEFORE_MAIN: extern "C" fn() = {
-    extern "C" fn arm_before_main() {
-        phoenix_api::paths::sandbox();
-        phoenix_app::i18n::use_test_defaults();
-        phoenix_app::history_ui::use_inline_layout();
-    }
-    arm_before_main
-};
-
 #[gpui::test]
 fn a_hundred_servers_without_nitro_sends_no_join(cx: &mut TestAppContext) {
     use phoenix_app::ui::modals::accept_invite::{self, AcceptInviteHost as _};

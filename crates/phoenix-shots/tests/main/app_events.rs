@@ -4,17 +4,6 @@ use phoenix_app::commands::{Resync, on_resync};
 use phoenix_app::mock::MockBackend;
 use phoenix_app::model::Id;
 
-#[cfg(target_os = "linux")]
-#[used]
-#[unsafe(link_section = ".init_array")]
-static ARM_BEFORE_MAIN: extern "C" fn() = {
-    extern "C" fn arm_before_main() {
-        phoenix_api::paths::sandbox();
-        phoenix_app::i18n::use_test_defaults();
-    }
-    arm_before_main
-};
-
 #[gpui::test]
 fn forum_loads_again_after_resync(cx: &mut gpui::TestAppContext) {
     let backend = std::sync::Arc::new(MockBackend::synchronous());

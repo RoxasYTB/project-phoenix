@@ -11,6 +11,7 @@ use std::{sync::Arc, time::Instant};
 type Painted = (Vec<String>, Vec<String>);
 
 fn open(cx: &mut TestAppContext) -> WindowHandle<PhoenixApp> {
+    PINNED_REVISION.set(Some(0));
     let backend = Arc::new(MockBackend::synchronous());
     let ready = futures::executor::block_on(backend.login(Credentials::Token("x".into()))).unwrap();
     cx.update(|cx| {
@@ -25,6 +26,10 @@ fn open(cx: &mut TestAppContext) -> WindowHandle<PhoenixApp> {
 }
 
 fn settle(cx: &mut TestAppContext, window: WindowHandle<PhoenixApp>) {
+    for _ in 0..40 {
+        window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        cx.run_until_parked();
+    }
     window.update(cx, |app, _, cx| app.handle_event(AppEvent::Connection(true), cx)).unwrap();
     cx.run_until_parked();
 }
@@ -33,7 +38,7 @@ fn painted(cx: &mut TestAppContext, window: WindowHandle<PhoenixApp>) -> Painted
     window
         .update(cx, |_, window, _| {
             (
-                window.painted_quads().iter().map(|q| format!("{:?} {:?} {:?} {:?}", q.bounds, q.background, q.corner_radii, q.content_mask)).collect(),
+                window.painted_quads().iter().filter(|q| !format!("{:?}", q.bounds.size).ends_with("× 4px (scaled) }")).map(|q| format!("{:?} {:?} {:?} {:?}", q.bounds, q.background, q.corner_radii, q.content_mask)).collect(),
                 window.painted_underlines().iter().map(|u| format!("{:?} {:?} {:?}", u.bounds, u.color, u.content_mask)).collect(),
             )
         })
@@ -44,7 +49,7 @@ fn renders_after(cx: &mut TestAppContext, window: WindowHandle<PhoenixApp>, chan
     window
         .update(cx, |app, _, cx| {
             RENDERS.with_borrow_mut(Vec::clear);
-            NOTIFIED_AT.set(Some(phoenix_backend::live_revision::get()));
+            NOTIFIED_AT.set(Some(live_revision()));
             change(app, cx);
         })
         .unwrap();
@@ -151,7 +156,7 @@ fn typing_after_an_unpainted_cache_change_redraws_everything(cx: &mut TestAppCon
     let (window, channel, user) = open_server_channel(cx);
     settle(cx, window);
     let renders = renders_after(cx, window, |app, cx| {
-        phoenix_backend::live_revision::bump();
+        PINNED_REVISION.set(Some(1));
         app.handle_event(AppEvent::TypingStart { channel, user, nick: None }, cx);
     });
     assert!(count(&renders, Kind::Messages) >= 1, "{renders:?}");

@@ -985,7 +985,7 @@ About 82 lines.
 
 **Contents**
 
-`examples/`, plus `src/lib.rs` with `isolate_prefs()` (examples start from an isolated config dir, see docs/examples.md). Main tools: `real_shots` (real account renders for parity compares), `views` and the other `*_shots` (demo renders), `call_view`, `frames`, `screenshot`, `bench`, `automation_host` and `phoenix-mcp` (MCP automation server, see [docs/MCP.md](MCP.md)), plus `*_probe` checks. Shared helpers live in `examples/common/` and are pulled in with `#[path]`. `tests/app_events.rs` runs whole-app event tests (resync, voice state and voice gateway roster) against `PhoenixApp` with the mock backend, in a sandboxed config dir.
+`examples/`, plus `src/lib.rs` with `isolate_prefs()` (examples start from an isolated config dir, see docs/examples.md). Main tools: `real_shots` (real account renders for parity compares), `views` and the other `*_shots` (demo renders), `call_view`, `frames`, `screenshot`, `bench`, `automation_host` and `phoenix-mcp` (MCP automation server, see [docs/MCP.md](MCP.md)), plus `*_probe` checks. Shared helpers live in `examples/common/` and are pulled in with `#[path]`. `tests/main/app_events.rs` runs whole-app event tests (resync, voice state and voice gateway roster) against `PhoenixApp` with the mock backend, in a sandboxed config dir.
 
 Depends on: no Phoenix crate. Dev-dependencies: `phoenix-api`, `phoenix-app`, `phoenix-captcha`, `phoenix-profile-ui`, `phoenix-voice`. Used by: nothing. [README](../crates/phoenix-shots/README.md)
 

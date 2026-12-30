@@ -157,18 +157,6 @@ fn a_page_that_arrives_after_the_click_replaces_the_placeholders(cx: &mut TestAp
     assert_ne!(chat.read(|a| a.lists.message_list.is_scrolled_to_end()), Some(false), "the channel did not open on its newest message");
 }
 
-#[cfg(target_os = "linux")]
-#[used]
-#[unsafe(link_section = ".init_array")]
-static ARM_BEFORE_MAIN: extern "C" fn() = {
-    extern "C" fn arm_before_main() {
-        phoenix_api::paths::sandbox();
-        phoenix_app::i18n::use_test_defaults();
-        phoenix_app::history_ui::use_inline_layout();
-    }
-    arm_before_main
-};
-
 #[gpui::test]
 fn scrolling_back_to_bottom_marks_the_channel_read(cx: &mut TestAppContext) {
     let mut chat = setup(cx);

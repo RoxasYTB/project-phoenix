@@ -168,15 +168,3 @@ fn a_member_menu_submenu_at_the_right_edge_opens_on_the_left_of_the_menu(cx: &mu
     assert!(sub[2] <= root[0] + 4.5, "the submenu {sub:?} covers the menu {root:?} instead of opening on its left");
     assert!(sub[0] >= 0., "the submenu {sub:?} left the window");
 }
-
-#[cfg(target_os = "linux")]
-#[used]
-#[unsafe(link_section = ".init_array")]
-static ARM_BEFORE_MAIN: extern "C" fn() = {
-    extern "C" fn arm_before_main() {
-        phoenix_api::paths::sandbox();
-        phoenix_app::i18n::use_test_defaults();
-        phoenix_app::history_ui::use_inline_layout();
-    }
-    arm_before_main
-};

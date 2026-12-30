@@ -1044,7 +1044,7 @@ Rev: `5ca1e8fb8` (`gpui-svg-blur` branch of origin), on top of `e3a3b9087`.
 - **Failed present.** Every redraw used to repair a frame the surface had refused. `PlatformWindow::presentation_failed` now keeps the request alive: X11 (`gpui-pre-linux`) reports the `false` of the wgpu renderer, Windows (`gpui-pre-windows`) the error of the DirectX renderer. Wayland already asks for it through `require_presentation`.
 - **Measure** (demo backend, Xvfb and llvmpipe, 1280×800, 40 invisible presence updates a second, CPU of one core over 30 s). Debug build: 598 % before, 89 % after, all of it on the main thread. Release build after: 48 %. At rest without events: 0.4 % before and after (debug).
 - **Left.** The view is still laid out and painted on every event.
-- **Tests.** `crates/phoenix-ui-kit/tests/identical_frames.rs`.
+- **Tests.** `crates/phoenix-ui-kit/tests/main/identical_frames.rs`.
 
 ## 34. Wayland keyboard events before a keymap (`vendor/gpui-pre-linux`, `src/linux/wayland/client.rs`)
 

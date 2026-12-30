@@ -99,7 +99,7 @@ Fixed after the first real call with friends (user log of 8fc6cda5, 27/11):
 
 Stats on the stream connection (`voice-trace: stream(own) Stats(…)`): `video_packets_sent`, `video_keyframes_sent`, `video_keyframe_requests_received`, `video_nacks_received`, `video_rtx_sent`. A working stream shows `video_keyframe_requests_received` that stops growing once viewers have a picture.
 
-Automated tests: `video_rx::tests` (order, NACK, RTX, loss, simulcast, H.264/AV1 frames), `connection::go_live_loop_tests` (generated H.264 → packetizer → DAVE → transport encryption → receiver with a lost packet recovered by NACK/RTX and a PLI → DAVE → ffmpeg), `tests/gateway_mock.rs` (Go Live op 2 / op 12 against a mock voice gateway), `sink_wants::tests` (ladder, focus, 1:1 size, Go Live), `media::ffmpeg::tests` (generated H.264 / VP8 / AV1 frames sent through RTP, the receiver and ffmpeg; ratio kept), `rtp::rtcp::tests` (NACK, FIR), `rtp::av1::tests`.
+Automated tests: `video_rx::tests` (order, NACK, RTX, loss, simulcast, H.264/AV1 frames), `connection::go_live_loop_tests` (generated H.264 → packetizer → DAVE → transport encryption → receiver with a lost packet recovered by NACK/RTX and a PLI → DAVE → ffmpeg), `tests/main/gateway_mock.rs` (Go Live op 2 / op 12 against a mock voice gateway), `sink_wants::tests` (ladder, focus, 1:1 size, Go Live), `media::ffmpeg::tests` (generated H.264 / VP8 / AV1 frames sent through RTP, the receiver and ffmpeg; ratio kept), `rtp::rtcp::tests` (NACK, FIR), `rtp::av1::tests`.
 
 ## Joining, switching and reconnecting
 

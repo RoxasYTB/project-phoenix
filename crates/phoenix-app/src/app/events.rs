@@ -12,6 +12,19 @@ thread_local! {
     static MEMBERS_BUILT: std::cell::Cell<Option<(Id, u64)>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    static PINNED_REVISION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+fn live_revision() -> u64 {
+    #[cfg(test)]
+    if let Some(revision) = PINNED_REVISION.get() {
+        return revision;
+    }
+    phoenix_backend::live_revision::get()
+}
+
 fn touched(ev: &AppEvent) -> u32 {
     match ev {
         AppEvent::TypingStart { .. } => region::TYPING,
@@ -35,7 +48,7 @@ fn event_name(ev: &AppEvent) -> &'static str {
 
 impl PhoenixApp {
     pub(super) fn notify_scope(&mut self, mask: u32, cx: &mut Context<Self>) {
-        let revision = phoenix_backend::live_revision::get();
+        let revision = live_revision();
         if mask != region::ALL && NOTIFIED_AT.get() == Some(revision) && region::notify_only(self, mask, cx) {
             return;
         }
@@ -44,7 +57,7 @@ impl PhoenixApp {
     }
 
     fn unchanged_by(&self, ev: &AppEvent) -> bool {
-        if NOTIFIED_AT.get() != Some(phoenix_backend::live_revision::get()) {
+        if NOTIFIED_AT.get() != Some(live_revision()) {
             return false;
         }
         match ev {
