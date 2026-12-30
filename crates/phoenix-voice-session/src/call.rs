@@ -1068,12 +1068,8 @@ fn stream_ui(st: &State, e: super::StreamUiEvent) {
 
 fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32, fps: u32, sound: bool) {
     stop_own_stream(st, None);
-    let (Some(t), true) = (st.target, st.running.is_some()) else {
+    if st.target.is_none() || st.running.is_none() {
         stream_ui(st, super::StreamUiEvent::Failed("not connected to voice".into()));
-        return;
-    };
-    if t.guild.is_none() {
-        stream_ui(st, super::StreamUiEvent::Failed("Go Live needs a server voice channel".into()));
         return;
     }
     if !phoenix_voice::media::ffmpeg::available() {
@@ -1172,8 +1168,7 @@ fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32
 
 fn send_stream_create(st: &State) {
     let (Some(t), Some(gw)) = (st.target, st.gw.as_ref()) else { return };
-    let Some(g) = t.guild else { return };
-    if let Err(e) = gw.stream_create(Snowflake(g), Snowflake(t.channel), st.region.as_deref()) {
+    if let Err(e) = gw.stream_create(t.guild.map(Snowflake), Snowflake(t.channel), st.region.as_deref()) {
         stream_ui(st, super::StreamUiEvent::Failed(e.to_string()));
     }
 }
@@ -1866,6 +1861,7 @@ mod voice_state_tests {
 
     const A: Target = Target { guild: Some(10), channel: 100 };
     const B: Target = Target { guild: Some(20), channel: 200 };
+    static AUTOMATION: Mutex<()> = Mutex::new(());
 
     #[test]
     fn only_our_own_stale_session_is_left_before_joining() {
@@ -1888,6 +1884,7 @@ mod voice_state_tests {
         let voice = VoiceManager { state: Mutex::new(State::default()), control: Arc::new(AudioControl::default()) };
         let emit: Emit = Arc::new(|_| {});
         let (gw, mut sent) = GatewayHandle::detached();
+        let _automation = AUTOMATION.lock();
         set_automation_opt_in(true);
         mark_automation_action();
         let result = voice.join(&emit, &gw, &Cache::default(), Some(100));
@@ -1895,6 +1892,43 @@ mod voice_state_tests {
         assert!(result.is_err());
         assert!(sent.try_recv().is_err());
         assert!(voice.state.lock().target.is_none());
+    }
+
+    #[test]
+    fn go_live_in_a_private_call_asks_for_a_call_stream() {
+        let _automation = AUTOMATION.lock();
+        let (gw, mut sent) = GatewayHandle::detached();
+        let mut st = State { target: Some(Target { guild: None, channel: 300 }), gw: Some(gw), ..Default::default() };
+        for (guild, kind, guild_id) in [(None, "call", serde_json::Value::Null), (Some(10), "guild", "10".into())] {
+            st.target = Some(Target { guild, channel: 300 });
+            send_stream_create(&st);
+            let Ok(phoenix_api::gateway::GatewayCommand::Raw { op, d }) = sent.try_recv() else { panic!("no stream create for {kind}") };
+            assert_eq!(op, 18);
+            assert_eq!(d, serde_json::json!({ "type": kind, "guild_id": guild_id, "channel_id": "300", "preferred_region": null }));
+        }
+    }
+
+    #[test]
+    fn an_automated_go_live_outside_the_test_channel_is_refused() {
+        use phoenix_api::rest::guard::{mark_automation_action, set_automation_opt_in};
+        let _automation = AUTOMATION.lock();
+        for guild in [None, Some(10)] {
+            let (gw, mut sent) = GatewayHandle::detached();
+            let failed = Arc::new(Mutex::new(false));
+            let seen = failed.clone();
+            let emit: Emit = Arc::new(move |e| {
+                if let AppEvent::Voice(VoiceUiEvent::Stream(super::super::StreamUiEvent::Failed(_))) = e {
+                    *seen.lock() = true;
+                }
+            });
+            let st = State { target: Some(Target { guild, channel: 300 }), gw: Some(gw), emit: Some(emit), ..Default::default() };
+            set_automation_opt_in(true);
+            mark_automation_action();
+            send_stream_create(&st);
+            set_automation_opt_in(false);
+            assert!(sent.try_recv().is_err(), "{guild:?}");
+            assert!(*failed.lock(), "{guild:?}");
+        }
     }
 
     #[test]

@@ -416,10 +416,15 @@ impl GatewayHandle {
         self.send(GatewayCommand::Raw { op: op::REQUEST_CHANNEL_INFO, d: json!({ "guild_id": guild, "fields": fields }) })
     }
 
-    pub fn stream_create(&self, guild: GuildId, channel: ChannelId, region: Option<&str>) -> crate::Result<()> {
+    pub fn stream_create(&self, guild: Option<GuildId>, channel: ChannelId, region: Option<&str>) -> crate::Result<()> {
+        if !voice_allowed(crate::rest::guard::automation_session(), Some(channel)) {
+            tracing::warn!(channel = ?channel, "automation session: stream create refused");
+            return Err(crate::rest::guard::blocked(&reqwest::Method::POST, "gateway stream create (outside the test voice channel)"));
+        }
+        let kind = if guild.is_some() { "guild" } else { "call" };
         self.send(GatewayCommand::Raw {
             op: 18,
-            d: json!({ "type": "guild", "guild_id": guild.0.to_string(), "channel_id": channel.0.to_string(), "preferred_region": region }),
+            d: json!({ "type": kind, "guild_id": guild.map(|g| g.0.to_string()), "channel_id": channel.0.to_string(), "preferred_region": region }),
         })
     }
 
