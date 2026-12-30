@@ -1,5 +1,10 @@
 use super::*;
 use phoenix_backend::reducers::events as ev;
+use ui::region;
+
+#[cfg(test)]
+#[path = "region_tests.rs"]
+mod region_tests;
 
 thread_local! {
     static NOTIFIED_AT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
@@ -7,7 +12,37 @@ thread_local! {
     static MEMBERS_BUILT: std::cell::Cell<Option<(Id, u64)>> = const { std::cell::Cell::new(None) };
 }
 
+fn touched(ev: &AppEvent) -> u32 {
+    match ev {
+        AppEvent::TypingStart { .. } => region::TYPING,
+        _ => region::ALL,
+    }
+}
+
+fn event_name(ev: &AppEvent) -> &'static str {
+    match ev {
+        AppEvent::MessageCreate(_) => "MessageCreate",
+        AppEvent::TypingStart { .. } => "TypingStart",
+        AppEvent::PresenceUpdate { .. } => "PresenceUpdate",
+        AppEvent::Users(_) => "Users",
+        AppEvent::ChannelUnread { .. } => "ChannelUnread",
+        AppEvent::Voice(_) => "Voice",
+        AppEvent::MemberListRows { .. } => "MemberListRows",
+        AppEvent::Activities { .. } => "Activities",
+        _ => "other",
+    }
+}
+
 impl PhoenixApp {
+    pub(super) fn notify_scope(&mut self, mask: u32, cx: &mut Context<Self>) {
+        let revision = phoenix_backend::live_revision::get();
+        if mask != region::ALL && NOTIFIED_AT.get() == Some(revision) && region::notify_only(self, mask, cx) {
+            return;
+        }
+        NOTIFIED_AT.set(Some(revision));
+        cx.notify();
+    }
+
     fn unchanged_by(&self, ev: &AppEvent) -> bool {
         if NOTIFIED_AT.get() != Some(phoenix_backend::live_revision::get()) {
             return false;
@@ -27,11 +62,16 @@ impl PhoenixApp {
     }
 
     pub fn handle_event(&mut self, ev: AppEvent, cx: &mut Context<Self>) {
+        let name = event_name(&ev);
+        if crate::perf::enabled() {
+            crate::perf::mark(&format!("event {name}"));
+        }
         if self.unchanged_by(&ev) {
             crate::sounds::watch::watch(self);
             crate::ui::stage::sync_music(self);
             return;
         }
+        let mask = touched(&ev);
         match ev {
             AppEvent::Ready => {
                 self.pull_server_collapse();
@@ -286,7 +326,7 @@ impl PhoenixApp {
         }
         crate::sounds::watch::watch(self);
         crate::ui::stage::sync_music(self);
-        NOTIFIED_AT.set(Some(phoenix_backend::live_revision::get()));
-        cx.notify();
+        region::cause(name);
+        self.notify_scope(mask, cx);
     }
 }

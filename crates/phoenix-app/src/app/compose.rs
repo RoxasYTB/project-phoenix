@@ -19,7 +19,8 @@ impl PhoenixApp {
         }
         if before != self.composing.typing.values().map(Vec::len).sum::<usize>() {
             self.update_typing_label();
-            cx.notify();
+            ui::region::cause("TypingExpire");
+            self.notify_scope(ui::region::TYPING, cx);
         }
     }
 

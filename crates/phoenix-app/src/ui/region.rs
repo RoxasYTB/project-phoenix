@@ -21,6 +21,9 @@ pub enum Kind {
     Title,
 }
 
+pub const ALL: u32 = u32::MAX;
+pub const TYPING: u32 = bit(Kind::Pane) | bit(Kind::Composer) | bit(Kind::Sidebar) | bit(Kind::Members);
+
 pub struct Region {
     app: WeakEntity<PhoenixApp>,
     kind: Kind,
@@ -46,6 +49,32 @@ thread_local! {
     static KEPT: RefCell<Vec<EntityId>> = const { RefCell::new(Vec::new()) };
     static PARENT: Cell<Option<EntityId>> = const { Cell::new(None) };
     static CHILDREN: RefCell<HashMap<Option<EntityId>, Vec<EntityId>>> = RefCell::new(HashMap::new());
+    static CAUSES: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    static FRAME_CAUSES: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RENDERS: RefCell<Vec<Kind>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn cause(name: &'static str) {
+    if crate::perf::enabled() {
+        CAUSES.with_borrow_mut(|c| {
+            if !c.contains(&name) {
+                c.push(name);
+            }
+        });
+    }
+}
+
+fn mark_render(kind: Kind) {
+    #[cfg(test)]
+    RENDERS.with_borrow_mut(|r| r.push(kind));
+    if crate::perf::enabled() {
+        let causes = FRAME_CAUSES.with_borrow(|c| if c.is_empty() { "ui".to_string() } else { c.join("+") });
+        crate::perf::mark(&format!("render {kind:?} {causes}"));
+    }
 }
 
 fn region(app: &Entity<PhoenixApp>, kind: Kind, cx: &mut Context<PhoenixApp>) -> Entity<Region> {
@@ -85,7 +114,18 @@ impl Regions {
             (Kind::Title, &self.title),
         ];
         let placed = placed_views();
-        views.iter().filter(|(_, view)| placed.contains(&view.entity_id())).fold(0, |mask, (kind, _)| mask | 1 << slot(*kind))
+        views.iter().filter(|(_, view)| placed.contains(&view.entity_id())).fold(0, |mask, (kind, _)| mask | bit(*kind))
+    }
+
+    fn notify(&self, mask: u32, cx: &mut App) {
+        let views = [&self.rail, &self.sidebar, &self.pane, &self.messages, &self.picker, &self.members, &self.header, &self.composer, &self.panels, &self.title];
+        for view in views {
+            view.update(cx, |region, cx| {
+                if mask & bit(region.kind) != 0 {
+                    cx.notify();
+                }
+            });
+        }
     }
 
     pub fn rail(&self) -> AnyElement {
@@ -132,8 +172,12 @@ impl Regions {
     }
 }
 
-fn slot(kind: Kind) -> usize {
+const fn slot(kind: Kind) -> usize {
     kind as usize + 1
+}
+
+const fn bit(kind: Kind) -> u32 {
+    1 << slot(kind)
 }
 
 fn placed_views() -> Vec<EntityId> {
@@ -194,6 +238,7 @@ pub fn begin_frame() -> bool {
     let full = USED.with_borrow(|u| RENDERED.with_borrow(|r| u.iter().all(|id| r.contains(id))));
     USED.with_borrow_mut(|u| KEPT.with_borrow_mut(|k| std::mem::swap(u, k)));
     USED.with_borrow_mut(|u| u.clear());
+    CAUSES.with_borrow_mut(|c| FRAME_CAUSES.with_borrow_mut(|f| *f = std::mem::take(c)));
     RENDERED.with_borrow_mut(|r| r.clear());
     CHILDREN.with_borrow_mut(|c| c.remove(&None));
     full
@@ -226,6 +271,15 @@ pub fn notify_picker(app: &PhoenixApp, cx: &mut App) -> bool {
     true
 }
 
+pub fn notify_only(app: &PhoenixApp, mask: u32, cx: &mut App) -> bool {
+    let Some(regions) = app.regions.as_ref() else { return false };
+    if regions.placed() & bit(Kind::Pane) == 0 || phoenix_voice_ui::call_popout::is_open() {
+        return false;
+    }
+    regions.notify(mask, cx);
+    true
+}
+
 pub fn kept(view: EntityId) -> bool {
     KEPT.with_borrow(|k| k.contains(&view))
 }
@@ -245,6 +299,7 @@ impl Render for Region {
         crate::ui::context_menu::begin_view(id);
         let Some(app) = self.app.upgrade() else { return div().into_any_element() };
         let kind = self.kind;
+        mark_render(kind);
         CHILDREN.with_borrow_mut(|c| c.remove(&Some(id)));
         let outer = PARENT.replace(Some(id));
         let el = app.update(cx, |app, cx| match kind {
