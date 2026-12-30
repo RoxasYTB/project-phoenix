@@ -13,6 +13,10 @@ NAME="discord-phoenix-$VERSION-linux-$ARCH"
 FHS="$WORK/fhs/usr"
 install -Dm755 "$BIN" "$FHS/bin/discord-phoenix"
 HELPER="$(dirname "$BIN")/phoenix-activity"
+if [ ! -f "$HELPER" ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+  sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+  cargo build --manifest-path "$ROOT/Cargo.toml" --release --locked -p phoenix-activity --features webview
+fi
 RECOMMENDS=""
 if [ -f "$HELPER" ]; then
   install -Dm755 "$HELPER" "$FHS/bin/phoenix-activity"
