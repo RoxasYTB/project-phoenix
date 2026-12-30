@@ -915,6 +915,13 @@ saturate matrices), `backdrop_blur::tests` (region rounding and clamping), wgpu
 - **Windows.** `SW_HIDE`; show is `SW_RESTORE` for an iconic window, else `SW_SHOW`. Not run on Windows.
 - **Tests.** `test_hidden_window_draws_nothing_and_presents_on_return` in `window.rs`. Search `PHOENIX PATCH (hide window)`.
 
+## 43. A text XIM cannot decode keeps the input method (`vendor/gpui-pre-linux`, `src/linux/x11/client.rs` `keeps_xim_after`)
+
+- **Cause.** `zed-xim` 0.4.0-zed panicked (`expect("Encoding Error")`) on a text its decoder refused, and `xim-ctext` 0.3.0 from crates.io refused plain Latin-1. Any `filter_event` error also removed the input method.
+- **What.** `zed-xim` comes from `https://github.com/clem-pnt/xim-rs`, rev `e17370753ff60d5c7c73ee3b1ed8daf8fb931324`. The fork returns `ClientError::DecodeText`, which the X11 client logs and drops; other errors still remove the input method. `xim-parser` also comes from the fork (0.2.1 instead of 0.2.2).
+- **Decoder.** `vendor/xim-ctext` is the fork's `xim-ctext` 0.3.0 at the same rev, with patches marked `PHOENIX PATCH`: `ESC ( B`, `ESC ( J` and `ESC % @` return to the initial state and keep the text after them; a byte of 0x80 or more in a GB2312 or KS C 5601 segment is an error instead of an overflow; the text before the first escape is never read as a designator; a text without any escape is UTF-8 when valid, as in the published 0.3.0, else Latin-1. It is patched in twice, under `[patch.crates-io]` and under `[patch."https://github.com/clem-pnt/xim-rs"]` (the path dependency of `zed-xim`), so that only one `xim-ctext` is built.
+- **Tests.** `xim_compound_text_is_decoded_or_rejected_without_panic` and `xim_is_kept_only_after_a_decode_error` in `client.rs`, and the decoder tests in `vendor/xim-ctext/src/lib.rs` (`cargo test -p xim-ctext` from the repository root). For the `client.rs` run, add `gpui-pre-wgpu = { path = "gpui-pre-wgpu" }` to the patches of `vendor/Cargo.toml`, pass `-p gpui-pre-linux -p gpui-pre --features gpui-pre/test-support,gpui-pre-linux/test-support`, then restore.
+
 ## Running the vendored tests
 
 The lib tests of both crates run from a small test-only workspace, `vendor/Cargo.toml`

@@ -44,4 +44,9 @@ gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-base = { git = "https://github.com/RoxasYTB/project-phoenix", rev = "5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+zed-xim = { git = "https://github.com/clem-pnt/xim-rs", rev = "e17370753ff60d5c7c73ee3b1ed8daf8fb931324" }
+xim-ctext = { path = "vendor/xim-ctext" }
 cosmic-text = { path = "vendor/cosmic-text" }
+
+[patch."https://github.com/clem-pnt/xim-rs"]
+xim-ctext = { path = "vendor/xim-ctext" }

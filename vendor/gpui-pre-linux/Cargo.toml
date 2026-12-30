@@ -266,6 +266,9 @@ version = "0.8"
 optional = true
 default-features = false
 
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies.xim-ctext]
+version = "0.3.0"
+
 [lints.clippy]
 dbg_macro = "deny"
 declare_interior_mutable_const = "deny"
