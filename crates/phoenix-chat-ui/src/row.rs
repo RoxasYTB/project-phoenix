@@ -31,31 +31,28 @@ pub fn discovery_label_probe() -> impl IntoElement {
 pub fn discovery_arrow() -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
-        |b, _, window, _| {
+        |b, _, window, cx| {
             let lcx = f32::from_bits(LABEL_CX.load(std::sync::atomic::Ordering::Relaxed));
             if lcx <= 0. {
                 return;
             }
             let k = phoenix_theme::zoom();
-            let (x0, y0) = (lcx - 8. * k, f32::from(b.origin.y) - 9. * k);
-            let p = |x: f32, y: f32| gpui::point(gpui::px(x0 + x * k), gpui::px(y0 + y * k));
-            let shape = |mut pb: gpui::PathBuilder, close: bool| {
-                pb.move_to(p(0., 10.));
-                pb.line_to(p(6., 2.9));
-                pb.curve_to(p(10., 2.9), p(8., 0.7));
-                pb.line_to(p(16., 10.));
-                if close {
-                    pb.close();
-                }
-                pb.build().ok()
-            };
-            for col in [tk(idx::BACKGROUND_BASE_LOWER), tk(idx::BACKGROUND_FEEDBACK_MOD_INFO)] {
-                if let Some(path) = shape(gpui::PathBuilder::fill(), true) {
-                    window.paint_path(path, col);
-                }
-            }
-            if let Some(path) = shape(gpui::PathBuilder::stroke(gpui::px(k)), false) {
-                window.paint_path(path, tk(idx::INLINENOTICE_BORDER_INFO));
+            let s = window.scale_factor();
+            let (x, y) = ((lcx - 9. * k) * s, (f32::from(b.origin.y) - 9. * k) * s);
+            let (left, top, u) = (x.floor(), y.floor(), k * s);
+            let (fx, fy) = (x - left, y - top);
+            let (w, h) = ((18. * u + fx).ceil(), (11. * u + fy).ceil());
+            let bounds = gpui::Bounds::new(gpui::point(gpui::px(left / s), gpui::px(top / s)), gpui::size(gpui::px(w / s), gpui::px(h / s)));
+            let fill = r##"fill="#000""##;
+            let line = r##"fill="none" stroke="#000" stroke-width="1""##;
+            for (layer, paint, col) in [
+                ("fill", fill, tk(idx::BACKGROUND_BASE_LOWER)),
+                ("fill", fill, tk(idx::BACKGROUND_FEEDBACK_MOD_INFO)),
+                ("line", line, tk(idx::INLINENOTICE_BORDER_INFO)),
+            ] {
+                let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><path transform="translate({fx} {fy}) scale({u}) translate(1 0)" {paint} d="M0 10L6 2.9Q8 .7 10 2.9L16 10"/></svg>"#);
+                let key = format!("discovery-arrow/{layer}/{u}/{fx}/{fy}.svg");
+                let _ = window.paint_svg(bounds, key.into(), Some(svg.as_bytes()), gpui::TransformationMatrix::unit(), col, cx);
             }
         },
     )
