@@ -316,18 +316,23 @@ pub fn shown_price(k: &ShopCard, premium: bool, balance: Option<u64>) -> Option<
 }
 
 pub fn format_price(amount: i64, exponent: u32, currency: &str) -> String {
+    price_in(phoenix_i18n::locale(), amount, exponent, currency)
+}
+
+fn price_in(locale: &str, amount: i64, exponent: u32, currency: &str) -> String {
     let div = 10i64.pow(exponent);
     let (whole, frac) = (amount / div, amount % div);
     let sym = match currency {
         "eur" => "€",
+        "usd" if locale == "fr" => "$US",
         "usd" => "$",
         "gbp" => "£",
         other => other,
     };
     if exponent == 0 {
-        return if phoenix_i18n::locale() == "fr" { format!("{whole}\u{a0}{sym}") } else { format!("{sym}{whole}") };
+        return if locale == "fr" { format!("{whole}\u{a0}{sym}") } else { format!("{sym}{whole}") };
     }
-    if phoenix_i18n::locale() == "fr" {
+    if locale == "fr" {
         format!("{whole},{frac:0w$}\u{a0}{sym}", w = exponent as usize)
     } else {
         format!("{sym}{whole}.{frac:0w$}", w = exponent as usize)
@@ -581,5 +586,12 @@ mod tests {
     fn zero_exponent_prices_have_no_decimals() {
         let yen = format_price(500, 0, "jpy");
         assert!(yen.contains("500") && !yen.contains([',', '.']), "{yen}");
+    }
+
+    #[test]
+    fn french_dollar_prices_name_the_country_like_the_client() {
+        assert_eq!(price_in("fr", 699, 2, "usd"), "6,99\u{a0}$US");
+        assert_eq!(price_in("fr", 1125, 2, "eur"), "11,25\u{a0}\u{20ac}");
+        assert_eq!(price_in("en-US", 699, 2, "usd"), "$6.99");
     }
 }

@@ -123,6 +123,8 @@ pub mod go_live;
 pub mod voice_row;
 pub mod boost_layer;
 pub mod app_profile;
+#[cfg(test)]
+mod app_profile_tests;
 pub mod discovery;
 pub mod quests_page;
 pub mod shop_page;

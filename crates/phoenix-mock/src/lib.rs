@@ -1713,7 +1713,9 @@ impl Backend for MockBackend {
         Box::pin(async move { Ok(v) })
     }
     fn directory_get(&self, path: String) -> BoxFuture<serde_json::Value> {
-        let v = if path.contains("/sessions/demo-session/") {
+        let v = if let Some(v) = parity::directory(&path) {
+            v
+        } else if path.contains("/sessions/demo-session/") {
             serde_json::json!({"button_urls": ["https://github.com/RoxasYTB/project-phoenix", "https://github.com/RoxasYTB/project-phoenix/releases"]})
         } else if path == "/quests/@me/claimed" {
             serde_json::json!({"quests": [{"id": "31", "config": {"messages": {"quest_name": "Frame hunt"}, "rewards": [

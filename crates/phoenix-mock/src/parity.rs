@@ -96,6 +96,14 @@ pub fn shop(key: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+pub fn directory(path: &str) -> Option<Value> {
+    directory_from(load()?, path)
+}
+
+fn directory_from(data: &Value, path: &str) -> Option<Value> {
+    data.get("directory")?.get(path.split('?').next()?).cloned()
+}
+
 pub fn shop_promo(key: &str) -> Value {
     if std::env::var_os(SHOP_PROMO_ENV).is_none() {
         return Value::Null;
@@ -487,6 +495,13 @@ pub fn billing() -> Option<phoenix_backend::types::billing::Billing> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dump_directory_replies_match_the_path_without_its_query() {
+        let data = serde_json::json!({"directory": {"/store/published-listings/skus": [1]}});
+        assert_eq!(super::directory_from(&data, "/store/published-listings/skus?application_id=4"), Some(serde_json::json!([1])));
+        assert_eq!(super::directory_from(&data, "/applications/4/store-layout"), None);
+    }
+
     #[test]
     fn dump_collectibles_go_to_the_target_and_the_next_member() {
         let data = serde_json::json!({"collectibles": [

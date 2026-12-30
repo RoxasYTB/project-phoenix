@@ -90,7 +90,7 @@ pub fn parse_storefront(app: u64, v: &Value) -> Storefront {
         Some(Listing {
             id,
             sku: id_of(&sku["id"]).unwrap_or(id),
-            name: s(&sku["name"])?.into(),
+            name: s(&sku["name"]["default"]).or_else(|| s(&sku["name"]))?.into(),
             summary: s(&l["summary"]["default"]).or_else(|| s(&l["summary"])).unwrap_or_default().into(),
             description: s(&l["description"]["default"]).or_else(|| s(&l["description"])).unwrap_or_default().trim().to_owned().into(),
             image: asset(&l["thumbnail"], 256),
@@ -121,6 +121,17 @@ pub fn parse_storefront(app: u64, v: &Value) -> Storefront {
         subscriptions: list("subscriptions"),
         items: list("otps"),
         server_subscriptions: v["subscriptions"].as_array().is_some_and(|l| l.iter().any(|x| x["sku"]["flags"].as_u64().is_some_and(|f| f & GUILD_SUBSCRIPTION_SKU != 0 && f & USER_SUBSCRIPTION_SKU == 0))),
+    }
+}
+
+pub fn price_items(store: &mut Storefront, listings: &Value) {
+    let Some(listings) = listings.as_array() else { return };
+    for item in &mut store.items {
+        let price = listings.iter().map(|l| &l["sku"]).find(|k| id_of(&k["id"]) == Some(item.sku)).map(|k| &k["price"]);
+        if let Some((amount, currency)) = price.and_then(|p| Some((p["amount"].as_i64()?, s(&p["currency"])?))) {
+            item.amount = Some(amount);
+            item.currency = currency;
+        }
     }
 }
 
@@ -307,6 +318,7 @@ fn card_shell(id: (&'static str, u64), label: SharedString, clickable: bool) -> 
     div()
         .id(id)
         .min_w_0()
+        .mr(z(-2.))
         .flex()
         .flex_col()
         .rounded(z(8.))
@@ -637,5 +649,21 @@ mod tests {
     #[test]
     fn the_grid_fills_like_the_client_one() {
         assert_eq!([columns(100.), columns(483.), columns(484.), columns(740.)], [1, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_real_store_layout_keeps_its_cards_though_names_are_localized() {
+        let name = |n: &str| json!({"default": n});
+        let store = parse_storefront(4, &json!({
+            "subscriptions": [{"id": "11", "summary": name("Elite"), "description": name("All of it"), "published": true, "thumbnail": {"id": "7"},
+                "benefits": [{"id": "1", "name": "Plot", "description": "More", "icon": {"type": 2, "emoji": "x"}}],
+                "sku": {"id": "11", "type": 5, "flags": 260, "name": name("Elite Memer")}}],
+            "otps": [{"id": "2", "summary": name(" "), "description": name(" 1,000 Gems"), "published": true, "header_background": {"id": "77"}, "benefits": [],
+                "sku": {"id": "22", "type": 3, "flags": 4, "price_tier": 1199, "name": name("Creator's Cache")}}],
+            "subscription_plans": []
+        }));
+        assert_eq!((store.subscriptions.len(), store.items.len()), (1, 1));
+        assert_eq!((store.subscriptions[0].summary.as_ref(), store.items[0].name.as_ref()), ("Elite", "Creator's Cache"));
+        assert!(!store.server_subscriptions);
     }
 }

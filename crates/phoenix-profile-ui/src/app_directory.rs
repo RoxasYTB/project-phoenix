@@ -11,7 +11,7 @@ use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::a11y::A11yExt as _;
 use phoenix_ui_kit::tag::Tag as _;
 
-use crate::store_front::{AppSubscription, Detail, Plan, Storefront, columns, parse_app_subscriptions, parse_owned, parse_plan, parse_storefront, store_standing};
+use crate::store_front::{AppSubscription, Detail, Plan, Storefront, columns, parse_app_subscriptions, parse_owned, parse_plan, parse_storefront, price_items, store_standing};
 
 pub trait AppProfileHost: AppHost {
     fn app_profile_stub(&mut self, what: &str, cx: &mut Context<Self>);
@@ -259,6 +259,7 @@ struct State {
     profiles: Fetches<u64, (Profile, Vec<Similar>)>,
     tab: usize,
     stores: Fetches<u64, Storefront>,
+    listings: Fetches<u64, Value>,
     mutual: Fetches<(), Value>,
     plans: Fetches<u64, Plan>,
     owned: Fetches<u64, Vec<u64>>,
@@ -277,9 +278,22 @@ impl State {
         self.stores.finish(id, store);
     }
 
+    fn listings_loaded<E>(&mut self, id: u64, reply: Result<Value, E>) {
+        self.listings.finish(id, reply.ok().filter(Value::is_array));
+    }
+
+    fn store(&self, id: u64) -> Option<Storefront> {
+        let mut store = self.stores.get(&id)?.clone();
+        if let Some(listings) = self.listings.get(&id) {
+            price_items(&mut store, listings);
+        }
+        Some(store)
+    }
+
     fn retry(&mut self, id: u64) {
         self.mutual.retry(&());
         self.stores.retry(&id);
+        self.listings.retry(&id);
         self.profiles.retry(&id);
         self.owned.retry(&id);
         self.subs.retry(&());
@@ -347,6 +361,19 @@ fn ensure_store<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
     .detach();
 }
 
+fn ensure_listings<H: AppProfileHost>(app: &H, id: u64, cx: &mut Context<H>) {
+    if !STATE.with(|s| s.borrow_mut().listings.begin(id)) {
+        return;
+    }
+    let fut = app.backend().directory_get(format!("/store/published-listings/skus?application_id={id}"));
+    cx.spawn(async move |this, cx| {
+        let reply = fut.await;
+        STATE.with(|s| s.borrow_mut().listings_loaded(id, reply));
+        let _ = this.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
+}
+
 fn ensure_plan<H: AppProfileHost>(app: &H, sku: u64, cx: &mut Context<H>) {
     if !STATE.with(|s| s.borrow_mut().plans.begin(sku)) {
         return;
@@ -394,7 +421,7 @@ fn plans_of(store: &Storefront) -> std::collections::HashMap<u64, Plan> {
 pub fn detail<H: AppProfileHost>(app_id: u64, sku: u64, cx: &mut Context<H>) -> AnyElement {
     let (data, store, plan, owned) = STATE.with(|s| {
         let s = s.borrow();
-        (s.profiles.get(&app_id).map(|d| d.0.clone()), s.stores.get(&app_id).cloned(), s.plans.get(&sku).cloned(), s.owned.get(&app_id).is_some_and(|o| o.contains(&sku)))
+        (s.profiles.get(&app_id).map(|d| d.0.clone()), s.store(app_id), s.plans.get(&sku).cloned(), s.owned.get(&app_id).is_some_and(|o| o.contains(&sku)))
     });
     let (Some(profile), Some(store)) = (data, store) else { return div().into_any_element() };
     let subscription = store.subscriptions.iter().find(|l| l.sku == sku);
@@ -986,6 +1013,7 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut C
             t = t.child(
                 div()
                     .id(("app-profile-tab", n))
+                    .debug_selector(move || format!("app-profile-tab-{n}"))
                     .h(z(40.))
                     .px(z(12.))
                     .rounded(z(8.))
@@ -1014,8 +1042,9 @@ pub fn page<H: AppProfileHost>(app: &H, id: u64, window: &mut Window, cx: &mut C
         main = main.children(carousel(&p, cx)).child(overview(&p, cx)).children(commands(&p)).children(permissions(&p)).child(data_access(&p));
     } else {
         ensure_store(app, p.id, cx);
+        ensure_listings(app, p.id, cx);
         ensure_owned(app, p.id, cx);
-        if let Some(store) = STATE.with(|s| s.borrow().stores.get(&p.id).cloned()) {
+        if let Some(store) = STATE.with(|s| s.borrow().store(p.id)) {
             for l in &store.subscriptions {
                 ensure_plan(app, l.sku, cx);
             }
@@ -1158,5 +1187,27 @@ mod tests {
         assert!(compact(8_790_000).starts_with("8"));
         assert!(compact(8_790_000).ends_with('M'));
         assert!(compact(1_700_000).contains('7'));
+    }
+
+    #[test]
+    fn item_prices_come_from_the_published_listings_and_a_failure_is_asked_again() {
+        let layout = json!({
+            "subscriptions": [{"id": "1", "sku": {"id": "11", "name": {"default": "Perks"}}}],
+            "otps": [{"id": "2", "sku": {"id": "22", "type": 3, "name": {"default": "Cache"}}}]
+        });
+        let listings = json!([{"id": "2", "summary": " ", "sku": {"id": "22", "name": "Cache", "price": {"amount": 1125, "currency": "eur", "currency_exponent": 2}}}]);
+        let mut s = State::default();
+        assert!(s.stores.begin(4) && s.listings.begin(4));
+        s.store_loaded(4, Ok::<_, ()>(layout));
+        s.listings_loaded(4, Err::<Value, ()>(()));
+        let store = s.store(4).unwrap();
+        assert_eq!((store.subscriptions.len(), store.items[0].amount), (1, None));
+        assert!(!s.listings.begin(4));
+        s.retry(4);
+        assert!(s.listings.begin(4));
+        assert_eq!(s.store(4).unwrap().subscriptions.len(), 1);
+        s.listings_loaded(4, Ok::<_, ()>(listings));
+        let item = &s.store(4).unwrap().items[0];
+        assert_eq!((item.amount, item.currency.as_str()), (Some(1125), "eur"));
     }
 }
