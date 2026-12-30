@@ -2197,6 +2197,9 @@ impl Backend for DiscordBackend {
     fn user_connections(&self) -> BoxFuture<Option<Vec<phoenix_backend::types::connections::LinkedAccount>>> {
         self.user_connections_impl()
     }
+    fn partner_perk(&self) -> BoxFuture<Option<phoenix_backend::types::partner_perk::PartnerPerk>> {
+        self.partner_perk_impl()
+    }
     fn connection_authorize(&self, path: String) -> BoxFuture<Option<String>> {
         self.connection_authorize_impl(path)
     }

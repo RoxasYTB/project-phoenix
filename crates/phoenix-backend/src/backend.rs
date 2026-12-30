@@ -271,6 +271,7 @@ pub enum AppEvent {
     Activities { user: Id, activities: Vec<crate::types::presence::Activity> },
     PresenceReset(Id),
     QuestStatus(serde_json::Value),
+    PartnerPerk(Option<crate::types::partner_perk::PartnerPerk>),
     RemoteAuth(crate::types::auth::RemoteAuthUpdate),
     Resync(crate::types::commands::Resync),
     Parity(crate::types::commands_state::ParityEvent),
@@ -672,6 +673,9 @@ pub trait Backend: Send + Sync + 'static {
     }
     fn user_affinities(&self) -> BoxFuture<Vec<crate::types::friends::Affinity>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+    fn partner_perk(&self) -> BoxFuture<Option<crate::types::partner_perk::PartnerPerk>> {
+        Box::pin(async { Ok(None) })
     }
     fn guarded_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<()> {
         Box::pin(async move { Err(BackendError(w.refusal().to_string())) })

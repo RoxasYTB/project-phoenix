@@ -395,6 +395,14 @@ impl GuardedWrite {
         write(Method::POST, format!("/quests/{quest}/video-progress"), Some(json!({ "timestamp": timestamp })))
     }
 
+    pub fn partner_perk_claim(perk: u8) -> Self {
+        write(Method::POST, format!("/users/@me/partner-perks/{perk}"), Some(json!({})))
+    }
+
+    pub fn partner_perk_cancel(perk: u8) -> Self {
+        write(Method::DELETE, format!("/users/@me/partner-perks/{perk}"), None)
+    }
+
     pub fn accept_game_friend(user: u64, application: u64) -> Self {
         write(Method::PUT, format!("/users/@me/game-relationships/{user}/{application}"), Some(json!({ "type": 1 })))
     }
@@ -562,6 +570,8 @@ mod tests {
             GuardedWrite::sku_purchase(7, true, 599, "eur"),
             GuardedWrite::quest_dismiss(8, 11),
             GuardedWrite::quest_video_progress(8, 0.),
+            GuardedWrite::partner_perk_claim(1),
+            GuardedWrite::partner_perk_cancel(1),
             GuardedWrite::join_nickname(5, "Al"),
             GuardedWrite::hub_email_send("a@b.edu", Some(5)),
             GuardedWrite::hub_email_code("123456", Some(5), "a@b.edu"),

@@ -81,6 +81,7 @@ pub const MAP: &[(&str, &[&str])] = &[
     ("sys/ticket", &["TicketIcon"]),
     ("invite", &["UserPlusIcon"]),
     ("gift", &["GiftIcon"]),
+    ("screen-stream", &["ScreenStreamIcon"]),
     ("settings/cloud", &["path:M14 4a5 5 0 0 1 5 5v.2A5.5"]),
     ("gif", &["GifIcon"]),
     ("sticker", &["StickerIcon"]),

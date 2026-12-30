@@ -182,6 +182,7 @@ pub fn svg(path: &str) -> Option<&'static str> {
         "icons/inbox.svg" => f!(r#"<path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v9h3.5a3.5 3.5 0 0 0 7 0H19V5z"/>"#),
         "icons/help.svg" => f!(r#"<path fill-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 14.5a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6zM12 5a4 4 0 0 0-4 4h2.2a1.8 1.8 0 1 1 2.6 1.6c-1.2.6-1.9 1.4-1.9 2.9v.5h2.2v-.4c0-.6.3-1 1-1.4A4 4 0 0 0 12 5z"/>"#),
         "icons/gift.svg" => f!(r#"<path d="M3 8h18v4H3zM4 13h7v8H5a1 1 0 0 1-1-1zm9 0h7v7a1 1 0 0 1-1 1h-6zM11 8V7a3 3 0 1 0-3 0zM13 8V7a3 3 0 1 1 3 0z"/>"#),
+        "icons/screen-stream.svg" => s!(r#"<rect x="2" y="4" width="20" height="13" rx="2"/><rect x="8" y="19" width="8" height="2" rx="1"/>"#),
         "icons/gif.svg" => f!(r#"<path fill-rule="evenodd" d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm4.5 5A2.5 2.5 0 0 0 6 11.5v1A2.5 2.5 0 0 0 8.5 15h1.5v-3H8.5v1.2H8v-1.7a.5.5 0 0 1 .5-.5H10V9zm3 0v6h1.6V9zm2.8 0v6h1.6v-2H18v-1.5h-2.1V10.5H18.2V9z"/>"#),
         "icons/sticker.svg" => f!(r#"<path d="M5 3h14a2 2 0 0 1 2 2v9l-7 7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm8 18v-5a2 2 0 0 1 2-2h6z"/>"#),
         "icons/emoji.svg" => f!(r#"<path fill-rule="evenodd" d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zM8.5 8a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm7 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM6.5 13.5a5.5 5.5 0 0 0 11 0z"/>"#),

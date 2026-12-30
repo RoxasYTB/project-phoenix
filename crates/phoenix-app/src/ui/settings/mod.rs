@@ -57,6 +57,7 @@ pub fn set_proto_bool(app: &mut PhoenixApp, id: &'static str, v: bool, cx: &mut 
 pub fn open(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     if app.screen == crate::app::Screen::Main {
         app.settings = Some(SettingsState::default());
+        phoenix_settings_ui::rewards_claim::reset();
         nested::reset();
         view::reset_nav();
         account::fetch_sessions(app, cx);
@@ -86,7 +87,7 @@ pub fn on_escape(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) -> bool {
         cx.notify();
         return true;
     }
-    if authorized_apps::close_confirm() {
+    if authorized_apps::close_confirm() || phoenix_settings_ui::rewards_claim::close() {
         cx.notify();
         return true;
     }

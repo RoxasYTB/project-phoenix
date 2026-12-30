@@ -96,6 +96,6 @@ impl SettingsViewHost for PhoenixApp {
     }
 
     fn settings_overlays(cx: &mut Cx) -> Option<AnyElement> {
-        super::authorized_apps::confirm_modal(cx)
+        super::authorized_apps::confirm_modal(cx).or_else(|| phoenix_settings_ui::rewards_claim::modal(cx))
     }
 }

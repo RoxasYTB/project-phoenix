@@ -1385,8 +1385,16 @@ impl Backend for MockBackend {
         self.emit_later(self.latency, move || AppEvent::ChannelUnread { channel, unread, mentions });
         Box::pin(async { Ok(()) })
     }
+    fn partner_perk(&self) -> BoxFuture<Option<phoenix_backend::types::partner_perk::PartnerPerk>> {
+        let claimed = std::env::var_os("PHX_MOCK_XBOX_CLAIMED").map(|_| 3);
+        let state = self.inner.lock().ok().and_then(|i| i.writes.partner_perk).or(claimed);
+        Box::pin(async move { Ok(state.map(|state| phoenix_backend::types::partner_perk::PartnerPerk { state, redirect: None })) })
+    }
     fn guarded_json(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
         let refused = BackendError(w.refusal().to_string());
+        if let Some(reply) = self.inner.lock().ok().and_then(|mut i| writes_mock::partner(&mut i, &w)) {
+            return Box::pin(async move { Ok(reply) });
+        }
         let done = self.inner.lock().ok().and_then(|mut i| writes_mock::hub(&mut i, &w));
         match done {
             Some(Ok((reply, events))) => {

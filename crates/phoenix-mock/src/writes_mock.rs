@@ -37,6 +37,7 @@ pub struct State {
     pub authorizations: Vec<(u64, Value)>,
     pub no_premium: bool,
     pub quest: Option<Value>,
+    pub partner_perk: Option<u64>,
     pub voice_moves: Vec<(Id, Option<u64>)>,
     pub hub: Vec<(String, Value)>,
     ringing: HashMap<Id, Vec<Id>>,
@@ -823,6 +824,16 @@ fn add_guild(i: &mut Inner, gid: Id, name: gpui::SharedString, members: u32) -> 
     i.members.insert(gid, vec![me]);
     i.roles.push((gid, Vec::new()));
     vec![AppEvent::GuildCreate { guild, channels: vec![channel], roles: Vec::new() }]
+}
+
+pub(crate) fn partner(i: &mut Inner, w: &GuardedWrite) -> Option<Value> {
+    let state = match *w {
+        ref c if *c == GuardedWrite::partner_perk_claim(1) => 2,
+        ref c if *c == GuardedWrite::partner_perk_cancel(1) => 6,
+        _ => return None,
+    };
+    i.writes.partner_perk = Some(state);
+    Some(json!({ "perk": 1, "state": state, "entitlement_id": null, "redirect": null }))
 }
 
 pub(crate) fn hub(i: &mut Inner, w: &GuardedWrite) -> Option<Result<(Value, Vec<AppEvent>), String>> {

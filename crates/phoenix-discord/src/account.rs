@@ -930,6 +930,17 @@ impl DiscordBackend {
         })
     }
 
+    pub(super) fn partner_perk_impl(&self) -> BoxFuture<Option<phoenix_backend::types::partner_perk::PartnerPerk>> {
+        self.with_session(move |_, s| async move {
+            use phoenix_backend::types::partner_perk::{UNKNOWN_ACTIVATION, parse, status_path};
+            match s.rest.request_json(reqwest::Method::GET, &status_path(), None).await {
+                Ok(v) => Ok(parse(&v)),
+                Err(ApiError::Api { body, .. }) if body.code == UNKNOWN_ACTIVATION => Ok(None),
+                Err(e) => Err(api_err(e)),
+            }
+        })
+    }
+
     pub(super) fn connection_authorize_impl(&self, path: String) -> BoxFuture<Option<String>> {
         self.with_session(move |_, s| async move {
             let v = s.rest.request_json(reqwest::Method::GET, &path, None).await.map_err(api_err)?;

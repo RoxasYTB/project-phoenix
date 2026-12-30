@@ -274,6 +274,7 @@ impl PhoenixApp {
             AppEvent::QuestStatus(status) => {
                 phoenix_shop_ui::quests::set_status(&status);
             }
+            AppEvent::PartnerPerk(perk) => phoenix_settings_ui::rewards_claim::on_entitlement(perk),
             AppEvent::Resync(r) => crate::commands::on_resync(self, r, cx),
             AppEvent::Parity(e) => crate::commands::on_event(self, e, cx),
             AppEvent::Connection(up) => self.boot.connection(up, std::time::Instant::now()),

@@ -1749,6 +1749,11 @@ impl Adapter {
                     out.push(AppEvent::QuestStatus(status.clone()));
                 }
             }
+            GatewayEvent::Unknown { name, data } if name.starts_with("ENTITLEMENT_") => {
+                if let Some(perk) = phoenix_backend::types::partner_perk::from_entitlement(name, data) {
+                    out.push(AppEvent::PartnerPerk(perk));
+                }
+            }
             GatewayEvent::Fatal { code, reason } => {
                 out.push(AppEvent::Disconnected(fatal_message(*code, reason)));
             }

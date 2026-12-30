@@ -218,7 +218,7 @@ pub fn render<H: AppHost>(has_xbox: bool, cx: &mut Context<H>) -> Option<AnyElem
     let (title, cta): (SharedString, _) = match offer {
         Offer::Claim => (
             phoenix_i18n::t!("sp.cn.xbox_claim"),
-            controls::button_sm("rewards-xbox-cta", phoenix_i18n::t!("sp.cn.xbox_go"), BtnKind::OverlayPrimary).on_click(cx.listener(|app, _, _, cx| app.open_nitro_home(cx))),
+            controls::button_sm("rewards-xbox-cta", phoenix_i18n::t!("sp.cn.xbox_go"), BtnKind::OverlayPrimary).on_click(cx.listener(|app, _, _, cx| crate::rewards_claim::open(app, cx))),
         ),
         Offer::Upsell => (
             phoenix_i18n::t!("sp.cn.xbox_upsell"),

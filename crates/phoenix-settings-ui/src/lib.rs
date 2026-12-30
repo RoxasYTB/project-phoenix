@@ -24,6 +24,7 @@ pub mod platforms;
 pub mod privacy_notifications;
 pub mod profile_activity;
 pub mod rewards;
+pub mod rewards_claim;
 pub mod sessions;
 pub mod slider;
 pub mod state;
@@ -45,6 +46,7 @@ pub fn drop_account_data() {
     boost::drop_account_data();
     connections::drop_account_data();
     nested::drop_account_data();
+    rewards_claim::drop_account_data();
     sessions::drop_account_data();
     subscriptions::drop_account_data();
 }
