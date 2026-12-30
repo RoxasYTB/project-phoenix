@@ -12,6 +12,7 @@ pub trait ShopHost: AppHost + phoenix_host::SharedHost {
     fn edit_purchase(f: impl FnOnce(&mut crate::buy::State));
     fn open_game_product(&mut self, product: crate::game_pdp::Product, cx: &mut Context<Self>);
     fn shop_friends(&self) -> Vec<phoenix_model::Id>;
+    fn product_video(key: gpui::SharedString, src: gpui::SharedString, poster: gpui::SharedString, muted: bool, opening: u64, cx: &gpui::App) -> Option<AnyElement>;
 }
 
 pub trait QuestHost: ShopHost {

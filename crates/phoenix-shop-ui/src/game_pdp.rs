@@ -6,13 +6,13 @@ use phoenix_ui_kit::a11y::A11yExt as _;
 use phoenix_ui_kit::controls::{BtnKind, button};
 use phoenix_ui_kit::tag::Tag as _;
 
-use crate::game_shop::{Item, store_asset};
+use crate::game_shop::{Item, store_asset, store_video};
 use crate::host::ShopHost;
 use crate::model::format_price;
 use crate::page::tk;
 
-pub const MODAL_W: f32 = 1075.;
-pub const MODAL_H: f32 = 560.;
+pub const MODAL_W: f32 = 1077.;
+pub const MODAL_H: f32 = 562.;
 pub const INFO_W: f32 = 328.;
 pub const THUMB: f32 = 48.;
 const MARGIN: f32 = 32.;
@@ -26,10 +26,27 @@ pub struct Product {
 
 thread_local! {
     static SELECTED: Cell<usize> = const { Cell::new(0) };
+    static MUTED: Cell<bool> = const { Cell::new(true) };
+    static OPENING: Cell<u64> = const { Cell::new(0) };
 }
 
 pub fn reset() {
     SELECTED.with(|s| s.set(0));
+    MUTED.with(|m| m.set(true));
+    OPENING.with(|o| o.set(o.get() + 1));
+}
+
+pub fn muted() -> bool {
+    MUTED.with(Cell::get)
+}
+
+pub fn toggle_muted() {
+    MUTED.with(|m| m.set(!m.get()));
+}
+
+pub fn share_link(app: u64, sku: u64, slug: &str) -> String {
+    let link = format!("https://discord.com/shop?tab=game_shops&applicationId={app}&skuId={sku}");
+    if slug.is_empty() { link } else { format!("{link}&slug={slug}") }
 }
 
 pub fn selected(len: usize) -> usize {
@@ -62,12 +79,14 @@ fn text(size: f32, line: f32, weight: FontWeight, color: usize, t: SharedString)
 fn header_button(id: &'static str, icon: &'static str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .debug_selector(move || id.into())
         .size(z(42.))
         .rounded(z(8.))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
+        .occlude()
         .bg(tk(idx::CONTROL_OVERLAY_SECONDARY_BACKGROUND_DEFAULT))
         .border_1()
         .border_color(tk(idx::CONTROL_OVERLAY_SECONDARY_BORDER_DEFAULT))
@@ -81,7 +100,7 @@ pub fn unavailable<H: ShopHost>(app: &mut H, cx: &mut Context<H>) {
 }
 
 fn thumbnails<H: ShopHost>(p: &Product, at: usize, cx: &mut Context<H>) -> gpui::Div {
-    div().flex().flex_wrap().gap(z(8.)).children(p.item.media.iter().enumerate().map(|(i, m)| {
+    div().flex().flex_wrap().gap(z(10.)).children(p.item.media.iter().enumerate().map(|(i, m)| {
         let art = m.thumbnail.unwrap_or(m.asset);
         let label = m.label.clone();
         div()
@@ -89,12 +108,11 @@ fn thumbnails<H: ShopHost>(p: &Product, at: usize, cx: &mut Context<H>) -> gpui:
             .size(z(THUMB))
             .rounded(z(8.))
             .overflow_hidden()
-            .border_2()
-            .border_color(if i == at { tk(idx::BRAND_500) } else { gpui::transparent_black() })
+            .when(i == at, |d| d.border_2().border_color(tk(idx::BORDER_STRONG)).p(z(2.)))
             .bg(tk(idx::BACKGROUND_MOD_SUBTLE))
             .cursor_pointer()
             .node("button", move || format!("game-pdp-thumb-{i}"))
-            .child(img(store_asset(p.app, art, 128)).size_full().object_fit(ObjectFit::Cover))
+            .child(img(store_asset(p.app, art, 128)).size_full().when(i == at, |d| d.rounded(z(4.))).object_fit(ObjectFit::Cover))
             .a11y_button(move || label.clone())
             .on_click(cx.listener(move |_, _, _, cx| {
                 SELECTED.with(|s| s.set(i));
@@ -185,18 +203,27 @@ fn actions<H: ShopHost>(balance: Option<u64>, p: &Product, cx: &mut Context<H>) 
         .gap(z(8.))
         .border_t_1()
         .border_color(tk(idx::BORDER_SUBTLE))
-        .child(price_row)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(z(4.))
+                .child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_SUBTLE, phoenix_i18n::t!("game_shop.in_game_item")).node("text", || "game-pdp-kind".into()))
+                .child(price_row),
+        )
         .children(first)
         .child(
             div()
                 .flex()
+                .items_center()
                 .gap(z(8.))
                 .child(button("game-pdp-buy", buy_label, if redeemable { BtnKind::Secondary } else { BtnKind::Primary }).flex_1().min_w_0().on_click(cx.listener(|a, _, _, cx| unavailable(a, cx))))
                 .child(
                     button("game-pdp-gift", SharedString::default(), BtnKind::Secondary)
                         .flex_none()
                         .min_w(z(0.))
-                        .w(z(40.))
+                        .w(z(42.))
+                        .h(z(42.))
                         .px(z(0.))
                         .a11y_button(|| phoenix_i18n::t!("nitro.gift"))
                         .child(gpui::svg().path(phoenix_theme::icons::path("gift")).size(z(20.)).text_color(tk(idx::TEXT_DEFAULT)))
@@ -217,7 +244,7 @@ pub fn render<H: ShopHost>(app: &H, p: &Product, cx: &mut Context<H>) -> AnyElem
         .flex()
         .flex_col()
         .bg(tk(idx::BACKGROUND_SURFACE_HIGH))
-        .child(div().flex_none().p(z(24.)).h(z(80.)).children(p.logo.map(|a| img(store_asset(p.app, a, 256)).h(z(32.)))))
+        .child(div().flex_none().p(z(24.)).h(z(83.)).children(p.logo.map(|a| img(store_asset(p.app, a, 256)).h(z(32.)))))
         .child(
             div()
                 .id("game-pdp-info")
@@ -259,6 +286,13 @@ pub fn render<H: ShopHost>(app: &H, p: &Product, cx: &mut Context<H>) -> AnyElem
         .child(actions(balance, p, cx));
     let wished = crate::page::wished(p.item.sku);
     let (sku, current) = (p.item.sku, wished.clone());
+    let media = p.item.media.get(at);
+    let art = media.map(|m| m.asset).or(p.item.card_image);
+    let video = media.filter(|m| m.video).and_then(|m| {
+        let (src, poster) = (store_video(p.app, m.asset), store_asset(p.app, m.asset, 1024));
+        let key: SharedString = format!("game-pdp-video-{}", m.asset).into();
+        H::product_video(key, src, poster, muted(), OPENING.with(Cell::get), cx)
+    });
     let buttons = div()
         .absolute()
         .top(z(16.))
@@ -270,9 +304,23 @@ pub fn render<H: ShopHost>(app: &H, p: &Product, cx: &mut Context<H>) -> AnyElem
                 .a11y_button(|| phoenix_i18n::t!("a11y.wishlist"))
                 .on_click(cx.listener(move |a, _, _, cx| a.write_wish(sku, current.as_ref(), cx))),
         )
+        .child({
+            let link = share_link(p.app, p.item.sku, &p.item.slug);
+            header_button("game-pdp-share", "chat/forwarded", gpui::white()).a11y_button(|| phoenix_i18n::t!("game_shop.share_link")).on_click(cx.listener(move |a, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+                a.toast(phoenix_i18n::t!("viewer.link_copied"), cx);
+            }))
+        })
+        .children(video.is_some().then(|| {
+            let off = muted();
+            header_button("game-pdp-mute", if off { "volume-off" } else { "speaker" }, gpui::white())
+                .a11y_button(move || if off { phoenix_i18n::t!("game_shop.unmute") } else { phoenix_i18n::t!("game_shop.mute") })
+                .on_click(cx.listener(|_, _, _, cx| {
+                    toggle_muted();
+                    cx.notify();
+                }))
+        }))
         .child(header_button("game-pdp-close", "close", gpui::white()).a11y_button(|| phoenix_i18n::t!("common.close")).on_click(cx.listener(|a, _, _, cx| a.close_modal(cx))));
-    let media = p.item.media.get(at);
-    let art = media.map(|m| m.asset).or(p.item.card_image);
     let right = div()
         .flex_1()
         .min_w_0()
@@ -282,6 +330,7 @@ pub fn render<H: ShopHost>(app: &H, p: &Product, cx: &mut Context<H>) -> AnyElem
         .bg(tk(idx::BACKGROUND_BASE_LOW))
         .children(media.and_then(|m| m.background).or_else(|| media.is_none().then_some(p.item.card_background).flatten()).map(|a| img(store_asset(p.app, a, 1024)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
         .children(art.map(|a| img(store_asset(p.app, a, 1024)).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Cover)))
+        .children(video.map(|v| div().absolute().inset_0().node("video", || "game-pdp-video".into()).child(v)))
         .child(buttons);
     let card = div()
         .id("game-pdp")
@@ -307,9 +356,27 @@ mod tests {
 
     #[test]
     fn the_product_page_keeps_the_client_size_when_it_fits() {
-        assert_eq!(width(1280.), 1075.);
+        assert_eq!(width(1280.), 1077.);
         assert_eq!(width(900.), 868.);
-        assert_eq!(width(0.), 1075.);
+        assert_eq!(width(0.), 1077.);
+    }
+
+    #[test]
+    fn the_shared_link_is_the_client_product_route() {
+        assert_eq!(share_link(10, 1, "one-pack"), "https://discord.com/shop?tab=game_shops&applicationId=10&skuId=1&slug=one-pack");
+        assert_eq!(share_link(10, 1, ""), "https://discord.com/shop?tab=game_shops&applicationId=10&skuId=1");
+    }
+
+    #[test]
+    fn the_product_video_starts_muted_again_on_each_opening() {
+        reset();
+        let first = OPENING.with(Cell::get);
+        assert!(muted());
+        toggle_muted();
+        assert!(!muted());
+        reset();
+        assert!(muted());
+        assert_eq!(OPENING.with(Cell::get), first + 1);
     }
 
     #[test]

@@ -45,6 +45,11 @@ impl ShopHost for PhoenixApp {
         cx.notify();
     }
 
+    fn product_video(key: gpui::SharedString, src: gpui::SharedString, poster: gpui::SharedString, muted: bool, opening: u64, cx: &gpui::App) -> Option<gpui::AnyElement> {
+        use phoenix_chat_ui::video_player as player;
+        player::supported().then(|| player::showcase(key, src, poster, muted, opening, cx))
+    }
+
     fn open_shop_purchase(&mut self, look: LookSku, gift: bool, cx: &mut Context<Self>) {
         crate::ui::extra_menus::close();
         self.people.popout = None;

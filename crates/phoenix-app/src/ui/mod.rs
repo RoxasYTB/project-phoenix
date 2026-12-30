@@ -126,6 +126,8 @@ pub mod app_profile;
 pub mod discovery;
 pub mod quests_page;
 pub mod shop_page;
+#[cfg(test)]
+mod shop_page_tests;
 pub mod emoji_text;
 pub use phoenix_modals_ui::file_pick;
 pub use phoenix_shell_ui::shake;

@@ -42,12 +42,14 @@ pub struct Item {
     pub exclusive: bool,
     pub orbs: Option<OrbPrice>,
     pub description: SharedString,
+    pub slug: SharedString,
     pub media: Vec<Media>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Media {
     pub asset: u64,
+    pub video: bool,
     pub thumbnail: Option<u64>,
     pub background: Option<u64>,
     pub label: SharedString,
@@ -249,6 +251,7 @@ pub fn parse_item(v: &Value) -> Option<Item> {
         exclusive: sku.get("exclusive").and_then(Value::as_bool).unwrap_or(false),
         orbs: None,
         description: text_of(sku, "description"),
+        slug: text_of(sku, "slug"),
         media: meta.and_then(|m| m.get("carousel_items")).and_then(Value::as_array).into_iter().flatten().filter_map(parse_media).collect(),
     })
 }
@@ -261,6 +264,7 @@ fn parse_media(v: &Value) -> Option<Media> {
     let asset = |key| v.get(key).and_then(id_of);
     Some(Media {
         asset: asset("asset_id")?,
+        video: false,
         thumbnail: asset("thumbnail_asset_id"),
         background: asset("background_asset_id"),
         label: text_of(v, "label"),
@@ -331,6 +335,16 @@ pub fn orb_offer(pricing: &Value, sku: u64) -> Option<OrbPrice> {
     Some(OrbPrice { amount, earned: offer.get("reward_status").and_then(Value::as_u64) == Some(REWARD_EARNED) })
 }
 
+fn video_assets(assets: Option<&Value>) -> std::collections::HashSet<u64> {
+    assets
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|a| a.get("mime_type").and_then(Value::as_str).is_some_and(|m| m.starts_with("video/")))
+        .filter_map(|a| a.get("id").and_then(id_of))
+        .collect()
+}
+
 pub fn parse_storefront(v: &Value) -> Option<Storefront> {
     let app = v.get("application_id").and_then(id_of)?;
     let a = v.get("application");
@@ -354,10 +368,19 @@ pub fn parse_storefront(v: &Value) -> Option<Storefront> {
         })
         .unwrap_or_default();
     let pricing = v.get("storefront_pricing");
+    let videos = video_assets(v.get("assets"));
     let items = v
         .get("store_listings")
         .and_then(Value::as_array)
-        .map(|l| l.iter().filter_map(parse_item).map(|i| (i.sku, Item { orbs: pricing.and_then(|p| orb_offer(p, i.sku)), ..i })).collect())
+        .map(|l| {
+            l.iter()
+                .filter_map(parse_item)
+                .map(|mut i| {
+                    i.media.iter_mut().for_each(|m| m.video = videos.contains(&m.asset));
+                    (i.sku, Item { orbs: pricing.and_then(|p| orb_offer(p, i.sku)), ..i })
+                })
+                .collect()
+        })
         .unwrap_or_default();
     Some(Storefront {
         app,
@@ -376,6 +399,10 @@ fn top_cover(url: SharedString, width: f32, height: f32) -> gpui::Img {
 
 pub fn store_asset(app: u64, asset: u64, size: u32) -> SharedString {
     format!("https://cdn.discordapp.com/app-assets/{app}/store/{asset}.webp?size={size}").into()
+}
+
+pub fn store_video(app: u64, asset: u64) -> SharedString {
+    format!("https://cdn.discordapp.com/app-assets/{app}/store/{asset}.mp4?size=1024").into()
 }
 
 const KEPT_WORDS: [&str; 4] = ["DLC", "XP", "VIP", "V-Bucks"];
@@ -878,6 +905,7 @@ fn card<H: ShopHost>(front: &Storefront, sku: u64, variant: Variant, w: f32, n: 
     let hover = group.clone();
     let hair = phoenix_ui_kit::viewport::hairline_css();
     let btn_h = 38. + hair * 2.;
+    let (pad, grown_h) = (18. * scale - 2., btn_h * scale);
     let dark = !phoenix_theme::is_light();
     let wished = crate::page::wished(sku).is_some();
     let tag = move |part: &'static str| move || format!("game-shop-card-{n}{part}");
@@ -1007,18 +1035,20 @@ fn card<H: ShopHost>(front: &Storefront, sku: u64, variant: Variant, w: f32, n: 
             .child(
                 div()
                     .absolute()
-                    .left(z(16.))
-                    .when(!full, |d| d.right(z(16.)))
-                    .bottom(z(lerp(16. - 1.5 * btn_h, 16., t)))
+                    .left(z(pad))
+                    .when(!full, |d| d.right(z(pad)))
+                    .bottom(z(lerp(16. - 1.5 * btn_h, pad, t)))
                     .node("group", tag("-buttons"))
                     .flex()
-                    .gap(z(8.))
+                    .gap(z(8. * scale))
                     .when(full, |d| d.min_w(z(210.)).max_w(z(480.)))
                     .child(
                         phoenix_ui_kit::controls::button(SharedString::from(format!("game-shop-buy-{n}-{sku}")), if redeem.is_some() { SharedString::default() } else { buy }, phoenix_ui_kit::controls::BtnKind::Primary)
                             .children(redeem.map(|o| redeem_label(o.amount)))
                             .when_some(redeem, |b, o| b.a11y_button(move || phoenix_i18n::t!("game_shop.redeem_orbs_label", price = o.amount.to_string())))
                             .min_w(z(0.))
+                            .h(z(grown_h))
+                            .text_size(z(16. * scale))
                             .when(!full, |d| d.flex_1())
                             .on_click(cx.listener(|a, _, _, cx| {
                                 cx.stop_propagation();
@@ -1030,8 +1060,9 @@ fn card<H: ShopHost>(front: &Storefront, sku: u64, variant: Variant, w: f32, n: 
                             .a11y_button(|| phoenix_i18n::t!("nitro.gift"))
                             .min_w(z(0.))
                             .px(z(0.))
-                            .w(z(btn_h))
-                            .child(glyph("gift", 20., gpui::white()))
+                            .w(z(grown_h))
+                            .h(z(grown_h))
+                            .child(glyph("gift", 20. * scale, gpui::white()))
                             .on_click(cx.listener(|a, _, _, cx| {
                                 cx.stop_propagation();
                                 crate::game_pdp::unavailable(a, cx);
@@ -1310,6 +1341,19 @@ mod tests {
         assert_eq!(one.description.as_ref(), "About");
         assert_eq!(one.media.len(), 1);
         assert_eq!((one.media[0].asset, one.media[0].thumbnail, one.media[0].title.as_ref()), (31, Some(32), "Cape"));
+    }
+
+    #[test]
+    fn carousel_videos_follow_the_asset_mime_type() {
+        let mut v = front();
+        v["assets"] = json!([{"id": "31", "mime_type": "video/mp4"}, {"id": "33", "mime_type": "image/png"}]);
+        v["store_listings"][0]["sku"]["slug"] = json!("one-pack");
+        v["store_listings"][0]["sku"]["tenant_metadata"]["social_layer"]["carousel_items"] = json!([{"asset_id": "31"}, {"asset_id": "33"}]);
+        let f = parse_storefront(&v).unwrap();
+        let one = &f.items[&1];
+        assert_eq!(one.media.iter().map(|m| m.video).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(one.slug.as_ref(), "one-pack");
+        assert_eq!(store_video(10, 31).as_ref(), "https://cdn.discordapp.com/app-assets/10/store/31.mp4?size=1024");
     }
 
     #[test]

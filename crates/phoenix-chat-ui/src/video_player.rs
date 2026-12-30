@@ -353,6 +353,7 @@ struct Player {
     volume_drag: Option<Bounds<Pixels>>,
     measured: Option<f32>,
     clicked: bool,
+    hushed: Option<bool>,
     focus: Option<gpui::FocusHandle>,
     legacy_bar: Spring,
 }
@@ -400,6 +401,7 @@ impl Player {
             volume_drag: None,
             measured: None,
             clicked: false,
+            hushed: None,
             focus: None,
             legacy_bar: Spring::new(0., 200., 14.).unclamped(),
         }
@@ -455,6 +457,7 @@ struct Store {
     silent: bool,
     retired: (Images, Images),
     frames: u64,
+    showcased: Option<(SharedString, u64)>,
     asked: Option<Instant>,
     waits: u32,
     lag: Option<Duration>,
@@ -478,6 +481,8 @@ fn effective_volume(cx: &App, key: &SharedString) -> f32 {
     let looped = st.and_then(|s| s.players.get(key)).is_some_and(|p| p.looped);
     if looped || st.is_some_and(|s| s.silent) {
         0.
+    } else if let Some(hushed) = st.and_then(|s| s.players.get(key)).and_then(|p| p.hushed) {
+        if hushed { 0. } else { volume(cx) }
     } else if !dvp_enabled() {
         (hooks().key_volume)(cx, &legacy_volume_key(key))
     } else if st.is_some_and(|s| s.muted) {
@@ -2055,6 +2060,55 @@ pub fn gifv(key: SharedString, src: SharedString, poster: SharedString, plays: b
         .into_any_element()
 }
 
+fn show(cx: &mut App, key: &SharedString, src: &SharedString, muted: bool, opening: u64) {
+    let created = !has_player(cx, key);
+    ensure(cx, key, src, false);
+    let shown = Some((key.clone(), opening));
+    let fresh = created || store(cx).showcased != shown;
+    if fresh {
+        store(cx).showcased = shown;
+    }
+    let Some(p) = store(cx).players.get_mut(key) else { return };
+    p.hushed = Some(muted);
+    if !fresh {
+        if p.offscreen && p.state == State::Paused {
+            p.offscreen = false;
+            set_state(cx, key, State::Playing, false);
+        }
+        return;
+    }
+    (p.position, p.session, p.started, p.state) = (0., None, false, State::Paused);
+    (p.active, p.clicked) = (true, true);
+    let old = p.image.take();
+    retire(cx, old);
+    set_state(cx, key, State::Playing, false);
+    fetch(cx, key);
+}
+
+pub fn showcase(key: SharedString, src: SharedString, poster: SharedString, muted: bool, opening: u64, cx: &App) -> AnyElement {
+    let image = cx.try_global::<Store>().and_then(|s| s.players.get(&key)).and_then(|p| p.image.clone());
+    let (k_show, src_show, k_click) = (key.clone(), src.clone(), key.clone());
+    let layer = |i: gpui::Img| i.absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover);
+    phoenix_ui_kit::a11y::named(div().id(ElementId::Name(format!("showcase-{key}").into())), gpui::Role::Button, || surface_label(cx, &key))
+        .relative()
+        .size_full()
+        .cursor_pointer()
+        .child(gpui::canvas(|_, _, _| {}, move |_, _, window, cx| {
+            show(cx, &k_show, &src_show, muted, opening);
+            release(window, cx);
+        }))
+        .child(tracker(key.clone(), src, false, None, false).absolute().inset_0())
+        .child(match image {
+            Some(i) => layer(img(gpui::ImageSource::Render(i))),
+            None => layer(img(poster)),
+        })
+        .on_click(move |_, window, cx| {
+            toggle(cx, &k_click);
+            window.refresh();
+        })
+        .into_any_element()
+}
+
 fn dvp_fullscreen_layer(cx: &App) -> Option<AnyElement> {
     let key = cx.try_global::<Store>()?.fullscreen.clone()?;
     let p = cx.try_global::<Store>()?.players.get(&key)?;
@@ -2473,6 +2527,10 @@ fn legacy_fullscreen_layer(cx: &App) -> Option<AnyElement> {
     )
 }
 
+pub fn state_of_player(cx: &App, key: &SharedString) -> Option<State> {
+    cx.try_global::<Store>()?.players.get(key).map(|p| p.state)
+}
+
 pub fn viewer_key(key: &str) -> SharedString {
     format!("viewer:{key}").into()
 }
@@ -2637,6 +2695,50 @@ mod tests {
             drag_to(cx, &key, 1.2);
             store(cx).players.get_mut(&key).unwrap().painted = Some(Instant::now());
             assert_eq!(playback(cx, &key).map(|p| (p.position, p.seeks)), Some((1.2, 2)));
+        });
+    }
+
+    #[gpui::test]
+    fn a_showcase_video_plays_muted_once_per_opening(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| {
+            let (key, src): (SharedString, SharedString) = ("shop:1".into(), "local//nonexistent.mp4".into());
+            show(cx, &key, &src, true, 1);
+            assert_eq!(state_of(cx, &key), State::Playing);
+            assert_eq!(effective_volume(cx, &key), 0.);
+            store(cx).volume = Some(0.4);
+            show(cx, &key, &src, false, 1);
+            assert_eq!(effective_volume(cx, &key), 0.4);
+            toggle(cx, &key);
+            show(cx, &key, &src, false, 1);
+            assert_eq!(state_of(cx, &key), State::Paused, "a repaint keeps the pause");
+            show(cx, &key, &src, true, 2);
+            assert_eq!(state_of(cx, &key), State::Playing);
+            assert_eq!(effective_volume(cx, &key), 0.);
+        });
+    }
+
+    #[gpui::test]
+    fn a_showcase_video_resumes_after_leaving_the_screen(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| {
+            let (key, src): (SharedString, SharedString) = ("shop:1".into(), "local//nonexistent.mp4".into());
+            show(cx, &key, &src, true, 1);
+            let leave = |cx: &mut App| {
+                store(cx).players.get_mut(&key).unwrap().offscreen = true;
+                set_state(cx, &key, State::Paused, false);
+            };
+            store(cx).players.get_mut(&key).unwrap().position = 4.;
+            leave(cx);
+            show(cx, &key, &src, true, 1);
+            assert_eq!(state_of(cx, &key), State::Playing);
+            assert_eq!(store(cx).players[&key].position, 4.);
+            toggle(cx, &key);
+            show(cx, &key, &src, true, 1);
+            assert_eq!(state_of(cx, &key), State::Paused, "a wanted pause stays");
+            store(cx).players.remove(&key);
+            show(cx, &key, &src, true, 1);
+            assert_eq!(state_of(cx, &key), State::Playing, "an evicted player starts again");
         });
     }
 

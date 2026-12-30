@@ -241,14 +241,31 @@ fn messages_from(messages: &Value) -> Vec<Message> {
 }
 
 pub fn media(url: &str) -> Option<(&'static str, Vec<u8>)> {
-    let path = server()?.get("media")?.get(url)?.as_str()?;
-    let mime = if path.ends_with(".svg") { "image/svg+xml" } else { "image/png" };
+    let path = media_path(crate::parity::load()?, url)?;
+    let mime = match path.rsplit_once('.').map(|p| p.1) {
+        Some("svg") => "image/svg+xml",
+        Some("webp") => "image/webp",
+        Some("mp4") => "video/mp4",
+        _ => "image/png",
+    };
     Some((mime, std::fs::read(path).ok()?))
+}
+
+fn media_path<'a>(data: &'a Value, url: &str) -> Option<&'a str> {
+    ["server", "shop"].iter().find_map(|k| data.get(k)?.get("media")?.get(url)?.as_str())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_files_come_from_the_server_dump_or_the_shop_data() {
+        let data = serde_json::json!({"server": {"media": {"a": "/a.svg"}}, "shop": {"media": {"b": "/b.mp4"}}});
+        assert_eq!(media_path(&data, "a"), Some("/a.svg"));
+        assert_eq!(media_path(&data, "b"), Some("/b.mp4"));
+        assert_eq!(media_path(&data, "c"), None);
+    }
 
     #[test]
     fn a_dumped_server_reads_users_channels_and_messages() {
