@@ -2250,6 +2250,9 @@ mod stream_audio_tests {
 
     #[test]
     fn stream_sound_follows_a_replaced_stream_connection() {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
         let (first_tx, mut first) = mpsc::unbounded_channel();
         let mut st = streaming(first_tx);
         start_capture(&mut st);

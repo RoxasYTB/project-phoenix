@@ -183,6 +183,9 @@ mod tests {
 
     #[test]
     fn a_test_pattern_clip_is_an_h264_file_of_the_captured_length() {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
         let recording = Recording::start(Input::TestPattern);
         recording.wait_for(3.0);
         let (path, duration) = recording.save("pattern");
@@ -193,6 +196,9 @@ mod tests {
 
     #[test]
     fn a_source_silent_for_twelve_seconds_is_still_captured_in_real_time() {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
         let recording = Recording::start(script(
             "head -c 230400 /dev/zero; sleep 12; head -c 230400 /dev/zero | tr '\\000' '\\377'; exec sleep 60",
         ));
@@ -207,6 +213,9 @@ mod tests {
 
     #[test]
     fn the_end_of_the_capture_process_closes_the_clip_source() {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
         let recording = Recording::start(script("head -c 230400 /dev/zero; sleep 1"));
         assert_eq!(recording.worker.join().unwrap(), Err("The captured source has ended.".into()));
     }

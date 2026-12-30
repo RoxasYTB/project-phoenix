@@ -298,6 +298,9 @@ pub fn on_idle(which: usize, idle: bool, now: u64) -> bool {
 }
 
 pub(super) fn watch_idle(inner: &Arc<super::Inner>, afk_timeout: Option<u32>) {
+    if cfg!(test) {
+        return;
+    }
     WATCH.call_once(|| {
         let mut timeouts = vec![IDLE_MS];
         match afk_ms(afk_timeout) {

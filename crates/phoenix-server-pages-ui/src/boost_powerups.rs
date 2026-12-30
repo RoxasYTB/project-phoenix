@@ -334,7 +334,7 @@ pub fn section<H: BoostHost>(app: &H, guild: Id, content_w: f32, stacked: bool, 
     let admin = app.backend().guild_permissions(guild) & ADMINISTRATOR != 0;
     let group_member = app.backend().premium_group_member();
     let columns = if stacked { 1 } else { 3 };
-    let fixed = (list.len() > columns).then(|| (content_w - 24. * (columns as f32 - 1.)) / columns as f32);
+    let fixed = (list.len() > columns).then_some((content_w - 24. * (columns as f32 - 1.)) / columns as f32);
     let mut rows = div().w_full().flex().flex_col().gap(z(24.));
     for (r, chunk) in list.chunks(columns).enumerate() {
         let mut row = div().w_full().flex().justify_center().gap(z(24.));

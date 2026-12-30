@@ -400,6 +400,9 @@ mod tests {
 
     #[test]
     fn an_animated_background_plays_loops_and_stops_with_the_camera() {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
         let _serial = SERIAL.lock();
         phoenix_api::paths::sandbox();
         choose(VideoBackground::None);
@@ -440,6 +443,9 @@ mod tests {
 
     #[test]
     fn a_broken_video_or_image_leaves_a_plain_background() {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
         let _serial = SERIAL.lock();
         phoenix_api::paths::sandbox();
         choose(VideoBackground::None);

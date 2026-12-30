@@ -105,9 +105,11 @@ pub fn frac_in(b: gpui::Bounds<gpui::Pixels>, x: gpui::Pixels) -> f32 {
     (f32::from(x - b.origin.x) / f32::from(b.size.width).max(1.)).clamp(0., 1.)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 #[used]
-#[unsafe(link_section = ".init_array")]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".CRT$XCU"))]
 static ARM_BEFORE_MAIN: extern "C" fn() = {
     extern "C" fn arm_before_main() {
         phoenix_api::paths::sandbox();

@@ -481,6 +481,7 @@ mod tests {
         assert_eq!(validate(QA, 77, PID, &sinks, &sources, &outs), Err(Refusal::Replaced(QA.into())));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_command_that_does_not_answer_in_time_is_a_timeout() {
         let mut cmd = Command::new("sleep");
@@ -494,6 +495,7 @@ mod tests {
         assert!(matches!(run_with_timeout(Command::new("false"), PACTL_TIMEOUT), Err(Refusal::Unavailable(_))));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_probe_timeout_cuts_the_gate() {
         let (tx, rx) = std::sync::mpsc::channel();
