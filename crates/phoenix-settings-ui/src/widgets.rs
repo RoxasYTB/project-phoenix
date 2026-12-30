@@ -90,19 +90,21 @@ pub fn session_row(icon: &'static str, muted: bool, label: SharedString, sub: Op
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .gap(z(10.))
-                        .child(text(16., 20., FontWeight::SEMIBOLD, idx::TEXT_STRONG, label).node_opt("title", tid))
+                        .child(text(16., 20., FontWeight::SEMIBOLD, idx::TEXT_STRONG, label).min_w_0().node_opt("title", tid))
                         .children(sub.map(|s| {
                             div()
+                                .min_w_0()
                                 .flex()
                                 .gap(z(10.))
                                 .child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_SUBTLE, "\u{2022}"))
-                                .child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_SUBTLE, s))
+                                .child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_SUBTLE, s).min_w_0())
                         })),
                 )
-                .child(desc),
+                .child(div().min_w_0().max_w_full().child(desc)),
         )
-        .children(trailing)
+        .children(trailing.map(|t| div().flex_none().child(t)))
 }
 
 pub fn group(title: SharedString, rows: Vec<AnyElement>) -> Div {

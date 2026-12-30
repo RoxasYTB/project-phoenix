@@ -129,6 +129,98 @@ pub struct CompositorGpuHint {
     pub device_id: u32,
 }
 
+// PHOENIX PATCH (vulkan first)
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct BackendAttempt {
+    backends: wgpu::Backends,
+    reject_software: bool,
+}
+
+// PHOENIX PATCH (vulkan first)
+#[cfg(not(target_family = "wasm"))]
+fn backend_attempts(
+    vulkan_first: bool,
+    reject_software: bool,
+    hardware_gpu: bool,
+    software_requested: bool,
+) -> Vec<BackendAttempt> {
+    let mut attempts = Vec::with_capacity(2);
+    if vulkan_first {
+        attempts.push(BackendAttempt {
+            backends: wgpu::Backends::VULKAN,
+            reject_software: reject_software || (hardware_gpu && !software_requested),
+        });
+    }
+    attempts.push(BackendAttempt {
+        backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+        reject_software,
+    });
+    attempts
+}
+
+// PHOENIX PATCH (vulkan first)
+#[cfg(not(target_family = "wasm"))]
+const VULKAN_FIRST: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+
+// PHOENIX PATCH (vulkan first): with acceleration turned off the app forces software drivers,
+// which must then be accepted without bringing up OpenGL.
+#[cfg(not(target_family = "wasm"))]
+fn software_requested(libgl_always_software: Option<&str>, vulkan_drivers: Option<&str>) -> bool {
+    libgl_always_software.is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        || vulkan_drivers.is_some_and(|drivers| {
+            !drivers.is_empty()
+                && std::env::split_paths(drivers).all(|path| {
+                    path.file_name()
+                        .is_some_and(|name| name.to_string_lossy().starts_with("lvp_icd"))
+                })
+        })
+}
+
+// PHOENIX PATCH (vulkan first)
+#[cfg(not(target_family = "wasm"))]
+fn software_requested_by_env() -> bool {
+    let var = |name| std::env::var(name).ok();
+    software_requested(
+        var("LIBGL_ALWAYS_SOFTWARE").as_deref(),
+        var("VK_DRIVER_FILES")
+            .or_else(|| var("VK_ICD_FILENAMES"))
+            .as_deref(),
+    )
+}
+
+// PHOENIX PATCH (vulkan first): lavapipe must not win over a GPU that only has an OpenGL driver.
+#[cfg(not(target_family = "wasm"))]
+fn has_render_node() -> bool {
+    std::fs::read_dir("/sys/class/drm").is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("renderD"))
+    })
+}
+
+// PHOENIX PATCH (vulkan first)
+#[cfg(not(target_family = "wasm"))]
+fn first_working_backend<T>(
+    attempts: Vec<BackendAttempt>,
+    mut open: impl FnMut(BackendAttempt) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let mut failure = anyhow::anyhow!("No graphics backend to try");
+    for attempt in attempts {
+        match open(attempt) {
+            Ok(value) => return Ok(value),
+            Err(error) => {
+                log::warn!(
+                    "Graphics backends {:?} unusable: {error:#}",
+                    attempt.backends
+                );
+                failure = error;
+            }
+        }
+    }
+    Err(failure)
+}
+
 impl WgpuContext {
     #[cfg(not(target_family = "wasm"))]
     pub fn new(
@@ -148,6 +240,37 @@ impl WgpuContext {
         compositor_gpu: Option<CompositorGpuHint>,
     ) -> anyhow::Result<Self> {
         Self::new_with_options(instance, surface, config, compositor_gpu, true)
+    }
+
+    // PHOENIX PATCH (vulkan first): the surface belongs to its instance, so both are rebuilt
+    // for each set of backends.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn new_with_surface(
+        mut open: impl FnMut(wgpu::Backends) -> anyhow::Result<(wgpu::Instance, wgpu::Surface<'static>)>,
+        config: &WgpuSurfaceConfig,
+        compositor_gpu: Option<CompositorGpuHint>,
+        reject_software: bool,
+    ) -> anyhow::Result<(Self, wgpu::Surface<'static>)> {
+        let hardware_gpu = compositor_gpu.is_some() || has_render_node();
+        first_working_backend(
+            backend_attempts(
+                VULKAN_FIRST,
+                reject_software,
+                hardware_gpu,
+                software_requested_by_env(),
+            ),
+            |attempt| {
+                let (instance, surface) = open(attempt.backends)?;
+                let context = Self::new_with_options(
+                    instance,
+                    &surface,
+                    config,
+                    compositor_gpu,
+                    attempt.reject_software,
+                )?;
+                Ok((context, surface))
+            },
+        )
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -209,7 +332,25 @@ impl WgpuContext {
         any(test, feature = "bench-support", feature = "test-support")
     ))]
     fn create_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
-        let instance = Self::instance(None);
+        first_working_backend(
+            backend_attempts(
+                VULKAN_FIRST,
+                false,
+                has_render_node(),
+                software_requested_by_env(),
+            ),
+            Self::create_headless_with,
+        )
+    }
+
+    #[cfg(all(
+        not(target_family = "wasm"),
+        any(test, feature = "bench-support", feature = "test-support")
+    ))]
+    fn create_headless_with(
+        attempt: BackendAttempt,
+    ) -> anyhow::Result<(Self, wgpu::TextureFormat)> {
+        let instance = Self::instance_with_backends(attempt.backends, None);
         let device_id_filter = Self::device_id_filter();
         let (adapter, device, queue, dual_source_blending, color_texture_format, target_format) =
             gpui::block_on(async {
@@ -218,6 +359,10 @@ impl WgpuContext {
 
                 for adapter in adapters {
                     let adapter_info = adapter.get_info();
+                    if attempt.reject_software && adapter_info.device_type == wgpu::DeviceType::Cpu
+                    {
+                        continue;
+                    }
                     let Some(target_format) = Self::headless_target_format(&adapter) else {
                         log::warn!(
                             "Adapter {:?} has no supported headless render target format",
@@ -478,8 +623,17 @@ impl WgpuContext {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
+        Self::instance_with_backends(wgpu::Backends::VULKAN | wgpu::Backends::GL, display)
+    }
+
+    // PHOENIX PATCH (vulkan first)
+    #[cfg(not(target_family = "wasm"))]
+    pub fn instance_with_backends(
+        backends: wgpu::Backends,
+        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
+    ) -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+            backends,
             flags: wgpu::InstanceFlags::default(),
             backend_options: wgpu::BackendOptions::default(),
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
@@ -770,6 +924,60 @@ fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::{DeviceErrorState, parse_pci_id};
+    #[cfg(not(target_family = "wasm"))]
+    use super::{backend_attempts, first_working_backend, software_requested};
+
+    #[cfg(not(target_family = "wasm"))]
+    fn tried(
+        vulkan_first: bool,
+        reject_software: bool,
+        hardware_gpu: bool,
+        works: impl Fn(wgpu::Backends, bool) -> bool,
+    ) -> Vec<(wgpu::Backends, bool)> {
+        let mut tried = Vec::new();
+        let attempts = backend_attempts(vulkan_first, reject_software, hardware_gpu, false);
+        let _ = first_working_backend(attempts, |attempt| {
+            tried.push((attempt.backends, attempt.reject_software));
+            anyhow::ensure!(works(attempt.backends, attempt.reject_software), "unusable");
+            Ok(())
+        });
+        tried
+    }
+
+    // PHOENIX PATCH (vulkan first)
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn opengl_is_only_brought_up_when_vulkan_cannot_serve() {
+        let vulkan = wgpu::Backends::VULKAN;
+        let both = wgpu::Backends::VULKAN | wgpu::Backends::GL;
+        assert_eq!(tried(true, false, true, |_, _| true), [(vulkan, true)]);
+        assert_eq!(tried(true, false, false, |_, _| true), [(vulkan, false)]);
+        assert_eq!(
+            tried(true, false, true, |backends, _| backends == both),
+            [(vulkan, true), (both, false)]
+        );
+        assert_eq!(
+            tried(true, true, false, |_, _| false),
+            [(vulkan, true), (both, true)]
+        );
+        assert_eq!(tried(false, false, true, |_, _| true), [(both, false)]);
+    }
+
+    // PHOENIX PATCH (vulkan first)
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn software_drivers_asked_for_are_accepted_on_vulkan() {
+        let lavapipe = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json";
+        assert!(software_requested(Some("1"), None));
+        assert!(software_requested(None, Some(lavapipe)));
+        assert!(!software_requested(None, None));
+        assert!(!software_requested(Some("0"), Some("/dev/null")));
+        assert!(!software_requested(None, Some("")));
+        let first = backend_attempts(true, false, true, true)[0];
+        assert_eq!(first.backends, wgpu::Backends::VULKAN);
+        assert!(!first.reject_software);
+        assert!(backend_attempts(true, true, true, true)[0].reject_software);
+    }
 
     #[test]
     fn device_errors_are_observed_independently() {
