@@ -41,7 +41,7 @@ Sources: chunk `c76f31703f6181cd.js` (module 175203, CallTile), `9c90d6f3aabcf79
 - SDK bridge: handshake, read commands, participants; `AUTHORIZE` shows a consent dialog, then `POST /oauth2/authorize` (`integration_type` 1 when `applications.commands` is requested, 0 otherwise; with 0 Discord refused and asked to select a server) and only the code goes back to the page; `AUTHENTICATE` checks the application token without the account credentials. External links and other commands are refused.
 - Seen on 26/12/2026, test account, Linux VM under sway: Watch Together launched from the test voice channel, consent shown then granted, activity loaded with the video list, hang-up closed the window and sent the leave.
 - Same day: an activity started by a second participant on the official client was joined from Phoenix, after the Join button was switched to the launch request.
-- Limits: no video played; the proxy ticket request answers 404 (the launch goes on without a ticket); Windows and macOS not compiled; the releases do not build `phoenix-activity` yet (workflow unchanged); no other activity tried.
+- Limits: no video played; the proxy ticket request answers 404 (the launch goes on without a ticket); Windows and macOS not compiled; the Linux packaging script builds `phoenix-activity` on GitHub Actions (not proven by a real packaging run), the Windows and macOS releases do not build it; no other activity tried.
 
 ### Voice effects
 - Out of reach for now: the client's voice effects (voice filters) run in its native media engine (`discord_voice` node module), not in JS, so there is no reference to reproduce from the cache. Not built.

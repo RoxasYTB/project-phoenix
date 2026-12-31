@@ -254,7 +254,7 @@ A box is checked only after the full path below. No shortcuts.
   - [x] Activity shelf (launcher) from `GET /activities/shelf`
   - [x] Running activity tile from the gateway, « Rejoindre » joins it in the `phoenix-activity` window (browser without the helper)
   - [x] Running an activity in a separate window (`phoenix-activity`, see activities.md)
-  - [ ] Shipping the helper in the releases
+  - [ ] Shipping the helper in the releases (Linux: built by the packaging script on GitHub Actions, not proven by a real packaging run; Windows and macOS: not built)
   - [ ] Voice effects (native media engine, no JS reference)
 
 ### Settings (78%)

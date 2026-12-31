@@ -251,7 +251,7 @@ real figure in a release build is somewhere between 0.45 % and 4 %, against
 
 ### Real account, release, 25/12/2026
 
-Build `55c2dbb0` without LTO, Xvfb, software rendering, host shared with production (load 2.2 to 4.1).
+Build `55c2dbb0` without LTO, Xvfb, software rendering, shared host (load 2.2 to 4.1).
 
 | | runs |
 |---|---|
