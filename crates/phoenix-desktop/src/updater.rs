@@ -13,8 +13,8 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-pub const RELEASES_API_URL: &str = "https://api.github.com/repos/aragonite-fr/project-phoenix/releases";
-pub const RELEASES_PAGE_URL: &str = "https://github.com/aragonite-fr/project-phoenix/releases";
+pub const RELEASES_API_URL: &str = "https://api.github.com/repos/RoxasYTB/project-phoenix/releases";
+pub const RELEASES_PAGE_URL: &str = "https://github.com/RoxasYTB/project-phoenix/releases";
 pub const TEST_FEED_ENV: &str = "PHOENIX_UPDATE_URL";
 
 fn releases_url() -> String {
@@ -735,8 +735,8 @@ mod tests {
 
     #[test]
     fn updates_come_from_our_repository() {
-        assert_eq!(feed_url(None), "https://api.github.com/repos/aragonite-fr/project-phoenix/releases");
-        assert_eq!(RELEASES_PAGE_URL, "https://github.com/aragonite-fr/project-phoenix/releases");
+        assert_eq!(feed_url(None), "https://api.github.com/repos/RoxasYTB/project-phoenix/releases");
+        assert_eq!(RELEASES_PAGE_URL, "https://github.com/RoxasYTB/project-phoenix/releases");
     }
 
     #[test]
