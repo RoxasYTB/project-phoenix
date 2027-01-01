@@ -580,7 +580,7 @@ mod tests {
             crate::app::bind_keys(cx);
             for s in SHORTCUTS {
                 for k in s.keys {
-                    let ks = gpui::Keystroke::parse(k).unwrap();
+                    let ks = gpui::Keystroke::parse(platform_keys(k)).unwrap();
                     let keymap = cx.key_bindings();
                     let keymap = keymap.borrow();
                     assert!(
