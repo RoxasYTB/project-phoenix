@@ -35,7 +35,7 @@ deep-filter-rt = { version = "0.2", optional = true }
 ndarray = { version = "0.17", default-features = false, features = ["std"], optional = true }
 openmls = "0.9"
 openmls_rust_crypto = "0.6"
-openmls_basic_credential = "0.6"
+openmls_basic_credential = "0.7"
 futures-executor = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
