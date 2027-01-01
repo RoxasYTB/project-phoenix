@@ -54,7 +54,7 @@ project does not depend on Discord's code.
 
 Public beta. Prebuilt previews are on the [releases page](https://github.com/RoxasYTB/project-phoenix/releases). The code has been split into feature crates; the split changes nothing visible. Screens were compared side by side with the official 2026 client
 (same size, same zoom, same account) and measured values come from the client's own CSS. Of the 122 features in
-[`docs/PROGRESS.md`](docs/PROGRESS.md), 87 are verified on a real account and 34 on demo data only; account
+[`docs/PROGRESS.md`](docs/PROGRESS.md), 86 are verified on a real account and 34 on demo data only, screen share broadcast is not verified yet, and account
 registration is handed to the official client by project decision. The parity
 tables in [`docs/parity/`](docs/parity) track 3,307 applicable items: 3,300 match and 7 are partial (30 December 2026).
 
