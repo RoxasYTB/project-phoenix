@@ -249,9 +249,12 @@ fn alsa_host() -> cpal::Host {
 
 fn device_format() -> Option<(u32, u16)> {
     use cpal::traits::HostTrait;
-    let dev = alsa_host().default_output_device()?;
-    let cfg = output_config(&dev)?;
-    Some((cfg.sample_rate(), cfg.channels()))
+    let query = || {
+        let dev = alsa_host().default_output_device()?;
+        let cfg = output_config(&dev)?;
+        Some((cfg.sample_rate(), cfg.channels()))
+    };
+    std::thread::Builder::new().name("phoenix-video-audio-format".into()).spawn(query).ok()?.join().ok()?
 }
 
 fn run_output(shared: Arc<AudioShared>, ready: SyncSender<bool>) {

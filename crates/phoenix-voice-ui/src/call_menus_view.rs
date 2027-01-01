@@ -196,7 +196,7 @@ fn nitro_upsell<H: CallMenusHost>(e: &gpui::Entity<H>, cx: &mut App) {
     });
 }
 
-fn streams_items<H: CallMenusHost>(app: &H, cx: &mut Context<H>) -> Vec<MenuItem> {
+pub(crate) fn streams_items<H: CallMenusHost>(app: &H, cx: &mut Context<H>) -> Vec<MenuItem> {
     use StreamEntry as S;
     let e = cx.entity();
     let q = go_live::quality();

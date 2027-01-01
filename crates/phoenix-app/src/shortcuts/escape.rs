@@ -29,7 +29,16 @@ impl EscapeHost for PhoenixApp {
                     true
                 }) || ui::safety_detail::escape(app, cx)
             }
-            Step::Fullscreen => ui::chat::video_player::exit_fullscreen(window, cx),
+            Step::Fullscreen => {
+                if ui::chat::video_player::exit_fullscreen(window, cx) {
+                    return true;
+                }
+                if window.is_fullscreen() && ui::call_view::active(app) && !ui::call_popout::is_open() {
+                    window.toggle_fullscreen();
+                    return true;
+                }
+                false
+            }
             Step::Viewer => crate::media::close_viewer(cx),
             Step::VoiceMessage => ui::chat::voice_message::close_modal(cx),
             Step::ConfirmPrompt => app.chat.confirm_delete.take().is_some() || app.chat.confirm_pin.take().is_some() || app.chat.confirm_suppress.take().is_some(),

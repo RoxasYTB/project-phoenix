@@ -745,11 +745,11 @@ pub async fn request(rest: RestClient, req: NavRequest) -> Result<NavReply, Back
             call(Method::PUT, format!("/guilds/{}/members/@me", sf(g)), Some(json!({}))).await?;
             NavReply::Done
         }
-        NavRequest::CreateInvite(ch) => {
+        NavRequest::CreateInvite { channel: ch, max_age, max_uses, temporary, unique } => {
             let v = call(
                 Method::POST,
                 format!("/channels/{}/invites", sf(ch)),
-                Some(json!({ "max_age": 604800, "max_uses": 0, "temporary": false })),
+                Some(json!({ "max_age": max_age, "max_uses": max_uses, "temporary": temporary, "unique": unique })),
             )
             .await?;
             let code = v.get("code").and_then(Value::as_str).unwrap_or_default();

@@ -32,6 +32,7 @@ struct Track {
     ssrc: u32,
     jitter: JitterBuffer,
     decoder: OpusDecoder,
+    pending: std::collections::VecDeque<i16>,
     playing: bool,
     plc_run: u32,
     conceal_left: u16,
@@ -45,6 +46,7 @@ impl Track {
             ssrc,
             jitter: JitterBuffer::new(4, 64),
             decoder: OpusDecoder::new(true).ok()?,
+            pending: Default::default(),
             playing: false,
             plc_run: 0,
             conceal_left: 0,
@@ -58,6 +60,7 @@ impl Track {
         self.stats.ssrc = ssrc;
         self.stats.resets += 1;
         self.jitter.reset();
+        self.pending.clear();
         if let Ok(d) = OpusDecoder::new(true) {
             self.decoder = d;
         }
@@ -85,7 +88,23 @@ impl Track {
         }
     }
 
+    // Opus packets may span a fraction or several of our 20 ms stereo ticks.
     fn next_frame(&mut self) -> Option<Vec<i16>> {
+        const TICK: usize = FRAME_SAMPLES * 2;
+        while self.pending.len() < TICK {
+            let Some(pcm) = self.next_packet() else { break };
+            if pcm.is_empty() { break; }
+            if self.pending.is_empty() && pcm.len() == TICK { return Some(pcm); }
+            self.pending.extend(pcm);
+        }
+        if self.pending.is_empty() { return None; }
+        let n = self.pending.len().min(TICK);
+        let mut frame: Vec<_> = self.pending.drain(..n).collect();
+        frame.resize(TICK, 0);
+        Some(frame)
+    }
+
+    fn next_packet(&mut self) -> Option<Vec<i16>> {
         if self.conceal_left > 0 {
             self.conceal_left -= 1;
             return if self.conceal_left == 0 { self.recover() } else { self.conceal() };
@@ -234,6 +253,31 @@ mod tests {
 
     fn energy(f: &[f32]) -> f32 {
         f.iter().map(|s| s * s).sum()
+    }
+
+    #[test]
+    fn variable_packets_keep_all_stereo_samples() {
+        use audiopus::{Application, Channels, SampleRate, coder::Encoder};
+        for ms in [10usize, 20, 40, 60] {
+            let enc = Encoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio).unwrap();
+            let mut reference = OpusDecoder::new(true).unwrap();
+            let mut expected = Vec::new();
+            let mut t = Track::new(1).unwrap();
+            let samples = ms * 48;
+            for seq in 0..6u16 {
+                let mut payload = vec![0; 4096];
+                let pcm: Vec<_> = tone(440., 12000.).into_iter().cycle().take(samples * 2).collect();
+                let n = enc.encode(&pcm, &mut payload).unwrap();
+                payload.truncate(n);
+                expected.extend(reference.decode(Some(&payload)).unwrap());
+                assert!(t.jitter.push(JitterPacket { sequence: seq, timestamp: seq as u32 * samples as u32, marker: false, payload }));
+            }
+            for chunk in expected.chunks_exact(FRAME_SAMPLES * 2) {
+                assert_eq!(t.next_frame().unwrap(), chunk);
+            }
+            assert_eq!(t.stats.decoded, 6);
+            assert!(t.pending.is_empty());
+        }
     }
 
     #[test]

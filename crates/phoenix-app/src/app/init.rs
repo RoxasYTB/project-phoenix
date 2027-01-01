@@ -88,10 +88,14 @@ pub(super) fn wire(
     if !crate::paths::is_sandboxed() {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
-            let _ = this.update(cx, |this, cx| {
-                let include_beta = this.prefs.local.beta_channel;
-                crate::updater::spawn_check(include_beta, cx);
-            });
+            loop {
+                if this.update(cx, |this, cx| {
+                    crate::updater::spawn_check(this.prefs.local.beta_channel, cx);
+                }).is_err() || !crate::updater::automatic_windows_updates() {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_secs(3600)).await;
+            }
         })
         .detach();
         crate::local_update::spawn(cx);

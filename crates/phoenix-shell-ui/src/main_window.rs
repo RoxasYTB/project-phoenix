@@ -30,6 +30,9 @@ fn below_notice(el: AnyElement, grow: bool, notice_h: Option<Pixels>) -> AnyElem
 }
 
 pub fn render<H: ShellHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
+    if window.is_fullscreen() && host.call_view_active() && !host.call_popout_open() {
+        return div().size_full().flex().child(host.shell_regions(cx).pane).into_any_element();
+    }
     let title = host.shell_title(window, cx);
     let Regions { rail, sidebar, pane } = host.shell_regions(cx);
     let notice = host.shell_notice(cx);

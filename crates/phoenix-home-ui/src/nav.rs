@@ -9,6 +9,9 @@ use crate::{
 impl NavState {
     pub fn open_overlay(&mut self, ov: Overlay) {
         self.guild_menu = false;
+        self.member_page = 0;
+        self.member_search = None;
+        self.member_search_sub = None;
         self.invite_friend_search = None;
         self.invite_friend_search_sub = None;
         self.overlay = Some(ov);
@@ -16,6 +19,9 @@ impl NavState {
 
     pub fn clear_overlay(&mut self) {
         self.overlay = None;
+        self.member_page = 0;
+        self.member_search = None;
+        self.member_search_sub = None;
         self.invite_friend_search = None;
         self.invite_friend_search_sub = None;
         self.invite_input = None;

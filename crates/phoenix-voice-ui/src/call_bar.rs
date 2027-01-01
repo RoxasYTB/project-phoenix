@@ -25,7 +25,7 @@ pub fn bottom_controls<H: AppHost>(app: &H, level: Collapse, fullscreen: bool, s
     let more_open = app.call_tray_open(true);
     let (hangup_disconnects, hangup_icon, hangup_label) = (app.call_hangup_disconnects(), app.call_hangup_icon(), app.call_hangup_label());
     let hangup_fg = t(idx::CONTROL_CRITICAL_PRIMARY_TEXT_DEFAULT);
-    let screen_look = if live { Look::Green } else { Look::Dark };
+    let screen_look = if live { Look::Red } else { Look::Dark };
     let cam_look = if video { Look::Green } else { Look::Dark };
     div()
         .h(z(49.))
@@ -95,7 +95,11 @@ pub fn bottom_controls<H: AppHost>(app: &H, level: Collapse, fullscreen: bool, s
                                 .relative()
                                 .child(center_button_full(
                                     "call-screen",
-                                    anim("call-screen", phoenix_theme::icons::lottie_icons::Lottie::Stream, live, icon_color(screen_look), glyph("icons/voice/screen.svg", 20., icon_color(screen_look))),
+                                    if live {
+                                        glyph(phoenix_theme::icons::path("voice/screen-x"), 20., icon_color(screen_look)).into_any_element()
+                                    } else {
+                                        anim("call-screen", phoenix_theme::icons::lottie_icons::Lottie::Stream, false, white, glyph("icons/voice/screen.svg", 20., white))
+                                    },
                                     screen_look,
                                     live,
                                     Some(std::rc::Rc::new(|a: &mut H, _: gpui::Point<gpui::Pixels>, cx: &mut Context<H>| a.toggle_call_tray(false, cx))),

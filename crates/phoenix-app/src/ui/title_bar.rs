@@ -124,8 +124,21 @@ pub fn render(app: &PhoenixApp, window: &gpui::Window, cx: &mut Context<PhoenixA
                     )
                 })
                 .when(crate::updater::available_release().is_some(), |d| {
+                    use crate::updater::UpdateStatus;
+                    let (label, tip) = match crate::updater::status() {
+                        UpdateStatus::Downloading { downloaded, total, .. } if total > 0 => (
+                            Some(format!("{}%", downloaded.saturating_mul(100) / total)),
+                            crate::t!("update.titlebar_tip"),
+                        ),
+                        UpdateStatus::Verifying(_) => (Some("…".to_owned()), crate::t!("update.verifying")),
+                        UpdateStatus::ReadyToRestart { .. } => (Some(crate::t!("update.restart").to_string()), crate::t!("update.ready_restart")),
+                        _ => (None, crate::t!("update.titlebar_tip")),
+                    };
                     d.child(
-                        bar_button_tinted("title-update", Icon::Download, tok(idx::ICON_FEEDBACK_WARNING), crate::t!("update.titlebar_tip"))
+                        div().flex().items_center().gap(z(4.)).text_size(z(12.)).text_color(c(tok(idx::GREEN_300)))
+                            .children(label)
+                            .child(bar_button_tinted("title-update", Icon::Download, tok(idx::GREEN_300), tip))
+                            .id("title-update-action").cursor_pointer()
                             .on_click(cx.listener(|a, _, w, cx| {
                                 if let crate::updater::UpdateStatus::ReadyToRestart { path, .. } = crate::updater::status() {
                                     a.restart_for_update(path, w, cx);
@@ -169,8 +182,8 @@ pub fn login_bar(window: &gpui::Window, cx: &mut Context<PhoenixApp>) -> impl In
 
 fn close_window(a: &mut PhoenixApp, w: &mut gpui::Window, _: &mut Context<PhoenixApp>) {
     a.persist_chat_position();
-    if a.prefs.local.minimize_to_tray && crate::tray::running() && w.window_controls().minimize {
-        w.minimize_window();
+    if a.prefs.local.minimize_to_tray && crate::tray::running() && (cfg!(windows) || w.window_controls().minimize) {
+        crate::hide_main_window(w);
     } else {
         w.remove_window();
     }

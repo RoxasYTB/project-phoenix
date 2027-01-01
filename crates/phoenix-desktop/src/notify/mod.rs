@@ -229,7 +229,7 @@ pub fn build(cache: &Cache, m: &api::Message) -> Option<Toast> {
         body: if ch.flags & content::SPOILER_CHANNEL != 0 { content::spoiler_body(m) } else { content::body(&look, &chan, m)? },
         icon: Some(content::avatar_url(guild, &m.author, member_avatar.as_deref())),
         round: true,
-        target: Target::Channel(chan.id),
+        target: if cfg!(windows) { Target::Message(chan.id, m.id.0) } else { Target::Channel(chan.id) },
     })
 }
 

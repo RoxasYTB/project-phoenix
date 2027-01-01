@@ -1,0 +1,49 @@
+name: Windows EXE
+
+on:
+  push:
+    branches: ['fix/windows-desktop-and-reconnect']
+    tags: ['windows-voice-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'Botsailer/project-phoenix'
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Configure the full build for manually published releases
+        if: github.repository == 'Botsailer/project-phoenix' && startsWith(github.ref, 'refs/tags/windows-voice-')
+        run: |
+          $stamp = git show -s --format=%ct HEAD
+          if ($stamp -notmatch '^[0-9]+$') { throw 'Missing build timestamp' }
+          "PHOENIX_WINDOWS_BUILD=$stamp" >> $env:GITHUB_ENV
+          "PHOENIX_WINDOWS_REPO=$env:GITHUB_REPOSITORY" >> $env:GITHUB_ENV
+      - name: Build Windows x64
+        run: cargo build --release --locked -p phoenix-app --bin discord-phoenix
+      - name: Prepare Windows files without publishing a release
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $name = if ($env:PHOENIX_WINDOWS_BUILD) { "discord-phoenix-full-$env:PHOENIX_WINDOWS_BUILD.exe" } else { "discord-phoenix.exe" }
+          Copy-Item target/release/discord-phoenix.exe "dist/$name"
+          $hash = (Get-FileHash -Algorithm SHA256 "dist/$name").Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: discord-phoenix-${{ github.ref_type == 'tag' && 'full' || 'desktop' }}-windows-x64
+          path: dist/
+          if-no-files-found: error

@@ -210,6 +210,8 @@ pub fn exec_pending() {
     let Some(r) = PENDING.lock().take() else { return };
     let mut cmd = std::process::Command::new(&r.exe);
     cmd.args(&r.args);
+    #[cfg(windows)]
+    cmd.env(crate::updater::RESTART_ENV, std::process::id().to_string());
     if let Some(b) = &r.bounds {
         cmd.env(BOUNDS_ENV, b);
     }

@@ -5,8 +5,9 @@ use phoenix_theme::z;
 
 use crate::call::{set_strip_open, strip_open};
 use crate::call_controls::participants_pill;
+use crate::call_tile::TileBox;
 
-pub type TileRender<'a, H, T> = &'a dyn Fn(&H, &T, f32, f32, f32, f32, &mut Context<H>) -> AnyElement;
+pub type TileRender<'a, H, T> = &'a dyn Fn(&H, &T, TileBox, &mut Context<H>) -> AnyElement;
 
 #[derive(Clone, Copy)]
 pub struct LayerBox {
@@ -52,7 +53,7 @@ pub fn grid_layer<H: 'static, T>(app: &H, tiles: &[T], bx: LayerBox, render: Til
                     .when(g.pad_column, |d| d.px(z(2.)))
                     .when(!g.last_column(i, n), |d| d.mr(z(8.)))
                     .when(!g.last_row(i), |d| d.mb(z(8.)))
-                    .child(render(app, tile, tw, th, tw, fade, cx))
+                    .child(render(app, tile, TileBox { w: tw, h: th, rule_w: tw, fade, toolbar: None }, cx))
             }))
         }))
         .into_any_element()
@@ -66,13 +67,16 @@ pub fn focused_layer<H: 'static, T>(app: &H, tiles: &[T], fi: usize, aspect: f32
     let ft = &tiles[fi];
     let f = cl::focus(gw, gh, aspect, open, rest.len());
     let strip_shown = f.strip.is_some();
+    // Only reserve the part of the bottom toolbar that overlaps the video.
+    let toolbar = Some((f.y + f.h - (gh - 88.)).max(0.));
+    let main = TileBox { w: f.w, h: f.h, rule_w: gw, fade, toolbar };
     div()
         .absolute()
         .top_0()
         .left_0()
         .w(z(gw))
         .h(z(gh))
-        .child(div().absolute().left(z(f.x)).top(z(f.y)).child(render(app, ft, f.w, f.h, gw, fade, cx)))
+        .child(div().absolute().left(z(f.x)).top(z(f.y)).child(render(app, ft, main, cx)))
         .children(f.strip.map(|s| {
             IN_STRIP.with(|c| c.set(true));
             let strip = div()
@@ -87,7 +91,7 @@ pub fn focused_layer<H: 'static, T>(app: &H, tiles: &[T], fi: usize, aspect: f32
                     div()
                         .flex_none()
                         .when(i > 0, |d| d.ml(z(cl::STRIP_GAP)))
-                        .child(render(app, tile, s.tile_w, cl::STRIP_TILE_H, s.rule_w, fade, cx))
+                        .child(render(app, tile, TileBox { w: s.tile_w, h: cl::STRIP_TILE_H, rule_w: s.rule_w, fade, toolbar: None }, cx))
                 }));
             IN_STRIP.with(|c| c.set(false));
             strip

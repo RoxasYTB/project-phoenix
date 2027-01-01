@@ -93,7 +93,7 @@ pub fn render<H: CallRoomHost>(app: &H, window: &mut Window, cx: &mut Context<H>
     if !app.call_view_active() {
         return app.call_lobby(window, cx);
     }
-    if app.call_private_split() {
+    if app.call_private_split() && !window.is_fullscreen() {
         return None;
     }
     let ch_id = app.voice_channel()?;
@@ -114,8 +114,16 @@ pub fn render<H: CallRoomHost>(app: &H, window: &mut Window, cx: &mut Context<H>
 
     let vp = window.viewport_size();
     let side = (if chat_open(ch_id) { CHAT_W } else { 0. }) + (if crate::stage_view::sidebar_open(ch_id) { crate::stage::SIDEBAR_W } else { 0. });
-    let gw = (f32::from(vp.width) / zoom - phoenix_theme::m::SERVER_BAR_W - H::call_sidebar_width() - side).max(100.);
-    let gh = (f32::from(vp.height) / zoom - 32. - if phoenix_theme::frame_borders() { 1. } else { 0. }).max(60.);
+    let (chrome_w, chrome_h) = if window.is_fullscreen() {
+        (0., 0.)
+    } else {
+        (
+            phoenix_theme::m::SERVER_BAR_W + H::call_sidebar_width(),
+            32. + if phoenix_theme::frame_borders() { 1. } else { 0. },
+        )
+    };
+    let gw = (f32::from(vp.width) / zoom - chrome_w - side).max(100.);
+    let gh = (f32::from(vp.height) / zoom - chrome_h).max(60.);
     let focus = match focus() {
         Focus::Grid => None,
         Focus::Tile(u, s) => tiles.iter().position(|t| t.user == u && t.stream == s),
@@ -235,7 +243,7 @@ pub fn render_private<H: CallRoomHost>(app: &H, header: gpui::Div, window: &mut 
             .content_center()
             .justify_center()
             .gap(z(8.))
-            .children(tiles.iter().map(|tile| render_tile(app, tile, tw, th, tw, fade, cx)))
+            .children(tiles.iter().map(|tile| render_tile(app, tile, TileBox { w: tw, h: th, rule_w: tw, fade, toolbar: None }, cx)))
             .into_any_element()
     } else {
         let users: Vec<Id> = app.call_members(ch).to_vec();
@@ -379,7 +387,8 @@ pub fn tile_background<H: CallRoomHost>(app: &H, user: Id, cx: &mut Context<H>) 
     }
 }
 
-fn render_tile<H: CallRoomHost>(app: &H, tile: &Tile, w: f32, h: f32, rule_w: f32, fade: f32, cx: &mut Context<H>) -> AnyElement {
+fn render_tile<H: CallRoomHost>(app: &H, tile: &Tile, bx: TileBox, cx: &mut Context<H>) -> AnyElement {
+    let TileBox { w, h, rule_w, .. } = bx;
     if tile.invite {
         return crate::call_header::solo_tile(w, h, H::call_choose_activity, cx);
     }
@@ -390,7 +399,7 @@ fn render_tile<H: CallRoomHost>(app: &H, tile: &Tile, w: f32, h: f32, rule_w: f3
     DRAWN.with(|d| d.borrow_mut().push((tile.user, tile.stream, w, h)));
     let head = TileHead { user: tile.user, stream: tile.stream, me, name: voice_user_name(app, tile.user), guild: app.selected_guild() };
     let body = if tile.stream { TileBody::Stream(stream_tile(app, tile.user, me, cx)) } else { TileBody::User(user_tile(app, tile.user, me, (w, h, rule_w), cx)) };
-    crate::call_tile::tile(head, body, TileBox { w, h, rule_w, fade }, cx)
+    crate::call_tile::tile(head, body, bx, cx)
 }
 
 fn stream_tile<H: CallRoomHost>(app: &H, owner: Id, me: bool, cx: &mut Context<H>) -> StreamTile {

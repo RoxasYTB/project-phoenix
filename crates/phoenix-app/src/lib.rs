@@ -75,6 +75,9 @@ pub mod tts;
 pub mod tray;
 #[cfg(not(target_os = "linux"))]
 pub mod tray {
+    #[cfg(windows)]
+    pub use phoenix_desktop::windows_tray::running;
+    #[cfg(not(windows))]
     pub fn running() -> bool {
         false
     }
@@ -133,6 +136,16 @@ fn init_base(cx: &mut App) {
     theme::hot::watch(cx);
 }
 
+fn hide_main_window(w: &mut gpui::Window) {
+    #[cfg(windows)]
+    {
+        voice::soundboard::clear_cache();
+        phoenix_desktop::windows_tray::hide(w);
+    }
+    #[cfg(not(windows))]
+    w.minimize_window();
+}
+
 pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Option<gpui::AnyWindowHandle> {
     tray::spawn(cx);
     notifications::spawn(cx);
@@ -144,6 +157,8 @@ pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Opt
         let view = cx.new(|cx| app::PhoenixApp::new(backend, window, cx));
         perf::span("app_view_built", t0);
         tray::set_target(cx, view.downgrade());
+        #[cfg(windows)]
+        phoenix_desktop::windows_tray::bind(cx, window, view.downgrade());
         deeplink::set_target(view.downgrade(), cx);
         streamer::watch(view.downgrade(), cx);
         ui::device_suggest::watch(view.downgrade(), cx);
@@ -153,9 +168,9 @@ pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Opt
             if let Some(view) = weak.upgrade() {
                 view.update(cx, |app, _| app.persist_chat_position());
             }
-            let hide = tray::running() && w.window_controls().minimize && weak.upgrade().is_some_and(|v| v.read(cx).prefs.local.minimize_to_tray);
+            let hide = tray::running() && (cfg!(windows) || w.window_controls().minimize) && weak.upgrade().is_some_and(|v| v.read(cx).prefs.local.minimize_to_tray);
             if hide {
-                w.minimize_window();
+                hide_main_window(w);
             }
             !hide
         });

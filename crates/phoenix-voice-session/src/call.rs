@@ -377,9 +377,9 @@ pub fn in_call() -> bool {
 }
 
 pub fn camera_preview() -> Option<phoenix_voice::media::VideoFrame> {
-    let st = manager().state.lock();
+    let st = manager().state.try_lock()?;
     let cam = st.camera.as_ref()?;
-    cam.preview.lock().ok()?.clone()
+    cam.preview.try_lock().ok()?.clone()
 }
 
 pub fn camera_active() -> bool {
@@ -658,6 +658,15 @@ impl VoiceManager {
             return Ok(());
         };
         let guild = cache.channel(Snowflake(ch)).and_then(|c| c.guild_id).map(|g| g.0);
+        // A restored roster entry is not a live local voice connection.
+        // Queue a leave before rejoining so the gateway sends a fresh endpoint.
+        let listed = guild.is_some() && cache.current_user().is_some_and(|me| {
+            cache.voice_states(guild.map(Snowflake)).iter()
+                .any(|v| v.user_id == me.id && v.channel_id == Some(Snowflake(ch)))
+        });
+        if listed && phoenix_api::gateway::voice_allowed(phoenix_api::rest::guard::automation_session(), Some(Snowflake(ch))) {
+            gw.update_voice_state(guild.map(Snowflake), None, st.muted, st.deafened).map_err(|e| e.to_string())?;
+        }
         begin_join(&mut st, Some(Target { guild, channel: ch }));
         gw.update_voice_state(guild.map(Snowflake), Some(Snowflake(ch)), st.muted, st.deafened).map_err(|e| e.to_string())?;
         ui(emit, VoiceUiEvent::Status(VoiceStatus::AwaitingEndpoint));
@@ -1175,15 +1184,10 @@ fn update_own_stream(st: &mut State, resolution: u32, fps: u32, sound: bool) {
             source_resolution: resolution == 0,
         });
     }
-    if sound && o.sound.is_none() {
+    if sound {
         o.sound = Some(o.sound_source.clone());
-        if o.capture.is_some()
-            && let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone())
-        {
-            match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
-                Ok(s) => o.soundshare = Some(s),
-                Err(e) => tracing::warn!("stream audio unavailable: {e}"),
-            }
+        if o.capture.is_some() {
+            ensure_stream_audio(o);
         }
     } else if !sound && o.sound.is_some() {
         o.sound = None;
@@ -1348,8 +1352,22 @@ async fn own_stream_events(generation: u64, key: String, mut events: mpsc::Unbou
     }
 }
 
+fn ensure_stream_audio(o: &mut OwnStream) {
+    if o.soundshare.as_ref().is_some_and(|s| !s.finished()) {
+        return;
+    }
+    if let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone()) {
+        match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
+            Ok(s) => o.soundshare = Some(s),
+            Err(e) => tracing::warn!("stream audio unavailable: {e}"),
+        }
+    }
+}
+
 fn start_capture(st: &mut State) {
     let Some(o) = st.own.as_mut() else { return };
+    // A replacement stream connection gets a new audio sender even if video is running.
+    ensure_stream_audio(o);
     if o.capture.is_some() {
         return;
     }
@@ -1359,12 +1377,6 @@ fn start_capture(st: &mut State) {
     let bitrate = super::stream::bitrate(o.resolution, fps);
     conn.video(phoenix_voice::connection::VideoOut::Start { width: w, height: h, fps, bitrate });
     let sink = conn.clone();
-    if let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone()) {
-        match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
-            Ok(s) => o.soundshare = Some(s),
-            Err(e) => tracing::warn!("stream audio unavailable: {e}"),
-        }
-    }
     match phoenix_voice::media::camera::Camera::start_with(input, w, h, fps, bitrate, false, move |e| sink.video(phoenix_voice::connection::VideoOut::Frame(e))) {
         Ok(c) => {
             conn.forward_keyframe_requests(c.keyframe_flag());
@@ -2066,6 +2078,17 @@ mod voice_state_tests {
         s.drop_conn(true);
         s.retry_fires();
         assert_eq!(s.live, live(100, "me", "tok-a"));
+    }
+
+    #[test]
+    fn reconnect_after_restart_ignores_old_leave_and_accepts_fresh_endpoint() {
+        let mut s = Sim::default();
+        s.join(A);
+        s.state(true, "old", A.guild, None);
+        s.server(A.guild, "fresh");
+        assert!(s.live.is_none());
+        s.state(true, "new", A.guild, Some(A.channel));
+        assert_eq!(s.live, live(A.channel, "new", "fresh"));
     }
 
     #[test]

@@ -33,6 +33,7 @@ pub trait SidebarHost: RailHost + phoenix_shop_ui::host::QuestHost {
     fn community_open(&self, cx: &App) -> bool;
     fn open_guide(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_events(&mut self, guild: Id, cx: &mut Context<Self>);
+    fn open_members(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_community(&mut self, guild: Id, cx: &mut Context<Self>);
     fn quest_probe() -> AnyElement {
         phoenix_shop_ui::quest_bar::host_probe()
@@ -370,7 +371,16 @@ pub fn guild_top<H: SidebarHost>(app: &H, entity: Entity<H>, cx: &App) -> impl I
                     .child(item("g-browse", "channel-browse", label, page_on)),
             )
         })
-        .when(member_safety, |d| d.child(item("g-members", "members", phoenix_i18n::t!("guild.top.members"), false)))
+        .when(member_safety, |d| {
+            let ent = entity.clone();
+            d.child(div().id("g-members-open")
+                .on_click(move |_, _, cx| ent.update(cx, |a, cx| {
+                    if let Some(g) = a.selected_guild() {
+                        a.open_members(g, cx);
+                    }
+                }))
+                .child(item("g-members", "members", phoenix_i18n::t!("guild.top.members"), false)))
+        })
         .child(
             div()
                 .id("g-boosts-open")

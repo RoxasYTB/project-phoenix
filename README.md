@@ -14,10 +14,10 @@
   <a href="https://github.com/RoxasYTB/project-phoenix/releases"><img src="https://img.shields.io/github/v/release/RoxasYTB/project-phoenix?include_prereleases&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue" alt="License: Apache-2.0 OR MIT">
   <img src="https://img.shields.io/badge/status-beta-orange" alt="Status: beta">
-  <a href="https://discord.gg/uF3wtckHkN"><img src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Join the community on Discord"></a>
+  <a href="https://discord.com/invite/uF3wtckHkN"><img src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Join the community on Discord"></a>
 </p>
 
-<p align="center"><b><a href="https://discord.gg/uF3wtckHkN">Join the community on Discord</a></b></p>
+<p align="center"><b><a href="https://discord.com/invite/uF3wtckHkN">Join the community on Discord</a></b></p>
 
 > [!WARNING]
 > **Discord Phoenix is not affiliated with, endorsed by, or sponsored by Discord Inc.**
@@ -42,7 +42,7 @@ as a native application with the goals of:
 
 ## Status
 
-Public beta. Prebuilt previews are on the [releases page](https://github.com/RoxasYTB/project-phoenix/releases). The code has been split into feature crates; the split changes nothing visible. Screens were compared side by side with the official 2026 client
+Public beta. Prebuilt previews are on the [releases page](https://github.com/Botsailer/project-phoenix/releases). The code has been split into feature crates; the split changes nothing visible. Screens were compared side by side with the official 2026 client
 (same size, same zoom, same account) and measured values come from the client's own CSS. Since December 2026 the focus is on stability,
 missing features and performance rather than pixel-level differences. The parity
 tables in [`docs/parity/`](docs/parity) track about 1,950 checked items.
@@ -195,7 +195,7 @@ Reproduce with `scripts/bench/run.sh`.
 ## Installing
 
 Prebuilt beta builds for Linux (AppImage, `.deb`, tarball), Windows and macOS are attached to
-[releases](https://github.com/RoxasYTB/project-phoenix/releases). macOS builds are not notarized:
+[releases](https://github.com/Botsailer/project-phoenix/releases). macOS builds are not notarized:
 right-click the app and choose **Open** the first time.
 
 ## Building from source
@@ -264,7 +264,7 @@ The local MCP server that lets AI agents drive the client is off by default, see
 
 ## Contributing
 
-Questions, help and news are on the [project Discord server](https://discord.gg/uF3wtckHkN). Bugs are tracked only through GitHub issues.
+Questions, help and news are on the [project Discord server](https://discord.com/invite/uF3wtckHkN). Bugs are tracked only through GitHub issues.
 
 Found a bug? Read [how to report it](docs/REPORTING_BUGS.md) ([en français](docs/SIGNALER_UN_BUG.md)): version, debug info, logs and screenshots, and what never to post.
 

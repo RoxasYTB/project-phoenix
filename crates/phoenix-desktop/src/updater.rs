@@ -13,6 +13,24 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+#[cfg(windows)]
+mod windows_feed;
+
+pub fn automatic_windows_updates() -> bool {
+    #[cfg(windows)]
+    return windows_feed::feed().is_some();
+    #[cfg(not(windows))]
+    false
+}
+
+fn releases_url() -> String {
+    #[cfg(windows)]
+    if let Some((repo, _)) = windows_feed::feed() {
+        return format!("https://api.github.com/repos/{repo}/releases");
+    }
+    RELEASES_API_URL.into()
+}
+
 pub const RELEASES_API_URL: &str = "https://api.github.com/repos/RoxasYTB/project-phoenix/releases";
 pub const RELEASES_PAGE_URL: &str = "https://github.com/RoxasYTB/project-phoenix/releases";
 
@@ -397,7 +415,7 @@ pub fn check_now(include_beta: bool, on_change: Arc<dyn Fn() + Send + Sync>) {
     if MOCKED.load(AtomicOrdering::Relaxed) || check_disabled(std::env::var_os("PHX_NO_UPDATE_CHECK")) {
         return;
     }
-    if matches!(status(), UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Verifying(_)) {
+    if restart_ready() || matches!(status(), UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Verifying(_)) {
         return;
     }
     set_status(UpdateStatus::Checking, &*on_change);
@@ -405,7 +423,7 @@ pub fn check_now(include_beta: bool, on_change: Arc<dyn Fn() + Send + Sync>) {
         let res = phoenix_base::net::block_on(async move {
             let client = http_client()?;
             let resp = client
-                .get(RELEASES_API_URL)
+                .get(releases_url())
                 .header("Accept", "application/vnd.github+json")
                 .send()
                 .await
@@ -417,6 +435,15 @@ pub fn check_now(include_beta: bool, on_change: Arc<dyn Fn() + Send + Sync>) {
         });
         match res {
             Ok(body) => {
+                #[cfg(windows)]
+                if let Some((repo, build)) = windows_feed::feed() {
+                    match windows_feed::latest(&body, repo, build) {
+                        Ok(Some(info)) => download_and_install(info, on_change),
+                        Ok(None) => set_status(UpdateStatus::UpToDate, &*on_change),
+                        Err(e) => set_status(UpdateStatus::Error(e), &*on_change),
+                    }
+                    return;
+                }
                 let current = SemVer::current();
                 let platform = Platform::current();
                 match parse_releases_json(&body, &current, include_beta, platform) {
@@ -482,6 +509,18 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
         let on_c = on_change.clone();
         let rel = release.clone();
         let res: Result<PathBuf, String> = phoenix_base::net::block_on(async move {
+            #[cfg(windows)]
+            let stage = if automatic_windows_updates() {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                Some(tempfile::Builder::new().prefix(".phoenix-update-")
+                    .tempdir_in(exe.parent().ok_or("missing executable directory")?).map_err(|e| e.to_string())?)
+            } else { None };
+            #[cfg(windows)]
+            let dir = match &stage {
+                Some(d) => d.path().to_owned(),
+                None => updates_dir()?,
+            };
+            #[cfg(not(windows))]
             let dir = updates_dir()?;
             let part_path = dir.join(format!("{}.part", asset.name));
             let final_path = dir.join(&asset.name);
@@ -512,10 +551,13 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
             let mut file = std::fs::File::create(&part_path).map_err(|e| e.to_string())?;
             let mut downloaded: u64 = 0;
             let mut last_reported: u64 = 0;
-            let mut all_bytes = Vec::with_capacity(total.min(128 * 1024 * 1024) as usize);
+            let mut digest = Sha256::new();
             while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+                if automatic_windows_updates() && downloaded + chunk.len() as u64 > asset.size {
+                    return Err("Unexpected update size".into());
+                }
                 file.write_all(&chunk).map_err(|e| e.to_string())?;
-                all_bytes.extend_from_slice(&chunk);
+                digest.update(&chunk);
                 downloaded += chunk.len() as u64;
                 if downloaded - last_reported >= 128 * 1024 || downloaded == total {
                     last_reported = downloaded;
@@ -526,18 +568,32 @@ pub fn download_and_install(release: ReleaseInfo, on_change: Arc<dyn Fn() + Send
             drop(file);
 
             set_status(UpdateStatus::Verifying(rel), &*on_c);
-            if !verify_sha256(&all_bytes, &expected) {
+            let checksum: String = digest.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if checksum != expected || (automatic_windows_updates() && downloaded != asset.size) {
                 let _ = std::fs::remove_file(&part_path);
                 return Err("SHA256 checksum mismatch".to_owned());
             }
 
+            #[cfg(windows)]
+            if stage.is_some() {
+                let result = windows_feed::install(&part_path);
+                if result.is_err() && part_path.with_extension("previous").exists() {
+                    // Preserve the backup if even rollback was blocked by the filesystem.
+                    if let Some(dir) = stage {
+                        tracing::error!(backup = ?dir.keep(), "Phoenix update rollback needs recovery");
+                    }
+                }
+                return result;
+            }
             std::fs::rename(&part_path, &final_path).map_err(|e| e.to_string())?;
             Ok(final_path)
         });
 
         match res {
             Ok(path) => {
-                if let Some(replaced) = try_atomic_replace_appimage(&path) {
+                if automatic_windows_updates() {
+                    set_status(UpdateStatus::ReadyToRestart { release, path }, &*on_change);
+                } else if let Some(replaced) = try_atomic_replace_appimage(&path) {
                     set_status(UpdateStatus::ReadyToRestart { release, path: replaced }, &*on_change);
                 } else {
                     open_path_in_os(&path);
@@ -562,6 +618,20 @@ pub fn wait_for_restarted_instance() -> bool {
     true
 }
 
+#[cfg(windows)]
+fn process_alive(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    // SAFETY: the process handle is used only for a non-blocking wait, then closed once.
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return false };
+        let running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+        let _ = CloseHandle(handle);
+        running
+    }
+}
+
+#[cfg(not(windows))]
 fn process_alive(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().as_deref().and_then(stat_state).is_some_and(|c| c != 'Z' && c != 'X')
 }
@@ -640,7 +710,7 @@ pub fn spawn_changelog<T: 'static>(cx: &mut gpui::Context<T>) {
     let (tx, rx) = futures::channel::oneshot::channel::<Changelog>();
     std::thread::spawn(move || {
         let res = phoenix_base::net::block_on(async {
-            let resp = http_client()?.get(RELEASES_API_URL).header("Accept", "application/vnd.github+json").send().await.map_err(|e| e.to_string())?;
+            let resp = http_client()?.get(releases_url()).header("Accept", "application/vnd.github+json").send().await.map_err(|e| e.to_string())?;
             if !resp.status().is_success() {
                 return Err(format!("HTTP {}", resp.status().as_u16()));
             }

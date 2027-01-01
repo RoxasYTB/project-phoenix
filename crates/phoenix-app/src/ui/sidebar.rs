@@ -209,6 +209,10 @@ impl phoenix_nav_ui::sidebar_view::SidebarHost for PhoenixApp {
         crate::ui::events::open(self, guild, cx)
     }
 
+    fn open_members(&mut self, guild: Id, cx: &mut Context<Self>) {
+        self.show_overlay(crate::ui::home::data::Overlay::Members(guild), cx);
+    }
+
     fn open_community(&mut self, guild: Id, cx: &mut Context<Self>) {
         crate::ui::community::open(self, guild, cx)
     }
@@ -276,6 +280,15 @@ impl phoenix_nav_ui::sidebar_list::SidebarListHost for PhoenixApp {
 
     fn collapsed_voice_list(&self, users: &[Id]) -> AnyElement {
         crate::ui::voice_row::collapsed_list(self, users)
+    }
+
+    fn move_voice_user(&mut self, guild: Id, user: Id, target: Id, cx: &mut Context<Self>) {
+        if user == self.me.id {
+            self.join_voice(Some(target), cx);
+        } else {
+            let op = phoenix_api::rest::members::VoiceMod::Move(Some(crate::discord_backend::convert::sf(target)));
+            crate::actions::user::voice_moderate(self, guild, user, op, cx);
+        }
     }
 
     fn voice_user_row(&self, entity: &Entity<Self>, user: Id) -> AnyElement {

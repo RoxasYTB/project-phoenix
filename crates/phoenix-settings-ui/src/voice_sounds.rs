@@ -15,7 +15,7 @@ use phoenix_voice_session::prefs::{prefs, update};
 use crate::dropdown::{dropdown, dropdown_with};
 use crate::slider::{OnSlide, slider};
 use crate::voice_page::VoicePageHost;
-use crate::voice_video::cameras;
+use crate::voice_page::camera_names;
 
 pub struct SoundCatalog<'a> {
     pub defaults: &'a [SoundboardSound],
@@ -167,7 +167,7 @@ fn entrance_sound_fields<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> Div 
 }
 
 pub fn camera_select<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
-    let cams = cameras();
+    let cams = camera_names();
     let picked = prefs().lock().camera_device.clone();
     let cur = picked_camera(&cams, picked.as_deref()).unwrap_or(0);
     let opts: Vec<SharedString> =

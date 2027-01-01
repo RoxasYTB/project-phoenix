@@ -22,6 +22,8 @@ fn decoded() -> &'static Mutex<HashMap<Id, Arc<Pcm>>> {
     C.get_or_init(Default::default)
 }
 
+pub fn clear_cache() { decoded().lock().clear(); }
+
 pub fn stop_all() {
     crate::ui::voice_effects::clear();
     stop_playing();
@@ -47,10 +49,13 @@ pub fn load(id: Id) -> Option<Arc<Pcm>> {
     }
     let p = Arc::new(decode(&download(id)?)?);
     let mut cache = decoded().lock();
-    if cache.len() >= 64
-        && let Some(&old) = cache.keys().next()
-    {
-        cache.remove(&old);
+    const MAX_SAMPLES: usize = 16 * 1024 * 1024 / size_of::<f32>();
+    if p.samples.capacity() > MAX_SAMPLES { return Some(p); }
+    cache.remove(&id);
+    let mut used = cache.values().map(|x| x.samples.capacity()).sum::<usize>();
+    while cache.len() >= 64 || used + p.samples.capacity() > MAX_SAMPLES {
+        let Some(&old) = cache.keys().next() else { break };
+        if let Some(x) = cache.remove(&old) { used -= x.samples.capacity(); }
     }
     cache.insert(id, p.clone());
     Some(p)

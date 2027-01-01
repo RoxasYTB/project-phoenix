@@ -41,7 +41,12 @@ fn set_process_app_id() {
 pub fn show(t: &super::Toast) {
     use tauri_winrt_notification::{IconCrop, Toast};
     let avatar = t.icon.as_deref().and_then(avatar_file);
-    let mut toast = Toast::new(APP_USER_MODEL_ID).title(&t.title).text1(&t.body).sound(None);
+    let target = t.target;
+    let mut toast = Toast::new(APP_USER_MODEL_ID).title(&t.title).text1(&t.body).sound(None)
+        .on_activated(move |_| {
+            crate::windows_tray::notification(target);
+            Ok(())
+        });
     if let Some(path) = &avatar {
         toast = toast.icon(path, if t.round { IconCrop::Circular } else { IconCrop::Square }, "");
     }

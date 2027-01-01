@@ -21,5 +21,7 @@ pub mod streamer;
 pub mod tray;
 pub mod tts;
 pub mod updater;
+#[cfg(windows)]
+pub mod windows_tray;
 
 pub const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../packaging/icons/discord-phoenix.png");

@@ -151,7 +151,7 @@ pub enum NavRequest {
     FetchMemberVerification(Id),
     SubmitMemberVerification { guild: Id, version: String, rules: Vec<String> },
     JoinGuild(Id),
-    CreateInvite(Id),
+    CreateInvite { channel: Id, max_age: u32, max_uses: u32, temporary: bool, unique: bool },
     LeaveGuild { guild: Id, lurking: bool },
     Relationship { user: Id, action: RelAction },
     FetchRelationships,

@@ -20,5 +20,9 @@ pub trait DesktopHost: Sized + 'static {
     fn tray_state(&self) -> crate::tray::TrayState;
     #[cfg(target_os = "linux")]
     fn tray_command(&mut self, cmd: crate::tray::Cmd, cx: &mut Context<Self>);
+    #[cfg(windows)]
+    fn tray_voice(&self) -> crate::windows_tray::Voice;
+    #[cfg(windows)]
+    fn tray_action(&mut self, action: crate::windows_tray::VoiceAction, cx: &mut Context<Self>);
     fn quit(cx: &mut App);
 }

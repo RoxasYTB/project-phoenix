@@ -30,8 +30,39 @@ pub fn host() -> cpal::Host {
     cpal::default_host()
 }
 
+fn usable_or_direct<D, E: std::fmt::Display>(dev: D, probe: impl FnOnce(&D) -> std::result::Result<(), E>, direct: impl FnOnce() -> Option<D>) -> D {
+    let Err(e) = probe(&dev) else { return dev };
+    let found = direct();
+    tracing::warn!(error = %e, direct = found.is_some(), "default audio device unavailable, opening its endpoint directly");
+    found.unwrap_or(dev)
+}
+
+fn default_endpoint(host: &cpal::Host, input: bool) -> Option<Device> {
+    if input { host.default_input_device() } else { host.default_output_device() }
+}
+
+fn direct_endpoint(host: &cpal::Host, input: bool) -> Option<Device> {
+    let id = default_endpoint(host, input)?.id().ok()?;
+    let same = |d: &Device| d.id().is_ok_and(|x| x == id);
+    if input { host.input_devices().ok()?.find(same) } else { host.output_devices().ok()?.find(same) }
+}
+
+pub(crate) fn default_device(input: bool) -> Option<Device> {
+    let host = host();
+    let dev = default_endpoint(&host, input)?;
+    if !cfg!(windows) {
+        return Some(dev);
+    }
+    let probe = |d: &Device| if input { d.default_input_config() } else { d.default_output_config() }.map(drop);
+    Some(usable_or_direct(dev, probe, || direct_endpoint(&host, input)))
+}
+
+fn on_own_thread<T: Default + Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new().name(name.into()).spawn(f).ok().and_then(|t| t.join().ok()).unwrap_or_default()
+}
+
 pub fn input_devices() -> Vec<String> {
-    listed_inputs(crate::capture_guard::input_route(), list_input_devices)
+    listed_inputs(crate::capture_guard::input_route(), || on_own_thread("phoenix-audio-inputs", list_input_devices))
 }
 
 fn listed_inputs(route: crate::capture_guard::InputRoute, list: impl FnOnce() -> Vec<String>) -> Vec<String> {
@@ -52,6 +83,10 @@ fn list_input_devices() -> Vec<String> {
 }
 
 pub fn output_devices() -> Vec<String> {
+    on_own_thread("phoenix-audio-outputs", list_output_devices)
+}
+
+fn list_output_devices() -> Vec<String> {
     if let Some(v) = super::pulse::devices(false).filter(|v| !v.is_empty()) {
         return v.into_iter().map(|d| d.description).collect();
     }
@@ -74,11 +109,11 @@ fn find_device(input: bool, name: Option<&str>) -> Option<Device> {
         }
         if let Some(node) = super::pulse::node_for(input, name) {
             super::pulse::route_own_streams(input, node);
-            return if input { host.default_input_device() } else { host.default_output_device() };
+            return default_device(input);
         }
         tracing::warn!(device = name, "audio device not found, using default");
     }
-    if input { host.default_input_device() } else { host.default_output_device() }
+    default_device(input)
 }
 
 fn pick_config(dev: &Device, input: bool) -> Option<SupportedStreamConfig> {
@@ -163,6 +198,7 @@ impl AudioEngine {
         let bypass = input.as_deref() == Some(SYNTHETIC_INPUT);
 
         let mut threads = Vec::new();
+        let (format_tx, format_rx) = std_mpsc::channel();
         let oq = out_queue.clone();
         let output_name = output.clone();
         threads.push(
@@ -179,10 +215,37 @@ impl AudioEngine {
                     } else {
                         open_input(input.as_deref(), cap_tx).unzip()
                     };
-                    let (ostream, ofmt) = open_output(output.as_deref(), oq).unzip();
-                    let _ = ready_tx.send((ifmt, ofmt));
-                    let _keep = (istream, ostream);
-                    let _ = io_stop_rx.recv();
+                    let _input = istream;
+                    let mut output_stream = None;
+                    let mut health = Arc::new(OutputHealth::default());
+                    let mut failures = 0;
+                    let mut ready = Some(ready_tx);
+                    loop {
+                        if output_stream.is_none() {
+                            health = Arc::new(OutputHealth::default());
+                            lock(&oq).clear();
+                            let (stream, fmt) = try_output(output.as_deref(), &oq, &health).unzip();
+                            output_stream = stream;
+                            if let Some(tx) = ready.take() {
+                                if tx.send((ifmt, fmt)).is_err() { break; }
+                            }
+                            if format_tx.send(fmt).is_err() { break; }
+                            if let Some((rate, channels)) = fmt {
+                                tracing::info!(rate, channels, "voice playback started");
+                                failures = 0;
+                            } else {
+                                failures += 1;
+                                if failures == 1 { tracing::warn!("Voice output unavailable, retrying"); }
+                            }
+                        }
+                        let delay = if failures > 3 { Duration::from_secs(3) } else { REOPEN_DELAY };
+                        if !matches!(io_stop_rx.recv_timeout(delay), Err(std_mpsc::RecvTimeoutError::Timeout)) { break; }
+                        if output_stream.is_some() && health.needs_restart() {
+                            tracing::warn!("Voice output interrupted, reopening speakers");
+                            output_stream = None;
+                            let _ = format_tx.send(None);
+                        }
+                    }
                     tone_stop.store(true, Ordering::Relaxed);
                 })
                 .map_err(Error::Io)?,
@@ -205,18 +268,16 @@ impl AudioEngine {
             tracing::warn!("no microphone: voice will be receive-only");
             control.set_input_detected(Some(false));
         }
-        if let Some((rate, ch)) = ofmt {
+        {
             let control = control.clone();
             let stop = stop.clone();
             let mixer = mixer.clone();
             threads.push(
                 std::thread::Builder::new()
                     .name("phoenix-audio-mix".into())
-                    .spawn(move || mix_loop(control, stop, mixer, out_queue, rate, ch, tap))
+                    .spawn(move || mix_loop(control, stop, mixer, out_queue, format_rx, tap))
                     .map_err(Error::Io)?,
             );
-        } else {
-            tracing::warn!("no output device: incoming audio is discarded");
         }
         Ok(Self { stop, io_stop: Some(io_stop_tx), threads, sink: PlaybackSink { mixer } })
     }
@@ -307,7 +368,7 @@ pub(crate) fn open_input(name: Option<&str>, tx: std_mpsc::Sender<Vec<f32>>) -> 
     }
     std::thread::sleep(REOPEN_DELAY);
     tracing::info!("retrying the microphone on the default input");
-    build_input(&host().default_input_device()?, tx)
+    build_input(&default_device(true)?, tx)
 }
 
 fn build_input(dev: &Device, tx: std_mpsc::Sender<Vec<f32>>) -> Option<(InputStream, (u32, usize))> {
@@ -341,8 +402,8 @@ fn build_input(dev: &Device, tx: std_mpsc::Sender<Vec<f32>>) -> Option<(InputStr
 }
 
 pub fn open_loopback(tx: std_mpsc::Sender<Vec<f32>>) -> Option<(Stream, u32)> {
-    let dev = host().default_output_device()?;
-    let sc = dev.default_output_config().ok()?;
+    let dev = default_device(false)?;
+    let sc = dev.default_output_config().map_err(|e| tracing::warn!(error = %e, "output loopback format unavailable")).ok()?;
     let fmt = sc.sample_format();
     let cfg: StreamConfig = sc.into();
     let ch = cfg.channels as usize;
@@ -371,49 +432,130 @@ pub fn open_loopback(tx: std_mpsc::Sender<Vec<f32>>) -> Option<(Stream, u32)> {
     Some((stream, cfg.sample_rate))
 }
 
-fn open_output(name: Option<&str>, q: Arc<Mutex<VecDeque<f32>>>) -> Option<(Stream, (u32, usize))> {
-    let dev = find_device(false, name)?;
-    if let Some(s) = build_output(&dev, q.clone()) {
-        return Some(s);
-    }
-    std::thread::sleep(REOPEN_DELAY);
-    tracing::info!("retrying the speakers on the default output");
-    build_output(&host().default_output_device()?, q)
+#[derive(Default)]
+struct OutputHealth {
+    failed: AtomicBool,
+    active: AtomicBool,
+    missed: std::sync::atomic::AtomicUsize,
 }
 
-fn build_output(dev: &Device, q: Arc<Mutex<VecDeque<f32>>>) -> Option<(Stream, (u32, usize))> {
-    let sc = pick_config(dev, false)?;
-    let fmt = sc.sample_format();
-    let cfg: StreamConfig = sc.into();
-    let ch = cfg.channels as usize;
-    let err = |e| tracing::warn!(error = %e, "audio output stream error");
-    let stream = match fmt {
-        SampleFormat::F32 => dev.build_output_stream(
-            cfg,
-            move |d: &mut [f32], _: &_| {
-                let mut q = lock(&q);
-                for s in d.iter_mut() {
-                    *s = q.pop_front().unwrap_or(0.0);
-                }
-            },
-            err,
-            None,
-        ),
-        _ => dev.build_output_stream(
-            cfg,
-            move |d: &mut [i16], _: &_| {
-                let mut q = lock(&q);
-                for s in d.iter_mut() {
-                    *s = (q.pop_front().unwrap_or(0.0).clamp(-1.0, 1.0) * 32767.0) as i16;
-                }
-            },
-            err,
-            None,
-        ),
-    };
-    let stream = stream.map_err(|e| tracing::warn!(error = %e, "open speakers")).ok()?;
-    stream.play().map_err(|e| tracing::warn!(error = %e, "start speakers")).ok()?;
-    Some((stream, (cfg.sample_rate, ch)))
+impl OutputHealth {
+    // Called every 500 ms by the device thread, independently of speech activity.
+    fn needs_restart(&self) -> bool {
+        if self.failed.load(Ordering::Acquire) { return true; }
+        if self.active.swap(false, Ordering::Relaxed) {
+            self.missed.store(0, Ordering::Relaxed);
+            return false;
+        }
+        self.missed.fetch_add(1, Ordering::Relaxed) >= 3
+    }
+}
+
+type OutputQueue = Arc<Mutex<VecDeque<f32>>>;
+type Playback = (Stream, (u32, usize));
+
+fn open_output(name: Option<&str>, q: OutputQueue) -> Option<Playback> {
+    let health = Arc::new(OutputHealth::default());
+    try_output(name, &q, &health).or_else(|| {
+        std::thread::sleep(REOPEN_DELAY);
+        try_output(name, &q, &health)
+    })
+}
+
+fn try_output(name: Option<&str>, q: &OutputQueue, health: &Arc<OutputHealth>) -> Option<Playback> {
+    let selected = find_device(false, name);
+    let default = name.and_then(|_| default_device(false));
+    for dev in selected.iter().chain(default.iter()) {
+        let native = dev.default_output_config().ok();
+        let preferred = pick_config(dev, false);
+        #[cfg(windows)]
+        let configs = [native, preferred];
+        #[cfg(not(windows))]
+        let configs = [preferred, native];
+        for sc in configs.into_iter().flatten() {
+            if sc.channels() == 0 || sc.sample_rate() == 0 { continue; }
+            let fmt = sc.sample_format();
+            let cfg: StreamConfig = sc.into();
+            let result = match fmt {
+                SampleFormat::F32 => start_output::<f32>(dev, cfg, q, health),
+                SampleFormat::I16 => start_output::<i16>(dev, cfg, q, health),
+                SampleFormat::I24 => start_output::<cpal::I24>(dev, cfg, q, health),
+                SampleFormat::I32 => start_output::<i32>(dev, cfg, q, health),
+                SampleFormat::F64 => start_output::<f64>(dev, cfg, q, health),
+                SampleFormat::U8 => start_output::<u8>(dev, cfg, q, health),
+                _ => continue,
+            };
+            if let Some(stream) = result {
+                return Some((stream, (cfg.sample_rate, cfg.channels as usize)));
+            }
+        }
+    }
+    None
+}
+
+fn fill_output<T: cpal::FromSample<f32>>(d: &mut [T], queue: &mut VecDeque<f32>) {
+    for sample in d {
+        *sample = T::from_sample_(queue.pop_front().unwrap_or_default().clamp(-1., 1.));
+    }
+}
+
+fn start_output<T: cpal::SizedSample + cpal::FromSample<f32>>(
+    dev: &Device, cfg: StreamConfig, queue: &OutputQueue, health: &Arc<OutputHealth>,
+) -> Option<Stream> {
+    let q = queue.clone();
+    let callback = health.clone();
+    let errors = health.clone();
+    let stream = dev.build_output_stream(cfg, move |d: &mut [T], _| {
+        callback.active.store(true, Ordering::Relaxed);
+        fill_output(d, &mut lock(&q));
+    }, move |e| {
+        if !errors.failed.swap(true, Ordering::Release) {
+            tracing::warn!(error = %e, "audio output stream error");
+        }
+    }, None).map_err(|e| tracing::debug!(error = %e, "open speakers")).ok()?;
+    stream.play().map_err(|e| tracing::debug!(error = %e, "start speakers")).ok()?;
+    Some(stream)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn output_default_device_receives_silent_callbacks() {
+    if std::env::var_os("PHOENIX_TEST_SPEAKERS").is_none() { return; }
+    let queue = Arc::new(Mutex::new(VecDeque::new()));
+    for _ in 0..2 {
+        let health = Arc::new(OutputHealth::default());
+        let (_stream, (rate, channels)) = try_output(None, &queue, &health).expect("default output");
+        assert!(rate > 0 && channels > 0);
+        for _ in 0..40 {
+            if health.active.load(Ordering::Relaxed) { break; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(health.active.load(Ordering::Relaxed));
+        assert!(!health.needs_restart());
+    }
+}
+
+#[test]
+fn output_health_handles_idle_recovery_and_failure() {
+    let health = OutputHealth::default();
+    for _ in 0..3 { assert!(!health.needs_restart()); }
+    health.active.store(true, Ordering::Relaxed);
+    assert!(!health.needs_restart());
+    for _ in 0..3 { assert!(!health.needs_restart()); }
+    assert!(health.needs_restart());
+    let fresh = OutputHealth::default();
+    fresh.failed.store(true, Ordering::Release);
+    assert!(fresh.needs_restart());
+}
+
+#[test]
+fn output_converts_and_fills_missing_samples_with_silence() {
+    let mut pcm = [0i32; 4];
+    fill_output(&mut pcm, &mut VecDeque::from([-0.5, 0.5, 1.5]));
+    assert!(pcm[0] < 0 && pcm[1] > 0 && pcm[2] > pcm[1] && pcm[3] == 0);
+    let mut bytes = [0u8; 2];
+    fill_output(&mut bytes, &mut VecDeque::new());
+    assert_eq!(bytes, [128, 128]);
 }
 
 pub struct Processor {
@@ -452,7 +594,9 @@ impl Processor {
         self.gate.threshold_db = control.gate_threshold_db();
         let level_open = self.gate.process(db);
         let vad = match krisp_vad {
-            Some(p) if control.vad_use_krisp() && control.gate_automatic() => self.krisp_gate.process(p, KrispGate::threshold(settings.agc)),
+            Some(p) if control.vad_use_krisp() && control.gate_automatic() && !control.push_to_talk() => {
+                self.krisp_gate.process(p, KrispGate::threshold(settings.agc), frame)
+            }
             _ => level_open,
         };
         let open = if control.push_to_talk() {
@@ -621,6 +765,10 @@ impl MicTest {
                             l2.store(db.to_bits(), Ordering::Relaxed);
                             o2.store(gate_open, Ordering::Relaxed);
                             if let Some((rs, ch, cap)) = rs_out.as_mut() {
+                                // Match voice activity in preview while still allowing a hands-free PTT mic check.
+                                if !gate_open && !control.push_to_talk() {
+                                    frame.fill(0.0);
+                                }
                                 let g = control.output_gain();
                                 let f: Vec<f32> = frame.iter().map(|s| s * g).collect();
                                 let f = convert_channels(&f, 1, *ch);
@@ -671,19 +819,33 @@ fn mix_loop(
     stop: Arc<AtomicBool>,
     mixer: Arc<Mutex<Mixer>>,
     q: Arc<Mutex<VecDeque<f32>>>,
-    rate: u32,
-    ch: usize,
+    formats: std_mpsc::Receiver<Option<(u32, usize)>>,
     tap: RenderTap,
 ) {
-    let mut rs = Resampler::new(RATE, rate, ch);
-    let cap = rate as usize * ch * MAX_OUT_MS / 1000;
-    let target = rate as usize * ch * OUT_TARGET_MS / 1000;
+    let mut format = None;
+    let mut rs = Resampler::new(RATE, RATE, 2);
     let log = std::env::var_os("PHOENIX_SOUND_LOG").is_some();
     let mut last_log = Instant::now();
     let mut underruns = 0u64;
     let mut buf = Vec::with_capacity(FRAME_SAMPLES * 4);
-    let effects = super::effects::EngineOutput::attach();
+    let mut effects = None;
     while !stop.load(Ordering::Relaxed) {
+        while let Ok(next) = formats.try_recv() {
+            format = next;
+            lock(&q).clear();
+            if let Some((rate, ch)) = format {
+                rs = Resampler::new(RATE, rate, ch);
+                effects.get_or_insert_with(super::effects::EngineOutput::attach);
+            } else {
+                effects = None;
+            }
+        }
+        let Some((rate, ch)) = format else {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        let cap = rate as usize * ch * MAX_OUT_MS / 1000;
+        let target = rate as usize * ch * OUT_TARGET_MS / 1000;
         let queued = lock(&q).len();
         if queued == 0 {
             underruns += 1;
@@ -691,7 +853,7 @@ fn mix_loop(
         let mut pending = queued;
         while pending < target && !stop.load(Ordering::Relaxed) {
             let mut mixed = lock(&mixer).mix_frame(&control);
-            effects.mix_into(&mut mixed);
+            if let Some(output) = &effects { output.mix_into(&mut mixed); }
             let ahead_ms = (pending * 1000 / (rate as usize * ch).max(1)) as u32;
             let frame = convert_channels(&mixed, 2, ch);
             buf.clear();
@@ -738,6 +900,21 @@ fn mix_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_default_device_falls_back_to_its_endpoint() {
+        let broken = |_: &&str| Err("cannot change thread mode");
+        assert_eq!(usable_or_direct("default", broken, || Some("endpoint")), "endpoint");
+        assert_eq!(usable_or_direct("default", broken, || None), "default");
+        assert_eq!(usable_or_direct("default", |_| Ok::<(), &str>(()), || panic!("a working default device was replaced")), "default");
+    }
+
+    #[test]
+    fn device_listing_leaves_the_calling_thread_alone() {
+        let caller = std::thread::current().id();
+        assert!(on_own_thread("phoenix-test", move || std::thread::current().id() != caller));
+        assert_eq!(on_own_thread::<Vec<String>>("phoenix-test", || panic!("listing failed")), Vec::<String>::new());
+    }
 
     #[test]
     fn no_input_listing_unless_devices_are_allowed() {
