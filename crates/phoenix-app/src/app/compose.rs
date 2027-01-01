@@ -1,3 +1,4 @@
+use phoenix_chat_ui::actions::DetachChat as _;
 use crate::ui::chat::state::ChatActionsHost;
 use super::*;
 

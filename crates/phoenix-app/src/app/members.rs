@@ -1,3 +1,4 @@
+use phoenix_chat_ui::actions::DetachChat as _;
 use phoenix_backend::reducers::members;
 
 use super::*;

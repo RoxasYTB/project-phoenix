@@ -2,7 +2,7 @@ use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
-    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, px,
+    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_raster_image, px,
 };
 use anyhow::Result;
 
@@ -282,7 +282,6 @@ struct ImgState {
 /// The image layout state between frames
 pub struct ImgLayoutState {
     frame_index: usize,
-    next_frame_at: Option<Instant>,
     replacement: Option<AnyElement>,
 }
 
@@ -307,7 +306,6 @@ impl Element for Img {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut layout_state = ImgLayoutState {
             frame_index: 0,
-            next_frame_at: None,
             replacement: None,
         };
 
@@ -344,7 +342,7 @@ impl Element for Img {
 
                             if let Some(state) = &mut state {
                                 state.frame_index = state.frame_index.min(max_frame_index);
-                                if data.animation.is_none() && frame_count > 1 && !cx.reduce_motion() {
+                                if frame_count > 1 && !cx.reduce_motion() {
                                     if window.is_window_active() {
                                         let current_time = Instant::now();
                                         if let Some(last_frame_time) = state.last_frame_time {
@@ -408,7 +406,16 @@ impl Element for Img {
                                 };
                             }
 
-                            layout_state.next_frame_at = next_frame_at;
+                            if global_id.is_some()
+                                && data.frame_count() > 1
+                                && window.is_window_active()
+                                && !cx.reduce_motion()
+                            {
+                                match next_frame_at {
+                                    Some(at) => window.request_animation_frame_at(at, cx),
+                                    None => window.request_animation_frame(),
+                                }
+                            }
                         }
                         Some(_err) => {
                             if let Some(fallback) = self.style.fallback.as_ref() {
@@ -510,38 +517,17 @@ impl Element for Img {
                     if data.frame_count() == 0 {
                         return;
                     }
-                    let mut selected = None;
-                    if data.frame_count() > 1 {
-                        let visible = bounds.intersect(&window.content_mask().bounds);
-                        if !window.is_visible() || window.element_opacity() <= 0. || visible.size.width <= Pixels::ZERO
-                            || visible.size.height <= Pixels::ZERO || !visible.intersects(&window.visual_viewport_bounds()) {
-                            return;
-                        }
-                        let play = global_id.is_some() && window.is_window_active() && !cx.reduce_motion();
-                        if let Some(animation) = &data.animation {
-                            let (frame, wake) = animation.present(data.id, play, Instant::now());
-                            if let Some(at) = wake {
-                                window.request_animation_frame_at(at, cx);
-                            }
-                            let Some((index, pixels)) = frame else { return };
-                            layout_state.frame_index = index;
-                            selected = Some(pixels);
-                        } else if play && let Some(at) = layout_state.next_frame_at {
-                            window.request_animation_frame_at(at, cx);
-                        }
-                    }
                     let new_bounds = self
                         .style
                         .object_fit
                         .get_bounds(bounds, data.size(layout_state.frame_index));
                     if let Some(filter) = self.style.filter {
                         window
-                            .paint_filtered_frame(
+                            .paint_image_filtered(
                                 bounds,
                                 new_bounds,
                                 data,
                                 layout_state.frame_index,
-                                selected.as_deref(),
                                 self.style.grayscale,
                                 filter,
                                 &self.style.mask_x,
@@ -551,13 +537,12 @@ impl Element for Img {
                     }
                     let corner_radii = style.corner_radii.to_pixels(window.rem_size());
                     window
-                        .paint_image_frame(
+                        .paint_image(
                             bounds,
                             new_bounds,
                             corner_radii,
                             data,
                             layout_state.frame_index,
-                            selected.as_deref(),
                             self.style.grayscale,
                         )
                         .log_err();
@@ -719,28 +704,19 @@ impl Asset for ImageAssetLoader {
                     use anyhow::Context as _;
                     use futures::AsyncReadExt as _;
 
-                    let response = client
+                    let mut response = client
                         .get(uri.as_ref(), ().into(), true)
                         .await
                         .with_context(|| format!("loading image asset from {uri:?}"))?;
-                    let status = response.status();
-                    let body = match response.into_body() {
-                        http_client::AsyncBody(http_client::Inner::Bytes(cursor)) if cursor.position() == 0 => {
-                            Vec::from(cursor.into_inner())
-                        }
-                        mut reader => {
-                            let mut bytes = Vec::new();
-                            reader.read_to_end(&mut bytes).await?;
-                            bytes
-                        }
-                    };
-                    if !status.is_success() {
+                    let mut body = Vec::new();
+                    response.body_mut().read_to_end(&mut body).await?;
+                    if !response.status().is_success() {
                         let mut body = String::from_utf8_lossy(&body).into_owned();
                         let first_line = body.lines().next().unwrap_or("").trim_end();
                         body.truncate(first_line.len());
                         return Err(ImageCacheError::BadStatus {
                             uri,
-                            status,
+                            status: response.status(),
                             body,
                         });
                     }
@@ -749,7 +725,7 @@ impl Asset for ImageAssetLoader {
                 Resource::Embedded(path) => {
                     let data = asset_source.load(&path).ok().flatten();
                     if let Some(data) = data {
-                        data.into_owned()
+                        data.to_vec()
                     } else {
                         return Err(ImageCacheError::Asset(
                             format!("Embedded resource not found: {}", path).into(),
@@ -759,8 +735,11 @@ impl Asset for ImageAssetLoader {
             };
 
             if let Ok(format) = image::guess_format(&bytes) {
-                let source = crate::animation_frames::Source::file(bytes);
-                RenderImage::from_raster(source, format).map_err(Into::into)
+                let data = decode_raster_image(&bytes, format)?;
+                let bytes = bytes.into_boxed_slice();
+                Ok(Arc::new(RenderImage::new(data).with_redecode(move || {
+                    decode_raster_image(&bytes, format).ok()
+                })))
             } else {
                 svg_renderer
                     .render_single_frame(&bytes, 1.0)
@@ -859,28 +838,6 @@ mod tests {
                 });
             },
         )
-    }
-
-    #[gpui::test]
-    fn clipped_and_transparent_animations_do_not_upload_tiles(cx: &mut TestAppContext) {
-        let image = test_image(2);
-        let window = cx.add_empty_window();
-        let draw = |x: f32, opacity: f32, window: &mut crate::VisualTestContext| {
-            window.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, _| {
-                div().size(px(100.)).overflow_hidden().relative().opacity(opacity)
-                    .child(img(image.clone()).id(TEST_IMG_ID).absolute().left(px(x)).top_0().size(px(8.)))
-                    .child(seed_frame_index(1))
-                    .into_any_element()
-            });
-        };
-        draw(0., 1., window);
-        assert!(window.update(|w, _| w.has_image_frame(&image, 0)));
-        draw(120., 1., window);
-        assert!(!window.update(|w, _| w.has_image_frame(&image, 1)));
-        draw(0., 0., window);
-        assert!(!window.update(|w, _| w.has_image_frame(&image, 1)));
-        draw(0., 1., window);
-        assert!(window.update(|w, _| w.has_image_frame(&image, 1)));
     }
 
     #[gpui::test]

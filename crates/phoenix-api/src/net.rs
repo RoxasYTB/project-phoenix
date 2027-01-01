@@ -1,15 +1,9 @@
 use std::{future::Future, sync::OnceLock, time::Duration};
 
-pub static ON_WORKER_PARK: OnceLock<fn()> = OnceLock::new();
-
 pub fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
-        let mut builder = tokio::runtime::Builder::new_multi_thread();
-        if let Some(&on_park) = ON_WORKER_PARK.get() {
-            builder.on_thread_park(on_park);
-        }
-        builder.worker_threads(2).thread_name("phoenix-net").enable_all().build().expect("tokio runtime")
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("phoenix-net").enable_all().build().expect("tokio runtime")
     })
 }
 

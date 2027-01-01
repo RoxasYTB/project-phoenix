@@ -221,10 +221,9 @@ impl WgpuAtlasTextures {
         min_size: Size<DevicePixels>,
         kind: AtlasTextureKind,
     ) -> &mut WgpuAtlasTexture {
-        let edge = if self.storage[kind].textures.is_empty() { 512 } else { 1024 };
-        let default_size = Size {
-            width: DevicePixels(edge),
-            height: DevicePixels(edge),
+        const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
+            width: DevicePixels(1024),
+            height: DevicePixels(1024),
         };
         let max_texture_size = self.max_texture_size as i32;
         let max_atlas_size = Size {
@@ -232,7 +231,7 @@ impl WgpuAtlasTextures {
             height: DevicePixels(max_texture_size),
         };
 
-        let size = min_size.max(&default_size).min(&max_atlas_size);
+        let size = min_size.min(&max_atlas_size).max(&DEFAULT_ATLAS_SIZE);
         let format = match kind {
             AtlasTextureKind::Monochrome => wgpu::TextureFormat::R8Unorm,
             AtlasTextureKind::Subpixel | AtlasTextureKind::Polychrome => self.color_texture_format,
@@ -574,8 +573,8 @@ mod tests {
             height: DevicePixels(64),
         };
         let big = Size {
-            width: DevicePixels(350),
-            height: DevicePixels(350),
+            width: DevicePixels(700),
+            height: DevicePixels(700),
         };
 
         let make_key = |image_id: usize| {

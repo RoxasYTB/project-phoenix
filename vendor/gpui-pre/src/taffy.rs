@@ -27,8 +27,6 @@ struct NodeContext {
 }
 pub struct TaffyLayoutEngine {
     taffy: TaffyTree<NodeContext>,
-    peak_nodes: usize,
-    recent_nodes: usize,
     // PHOENIX PATCH (dense layout bounds): the snapped bounds, the unrounded absolute
     // border-box top-left in device pixels and the snap base of each node, in one table
     // indexed by the node's slot instead of three hash maps.
@@ -47,8 +45,6 @@ impl TaffyLayoutEngine {
         taffy.disable_rounding();
         TaffyLayoutEngine {
             taffy,
-            peak_nodes: 0,
-            recent_nodes: 0,
             node_bounds: NodeBoundsTable::default(),
             root_origins: FxHashMap::default(),
             root_sizes: FxHashMap::default(),
@@ -58,27 +54,11 @@ impl TaffyLayoutEngine {
     }
 
     pub fn clear(&mut self) {
-        let nodes = self.taffy.total_node_count();
-        self.peak_nodes = self.peak_nodes.max(nodes);
-        self.recent_nodes = self.recent_nodes.max(nodes);
         self.taffy.clear();
         self.node_bounds.clear();
         self.root_origins.clear();
         self.root_sizes.clear();
         self.computed_layouts.clear();
-    }
-
-    pub(crate) fn oversized(&self) -> bool {
-        self.peak_nodes >= 2048
-    }
-
-    pub(crate) fn trim_unused(&mut self) -> bool {
-        let recent = std::mem::take(&mut self.recent_nodes);
-        if !self.oversized() || recent * 2 >= self.peak_nodes || self.taffy.total_node_count() != 0 {
-            return false;
-        }
-        *self = Self::new();
-        true
     }
 
     /// PHOENIX PATCH (cached view origin): lays `id` out as a root placed at
@@ -890,22 +870,6 @@ impl From<Size<Pixels>> for Size<AvailableSpace> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn layout_trim_waits_for_quiet_and_preserves_in_progress_nodes() {
-        let mut engine = TaffyLayoutEngine::new();
-        for _ in 0..4096 {
-            engine.request_layout(Style::default(), Pixels(16.), 1., &[]);
-        }
-        engine.clear();
-        assert!(!engine.trim_unused());
-        let id = engine.request_layout(Style::default(), Pixels(16.), 1., &[]);
-        assert!(!engine.trim_unused());
-        assert!(engine.taffy.style(id.0).is_ok());
-        engine.clear();
-        assert!(engine.trim_unused());
-        assert!(!engine.oversized());
-    }
 
     #[test]
     fn measured_width_rounds_up_to_a_device_layout_unit() {

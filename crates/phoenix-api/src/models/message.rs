@@ -356,7 +356,7 @@ pub struct Message {
     #[serde(default)]
     pub author: User,
     #[serde(default)]
-    pub member: Option<Box<Member>>,
+    pub member: Option<Member>,
     #[serde(default, deserialize_with = "null_default")]
     pub content: String,
     #[serde(default, deserialize_with = "null_default")]
@@ -410,9 +410,9 @@ pub struct Message {
     #[serde(default)]
     pub message_snapshots: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interaction_metadata: Option<Box<InteractionMetadata>>,
+    pub interaction_metadata: Option<InteractionMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interaction: Option<Box<MessageInteraction>>,
+    pub interaction: Option<MessageInteraction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call: Option<MessageCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -426,7 +426,7 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purchase_notification: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor: Option<Box<User>>,
+    pub actor: Option<User>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

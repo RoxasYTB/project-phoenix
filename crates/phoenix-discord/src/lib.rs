@@ -452,6 +452,7 @@ fn start_session(
     for g in &ready.guilds {
         convert::voice_flag_events(&session.cache, Some(g.id)).into_iter().for_each(|e| inner.emit(e));
     }
+    history::warm_recent(inner, &session);
     tokio::spawn(pump(inner.clone(), session, rx));
     data
 }
