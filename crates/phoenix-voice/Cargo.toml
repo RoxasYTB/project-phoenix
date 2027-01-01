@@ -33,7 +33,7 @@ sonora = { version = "0.3", optional = true }
 nnnoiseless = { version = "0.5", default-features = false, optional = true }
 deep-filter-rt = { version = "0.2", optional = true }
 ndarray = { version = "0.17", default-features = false, features = ["std"], optional = true }
-openmls = "0.9"
+openmls = "0.10"
 openmls_rust_crypto = "0.6"
 openmls_basic_credential = "0.6"
 futures-executor = "0.3"
