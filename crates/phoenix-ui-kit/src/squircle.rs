@@ -226,7 +226,7 @@ fn load(url: &SharedString, px: u32, notch: Option<u32>, cx: &mut App) -> Option
         None
     };
     if let Some(img) = evicted {
-        cx.drop_image(img, None);
+        phoenix_media::drop_images_after_draw(vec![img], cx);
     }
     let store = cx.default_global::<Store>();
     if url.starts_with('/') {

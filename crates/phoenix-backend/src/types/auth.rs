@@ -18,6 +18,23 @@ impl MfaOptions {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebauthnFailure {
+    Unsupported,
+    NoDevice,
+    NoAnswer,
+    NoAccess,
+    NoCredential,
+    PinRequired(Option<u8>),
+    PinNotSet,
+    PinInvalid(u8),
+    PinBlocked,
+    PinUnplug,
+    Timeout,
+    Cancelled,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MfaMethod {
     Webauthn,
     Totp,
@@ -59,6 +76,7 @@ pub enum MfaSlide {
     #[default]
     Select,
     Webauthn,
+    KeyPin,
     Totp,
     Sms,
     Backup,
@@ -68,6 +86,7 @@ pub enum MfaSlide {
 impl MfaSlide {
     pub fn max_len(self) -> Option<usize> {
         match self {
+            Self::KeyPin => Some(63),
             Self::Totp => Some(6),
             Self::Sms => Some(10),
             Self::BackupAck => Some(11),
@@ -82,6 +101,7 @@ impl MfaSlide {
     pub fn placeholder_key(self) -> &'static str {
         match self {
             Self::BackupAck => "login_mfa.backup_placeholder",
+            Self::KeyPin => "login_mfa.key_pin_label",
             _ => "login_mfa.code_placeholder",
         }
     }
@@ -89,6 +109,7 @@ impl MfaSlide {
     pub fn label_key(self) -> &'static str {
         match self {
             Self::BackupAck => "login_mfa.backup_label",
+            Self::KeyPin => "login_mfa.key_pin_label",
             _ => "login_mfa.code_label",
         }
     }
@@ -96,6 +117,7 @@ impl MfaSlide {
     pub fn can_submit(self, code: &str) -> bool {
         let n = code.encode_utf16().count();
         match self {
+            Self::KeyPin => code.chars().count() >= 4 && code.len() <= 63,
             Self::Totp | Self::Sms => n == 6,
             Self::BackupAck => n >= 8,
             _ => false,
@@ -138,6 +160,12 @@ pub enum RegisterFailure {
     Fields(Vec<(String, String)>),
     Message(String),
     RetryAfter(u64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BirthdayFailure {
+    Underage(String),
+    Message(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

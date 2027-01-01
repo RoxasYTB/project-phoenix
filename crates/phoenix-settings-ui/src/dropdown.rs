@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder};
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls;
@@ -8,23 +9,26 @@ fn eid(s: impl Into<String>) -> ElementId {
     ElementId::Name(SharedString::from(s.into()))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn dropdown<H: SettingsHost>(
     app: &H,
     id: &'static str,
+    title: SharedString,
     opts: Vec<SharedString>,
     cur: usize,
     width: f32,
     on_pick: impl Fn(&mut H, usize, &mut Context<H>) + Clone + 'static,
     cx: &mut Context<H>,
 ) -> AnyElement {
-    let field = controls::select_field(eid(format!("sel-{id}")), opts.get(cur).cloned().unwrap_or_default());
-    dropdown_with(app, id, field, opts, cur, z(width).into(), false, on_pick, cx)
+    let field = controls::select_field(eid(format!("sel-{id}")), title.clone(), opts.get(cur).cloned().unwrap_or_default());
+    dropdown_with(app, id, title, field, opts, cur, z(width).into(), false, on_pick, cx)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn dropdown_with<H: SettingsHost>(
     app: &H,
     id: &'static str,
+    title: SharedString,
     field: gpui::Stateful<Div>,
     opts: Vec<SharedString>,
     cur: usize,
@@ -34,6 +38,7 @@ pub fn dropdown_with<H: SettingsHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let open = app.settings().is_some_and(|s| s.open_select == Some(id));
+    let current: SharedString = opts.get(cur).cloned().unwrap_or_else(|| phoenix_i18n::t!("a11y.choose_option"));
     let field = field
         .w_full()
         .when(open, |d| {
@@ -41,6 +46,7 @@ pub fn dropdown_with<H: SettingsHost>(
                 div().absolute().top(z(-1.)).bottom(z(-1.)).left(z(-1.)).right(z(-1.)).rounded(z(8.)).border_2().border_color(c(tok(idx::INPUT_BORDER_ACTIVE))),
             )
         })
+        .a11y_combo(|| phoenix_ui_kit::a11y::titled(&title, &current), || current.clone())
         .on_click(cx.listener(move |a, _, _, cx| {
             if let Some(s) = a.settings_mut() {
                 s.open_select = if s.open_select == Some(id) { None } else { Some(id) };
@@ -68,6 +74,7 @@ pub fn dropdown_with<H: SettingsHost>(
                 let f = on_pick.clone();
                 div()
                     .id(eid(format!("sel-{id}-{i}")))
+                    .a11y_selected(gpui::Role::ListBoxOption, i == cur, || o.clone())
                     .h(z(40.))
                     .pl(z(8.))
                     .pr(z(4.))

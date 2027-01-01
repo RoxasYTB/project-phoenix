@@ -27,6 +27,19 @@ pub enum Nav {
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
+pub fn for_account<H: AppHost, T: 'static>(app: &H, load: impl std::future::Future<Output = T> + 'static, cx: &mut Context<H>, apply: impl FnOnce(&mut H, T, &mut Context<H>) + 'static) {
+    let owner = app.me().id;
+    cx.spawn(async move |this, cx| {
+        let res = load.await;
+        let _ = this.update(cx, |a, cx| {
+            if a.me().id == owner {
+                apply(a, res, cx);
+            }
+        });
+    })
+    .detach();
+}
+
 pub trait AppHost: phoenix_backend::state::Slices + Sized + 'static {
     type Backend: ?Sized + phoenix_backend::backend::Backend + Send + Sync + 'static;
     type Prefs: 'static;
@@ -104,6 +117,7 @@ pub trait AppHost: phoenix_backend::state::Slices + Sized + 'static {
     fn own_stream_pending(&self) -> bool;
     fn join_voice(&mut self, channel: Option<Id>, cx: &mut Context<Self>);
     fn open_create_event(&mut self, guild: Id, cx: &mut Context<Self>);
+    fn open_edit_event(&mut self, guild: Id, event: &phoenix_backend::types::events::GuildEvent, cx: &mut Context<Self>);
     fn inline_markdown(&self, src: &str, base: gpui::Hsla, weight: gpui::FontWeight, font_px: f32, custom: bool) -> gpui::AnyElement;
 
     fn save_settings(&mut self, patch: SettingsPatch, cx: &mut Context<Self>);

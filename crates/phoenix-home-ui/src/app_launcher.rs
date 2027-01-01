@@ -40,7 +40,7 @@ pub fn parse(v: &Value) -> Vec<Collection> {
                             name: s("name").unwrap_or_default().to_owned().into(),
                             description: s("description").unwrap_or_default().lines().next().unwrap_or_default().to_owned().into(),
                             icon: s("icon").map(|h| asset(h, 160)),
-                            cover: s("cover_image").map(|h| asset(h, 512)),
+                            cover: banner(i, a),
                         },
                     ))
                 })
@@ -58,6 +58,50 @@ pub fn parse(v: &Value) -> Vec<Collection> {
     cols.into_iter().map(|(_, c)| c).collect()
 }
 
+fn embedded(a: &Value) -> bool {
+    a.get("embedded_surfaces").and_then(Value::as_array).is_some_and(|l| l.iter().any(|x| x.as_u64() == Some(0)))
+}
+
+fn item_image(item: &Value) -> Option<SharedString> {
+    let id = item.get("id")?.as_str()?;
+    let hash = item.get("image_hash")?.as_str().filter(|h| !h.is_empty())?;
+    Some(format!("https://cdn.discordapp.com/app-assets/application-directory/collection-items/{id}/{hash}.png?size=512").into())
+}
+
+fn banner(item: &Value, app: &Value) -> Option<SharedString> {
+    item_image(item).or_else(|| {
+        if embedded(app) {
+            return None;
+        }
+        let bot = app.get("bot")?;
+        let (id, hash) = (bot.get("id")?.as_str()?, bot.get("banner")?.as_str()?);
+        Some(format!("https://cdn.discordapp.com/banners/{id}/{hash}.png?size=600").into())
+    })
+}
+
+pub fn embedded_cover(app: u64, assets: &Value) -> Option<SharedString> {
+    let asset = assets.as_array()?.iter().find(|x| x.get("name").and_then(Value::as_str) == Some("embedded_cover"))?.get("id")?.as_str()?;
+    Some(format!("https://cdn.discordapp.com/app-assets/{app}/{asset}.png?size=512").into())
+}
+
+pub fn wanted_covers(v: &Value) -> Vec<u64> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("type").and_then(Value::as_u64) == Some(5))
+        .filter_map(|c| c.get("application_directory_collection_items")?.as_array())
+        .flatten()
+        .filter(|i| item_image(i).is_none())
+        .filter_map(|i| i.get("application").filter(|a| embedded(a))?.get("id")?.as_str()?.parse().ok())
+        .collect()
+}
+
+pub fn set_cover(cols: &mut [Collection], app: u64, url: SharedString) {
+    for a in cols.iter_mut().filter(|c| c.cards).flat_map(|c| &mut c.apps).filter(|a| a.id == app && a.cover.is_none()) {
+        a.cover = Some(url.clone());
+    }
+}
+
 pub fn parse_shelf(v: &Value, title: SharedString) -> Option<Collection> {
     let apps: std::collections::HashMap<&str, &Value> = v.get("applications")?.as_array()?.iter().filter_map(|a| Some((a.get("id")?.as_str()?, a))).collect();
     let assets = v.get("assets");
@@ -72,10 +116,7 @@ pub fn parse_shelf(v: &Value, title: SharedString) -> Option<Collection> {
             let s = |k: &str| a.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
             let cover = assets
                 .and_then(|m| m.get(sid))
-                .and_then(Value::as_array)
-                .and_then(|l| l.iter().find(|x| x.get("name").and_then(Value::as_str) == Some("embedded_cover")))
-                .and_then(|x| x.get("id")?.as_str())
-                .map(|asset| SharedString::from(format!("https://cdn.discordapp.com/app-assets/{id}/{asset}.png?size=512")))
+                .and_then(|l| embedded_cover(id, l))
                 .or_else(|| s("cover_image").map(|h| format!("https://cdn.discordapp.com/app-icons/{id}/{h}.png?size=512").into()));
             Some((
                 act.get("shelf_rank").and_then(Value::as_i64).unwrap_or(i64::MAX),
@@ -182,6 +223,31 @@ mod tests {
     }
 
     #[test]
+    fn promoted_banners_follow_the_client_sources() {
+        let v = serde_json::json!([{"title": "Promoted", "type": 5, "position": 1, "application_directory_collection_items": [
+            {"id": "90", "image_hash": "ih", "position": 1, "application": {"id": "1", "name": "A", "cover_image": "cv", "bot": {"id": "1", "banner": "bb"}}},
+            {"id": "91", "position": 2, "application": {"id": "2", "name": "B", "cover_image": "cv", "bot": {"id": "22", "banner": "bb"}}},
+            {"id": "92", "position": 3, "application": {"id": "3", "name": "C", "cover_image": "cv", "embedded_surfaces": [0], "bot": {"id": "3", "banner": "bb"}}},
+            {"id": "93", "position": 4, "application": {"id": "4", "name": "D", "cover_image": "cv"}},
+        ]}]);
+        let mut cols = parse(&v);
+        let covers: Vec<Option<&str>> = cols[0].apps.iter().map(|a| a.cover.as_deref()).collect();
+        assert_eq!(
+            covers,
+            [
+                Some("https://cdn.discordapp.com/app-assets/application-directory/collection-items/90/ih.png?size=512"),
+                Some("https://cdn.discordapp.com/banners/22/bb.png?size=600"),
+                None,
+                None,
+            ]
+        );
+        assert_eq!(wanted_covers(&v), [3]);
+        let url = embedded_cover(3, &serde_json::json!([{"id": "88", "name": "embedded_cover"}])).unwrap();
+        set_cover(&mut cols, 3, url);
+        assert_eq!(cols[0].apps[2].cover.as_deref(), Some("https://cdn.discordapp.com/app-assets/3/88.png?size=512"));
+    }
+
+    #[test]
     fn shelf_orders_by_rank_and_uses_the_embedded_cover() {
         let v = serde_json::json!({
             "activities": [{"application_id": "2", "shelf_rank": 5}, {"application_id": "1", "shelf_rank": 1}, {"application_id": "3", "shelf_rank": 2}],
@@ -222,6 +288,7 @@ mod tests {
             name: "ping".into(),
             description: "Check latency".into(),
             app_name: "HelperBot".into(),
+            app_description: String::new(),
             app_icon: None,
             raw: serde_json::json!({"application_id": "20"}),
             ..Default::default()
@@ -238,6 +305,7 @@ mod tests {
             name: name.into(),
             description: desc.into(),
             app_name: app.into(),
+            app_description: String::new(),
             app_icon: None,
             raw: Value::Null,
             ..Default::default()

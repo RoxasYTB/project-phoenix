@@ -540,6 +540,11 @@ pub fn effective_volume(st: &Store, key: &SharedString) -> f32 {
     if st.muted.contains(key) { 0. } else { st.volume.clamp(0., 1.) }
 }
 
+pub fn playback_offset(from: f32, rate: f32, src_rate: u32, channels: usize, len: usize) -> usize {
+    let frames = (from.max(0.) / rate * src_rate as f32) as usize;
+    frames.saturating_mul(channels).min(len)
+}
+
 pub fn start_playback(key: &SharedString, cx: &mut App) {
     pause(cx);
     let Some(Audio::Ready(pcm)) = audio_for(cx, key) else { return };
@@ -554,7 +559,8 @@ pub fn start_playback(key: &SharedString, cx: &mut App) {
     }
     let rate = vm::PLAYBACK_RATES[ix];
     let ch = usize::from(src.channels.max(1));
-    let off = ((from / rate) * src.rate as f32) as usize * ch;
+    let from = from.min(src.duration().as_secs_f32() * rate);
+    let off = playback_offset(from, rate, src.rate, ch, src.samples.len());
     let samples = src.samples.get(off..).map(<[f32]>::to_vec).unwrap_or_default();
     let volume = effective_volume(st, key);
     let handle = effects::play(Arc::new(Pcm { rate: src.rate, channels: src.channels, samples }), volume, false);
@@ -1109,8 +1115,7 @@ pub fn live_wave(levels: Vec<f32>, elapsed_ms: f32, recording: bool, reduced: bo
 pub fn chat_button(id: impl Into<SharedString>, icon: &'static str, tip: SharedString) -> gpui::Stateful<gpui::Div> {
     let id: SharedString = id.into();
     let group: SharedString = format!("vm-{id}").into();
-    div()
-        .id(gpui::ElementId::Name(id))
+    phoenix_ui_kit::a11y::named(div().id(gpui::ElementId::Name(id)), gpui::Role::Button, || tip.clone())
         .group(group.clone())
         .size(z(32.))
         .flex_none()
@@ -1281,8 +1286,7 @@ pub fn call_volume(user: Id, stream: bool, cx: &App) -> AnyElement {
         .flex_none()
         .size(z(24.))
         .child(
-            div()
-                .id(id("callvolbtn"))
+            phoenix_ui_kit::a11y::named(div().id(id("callvolbtn")), gpui::Role::Button, || phoenix_i18n::t!("video.volume"))
                 .size(z(24.))
                 .cursor_pointer()
                 .child(svg().path(phoenix_theme::icons::path(volume_icon(muted, value))).size(z(24.)).flex_none().text_color(c(tok(idx::WHITE))))
@@ -1451,12 +1455,12 @@ pub fn player(url: &SharedString, meta: &VoiceMeta, cx: &App) -> AnyElement {
                         .group_active(play_group.clone(), move |s| s.size(z(15.75)).text_color(icon_pressed)),
                 ),
         )
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || if v.playing { phoenix_i18n::t!("voice_msg.pause") } else { phoenix_i18n::t!("voice_msg.play") }))
         .on_click(move |_, window, cx| {
             toggle(&k1, Some(&u), cx);
             window.refresh();
         });
-    let rate = div()
-        .id(id("rate"))
+    let rate = phoenix_ui_kit::a11y::named(div().id(id("rate")), gpui::Role::Button, || phoenix_i18n::t!("video.speed"))
         .relative()
         .group(rate_group.clone())
         .flex_none()
@@ -1473,6 +1477,7 @@ pub fn player(url: &SharedString, meta: &VoiceMeta, cx: &App) -> AnyElement {
                 .text_color(rate_fg)
                 .flex()
                 .justify_center()
+                .id("rate-label")
                 .group_hover(rate_group, move |s| s.bg(rate_hover_bg).text_color(rate_hover_fg))
                 .child(SharedString::from(rate_label(vm::PLAYBACK_RATES[rate_ix]))),
         )
@@ -1492,8 +1497,7 @@ pub fn player(url: &SharedString, meta: &VoiceMeta, cx: &App) -> AnyElement {
         .flex_none()
         .size(z(24.))
         .child(
-            div()
-                .id(id("volbtn"))
+            phoenix_ui_kit::a11y::named(div().id(id("volbtn")), gpui::Role::Button, || phoenix_i18n::t!("video.volume"))
                 .group(vol_group.clone())
                 .size(z(24.))
                 .cursor_pointer()
@@ -1853,7 +1857,7 @@ pub fn media_volume_control(key: SharedString, id: String, size: f32, glyph: f32
         .relative()
         .flex_none()
         .size(z(size))
-        .child(control_sized(format!("{id}-volbtn"), volume_icon(muted, slider), size, glyph).on_click(move |_, window, cx| {
+        .child(phoenix_ui_kit::a11y::named(control_sized(format!("{id}-volbtn"), volume_icon(muted, slider), size, glyph), gpui::Role::Button, || phoenix_i18n::t!("video.volume")).on_click(move |_, window, cx| {
             toggle_mute(&k_mute, cx);
             window.refresh();
         }))
@@ -1890,7 +1894,7 @@ pub fn attachment_controls(url: &SharedString, cx: &App) -> AnyElement {
         _ => None,
     };
     let u1 = url.clone();
-    let play = control(format!("aplay-{url}"), attachment_icon(&v)).on_click(move |_, window, cx| {
+    let play = phoenix_ui_kit::a11y::named(control(format!("aplay-{url}"), attachment_icon(&v)), gpui::Role::Button, || if attachment_icon(&v) == "pause" { phoenix_i18n::t!("video.pause") } else { phoenix_i18n::t!("video.play") }).on_click(move |_, window, cx| {
         attachment_toggle(&u1, cx);
         window.refresh();
     });
@@ -1911,7 +1915,8 @@ pub fn attachment_controls(url: &SharedString, cx: &App) -> AnyElement {
     let track = div()
         .relative()
         .flex_1()
-        .h(z(24.))
+        .h(z(32.))
+        .my(z(-4.))
         .mx(z(7.))
         .cursor_pointer()
         .child(attachment_track(key.clone(), frac, v.duration, cx).size_full())
@@ -1951,6 +1956,16 @@ mod tests {
         assert_eq!(canvas_width(60.), 290.);
         assert_eq!(canvas_width(4.), 56.);
         assert_eq!((canvas_width(10.) + 4.) % 6., 0.);
+    }
+
+    #[test]
+    fn playback_offset_stays_inside_the_samples() {
+        assert_eq!(playback_offset(0., 1., 48_000, 2, 1_000), 0);
+        assert_eq!(playback_offset(1., 1., 48_000, 2, 1_000_000), 96_000);
+        assert_eq!(playback_offset(1., 2., 48_000, 1, 1_000_000), 24_000);
+        assert_eq!(playback_offset(90., 1., 48_000, 2, 48_000), 48_000);
+        assert_eq!(playback_offset(-3., 1., 48_000, 2, 48_000), 0);
+        assert_eq!(playback_offset(1.5, 1., 44_100, 2, 1_000_000) % 2, 0);
     }
 
     #[test]

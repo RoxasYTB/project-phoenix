@@ -55,13 +55,17 @@ device pixels at paint, so they close with no drift.
 
 ## How the patch is wired (shared build cache)
 
-`Cargo.toml` patches `gpui-pre` with a **git rev of this repository**, not a path.
-Cargo gives a path dependency a different package id in every checkout or worktree, which
-rebuilt GPUI and everything above it (gpui-component, the platform crates…) once per worktree.
-A git rev has one id everywhere, so all checkouts share one compiled GPUI.
+`Cargo.toml` patches `gpui-pre`, `gpui-pre-wgpu`, `gpui-pre-linux` and `gpui-pre-windows` with the **path** of their copy in
+`vendor/`, and `gpui-base` with a git rev of the upstream repository. Cargo gives a path
+dependency a different package id in every checkout or worktree, so GPUI and everything above it
+(gpui-component, the platform crates…) is compiled again in each copy of the repository, even with a shared
+target directory.
 
-After changing `vendor/gpui-pre`: commit and push it, then set `rev` in `Cargo.toml`
-to that commit and run `cargo update -p gpui-pre`.
+A change in one of the four path crates is built as it is. A path crate also loses Cargo's `--cap-lints`:
+its warnings are shown.
+
+After changing a crate taken from a git rev: commit and push it, then set `rev` in `Cargo.toml` to that
+commit and run `cargo update -p <crate>`.
 
 ## 3. Paint only the children that were prepainted (`src/elements/div.rs`, `src/element.rs`)
 
@@ -153,11 +157,8 @@ Unit tests: `cluster_goes_to_the_first_font_covering_every_mark`,
 ## Wiring of `gpui-pre-wgpu`
 
 `vendor/gpui-pre-wgpu` is the crates.io 0.3.12 source (bench table and `benches/` removed),
-patched like `gpui-pre` through a git rev of this repository in `[patch.crates-io]`. Both
-crates point at the same rev, kept on the `gpui-marks` branch of origin (it is
-`gpui-ellipsis` + `vendor/gpui-pre-wgpu`). Only the two `[[package]]` entries of
-`Cargo.lock` change when the rev moves: edit them by hand, because `cargo update -p` also
-re-resolves unrelated crates (itertools, windows-sys).
+patched like `gpui-pre` through its path in `[patch.crates-io]`. It was taken from a git rev of
+the upstream repository until its atlas counters (patch 38): this fork does not push there.
 
 ## 7. Text box width (`src/elements/text.rs`, `ceil_to_layout_unit`)
 
@@ -887,6 +888,40 @@ saturate matrices), `backdrop_blur::tests` (region rounding and clamping), wgpu
 `headless_renderer_blurs_the_backdrop_inside_its_rounded_bounds` and
 `blur_shader_is_valid_wgsl`.
 
+## 38. Memory counters (`src/platform.rs` `AtlasStats` / `PlatformAtlas::stats`, `src/window.rs` `Window::atlas_stats`, `src/app.rs` `App::image_asset_bytes`, `src/assets.rs` `RenderImage::resident_bytes`, wgpu `wgpu_atlas.rs`)
+
+- **Why.** The memory of the app could not be split between textures, decoded images and the rest.
+- **What.** Read-only counters, published by the `state` tool of the automation under `memory`. Atlas: bytes of the existing textures and bytes the allocator counts as taken, per kind, plus pending uploads. The bucketed allocator frees space only when a whole bucket empties, so `used` can exceed the live tiles. Image assets: nominal decoded size and the pixels still in memory. The DirectX atlas reports zero.
+- **Tests.** `stats_follow_textures_tiles_and_pending_uploads` in `wgpu_atlas.rs`.
+
+## 40. Spelling squiggle shaped like Chromium (`src/window.rs` `Window::underline_bounds`, wgpu `shaders.wgsl` `fs_underline`, Windows `shaders.hlsl` `underline_fragment`)
+
+- **Why.** The wavy underline tied its period and amplitude to a box of 3 × the thickness: a 1 px line waved every 9 px and stayed flatter than in the client.
+- **What.** Outside macOS the box is 6 × the thickness and starts one thickness higher, in the gap under the baseline. The shaders draw a period of 7.2 × the thickness and an amplitude of 2.1 × the thickness, so a 1 px squiggle inks from 0.4 to 5.6 px under the baseline. The Metal shader is not vendored: macOS keeps the previous geometry. Straight underlines do not change.
+- **Tests.** `test_underline_exclusions_preserve_device_geometry` in `window.rs`.
+
+## 41. Media that is no image is not parsed as an SVG (`src/elements/img.rs` `ImageAssetLoader`)
+
+- **Cause.** Bytes of no known raster format went to the SVG parser, so a video given to `img` failed with `Usvg(NotAnUtf8Str)`.
+- **What.** Bytes that are neither UTF-8 nor gzip (`svgz`) return `ImageCacheError::Asset("unrecognized image format")`.
+- **Tests.** `media_that_is_no_image_reports_it_instead_of_an_svg_error` in `img.rs`.
+
+## 42. Hide and show a window (`src/platform.rs`, `src/window.rs`, `gpui-pre-linux` `x11/window.rs`, `wayland/window.rs`, `wayland/client.rs`, `gpui-pre-windows` `window.rs`, `gpui-pre-wgpu` `wgpu_renderer.rs`)
+
+- **Cause.** `PlatformWindow` could minimize, activate and remove a window, not take it off the screen and bring it back with its state.
+- **What.** `PlatformWindow::{can_hide, hide, show}`, by default `false`, `minimize` and `activate` (macOS, web). `Window::{can_hide_window, hide_window, show_window, is_window_hidden}`, idempotent; a frame request for a hidden window runs nothing (no draw, no next-frame callback) and `show_window` marks the scene for presentation.
+- **X11.** Hide is the ICCCM withdrawal (unmap and synthetic `UnmapNotify` to the root). The maximized and fullscreen states, which the window manager removes, are kept and written back to `_NET_WM_STATE` before the map, with the position in `WM_NORMAL_HINTS`. The last geometry seen while neither maximized nor fullscreen is configured first, so a later unmaximize still restores it.
+- **Wayland.** Toplevels only. Hide closes child popups, releases the wgpu surface, destroys decoration, dialog, `xdg_toplevel` and `xdg_surface`, then commits a null buffer; the `wl_surface` stays. Show creates them again, sends title, app id, sizes, parent, decoration mode and maximized or fullscreen, and commits without a buffer; `WgpuRenderer::restore_surface` runs at the first draw after the configure. The input region is sent again: the close animation of weston empties it on the `wl_surface`. Events still queued for destroyed role objects are dropped.
+- **Windows.** `SW_HIDE`; show is `SW_RESTORE` for an iconic window, else `SW_SHOW`. Not run on Windows.
+- **Tests.** `test_hidden_window_draws_nothing_and_presents_on_return` in `window.rs`. Search `PHOENIX PATCH (hide window)`.
+
+## 43. A text XIM cannot decode keeps the input method (`vendor/gpui-pre-linux`, `src/linux/x11/client.rs` `keeps_xim_after`)
+
+- **Cause.** `zed-xim` 0.4.0-zed panicked (`expect("Encoding Error")`) on a text its decoder refused, and `xim-ctext` 0.3.0 from crates.io refused plain Latin-1. Any `filter_event` error also removed the input method.
+- **What.** `zed-xim` comes from `https://github.com/clem-pnt/xim-rs`, rev `e17370753ff60d5c7c73ee3b1ed8daf8fb931324`. The fork returns `ClientError::DecodeText`, which the X11 client logs and drops; other errors still remove the input method. `xim-parser` also comes from the fork (0.2.1 instead of 0.2.2).
+- **Decoder.** `vendor/xim-ctext` is the fork's `xim-ctext` 0.3.0 at the same rev, with patches marked `PHOENIX PATCH`: `ESC ( B`, `ESC ( J` and `ESC % @` return to the initial state and keep the text after them; a byte of 0x80 or more in a GB2312 or KS C 5601 segment is an error instead of an overflow; the text before the first escape is never read as a designator; a text without any escape is UTF-8 when valid, as in the published 0.3.0, else Latin-1. It is patched in twice, under `[patch.crates-io]` and under `[patch."https://github.com/clem-pnt/xim-rs"]` (the path dependency of `zed-xim`), so that only one `xim-ctext` is built.
+- **Tests.** `xim_compound_text_is_decoded_or_rejected_without_panic` and `xim_is_kept_only_after_a_decode_error` in `client.rs`, and the decoder tests in `vendor/xim-ctext/src/lib.rs` (`cargo test -p xim-ctext` from the repository root). For the `client.rs` run, add `gpui-pre-wgpu = { path = "gpui-pre-wgpu" }` to the patches of `vendor/Cargo.toml`, pass `-p gpui-pre-linux -p gpui-pre --features gpui-pre/test-support,gpui-pre-linux/test-support`, then restore.
+
 ## Running the vendored tests
 
 The lib tests of both crates run from a small test-only workspace, `vendor/Cargo.toml`
@@ -941,7 +976,7 @@ The pinned commit is kept on the `gpui-region-origin` branch of origin.
 **Problem (issue #88).** On Windows, Arabic read backwards: "السلام عليكم" showed its letters left to right. DirectWrite does the Unicode bidi analysis (UAX #9) and shapes each run in its own direction, but the `DrawGlyphRun` callback of `gpui-pre-windows` ignored `bidiLevel` and `baselineOriginX` and laid every run out left to right from a running pen. Right-to-left runs come in logical order with their origin on the right edge, so their glyphs were mirrored. The paragraph direction was always left to right. Linux (cosmic-text) and macOS (Core Text) already return runs in visual order. Also, `LineLayout::x_for_index`, `index_for_x`, `closest_index_for_x` and `font_id_for_index` assumed glyph indices grow with x, so the caret and hit testing were wrong inside right-to-left runs on every platform.
 
 **Patch.**
-- `vendor/gpui-pre-windows` is the crates.io 0.3.12 source (with `unicode-bidi` 0.3.18 added), patched through the same git rev as the other GPUI crates.
+- `vendor/gpui-pre-windows` is the crates.io 0.3.12 source (with `unicode-bidi` 0.3.18 added), patched like `gpui-pre` through its path in `[patch.crates-io]`.
 - `layout_line_without_separators` first checks whether the line has a right-to-left character (`paragraph_direction`). Lines without one take the old code path unchanged. Otherwise the paragraph direction comes from the first strong character (UAX #9 P2/P3, `unicode_bidi::get_base_direction`, like cosmic-text and Chromium `dir=auto`). A right-to-left paragraph sets `DWRITE_READING_DIRECTION_RIGHT_TO_LEFT`, no wrapping, and its own measured width as the max width, so it starts at x = 0.
 - On that path, `DrawGlyphRun` places each glyph from `baselineOriginX` (`gpui::glyph_run_positions`): an odd `bidiLevel` run moves left from its right edge, with the shaper's offsets along the reading direction. The glyphs of a right-to-left run are stored in visual order (x ascending, indices going down), the runs are sorted by x, and the width is the layout's `widthIncludingTrailingWhitespace`. DirectWrite still shapes each run in logical order, so Arabic joining forms and ligatures (lam-alef) are kept.
 - `LineLayout` hit testing checks `is_logically_ordered()` first. A line whose glyph indices never go down (any left-to-right text) keeps the upstream loops. Otherwise it builds visual clusters (one box per glyph cluster, a direction from its logically adjacent neighbours) and the caret of an index sits on the leading edge of its cluster: the right edge in a right-to-left run.
@@ -950,7 +985,7 @@ The pinned commit is kept on the `gpui-region-origin` branch of origin.
 
 **Cost (2026-12-08, `hit_testing_cost`, opt-level 2, best of 7).** `x_for_index` on a 200-glyph left-to-right line: 41 to 53 ns upstream, 64 to 66 ns patched (the order check only looks at the neighbours of the glyph it finds). On a 200-glyph right-to-left line: about 9 µs (visual clusters are rebuilt on each call). Shaping cost on Linux is unchanged. On Windows a line without a right-to-left character only pays one scan for one (`paragraph_direction`), and line layouts are cached.
 
-The pinned rev (`6535d18d`, also used by `gpui-pre`, `gpui-pre-wgpu`, `gpui-base` and `gpui-pre-linux`) is kept on the `gpui-bidi` branch of origin. `vendor/gpui-pre-windows` only builds for Windows: check it from Linux with `cargo check --target x86_64-pc-windows-gnu -p gpui-pre-windows` (the gpui-pre build script needs an `x86_64-w64-mingw32-windres` on `PATH` for the manifest; any stub that writes its `-o` file is enough for a check).
+The rev this change was first pinned at (`6535d18d`) is kept on the `gpui-bidi` branch of origin. `vendor/gpui-pre-windows` only builds for Windows: check it from Linux with `cargo check --target x86_64-pc-windows-gnu -p gpui-pre-windows` (the gpui-pre build script needs an `x86_64-w64-mingw32-windres` on `PATH` for the manifest; any stub that writes its `-o` file is enough for a check).
 
 ## 29. Bidi caret, selection, arrows and wrapping (`src/text_system/bidi.rs`, `src/text_system/line_layout.rs`, gpui-base `input/`)
 
@@ -1008,3 +1043,47 @@ Rev: `e3a3b9087` (`gpui-perf-scroll-2` branch of origin), on top of `21ce35663`.
 - **Tests.** `rasterizes_a_blur_only_svg_at_low_resolution` and `keeps_full_resolution_when_sharp_shapes_sit_next_to_a_blur` in `svg_renderer.rs`.
 - **Other SVGs checked.** Of the 85 remote SVGs the crates reference, four have blurs: the Nitro backdrop (fixed here), the Themes perk art (σ 0.36 and 3.3 on small shadows next to sharp art), the login artwork (σ 1.5 and 3 inside detailed art) and the community intro house (σ 8 next to sharp art). The last three keep their full resolution: their blurs sit next to sharp content and are small.
 Rev: `5ca1e8fb8` (`gpui-svg-blur` branch of origin), on top of `e3a3b9087`.
+
+## 33. Identical frames are not presented (`src/window.rs` `Window::draw`, `TrackedAtlas`, `src/scene.rs` `Scene::renders_like`)
+
+- **Cause.** `handle_event` notifies after nearly every gateway event (`crates/phoenix-app/src/app/events.rs:281`), and `Window::draw` asked for a present unconditionally (`vendor/gpui-pre/src/window.rs:4025` before this patch, `self.needs_present.set(true)` at the end of `draw`). On a busy account, tens of events a second that change nothing on screen rasterized the whole window all the time.
+- **What.** `draw` asks for a present only when the new scene differs from the previous one or the atlas changed (a tile added, rewritten or removed). A scene with surfaces always counts as different. A frame request still presents when the platform requires it (expose), after a forced render, during high rate input, and after a resize, a visibility or a background appearance change.
+- **Failed present.** Every redraw used to repair a frame the surface had refused. `PlatformWindow::presentation_failed` now keeps the request alive: X11 (`gpui-pre-linux`) reports the `false` of the wgpu renderer, Windows (`gpui-pre-windows`) the error of the DirectX renderer. Wayland already asks for it through `require_presentation`.
+- **Measure** (demo backend, Xvfb and llvmpipe, 1280×800, 40 invisible presence updates a second, CPU of one core over 30 s). Debug build: 598 % before, 89 % after, all of it on the main thread. Release build after: 48 %. At rest without events: 0.4 % before and after (debug).
+- **Left.** The view is still laid out and painted on every event.
+- **Tests.** `crates/phoenix-ui-kit/tests/main/identical_frames.rs`.
+
+## 34. Wayland keyboard events before a keymap (`vendor/gpui-pre-linux`, `src/linux/wayland/client.rs`)
+
+- **Cause.** `wl_keyboard::Event::Modifiers` and `Key` unwrapped `keymap_state`, which is only set once the compositor sends a keymap. A seat whose keyboard has none (left by a virtual keyboard) crashed the app at start.
+- **What.** Both events are ignored until a keymap arrives.
+
+## 35. Software rendering uses an opaque X11 visual (`vendor/gpui-pre-linux`, `src/linux/x11/window.rs`)
+
+- **Cause.** Every X11 window takes the depth 32 visual. Mesa 22.3 software Vulkan (llvmpipe) presents with `PutImage` at a hard-coded depth of 24 and discards the reply, so the server rejects each frame with `BadMatch` and the window stays black (Xvfb, virtual machines without 3D).
+- **What.** When the renderer of a depth 32 window is software, the window is destroyed and created again with the root visual. Transparent windows are opaque in that case. Hardware rendering is unchanged.
+
+## 36. Frame memory is given back after a peak (`src/arena.rs` `Slack`, `Arena::force_clear`, `src/taffy.rs` `TaffyLayoutEngine::clear`)
+
+- **Cause.** The element and event arenas kept every 1 MiB chunk they had ever needed, and `TaffyTree::clear` empties the layout tree without shrinking it. One large frame set the footprint for the rest of the session.
+- **What.** When a clear finds less than half of the capacity in use 30 times in a row, the excess goes: the arena keeps as many chunks as the largest of those frames used (at least one), and the layout engine is rebuilt at the node count of the largest of them (only above 512 nodes). Any frame at half the capacity or more starts the count again. The arena frees chunks only after its elements are dropped and its `ArenaBox`es invalidated, never while a draw scope is active.
+- **Note.** `LayoutId`s were already dead after `clear`. A rebuilt tree can hand out the same values again, so one must never be kept across frames.
+- **Left.** Frames are counted, not time: an app that stops drawing right after a peak keeps the capacity until it draws again.
+- **Tests.** `test_arena_gives_chunks_back_after_a_peak`, `test_arena_keeps_its_chunks_under_steady_use`, `test_arena_keeps_chunks_while_a_scope_is_active` in `arena.rs`, `shrink_tests` in `taffy.rs`.
+
+## 37. A still decodes the first frame only (`src/assets.rs` `RenderImage::first_frame`, `src/platform.rs` `decode_first_raster_frame`)
+
+- **Cause.** An idle animation is turned into a still of its first frame (`crates/phoenix-media/src/lru.rs` `still_of`). Once its pixels were freed, reading that frame with `as_bytes(0)` decoded the whole animation again, on the UI thread.
+- **What.** `first_frame` copies frame 0 from the resident pixels, or decodes it alone from the encoded bytes (`with_first_frame_redecode`), without keeping anything. Without such a source, or if it fails or gives another size, the full decode is used.
+- **Tests.** `first_frame_of_freed_pixels_decodes_only_that_frame`, `the_first_frame_of_a_gif_matches_the_full_decode` and `first_frame_falls_back_to_a_full_decode` in `assets.rs`, `a_still_of_freed_pixels_decodes_one_frame` in `lru.rs`.
+
+## 39. Large animations are decoded as they play (`src/image_stream.rs`, `src/platform.rs` `releasable_image`, `src/assets.rs` `RenderImage::streamed`, `src/elements/img.rs`, `src/window.rs` `Window::play_image`)
+
+A GIF or animated WebP whose full decode passes 1 MiB, with more than 4 frames of at most 4 MiB each, keeps its first, shown and next frames only. One thread, `phoenix-anim`, owns the decoders (`image::Frames` is not `Send`) and decodes one frame ahead; nothing is decoded on the paint path. The clock lives in the image: it moves when an `img` with an id paints it in sight, in an active window, without reduced motion, so every element of one image shows the same frame. An `img` without an id paints the first frame. A frame that is not ready keeps the current one and looks again 10 ms later: the decoder thread wakes nothing, which the test scheduler would refuse. Every frame reuses one atlas tile (`get_or_replace_stream`); an atlas without `update` keeps one tile per frame as before. `RenderImage::as_bytes` still decodes every frame. `RenderImage::new` never streams, and wasm keeps the full decode.
+
+## 40. Vulkan first, OpenGL only as a fallback (`vendor/gpui-pre-wgpu`, `src/wgpu_context.rs`, `src/wgpu_renderer.rs`)
+
+- **Cause.** The wgpu instance asked for Vulkan and OpenGL at once, so EGL was initialised even when Vulkan was used. On some Intel drivers that initialisation panics inside `khronos-egl` and the app does not start.
+- **What.** On Linux and FreeBSD, an instance with Vulkan alone is tried first; Vulkan and OpenGL together only if it gives no usable adapter or fails. This covers the window, device loss recovery and the headless renderer. When the machine has a GPU (compositor hint or `/sys/class/drm/renderD*`), a software Vulkan adapter is refused in the first try so that a GPU with an OpenGL driver only still wins, unless software drivers were asked for (`LIBGL_ALWAYS_SOFTWARE`, or a lavapipe-only `VK_DRIVER_FILES`/`VK_ICD_FILENAMES`, as set when hardware acceleration is off).
+- **Left.** A machine whose Vulkan is unusable still initialises EGL.
+- **Tests.** `opengl_is_only_brought_up_when_vulkan_cannot_serve` and `software_drivers_asked_for_are_accepted_on_vulkan` in `wgpu_context.rs`. The crate is outside the workspace: add it to `members` for the run.

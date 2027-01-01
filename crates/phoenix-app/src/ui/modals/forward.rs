@@ -27,7 +27,7 @@ impl ForwardHost for PhoenixApp {
     }
 
     fn is_group_dm(&self, channel: Id) -> bool {
-        self.nav.extras.get(&channel).is_some_and(|e| e.recipients > 1 || e.group_icon.is_some())
+        crate::ui::dm_profile_panel::is_group_dm(self, channel)
     }
 
     fn add_forward_favorites(&mut self, cx: &mut Context<Self>) {
@@ -45,12 +45,15 @@ impl ForwardHost for PhoenixApp {
         let req = with_modal(|m| match m {
             Some(Modal::Forward(f)) if !f.picked.is_empty() && !f.sending => {
                 f.sending = true;
-                Some((f.channel, f.msg, f.picked.clone(), f.comment.clone()))
+                Some((f.channel, f.msg, f.picked.clone(), f.comment.clone(), f.profile))
             }
             _ => None,
         });
-        let Some((from, msg, to, comment)) = req else { return };
+        let Some((from, msg, to, comment, profile)) = req else { return };
         let comment = comment.map(|i| i.read(cx).value().to_string()).unwrap_or_default();
+        if let Some(user) = profile {
+            return send_profile(self, to, profile_message(user, &comment), cx);
+        }
         let guild = self.channels.get(&from).and_then(|c| c.guild);
         self.action(ActionRequest::Forward { from, msg, guild, to, comment }, cx, |a, r, cx| match r {
             Ok(_) => {
@@ -68,6 +71,42 @@ impl ForwardHost for PhoenixApp {
         });
         cx.notify();
     }
+}
+
+fn send_profile(app: &mut PhoenixApp, to: Vec<Id>, content: String, cx: &mut Context<PhoenixApp>) {
+    let backend = app.backend.clone();
+    cx.spawn(async move |this, cx| {
+        let mut served = Vec::new();
+        let result = send_in_order(
+            to,
+            |ch| {
+                let send = backend.send_message(ch, content.clone(), None);
+                async move { send.await.map(|_| ()) }
+            },
+            |ch| served.push(ch),
+        )
+        .await;
+        let _ = this.update(cx, |a, cx| {
+            match result {
+                Ok(()) => {
+                    close_modal();
+                    a.parity_toast(crate::t!("fwd.done"), cx);
+                }
+                Err(e) => {
+                    with_modal(|m| {
+                        if let Some(Modal::Forward(f)) = m {
+                            f.picked.retain(|ch| !served.contains(ch));
+                            f.sending = false;
+                        }
+                    });
+                    a.parity_toast(e.0, cx);
+                }
+            }
+            cx.notify();
+        });
+    })
+    .detach();
+    cx.notify();
 }
 
 fn thread_sub(parent: &SharedString, last: Option<Id>) -> SharedString {

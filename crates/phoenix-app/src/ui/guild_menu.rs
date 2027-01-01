@@ -21,7 +21,7 @@ fn render_items(items: Vec<crate::ui::context_menu::MenuItem>, top: f32, cx: &mu
             cx.notify();
         })
     });
-    div()
+    let menu = div()
         .id("guild-menu-backdrop")
         .absolute()
         .inset_0()
@@ -37,8 +37,8 @@ fn render_items(items: Vec<crate::ui::context_menu::MenuItem>, top: f32, cx: &mu
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(crate::ui::context_menu::panel("guild-menu", items, dismiss)),
             ),
-        )
-        .into_any_element()
+        );
+    gpui::deferred(menu).with_priority(1).into_any_element()
 }
 
 fn outside_click_watch(cx: &mut Context<PhoenixApp>) -> impl IntoElement {
@@ -47,6 +47,7 @@ fn outside_click_watch(cx: &mut Context<PhoenixApp>) -> impl IntoElement {
         |b: gpui::Bounds<gpui::Pixels>, _, _| b,
         move |sidebar, _, window, _| {
             let weak = weak.clone();
+            phoenix_ui_kit::context_menu::note_view_height(window);
             window.on_mouse_event(move |ev: &gpui::MouseDownEvent, phase, _, cx| {
                 if phase != gpui::DispatchPhase::Bubble {
                     return;

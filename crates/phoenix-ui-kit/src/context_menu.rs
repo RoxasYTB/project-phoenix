@@ -2,7 +2,7 @@ use phoenix_theme::z;
 use std::rc::Rc;
 
 use crate::tag::Tag as _;
-use gpui::{
+use gpui::{Bounds, 
     AnyElement, App, ClickEvent, FontWeight, IntoElement, MouseButton, ParentElement, Pixels, Point,
     SharedString, Styled, Window, anchored, div, prelude::*, svg,
 };
@@ -19,6 +19,8 @@ pub enum MenuItem {
     Label(SharedString),
     Custom(AnyElement),
     Submenu { label: SharedString, items: Vec<MenuItem>, icon: Option<SharedString>, subtext: Option<SharedString>, danger: bool, on_click: Option<Handler> },
+    LeadingSubmenu { label: SharedString, leading: AnyElement, items: Vec<MenuItem> },
+    Field(AnyElement),
     Check {
         label: SharedString,
         checked: bool,
@@ -31,7 +33,7 @@ pub enum MenuItem {
         on_click: Handler,
     },
     Disabled { label: SharedString, icon: Option<SharedString> },
-    Leading { label: SharedString, leading: AnyElement, subtext: Option<SharedString>, on_click: Option<Handler> },
+    Leading { label: SharedString, leading: AnyElement, subtext: Option<SharedString>, trailing: Option<SharedString>, on_click: Option<Handler> },
 }
 
 thread_local! {
@@ -39,6 +41,11 @@ thread_local! {
     static HL_ROOT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     static HL_SUB: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     static ACTIVE: std::cell::RefCell<Option<ActiveMenu>> = const { std::cell::RefCell::new(None) };
+    static OPEN_SUB2: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static HL_SUB2: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static TEXT_FIELD: std::cell::RefCell<Option<gpui::FocusHandle>> = const { std::cell::RefCell::new(None) };
+    static BEFORE_FIELD: std::cell::RefCell<Option<gpui::FocusHandle>> = const { std::cell::RefCell::new(None) };
+    static GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static HOVER_TICKET: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static ACTIVE_VIEW: std::cell::Cell<Option<gpui::EntityId>> = const { std::cell::Cell::new(None) };
 }
@@ -67,8 +74,64 @@ pub fn on_key(ks: &gpui::Keystroke, w: &mut Window, cx: &mut App) -> bool {
     handle_key(&ks.key, &nav, pos, &dismiss, w, cx)
 }
 
+pub fn text_field(focus: gpui::FocusHandle) {
+    TEXT_FIELD.with(|f| *f.borrow_mut() = Some(focus));
+}
+
+fn typing(w: &Window) -> bool {
+    TEXT_FIELD.with(|f| f.borrow().as_ref().is_some_and(|f| f.is_focused(w)))
+}
+
+fn open_lists(nav: &[Nav]) -> Vec<&[Nav]> {
+    let mut lists = vec![nav];
+    for open in [0, 1] {
+        let current = lists[lists.len() - 1];
+        match open_cell(open).with(std::cell::Cell::get).and_then(|o| current.get(o)) {
+            Some(Nav::Sub(v, _)) => lists.push(v),
+            _ => break,
+        }
+    }
+    lists
+}
+
+fn field_level(nav: &[Nav], w: &Window) -> Option<usize> {
+    typing(w).then(|| open_lists(nav).iter().position(|l| l.iter().any(|n| matches!(n, Nav::Field)))).flatten()
+}
+
+fn release_field(w: &mut Window, cx: &mut App) {
+    if !typing(w) {
+        return;
+    }
+    match BEFORE_FIELD.with(|f| f.borrow().clone()) {
+        Some(focus) => focus.focus(w, cx),
+        None => w.blur(cx),
+    }
+}
+
+pub fn generation() -> u64 {
+    GENERATION.with(std::cell::Cell::get)
+}
+
+pub fn close_nested() {
+    OPEN_SUB2.with(|c| c.set(None));
+    HL_SUB.with(|c| c.set(None));
+    HL_SUB2.with(|c| c.set(None));
+}
+
+fn hl_cell(depth: u8) -> &'static std::thread::LocalKey<std::cell::Cell<Option<usize>>> {
+    match depth {
+        0 => &HL_ROOT,
+        1 => &HL_SUB,
+        _ => &HL_SUB2,
+    }
+}
+
+fn open_cell(depth: u8) -> &'static std::thread::LocalKey<std::cell::Cell<Option<usize>>> {
+    if depth == 0 { &OPEN_SUB } else { &OPEN_SUB2 }
+}
+
 fn set_hl(depth: u8, v: Option<usize>, w: &mut Window) {
-    let cell = if depth == 0 { &HL_ROOT } else { &HL_SUB };
+    let cell = hl_cell(depth);
     if cell.with(|c| c.replace(v)) != v {
         w.refresh();
     }
@@ -80,6 +143,12 @@ pub fn debug_open_submenu(ix: usize) {
     HL_ROOT.with(|c| c.set(Some(ix)));
 }
 
+#[doc(hidden)]
+pub fn debug_open_nested(ix: usize) {
+    OPEN_SUB2.with(|c| c.set(Some(ix)));
+    HL_SUB.with(|c| c.set(Some(ix)));
+}
+
 fn cancel_hover_switch() -> u64 {
     HOVER_TICKET.with(|ticket| {
         let next = ticket.get().wrapping_add(1);
@@ -88,28 +157,31 @@ fn cancel_hover_switch() -> u64 {
     })
 }
 
-fn hover_item(depth: u8, index: usize, submenu: bool, w: &mut Window, cx: &App) {
+fn hover_item(depth: u8, index: usize, submenu: bool, w: &mut Window, cx: &mut App) {
     let ticket = cancel_hover_switch();
-    if depth != 0 {
+    if depth > 1 {
         set_hl(depth, Some(index), w);
         return;
     }
-    let select = move |w: &mut Window| {
-        set_hl(0, Some(index), w);
-        set_hl(1, None, w);
-        set_open_sub(submenu.then_some(index), w);
+    let select = move |w: &mut Window, cx: &mut App| {
+        set_hl(depth, Some(index), w);
+        if depth == 0 {
+            set_hl(1, None, w);
+        }
+        set_hl(2, None, w);
+        set_open(depth, submenu.then_some(index), w, cx);
     };
-    if OPEN_SUB.with(|open| open.get().is_some_and(|current| current != index)) {
+    if open_cell(depth).with(|open| open.get().is_some_and(|current| current != index)) {
         w.spawn(cx, async move |cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(180)).await;
-            let _ = cx.update(|w, _| {
+            let _ = cx.update(|w, cx| {
                 if HOVER_TICKET.with(|latest| latest.get() == ticket) {
-                    select(w);
+                    select(w, cx);
                 }
             });
         }).detach();
     } else {
-        select(w);
+        select(w, cx);
     }
 }
 
@@ -118,18 +190,25 @@ pub fn reset_state() {
     OPEN_SUB.with(|c| c.set(None));
     HL_ROOT.with(|c| c.set(None));
     HL_SUB.with(|c| c.set(None));
+    OPEN_SUB2.with(|c| c.set(None));
+    HL_SUB2.with(|c| c.set(None));
+    TEXT_FIELD.with(|f| f.borrow_mut().take());
+    BEFORE_FIELD.with(|f| f.borrow_mut().take());
+    GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
     FLIP_REFRESHES.with(|r| r.borrow_mut().clear());
     PLACED.with(|m| {
         for p in m.borrow_mut().values_mut() {
             p.sub = [0.; 4];
+            p.sub2 = [0.; 4];
         }
     });
 }
 
 enum Nav {
     Skip,
+    Field,
     Act(Handler),
-    Sub(Vec<Option<Handler>>, Option<Handler>),
+    Sub(Vec<Nav>, Option<Handler>),
 }
 
 fn nav_of(items: &[MenuItem]) -> Vec<Nav> {
@@ -139,20 +218,9 @@ fn nav_of(items: &[MenuItem]) -> Vec<Nav> {
             MenuItem::Check { disabled: true, .. } => Nav::Skip,
             MenuItem::Action { on_click, .. } | MenuItem::Check { on_click, .. } => Nav::Act(on_click.clone()),
             MenuItem::Leading { on_click: Some(h), .. } => Nav::Act(h.clone()),
-            MenuItem::Submenu { items, on_click, .. } => Nav::Sub(
-                items
-                    .iter()
-                    .map(|i| match i {
-                        MenuItem::Check { disabled: true, .. } => None,
-                        MenuItem::Action { on_click, .. } | MenuItem::Check { on_click, .. } => {
-                            Some(on_click.clone())
-                        }
-                        MenuItem::Leading { on_click, .. } => on_click.clone(),
-                        _ => None,
-                    })
-                    .collect(),
-                on_click.clone(),
-            ),
+            MenuItem::Submenu { items, on_click, .. } => Nav::Sub(nav_of(items), on_click.clone()),
+            MenuItem::LeadingSubmenu { items, .. } => Nav::Sub(nav_of(items), None),
+            MenuItem::Field(_) => Nav::Field,
             _ => Nav::Skip,
         })
         .collect()
@@ -185,91 +253,90 @@ fn keyboard_click(pos: Point<Pixels>) -> ClickEvent {
 }
 
 fn handle_key(key: &str, nav: &[Nav], pos: Point<Pixels>, dismiss: &Dismiss, w: &mut Window, cx: &mut App) -> bool {
-    let root = HL_ROOT.with(|c| c.get());
-    let sub = HL_SUB.with(|c| c.get());
-    let open = OPEN_SUB.with(|c| c.get());
-    let sub_list = open.and_then(|o| match nav.get(o) {
-        Some(Nav::Sub(v, _)) => Some(v),
-        _ => None,
-    });
-    let in_sub = sub.is_some() && sub_list.is_some();
-    let root_ok: Vec<bool> = nav.iter().map(|n| !matches!(n, Nav::Skip)).collect();
+    if nav.is_empty() && key != "escape" {
+        return false;
+    }
+    let lists = open_lists(nav);
+    let field = field_level(nav, w);
+    let lit_depth = (1..lists.len()).rev().find(|d| hl_cell(*d as u8).with(std::cell::Cell::get).is_some()).unwrap_or(0);
+    let depth = lit_depth.max(field.unwrap_or(0));
+    let kept_by_field = key == "space" || matches!(key, "home" | "end" | "left" | "right") && field == Some(depth);
+    if field.is_some() && kept_by_field {
+        return false;
+    }
+    let list = lists[depth];
+    let level = depth as u8;
+    let lit = hl_cell(level).with(std::cell::Cell::get);
+    let ok = |list: &[Nav]| list.iter().map(|n| !matches!(n, Nav::Skip | Nav::Field)).collect::<Vec<_>>();
     if matches!(key, "down" | "up" | "tab" | "home" | "end" | "right" | "left" | "escape" | "enter" | "space") {
         cancel_hover_switch();
     }
     match key {
-        "down" | "up" | "tab" => {
-            let dir = if key == "up" { -1 } else { 1 };
-            if in_sub {
-                let ok: Vec<bool> = sub_list.unwrap().iter().map(Option::is_some).collect();
-                set_hl(1, step(&ok, sub, dir), w);
-            } else {
-                let next = step(&root_ok, root, dir);
-                set_hl(0, next, w);
-                set_open_sub(None, w);
+        "down" | "up" | "tab" | "home" | "end" => {
+            let next = match key {
+                "home" => step(&ok(list), None, 1),
+                "end" => step(&ok(list), None, -1),
+                "up" => step(&ok(list), lit, -1),
+                _ => step(&ok(list), lit, 1),
+            };
+            set_hl(level, next, w);
+            if level < 2 {
+                set_open(level, None, w, cx);
             }
         }
-        "home" | "end" => {
-            let dir = if key == "home" { 1 } else { -1 };
-            if in_sub {
-                let ok: Vec<bool> = sub_list.unwrap().iter().map(Option::is_some).collect();
-                set_hl(1, step(&ok, None, dir), w);
-            } else {
-                set_hl(0, step(&root_ok, None, dir), w);
-                set_open_sub(None, w);
-            }
-        }
-        "right" if !in_sub => {
-            if let Some(r) = root
-                && let Some(Nav::Sub(v, _)) = nav.get(r)
+        "right" => {
+            if let Some(r) = lit.filter(|_| level < 2)
+                && let Some(Nav::Sub(v, _)) = list.get(r)
             {
-                set_open_sub(Some(r), w);
-                let ok: Vec<bool> = v.iter().map(Option::is_some).collect();
-                set_hl(1, step(&ok, None, 1), w);
+                open_row(level, r, &ok(v), w, cx);
             }
         }
-        "left" if sub_list.is_some() => {
-            set_hl(1, None, w);
-            set_open_sub(None, w);
+        "left" | "escape" if lists.len() > 1 => {
+            let last = (lists.len() - 1) as u8;
+            set_hl(last, None, w);
+            set_open(last - 1, None, w, cx);
         }
-        "escape" => {
-            if sub_list.is_some() {
-                set_hl(1, None, w);
-                set_open_sub(None, w);
-            } else {
+        "left" => return false,
+        "escape" => dismiss(w, cx),
+        "enter" | "space" => match lit.and_then(|r| list.get(r)) {
+            Some(Nav::Act(h) | Nav::Sub(_, Some(h))) => {
+                h(&keyboard_click(pos), w, cx);
                 dismiss(w, cx);
             }
-        }
-        "enter" | "space" => {
-            if in_sub {
-                if let Some(Some(h)) = sub.and_then(|s| sub_list.unwrap().get(s)) {
-                    h(&keyboard_click(pos), w, cx);
-                    dismiss(w, cx);
-                }
-            } else if let Some(item) = root.and_then(|r| nav.get(r)) {
-                match item {
-                    Nav::Act(h) => {
-                        h(&keyboard_click(pos), w, cx);
-                        dismiss(w, cx);
-                    }
-                    Nav::Sub(_, Some(h)) => {
-                        h(&keyboard_click(pos), w, cx);
-                        dismiss(w, cx);
-                    }
-                    Nav::Sub(_, None) => return handle_key("right", nav, pos, dismiss, w, cx),
-                    Nav::Skip => {}
+            Some(Nav::Sub(v, None)) if level < 2 => {
+                if let Some(r) = lit {
+                    open_row(level, r, &ok(v), w, cx);
                 }
             }
-        }
+            _ => {}
+        },
         _ => return false,
     }
     true
 }
 
-fn set_open_sub(v: Option<usize>, w: &mut Window) {
-    if OPEN_SUB.with(|c| c.replace(v)) != v {
+fn open_row(level: u8, row: usize, items: &[bool], w: &mut Window, cx: &mut App) {
+    set_open(level, Some(row), w, cx);
+    set_hl(level + 1, step(items, None, 1), w);
+}
+
+fn set_open(depth: u8, v: Option<usize>, w: &mut Window, cx: &mut App) {
+    if open_cell(depth).with(std::cell::Cell::get) != v {
+        let nav = ACTIVE.with(|a| a.borrow().as_ref().map(|active| active.0.clone()));
+        if nav.and_then(|nav| field_level(&nav, w)).is_some_and(|field| field > usize::from(depth)) {
+            release_field(w, cx);
+        }
+        open_cell(depth).with(|c| c.set(v));
+        if depth == 0 {
+            OPEN_SUB2.with(|c| c.set(None));
+        }
         w.refresh();
     }
+}
+
+#[cfg(test)]
+fn set_open_sub(v: Option<usize>, w: &mut Window, cx: &mut App) {
+    set_open(0, v, w, cx);
 }
 
 impl MenuItem {
@@ -364,7 +431,7 @@ impl MenuItem {
         subtext: Option<SharedString>,
         on_click: Option<Handler>,
     ) -> Self {
-        Self::Leading { label: label.into(), leading, subtext, on_click }
+        Self::Leading { label: label.into(), leading, subtext, trailing: None, on_click }
     }
 
     pub fn submenu(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self {
@@ -428,6 +495,7 @@ thread_local! {
 struct Placed {
     root: [f32; 4],
     sub: [f32; 4],
+    sub2: [f32; 4],
     view_w: f32,
 }
 
@@ -455,10 +523,14 @@ fn take_flip_refresh(sub: Option<usize>) -> bool {
 }
 
 fn sub_flips(p: Placed) -> bool {
-    let w = if p.sub[2] > p.sub[0] { p.sub[2] - p.sub[0] } else { min_w(1) };
-    let right = p.view_w - FLIP_PAD - (p.root[2] - sub_overlap());
-    let left = p.root[0] + sub_overlap() - FLIP_PAD;
-    p.view_w > 0. && w > right && left > right
+    flips(p.root, p.sub, p.view_w)
+}
+
+fn flips(parent: [f32; 4], child: [f32; 4], view_w: f32) -> bool {
+    let w = if child[2] > child[0] { child[2] - child[0] } else { min_w(1) };
+    let right = view_w - FLIP_PAD - (parent[2] - sub_overlap());
+    let left = parent[0] + sub_overlap() - FLIP_PAD;
+    view_w > 0. && w > right && left > right
 }
 
 fn root_flips(p: Placed, x: f32) -> bool {
@@ -478,13 +550,16 @@ fn measure(id: &'static str, depth: u8) -> impl IntoElement {
                 if depth == 0 {
                     entry.root = edges;
                     entry.view_w = f32::from(w.viewport_size().width) / k;
-                } else {
+                } else if depth == 1 {
                     entry.sub = edges;
+                } else {
+                    entry.sub2 = edges;
                 }
                 (before, *entry)
             });
             let root_changed = depth == 0 && CURSOR_X.get().is_some_and(|x| root_flips(p, x) != root_flips(before, x));
-            let sub_changed = OPEN_SUB.with(std::cell::Cell::get).is_some() && sub_flips(p) != sub_flips(before);
+            let sub_changed = OPEN_SUB.with(std::cell::Cell::get).is_some()
+                && (sub_flips(p) != sub_flips(before) || flips(p.sub, p.sub2, p.view_w) != flips(before.sub, before.sub2, before.view_w));
             if (root_changed || sub_changed) && take_flip_refresh(OPEN_SUB.with(std::cell::Cell::get)) {
                 w.on_next_frame(|w, _| w.refresh());
             }
@@ -520,7 +595,8 @@ fn row_h(item: &MenuItem) -> f32 {
             16. + text.max(if icon.as_ref().is_some_and(|n| !n.starts_with(KBD)) { 20. } else { 0. })
         }
         MenuItem::Submenu { subtext: Some(_), .. } | MenuItem::Check { subtext: Some(_), .. } => 52.,
-        MenuItem::Submenu { .. } | MenuItem::Check { .. } => 36.,
+        MenuItem::Submenu { .. } | MenuItem::LeadingSubmenu { .. } | MenuItem::Check { .. } => 36.,
+        MenuItem::Field(_) => 40.,
     }
 }
 
@@ -546,6 +622,7 @@ fn row_with(depth: u8, id: (&'static str, usize), label: Option<SharedString>, l
         .line_height(z(18.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(c(tok(if danger { idx::TEXT_FEEDBACK_CRITICAL } else { idx::TEXT_STRONG })))
+        .when_some(label.clone().filter(|_| crate::a11y::on()), |d, l| d.role(gpui::Role::MenuItem).aria_label(l))
         .when(lit, |d| {
             d.bg(c(tok(if danger { idx::BACKGROUND_FEEDBACK_MOD_CRITICAL } else { idx::INTERACTIVE_BACKGROUND_HOVER })))
         })
@@ -565,8 +642,8 @@ fn label_box(label: SharedString) -> gpui::Div {
 }
 
 fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuItem>, dismiss: Dismiss) -> gpui::Stateful<gpui::Div> {
-    let hl = if depth == 0 { HL_ROOT.with(|c| c.get()) } else { HL_SUB.with(|c| c.get()) };
-    let open_sub = if depth == 0 { OPEN_SUB.with(|c| c.get()) } else { None };
+    let hl = hl_cell(depth).with(std::cell::Cell::get);
+    let open_sub = if depth < 2 { open_cell(depth).with(std::cell::Cell::get) } else { None };
     let view_max = (VIEW_H.with(|v| v.get()) - 2. * max_h_pad()).max(160.);
     let max_h = if depth == 0 { view_max } else { view_max.min(SUB_MAX_H) };
     let scroll = crate::scrollbar::handle(id);
@@ -585,6 +662,10 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
         let lit = hl == Some(ix);
         let top = y;
         y += row_h(&item);
+        let (item, leading_icon) = match item {
+            MenuItem::LeadingSubmenu { label, leading, items } => (MenuItem::submenu(label, items), Some(leading)),
+            other => (other, None),
+        };
         list = list.child(match item {
             MenuItem::Separator => {
                 div()
@@ -610,10 +691,14 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 .node("menu-label", move || format!("menu-label-{id}-{ix}"))
                 .into_any_element(),
             MenuItem::Custom(el) => el,
+            MenuItem::Field(el) => div().flex_none().h(z(40.)).child(el).into_any_element(),
+            MenuItem::LeadingSubmenu { .. } => gpui::Empty.into_any_element(),
             MenuItem::Submenu { label, items, icon, subtext, danger, on_click } => {
                 let open = open_sub == Some(ix);
                 if open {
-                    let flip = sub_flips(PLACED.with(|m| m.borrow().get(root_id).copied().unwrap_or_default()));
+                    let placed = PLACED.with(|m| m.borrow().get(root_id).copied().unwrap_or_default());
+                    let flip = if depth == 0 { sub_flips(placed) } else { flips(placed.sub, placed.sub2, placed.view_w) };
+                    let child_id = if depth == 0 { "context-submenu" } else { "context-submenu2" };
                     sub_panel = Some(
                         div()
                             .absolute()
@@ -623,18 +708,19 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                                 gpui::anchored()
                                     .anchor(if flip { gpui::Anchor::TopRight } else { gpui::Anchor::TopLeft })
                                     .snap_to_window_with_margin(z(VIEWPORT_PAD))
-                                    .child(panel_at("context-submenu", root_id, 1, items, dismiss.clone()).tag(|| "menu-sub".into())),
+                                    .child(panel_at(child_id, root_id, depth + 1, items, dismiss.clone()).tag(move || if depth == 0 { "menu-sub".into() } else { "menu-sub2".into() })),
                             ),
                     );
                 }
                 let dismiss_row = dismiss.clone();
                 row(depth, ("menu-sub", ix), Some(label.clone()), open || lit, danger)
+                    .when(crate::a11y::on(), |d| d.aria_expanded(open))
                     .on_click(move |ev, w, cx| {
                         if let Some(action) = &on_click {
                             action(ev, w, cx);
                             dismiss_row(w, cx);
                         } else {
-                            set_open_sub(Some(ix), w);
+                            set_open(depth, Some(ix), w, cx);
                         }
                     })
                     .on_hover(move |h, w, cx| {
@@ -642,6 +728,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                             hover_item(depth, ix, true, w, cx);
                         }
                     })
+                    .when_some(leading_icon, |d, el| d.child(div().mr(z(8.)).size(z(20.)).flex_none().child(el)))
                     .when_some(icon, |d, path| {
                         let fg = if danger {
                             idx::TEXT_FEEDBACK_CRITICAL
@@ -704,7 +791,8 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                         })
                 };
                 let lit = lit && !disabled;
-                row_with(depth, ("menu-check", ix), Some(label.clone()), lit, danger, !disabled)
+                let role = if radio { gpui::Role::MenuItemRadio } else { gpui::Role::MenuItemCheckBox };
+                crate::a11y::check(row_with(depth, ("menu-check", ix), Some(label.clone()), lit, danger, !disabled), role, label.clone(), checked)
                     .when(disabled, |d| d.opacity(0.5).cursor_default())
                     .on_hover(move |h, w, cx| {
                         if *h && !disabled {
@@ -759,6 +847,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
             }
             MenuItem::Disabled { label, icon } => div()
                 .id(("menu-item", ix))
+                .when(crate::a11y::on(), |d| d.role(gpui::Role::MenuItem).aria_label(label.clone()))
                 .flex_none()
                 .min_h(z(32.))
                 .p(z(8.))
@@ -776,7 +865,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 })
                 .child(label_box(label))
                 .into_any_element(),
-            MenuItem::Leading { label, leading, subtext, on_click } => {
+            MenuItem::Leading { label, leading, subtext, trailing, on_click } => {
                 let dismiss = dismiss.clone();
                 let enabled = on_click.is_some();
                 let tag_label = label.clone();
@@ -803,6 +892,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
                 })
                 .child(div().mr(z(8.)).min_w(z(20.)).h(z(20.)).flex_none().flex().items_center().justify_center().child(leading))
                 .child(body)
+                .when_some(trailing, |d, path| d.child(svg().path(path).ml(z(8.)).size(z(20.)).flex_none().text_color(c(tok(if lit { idx::INTERACTIVE_TEXT_ACTIVE } else { idx::INTERACTIVE_TEXT_DEFAULT })))))
                 .when_some(on_click, |d, f| {
                     d.on_click(move |ev, w, cx| {
                         f(ev, w, cx);
@@ -861,8 +951,7 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
             }
         });
     }
-    div()
-        .id(id)
+    crate::a11y::role(div().id(id), gpui::Role::Menu)
         .relative()
         .min_w(z(min_w(depth)))
         .max_w(z(MENU_MAX_W))
@@ -897,10 +986,18 @@ fn panel_at(id: &'static str, root_id: &'static str, depth: u8, items: Vec<MenuI
 }
 
 pub fn render(pos: Point<Pixels>, items: Vec<MenuItem>, dismiss: Dismiss) -> AnyElement {
+    render_at_cursor(pos, items, dismiss, 10)
+}
+
+pub fn render_over_modal(pos: Point<Pixels>, items: Vec<MenuItem>, dismiss: Dismiss) -> AnyElement {
+    render_at_cursor(pos, items, dismiss, 40)
+}
+
+fn render_at_cursor(pos: Point<Pixels>, items: Vec<MenuItem>, dismiss: Dismiss, priority: usize) -> AnyElement {
     let x = f32::from(pos.x) / f32::from(z(1.)).max(0.01);
     let flip = PLACED.with(|m| m.borrow().get("context-menu").copied()).is_some_and(|p| root_flips(p, x));
     let corner = if flip { gpui::Anchor::TopRight } else { gpui::Anchor::TopLeft };
-    let menu = place_at(pos, corner, items, dismiss, 10);
+    let menu = place_at(pos, corner, items, dismiss, priority);
     CURSOR_X.set(Some(x));
     menu
 }
@@ -915,19 +1012,78 @@ pub fn render_anchored_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<M
     menu
 }
 
-fn place_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss, priority: usize) -> AnyElement {
+const HOVER_GAP: f32 = 8.;
+
+pub fn hover_popout_anchor(trigger: Bounds<Pixels>) -> Point<Pixels> {
+    gpui::point(trigger.right(), trigger.top() - z(HOVER_GAP))
+}
+
+fn in_hover_area(p: Point<Pixels>, trigger: Bounds<Pixels>, panel: Bounds<Pixels>) -> bool {
+    let panel = panel.dilate(z(2.));
+    trigger.contains(&p)
+        || panel.contains(&p)
+        || (p.y >= panel.bottom() && p.y <= trigger.top() && p.x >= panel.left().min(trigger.left()) && p.x <= panel.right().max(trigger.right()))
+}
+
+pub fn render_hover_popout(trigger: Bounds<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss) -> AnyElement {
+    let pos = hover_popout_anchor(trigger);
+    let (keys, dismiss) = key_scope(pos, &[], dismiss);
+    let (outside, left, exited) = (dismiss.clone(), dismiss.clone(), dismiss.clone());
+    let tracker = gpui::canvas(
+        |_, _, _| (),
+        move |panel, _, w, _| {
+            w.on_mouse_event(move |e: &gpui::MouseMoveEvent, phase, w, cx| {
+                if phase == gpui::DispatchPhase::Bubble && !in_hover_area(e.position, trigger, panel) {
+                    left(w, cx);
+                }
+            });
+            w.on_mouse_event(move |_: &gpui::MouseExitEvent, phase, w, cx| {
+                if phase == gpui::DispatchPhase::Bubble {
+                    exited(w, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
+    let menu = div()
+        .child(keys)
+        .child(
+            anchored()
+                .anchor(corner)
+                .position(pos)
+                .snap_to_window_with_margin(z(VIEWPORT_PAD))
+                .child(panel("context-menu", items, dismiss).child(tracker).on_mouse_down_out(move |_, w, cx| outside(w, cx)).tag(|| "menu".into())),
+        );
+    CURSOR_X.set(None);
+    phoenix_media::lru::deferred_full(menu).with_priority(10).into_any_element()
+}
+
+pub fn note_view_height(w: &mut gpui::Window) {
+    let view_h = f32::from(w.viewport_size().height) / f32::from(z(1.));
+    if VIEW_H.with(|v| v.replace(view_h)) != view_h {
+        w.on_next_frame(|w, _| w.refresh());
+    }
+}
+
+fn key_scope(pos: Point<Pixels>, items: &[MenuItem], dismiss: Dismiss) -> (impl IntoElement + use<>, Dismiss) {
     let inner = dismiss;
     let dismiss: Dismiss = Rc::new(move |w, cx| {
+        release_field(w, cx);
         reset_state();
         ACTIVE.with(|a| a.borrow_mut().take());
         inner(w, cx)
     });
-    let nav = Rc::new(nav_of(&items));
+    let nav = Rc::new(nav_of(items));
     let kd = dismiss.clone();
     let keys = gpui::canvas(
         |_, _, _| (),
-        move |_, _, w, _| {
-            VIEW_H.with(|v| v.set(f32::from(w.viewport_size().height) / f32::from(z(1.))));
+        move |_, _, w, cx| {
+            if !typing(w) {
+                let focused = w.focused(cx);
+                BEFORE_FIELD.with(|f| *f.borrow_mut() = focused);
+            }
+            note_view_height(w);
             VIEWPORT.with(|v| v.set(Some(w.viewport_size())));
             HAIRLINE.with(|h| h.set(1. / w.scale_factor().max(1.)));
             ACTIVE.with(|a| *a.borrow_mut() = Some((nav, pos, kd)));
@@ -936,6 +1092,11 @@ fn place_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dism
     )
     .absolute()
     .size_0();
+    (keys, dismiss)
+}
+
+fn place_at(pos: Point<Pixels>, corner: gpui::Anchor, items: Vec<MenuItem>, dismiss: Dismiss, priority: usize) -> AnyElement {
+    let (keys, dismiss) = key_scope(pos, &items, dismiss);
     let d1 = dismiss.clone();
     let d2 = dismiss.clone();
     let viewport = VIEWPORT.with(|v| v.get());
@@ -993,7 +1154,7 @@ mod tests {
             let dismissed = Rc::new(std::cell::Cell::new(false));
             let result = dismissed.clone();
             let dismiss: Dismiss = Rc::new(move |_, _| result.set(true));
-            let nav = vec![Nav::Sub(vec![None], None)];
+            let nav = vec![Nav::Sub(vec![Nav::Skip], None)];
             debug_open_submenu(0);
 
             assert!(handle_key("escape", &nav, Point::default(), &dismiss, window, cx));
@@ -1004,6 +1165,199 @@ mod tests {
             assert!(dismissed.get());
             reset_state();
         }).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_keyboard_walks_three_menu_levels(cx: &mut gpui::TestAppContext) {
+        let window = cx.add_window(|_, _| TestMenu);
+        window.update(cx, |_, window, cx| {
+            reset_state();
+            let run = Rc::new(std::cell::Cell::new(false));
+            let ran = run.clone();
+            let leaf = MenuItem::action("Leaf", None, move |_, _, _| ran.set(true));
+            let nav = nav_of(&[MenuItem::submenu("Apps", vec![MenuItem::LeadingSubmenu { label: "App".into(), leading: div().into_any_element(), items: vec![leaf] }])]);
+            let dismiss: Dismiss = Rc::new(|_, _| {});
+            for key in ["down", "right", "right", "left", "right", "enter"] {
+                assert!(handle_key(key, &nav, Point::default(), &dismiss, window, cx), "{key}");
+            }
+            assert!(run.get());
+            reset_state();
+        }).unwrap();
+    }
+
+    thread_local! {
+        static FIELD_DISMISSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static FIELD_RAN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[derive(gpui::IntoElement)]
+    struct Search;
+
+    impl gpui::RenderOnce for Search {
+        fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+            let focus = window.use_keyed_state("search", cx, |_, cx| cx.focus_handle()).read(cx).clone();
+            text_field(focus.clone());
+            div().track_focus(&focus)
+        }
+    }
+
+    struct FieldMenu {
+        composer: gpui::FocusHandle,
+    }
+
+    impl gpui::Render for FieldMenu {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let leaf = || MenuItem::action("Leaf", None, |_, _, _| {});
+            let command = MenuItem::action("Command", None, |_, _, _| FIELD_RAN.with(|r| r.set(r.get() + 1)));
+            let app = MenuItem::LeadingSubmenu { label: "App".into(), leading: div().into_any_element(), items: vec![command] };
+            let search = MenuItem::Field(gpui::IntoElement::into_any_element(Search));
+            let items = vec![MenuItem::submenu("Apps", vec![search, app, leaf()]), leaf()];
+            let dismiss: Dismiss = Rc::new(|_, _| FIELD_DISMISSED.with(|d| d.set(true)));
+            let menu = (!FIELD_DISMISSED.with(std::cell::Cell::get)).then(|| render(gpui::point(gpui::px(40.), gpui::px(40.)), items, dismiss));
+            div().size_full().child(div().track_focus(&self.composer)).children(menu)
+        }
+    }
+
+    fn redraw(cx: &mut gpui::VisualTestContext) {
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+    }
+
+    fn open_field(cx: &mut gpui::VisualTestContext) {
+        debug_open_submenu(0);
+        redraw(cx);
+        let field = TEXT_FIELD.with(|f| f.borrow().clone()).expect("no field");
+        cx.update(|w, cx| field.focus(w, cx));
+        redraw(cx);
+    }
+
+    fn field_menu(cx: &mut gpui::TestAppContext) -> (gpui::Entity<FieldMenu>, &mut gpui::VisualTestContext) {
+        crate::tag::set_enabled(|| true);
+        reset_state();
+        FIELD_DISMISSED.with(|d| d.set(false));
+        FIELD_RAN.with(|r| r.set(0));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let composer = cx.focus_handle();
+            composer.focus(window, cx);
+            FieldMenu { composer }
+        });
+        cx.update(|_, cx| {
+            cx.intercept_keystrokes(|ev, w, cx| {
+                if on_key(&ev.keystroke, w, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            .detach();
+        });
+        redraw(cx);
+        open_field(cx);
+        (view, cx)
+    }
+
+    fn keys(cx: &mut gpui::VisualTestContext, keys: &str) {
+        for key in keys.split(' ') {
+            cx.simulate_keystrokes(key);
+            redraw(cx);
+        }
+    }
+
+    fn composer_focused(view: &gpui::Entity<FieldMenu>, cx: &mut gpui::VisualTestContext) -> bool {
+        cx.update(|w, cx| view.read(cx).composer.is_focused(w))
+    }
+
+    fn field_focused(cx: &mut gpui::VisualTestContext) -> bool {
+        cx.update(|w, _| typing(w))
+    }
+
+    fn press(cx: &mut gpui::VisualTestContext, key: &'static str) -> bool {
+        let taken = cx.update(|w, cx| on_key(&gpui::Keystroke::parse(key).unwrap(), w, cx));
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        taken
+    }
+
+    #[gpui::test]
+    fn arrows_walk_the_list_holding_the_focused_field(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = field_menu(cx);
+        close_nested();
+        for (key, row) in [("down", 1), ("down", 2), ("up", 1), ("tab", 2)] {
+            assert!(press(cx, key), "{key}");
+            assert_eq!(OPEN_SUB.with(std::cell::Cell::get), Some(0), "{key}");
+            assert_eq!(HL_SUB.with(std::cell::Cell::get), Some(row), "{key}");
+        }
+        for key in ["space", "home", "end", "left", "right"] {
+            assert!(!press(cx, key), "{key}");
+        }
+        assert!(press(cx, "escape"));
+        assert_eq!(OPEN_SUB.with(std::cell::Cell::get), None);
+        assert!(press(cx, "space"));
+        reset_state();
+    }
+
+    #[gpui::test]
+    fn enter_opens_the_lit_app_while_the_field_is_focused(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = field_menu(cx);
+        keys(cx, "down enter");
+        assert_eq!(OPEN_SUB2.with(std::cell::Cell::get), Some(1));
+        assert_eq!(HL_SUB2.with(std::cell::Cell::get), Some(0));
+        assert!(field_focused(cx));
+        assert!(!press(cx, "space"));
+        keys(cx, "escape");
+        assert_eq!(OPEN_SUB2.with(std::cell::Cell::get), None);
+        assert_eq!(OPEN_SUB.with(std::cell::Cell::get), Some(0));
+        assert!(field_focused(cx));
+        keys(cx, "enter left");
+        assert_eq!(OPEN_SUB2.with(std::cell::Cell::get), None);
+        assert!(field_focused(cx));
+        keys(cx, "enter enter");
+        assert_eq!(FIELD_RAN.with(std::cell::Cell::get), 1);
+        assert!(FIELD_DISMISSED.with(std::cell::Cell::get));
+        assert!(composer_focused(&view, cx));
+        reset_state();
+    }
+
+    #[gpui::test]
+    fn closing_the_field_panel_returns_the_focus_at_once(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = field_menu(cx);
+        keys(cx, "escape");
+        assert!(!FIELD_DISMISSED.with(std::cell::Cell::get));
+        assert!(composer_focused(&view, cx));
+        reset_state();
+    }
+
+    #[gpui::test]
+    fn reopening_the_field_panel_keeps_the_previous_focus(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = field_menu(cx);
+        keys(cx, "escape");
+        open_field(cx);
+        keys(cx, "escape escape");
+        assert!(FIELD_DISMISSED.with(std::cell::Cell::get));
+        assert!(composer_focused(&view, cx));
+        reset_state();
+    }
+
+    #[gpui::test]
+    fn hovering_another_root_row_releases_the_field(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = field_menu(cx);
+        crate::tag::clear();
+        redraw(cx);
+        let row = crate::tag::nodes().into_iter().rev().find(|n| n.id == "menu-item-menu-item-1").expect("no row").bounds.center();
+        cx.simulate_mouse_move(row, None, gpui::Modifiers::default());
+        cx.executor().advance_clock(std::time::Duration::from_millis(400));
+        redraw(cx);
+        assert_eq!(OPEN_SUB.with(std::cell::Cell::get), None);
+        assert!(composer_focused(&view, cx));
+        reset_state();
+    }
+
+    #[gpui::test]
+    fn closing_the_menu_returns_the_focus_held_before_the_field(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = field_menu(cx);
+        press(cx, "escape");
+        press(cx, "escape");
+        assert!(FIELD_DISMISSED.with(std::cell::Cell::get));
+        assert!(composer_focused(&view, cx));
+        reset_state();
     }
 
     #[test]
@@ -1093,18 +1447,18 @@ mod tests {
     #[gpui::test]
     fn switching_submenus_back_and_forth_does_not_reset_the_flip_cap(cx: &mut gpui::TestAppContext) {
         let window = cx.add_window(|_, _| TestMenu);
-        window.update(cx, |_, window, _| {
+        window.update(cx, |_, window, cx| {
             reset_state();
-            set_open_sub(Some(0), window);
+            set_open_sub(Some(0), window, cx);
             assert!(take_flip_refresh(Some(0)));
             assert!(take_flip_refresh(Some(0)));
             for _ in 0..50 {
-                set_open_sub(Some(1), window);
-                set_open_sub(Some(0), window);
+                set_open_sub(Some(1), window, cx);
+                set_open_sub(Some(0), window, cx);
                 assert!(!take_flip_refresh(Some(0)));
             }
             let sub_one = (0..50).filter(|_| {
-                set_open_sub(Some(1), window);
+                set_open_sub(Some(1), window, cx);
                 take_flip_refresh(Some(1))
             }).count();
             assert_eq!(sub_one, usize::from(FLIP_REFRESHES_PER_SUB));

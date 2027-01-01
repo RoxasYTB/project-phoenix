@@ -25,7 +25,20 @@ type NodeMeasureFn = StackSafe<Box<MeasureFn>>;
 struct NodeContext {
     measure: NodeMeasureFn,
 }
+// PHOENIX PATCH (give frame memory back, docs/gpui-patches.md)
+const SHRINK_FLOOR: usize = 512;
+
+fn new_tree(capacity: usize) -> TaffyTree<NodeContext> {
+    let mut taffy = TaffyTree::with_capacity(capacity);
+    taffy.disable_rounding();
+    taffy
+}
+
 pub struct TaffyLayoutEngine {
+    // PHOENIX PATCH (give frame memory back): most nodes since the tree was built, and
+    // how long frames have stayed under half of that.
+    node_capacity: usize,
+    slack: crate::arena::Slack,
     taffy: TaffyTree<NodeContext>,
     // PHOENIX PATCH (dense layout bounds): the snapped bounds, the unrounded absolute
     // border-box top-left in device pixels and the snap base of each node, in one table
@@ -41,10 +54,10 @@ const EXPECT_MESSAGE: &str = "we should avoid taffy layout errors by constructio
 
 impl TaffyLayoutEngine {
     pub fn new() -> Self {
-        let mut taffy = TaffyTree::new();
-        taffy.disable_rounding();
         TaffyLayoutEngine {
-            taffy,
+            node_capacity: 0,
+            slack: Default::default(),
+            taffy: new_tree(16),
             node_bounds: NodeBoundsTable::default(),
             root_origins: FxHashMap::default(),
             root_sizes: FxHashMap::default(),
@@ -54,6 +67,21 @@ impl TaffyLayoutEngine {
     }
 
     pub fn clear(&mut self) {
+        // PHOENIX PATCH (give frame memory back)
+        let used = self.taffy.total_node_count();
+        self.node_capacity = self.node_capacity.max(used);
+        if let Some(peak) = self.slack.observe(used, self.node_capacity)
+            && self.node_capacity > SHRINK_FLOOR
+        {
+            let slack = std::mem::take(&mut self.slack);
+            *self = Self {
+                node_capacity: peak,
+                slack,
+                taffy: new_tree(peak),
+                ..Self::new()
+            };
+            return;
+        }
         self.taffy.clear();
         self.node_bounds.clear();
         self.root_origins.clear();
@@ -935,5 +963,48 @@ mod tests {
             taffy_border.left,
             taffy::style::LengthPercentage::length(2.0)
         );
+    }
+}
+
+#[cfg(test)]
+mod shrink_tests {
+    use super::*;
+
+    fn frame(engine: &mut TaffyLayoutEngine, nodes: usize) -> NodeId {
+        let ids: Vec<NodeId> = (0..nodes)
+            .map(|_| {
+                engine
+                    .taffy
+                    .new_leaf(taffy::style::Style::default())
+                    .expect(EXPECT_MESSAGE)
+            })
+            .collect();
+        engine.clear();
+        assert_eq!(engine.taffy.total_node_count(), 0);
+        ids[0]
+    }
+
+    #[test]
+    fn the_tree_is_rebuilt_smaller_after_a_peak() {
+        let mut engine = TaffyLayoutEngine::new();
+        let first_of_a_new_tree = frame(&mut engine, 4000);
+        for _ in 0..29 {
+            assert_ne!(frame(&mut engine, 100), first_of_a_new_tree);
+            assert_eq!(engine.node_capacity, 4000);
+        }
+        assert_ne!(frame(&mut engine, 100), first_of_a_new_tree);
+        assert_eq!(engine.node_capacity, 100);
+        assert_eq!(frame(&mut engine, 100), first_of_a_new_tree);
+    }
+
+    #[test]
+    fn the_tree_is_kept_under_steady_use() {
+        let mut engine = TaffyLayoutEngine::new();
+        let first_of_a_new_tree = frame(&mut engine, 4000);
+        for i in 0..120 {
+            let nodes = if i % 10 == 0 { 2000 } else { 100 };
+            assert_ne!(frame(&mut engine, nodes), first_of_a_new_tree);
+        }
+        assert_eq!(engine.node_capacity, 4000);
     }
 }

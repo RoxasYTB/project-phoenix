@@ -1,3 +1,4 @@
+mod activities;
 pub mod actions_exec;
 pub mod commands_exec;
 pub mod convert;
@@ -32,8 +33,9 @@ pub mod subscriptions;
 pub use profile_edit::bodies as profile_edit_bodies;
 pub mod store;
 
+use phoenix_backend::types::auth::WebauthnFailure;
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -85,6 +87,36 @@ fn first_field_error(v: &serde_json::Value) -> Option<String> {
     obj.values().find_map(first_field_error)
 }
 
+async fn send_guarded_json(rest: &phoenix_api::rest::RestClient, w: &phoenix_backend::guard::GuardedWrite) -> Result<serde_json::Value, BackendError> {
+    rest.guarded_write(w).await.map_err(api_err)
+}
+
+#[cfg(test)]
+mod quest_write_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn quest_writes_are_refused_while_writes_are_disabled() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let rest = phoenix_api::rest::RestClient::with_base(Some("test-token".into()), ClientProperties::linux_desktop(), base);
+        for w in [
+            phoenix_backend::guard::GuardedWrite::quest_enroll(1, 11),
+            phoenix_backend::guard::GuardedWrite::quest_video_progress(1, 5.),
+            phoenix_backend::guard::GuardedWrite::hub_email_send("a@b.edu", None),
+        ] {
+            let refused = send_guarded_json(&rest, &w).await.unwrap_err();
+            assert_eq!(refused.user_message(), api_err(w.refusal()).user_message());
+        }
+        let accepted = tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept()).await;
+        assert!(accepted.is_err(), "a refused write opened a connection");
+    }
+}
+
+fn file_upload(f: phoenix_backend::backend::Upload) -> phoenix_api::rest::FileUpload {
+    phoenix_api::rest::FileUpload { filename: f.filename, bytes: f.bytes, description: f.description, spoiler: f.spoiler, ..Default::default() }
+}
+
 fn api_err(e: ApiError) -> BackendError {
     match &e {
         ApiError::CaptchaRequired { .. } => err(phoenix_i18n::t!("login.captcha_failed").to_string()),
@@ -104,6 +136,10 @@ fn api_err(e: ApiError) -> BackendError {
     }
 }
 
+fn session_refused() -> BackendError {
+    err(convert::fatal_message(4004, ""))
+}
+
 fn login_err(e: ApiError) -> BackendError {
     if let ApiError::Api { body, .. } = &e
         && body.suspended_user_token.is_some()
@@ -115,6 +151,10 @@ fn login_err(e: ApiError) -> BackendError {
     {
         let login = body.field_error("login").or_else(|| body.field_error("email"));
         let password = body.field_error("password");
+        let login = match (login, &password) {
+            (None, None) => body.field_error("date_of_birth"),
+            (login, _) => login,
+        };
         if login.is_some() || password.is_some() {
             return BackendError::fields(login, password);
         }
@@ -154,16 +194,33 @@ struct Inner {
     mfa_ticket: Mutex<Option<Secret>>,
     mfa_instance: Mutex<Option<String>>,
     mfa_opts: Mutex<phoenix_backend::types::auth::MfaOptions>,
+    mfa_webauthn: Mutex<Option<String>>,
+    key_cancel: Mutex<Arc<std::sync::atomic::AtomicBool>>,
+    key_lane: Arc<Mutex<()>>,
     suspended_token: Mutex<Option<Secret>>,
     remote_auth: Mutex<Option<tokio::task::AbortHandle>>,
     pre_rest: Mutex<Option<RestClient>>,
+    register_rest: Mutex<Option<RestClient>>,
+    register_cancel: tokio::sync::watch::Sender<()>,
     pre_session_pages: Mutex<Vec<Vec<api::Message>>>,
     store: Arc<dyn TokenStore>,
     saved_token: Mutex<Option<SavedToken>>,
     props: ClientProperties,
+    api_base: String,
+    gateway_url: String,
+    commits: std::sync::atomic::AtomicU64,
 }
 
 impl Inner {
+    fn rest(&self, token: &Secret) -> RestClient {
+        RestClient::with_base(Some(token.expose().to_owned()), self.props.clone(), self.api_base.clone())
+    }
+    fn register_client(&self) -> RestClient {
+        self.register_rest
+            .lock()
+            .get_or_insert_with(|| RestClient::with_base(None, self.props.clone(), self.api_base.clone()).without_retries())
+            .clone()
+    }
     fn emit(&self, ev: AppEvent) {
         if let Some(s) = self.sink.lock().as_ref() {
             s(ev);
@@ -218,13 +275,21 @@ impl DiscordBackend {
                 mfa_ticket: Mutex::new(None),
                 mfa_instance: Mutex::new(None),
                 mfa_opts: Mutex::new(Default::default()),
+                mfa_webauthn: Mutex::new(None),
+                key_cancel: Default::default(),
+                key_lane: Default::default(),
                 suspended_token: Mutex::new(None),
                 remote_auth: Mutex::new(None),
                 pre_rest: Mutex::new(None),
+                register_rest: Mutex::new(None),
+                register_cancel: Default::default(),
                 pre_session_pages: Mutex::new(Vec::new()),
                 store,
+                commits: Default::default(),
                 saved_token: Mutex::new(Some(saved_token)),
                 props: ClientProperties::current(),
+                api_base: phoenix_api::rest::API_BASE.to_owned(),
+                gateway_url: phoenix_api::gateway::GATEWAY_URL.to_owned(),
             }),
         }
     }
@@ -279,10 +344,15 @@ fn current_route() -> String {
 }
 
 async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<ReadyData, BackendError> {
+    connect_while(inner, token, remember, || true).await
+}
+
+async fn connect_while(inner: Arc<Inner>, token: Secret, remember: bool, wanted: impl Fn() -> bool + Send) -> Result<ReadyData, BackendError> {
     let adding = inner.session.lock().is_some();
+    let commits = inner.commits.load(std::sync::atomic::Ordering::SeqCst);
     let t0 = Instant::now();
     phoenix_base::perf::mark("connect_start");
-    let rest = RestClient::new(token.expose(), inner.props.clone());
+    let rest = inner.rest(&token);
     rest.set_referer_route(&current_route());
     if !rest.has_discord_cookies() {
         let _ = rest.bootstrap_cookies().await;
@@ -291,8 +361,10 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
         tokio::spawn(async move { early.fetch_experiments().await.ok() });
     }
     let mut cfg = GatewayConfig::new(token.expose());
+    cfg.url = inner.gateway_url.clone();
     cfg.properties = inner.props.clone();
-    cfg.raw_dispatch = (!adding).then(snapshot::hook);
+    let (record, release) = snapshot::held(snapshot::hook());
+    cfg.raw_dispatch = Some(record);
     cfg.derived_qos = qos_store::load(token.expose());
     let (foregrounded, rtc_connected) = activity();
     cfg.qos = phoenix_api::gateway::QosPayload::new(foregrounded, rtc_connected);
@@ -303,58 +375,66 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
         phoenix_base::perf::mark("gateway_resume_attempt");
     }
     let (mut gateway, mut rx) = Gateway::spawn(cfg);
-    if let Err(e) = rest.get_me().await {
-        gateway.shutdown();
-        return Err(match e {
-            ApiError::Http(e) => {
-                tracing_warn(&format!("Discord unreachable: {e}"));
-                BackendError::offline(phoenix_i18n::t!("login.network_error"))
-            }
-            e => api_err(e),
-        });
-    }
-    phoenix_base::perf::span("rest_get_me", t0);
+    let mut early = None;
     if let (Some(h), Some(identify)) = (hint, identify) {
         let core = tokio::task::spawn_blocking(move || snapshot::take_core(&h)).await.ok().flatten();
         if let Some(snapshot::Core { cache, ready, adapter, .. }) = core {
-            let data = convert::build_ready(&cache, &ready, &adapter.prefs);
-            phoenix_base::perf::span("resume_session_built", t0);
-            return Ok(start_session(&inner, rest, gateway, cache, &ready, adapter, rx, data));
-        }
-        gateway.shutdown();
-        (gateway, rx) = Gateway::spawn(identify);
-    }
-    let cache = Cache::default();
-
-    let ready = tokio::time::timeout(READY_TIMEOUT, async {
-        while let Some(ev) = rx.recv().await {
-            cache.apply(&ev);
-            match ev {
-                GatewayEvent::Ready(r) => {
-                    phoenix_base::perf::span("gateway_ready", t0);
-                    return Ok(r);
+            let held = match await_start(&mut rx, true).await {
+                Ok(held) => held,
+                Err(e) => {
+                    gateway.shutdown();
+                    return Err(e);
                 }
-                GatewayEvent::Fatal { code, reason } => return Err(err(convert::fatal_message(code, &reason))),
-                _ => {}
+            };
+            if matches!(held.back(), Some(GatewayEvent::Resumed)) {
+                let data = convert::build_ready(&cache, &ready, &adapter.prefs);
+                phoenix_base::perf::span("resume_session_built", t0);
+                if inner.commits.load(std::sync::atomic::Ordering::SeqCst) != commits {
+                    gateway.shutdown();
+                    return Err(BackendError::superseded());
+                }
+                inner.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                release();
+                return Ok(start_session(&inner, rest, gateway, cache, &ready, adapter, held, rx, data));
             }
+            early = Some(held);
+        } else {
+            gateway.shutdown();
+            (gateway, rx) = Gateway::spawn(identify);
         }
-        Err(err("Gateway closed before READY."))
-    })
-    .await
-    .map_err(|_| err("Timed out waiting for Discord."))
-    .flatten();
-    let ready = match ready {
-        Ok(r) => r,
+    }
+
+    let started = match early {
+        Some(held) => Ok(held),
+        None => await_start(&mut rx, false).await,
+    };
+    let mut held = match started {
+        Ok(held) => held,
         Err(e) => {
             gateway.shutdown();
             return Err(e);
         }
     };
+    let cache = Cache::default();
+    for ev in &held {
+        cache.apply(ev);
+    }
+    let Some(GatewayEvent::Ready(ready)) = held.pop_back() else {
+        gateway.shutdown();
+        return Err(err("Gateway closed before READY."));
+    };
+    phoenix_base::perf::span("gateway_ready", t0);
     let _ = tokio::task::spawn_blocking(snapshot::settle).await;
 
-    if adding {
+    if !wanted() || (!remember && inner.commits.load(std::sync::atomic::Ordering::SeqCst) != commits) {
+        gateway.shutdown();
+        return Err(BackendError::superseded());
+    }
+    inner.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if remember || adding {
         replace_session(&inner).await;
     }
+    release();
     let uid = ready.user.id.0;
     let acct = phoenix_model::saved_accounts::SavedAccount {
         id: uid,
@@ -381,12 +461,66 @@ async fn connect(inner: Arc<Inner>, token: Secret, remember: bool) -> Result<Rea
     let prefs = Prefs::from_ready(&ready);
     let data = convert::build_ready(&cache, &ready, &prefs);
     phoenix_base::perf::span("ready_built", t0);
-    let adapter = Adapter::new(ready.user.id, prefs);
-    let data = start_session(&inner, rest, gateway, cache, &ready, adapter, rx, data);
+    let mut adapter = Adapter::new(ready.user.id, prefs);
+    adapter.note_ready_status(&ready);
+    let data = start_session(&inner, rest, gateway, cache, &ready, adapter, VecDeque::new(), rx, data);
     if let Some(s) = inner.session.lock().clone() {
         self_presence::resend(&s);
     }
     Ok(data)
+}
+
+async fn await_start(rx: &mut UnboundedReceiver<GatewayEvent>, resuming: bool) -> Result<VecDeque<GatewayEvent>, BackendError> {
+    let mut held = VecDeque::new();
+    let mut connected = false;
+    let unreachable = || {
+        tracing_warn("Discord unreachable");
+        BackendError::offline(phoenix_i18n::t!("login.network_error"))
+    };
+    let decided = tokio::time::timeout(READY_TIMEOUT, async {
+        while let Some(ev) = rx.recv().await {
+            match &ev {
+                GatewayEvent::Ready(_) => {
+                    held.push_back(ev);
+                    return Ok(());
+                }
+                GatewayEvent::Resumed if resuming => {
+                    held.push_back(ev);
+                    return Ok(());
+                }
+                GatewayEvent::Fatal { code, reason } => {
+                    if *code == 4004 {
+                        tracing::warn!(status = 4004, "session refused by the gateway");
+                    }
+                    return Err(err(convert::fatal_message(*code, reason)));
+                }
+                GatewayEvent::Connected { .. } => connected = true,
+                GatewayEvent::Reconnecting { attempt, .. } if *attempt >= 2 => return Err(unreachable()),
+                _ => {}
+            }
+            held.push_back(ev);
+        }
+        Err(if connected { err("Gateway closed before READY.") } else { unreachable() })
+    })
+    .await;
+    match decided {
+        Ok(res) => res.map(|()| held),
+        Err(_) => {
+            tracing::warn!(timeout = ?READY_TIMEOUT, "timed out waiting for READY");
+            Err(if connected { err("Timed out waiting for Discord.") } else { unreachable() })
+        }
+    }
+}
+
+async fn forget_token(inner: &Arc<Inner>, token: Secret) -> bool {
+    let cleared = store_op(&inner.store, move |s| {
+        if !s.load()?.is_some_and(|t| t.expose() == token.expose()) {
+            return Ok(false);
+        }
+        s.clear().map(|()| true)
+    })
+    .await;
+    cleared == Ok(true)
 }
 
 async fn replace_session(inner: &Arc<Inner>) {
@@ -394,12 +528,16 @@ async fn replace_session(inner: &Arc<Inner>) {
     if let Some(old) = old {
         old.science.shutdown();
         old.gateway.shutdown();
-        let _ = tokio::task::spawn_blocking(|| {
-            snapshot::clear();
-            msg_cache::clear();
-        })
-        .await;
     }
+    forget_cached_account().await;
+}
+
+async fn forget_cached_account() {
+    let _ = tokio::task::spawn_blocking(|| {
+        snapshot::clear();
+        msg_cache::clear();
+    })
+    .await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -410,12 +548,14 @@ fn start_session(
     cache: Cache,
     ready: &api_ready::Ready,
     adapter: Adapter,
+    held: VecDeque<GatewayEvent>,
     rx: UnboundedReceiver<GatewayEvent>,
     data: ReadyData,
 ) -> ReadyData {
     phoenix_backend::session::set_session_id(&ready.session_id);
     let adapter = Arc::new(Mutex::new(adapter));
     let science = science::ScienceSession::start(rest.clone(), ready);
+    rest.seed_settings_proto(ready.user_settings_proto.as_deref(), !matches!(held.back(), Some(GatewayEvent::Resumed)));
     let session = Arc::new(Session {
         rest,
         gateway,
@@ -453,7 +593,7 @@ fn start_session(
         convert::voice_flag_events(&session.cache, Some(g.id)).into_iter().for_each(|e| inner.emit(e));
     }
     history::warm_recent(inner, &session);
-    tokio::spawn(pump(inner.clone(), session, rx));
+    tokio::spawn(pump(inner.clone(), session, held, rx));
     data
 }
 
@@ -524,10 +664,10 @@ fn ui_only(ev: &GatewayEvent) -> bool {
     matches!(ev, GatewayEvent::PresenceUpdate(_) | GatewayEvent::GuildMemberListUpdate(_) | GatewayEvent::TypingStart(_) | GatewayEvent::HeartbeatAck { .. })
 }
 
-async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<GatewayEvent>) {
-    let mut derived = std::collections::VecDeque::new();
+async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut held: VecDeque<GatewayEvent>, mut rx: UnboundedReceiver<GatewayEvent>) {
+    let mut derived = VecDeque::new();
     loop {
-        let ev = match derived.pop_front() {
+        let ev = match derived.pop_front().or_else(|| held.pop_front()) {
             Some(ev) => ev,
             None => match rx.recv().await {
                 Some(ev) => ev,
@@ -576,12 +716,17 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
         pins::on_gateway(&ev);
         forum_unreads::on_gateway(&ev);
         match &ev {
-            GatewayEvent::Resumed => self_presence::resend(&s),
+            GatewayEvent::Resumed => {
+                s.rest.set_settings_proto_live(true);
+                self_presence::resend(&s);
+            }
+            GatewayEvent::Disconnected { .. } | GatewayEvent::Reconnecting { .. } | GatewayEvent::SessionReset => s.rest.set_settings_proto_live(false),
             GatewayEvent::Unknown { name, data } if name == "USER_SETTINGS_PROTO_UPDATE" => self_presence::on_settings_update(&s, data),
             _ => {}
         }
         if let GatewayEvent::Ready(r) = &ev {
             s.science.on_ready(r);
+            s.rest.seed_settings_proto(r.user_settings_proto.as_deref(), true);
             *s.presence.lock() = self_presence::Local::from_base64(r.user_settings_proto.as_deref());
             self_presence::send(&s);
             pins::init(&s.cache);
@@ -599,6 +744,7 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
                 let mut a = s.adapter.lock();
                 let authors = a.take_authors();
                 *a = Adapter::new(r.user.id, prefs);
+                a.note_ready_status(r);
                 authors
             };
             let selected = *s.selected_channel.lock();
@@ -606,6 +752,7 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
             s.subs.new_session(&s.gateway, selected_guild);
             inner.emit(AppEvent::Connection(true));
             inner.emit(AppEvent::Resync(phoenix_backend::types::commands::Resync(data)));
+            convert::self_activities(r).into_iter().chain(convert::self_status(r)).for_each(|e| inner.emit(e));
             nav::snapshot(&s.cache, r).into_iter().for_each(|e| inner.emit(e));
             for (g, mut ids) in authors {
                 ids.drain(..ids.len().saturating_sub(100));
@@ -637,10 +784,21 @@ async fn pump(inner: Arc<Inner>, s: Arc<Session>, mut rx: UnboundedReceiver<Gate
             inner.emit(e);
         }
         if let GatewayEvent::Fatal { code: 4004, .. } = ev {
-            let _ = store_op(&inner.store, |st| st.clear()).await;
+            tracing::warn!(status = 4004, "session refused by the gateway");
+            s.science.shutdown();
+            let commits = inner.commits.load(std::sync::atomic::Ordering::SeqCst);
+            if let Some(token) = s.rest.token()
+                && forget_token(&inner, Secret::new(token)).await
+                && inner.commits.load(std::sync::atomic::Ordering::SeqCst) == commits
+            {
+                forget_cached_account().await;
+            }
         }
         if fatal {
-            inner.session.lock().take();
+            let mut current = inner.session.lock();
+            if current.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &s)) {
+                current.take();
+            }
             return;
         }
         if let Some(t0) = t0 {
@@ -767,7 +925,7 @@ impl Backend for DiscordBackend {
                     match res.map_err(login_err)? {
                         LoginResponse::Token { token, .. } => connect(inner, Secret::new(token), true).await,
                         LoginResponse::MfaRequired { ticket, totp, sms, backup, webauthn, login_instance_id, .. } => {
-                            account::mfa_required(&inner, ticket, login_instance_id, phoenix_backend::types::auth::MfaOptions { totp, sms, backup, webauthn })
+                            account::mfa_required(&inner, ticket, login_instance_id, phoenix_backend::types::auth::MfaOptions { totp, sms, backup, webauthn: webauthn.is_some() }, webauthn)
                         }
                     }
                 }
@@ -788,21 +946,47 @@ impl Backend for DiscordBackend {
             })?;
             let Some(tok) = tok else { return Err(err("")) };
             phoenix_base::perf::mark("keyring_loaded");
-            *inner.pre_rest.lock() = Some(RestClient::new(tok.expose(), inner.props.clone()));
+            *inner.pre_rest.lock() = Some(inner.rest(&tok));
+            let commits = inner.commits.load(std::sync::atomic::Ordering::SeqCst);
+            let superseded = || inner.commits.load(std::sync::atomic::Ordering::SeqCst) != commits;
             let mut backoff = phoenix_api::rest::backoff::Backoff::new(1000., Some(30_000.), true);
             let res = loop {
                 match connect(inner.clone(), tok.clone(), false).await {
                     Err(e) if e.is_offline() => tokio::time::sleep(backoff.fail()).await,
                     res => break res,
                 }
+                if superseded() {
+                    break Err(BackendError::superseded());
+                }
             };
             if let Err(e) = &res
-                && e.0 == "Invalid token."
+                && e.0 == session_refused().0
+                && forget_token(&inner, tok).await
+                && !superseded()
             {
-                let _ = store_op(&inner.store, |s| s.clear()).await;
+                forget_cached_account().await;
+            }
+            if res.is_err() && superseded() {
+                return Err(BackendError::superseded());
             }
             res
         }))
+    }
+
+    fn registration_available(&self) -> bool {
+        false
+    }
+
+    fn location_metadata(&self) -> BoxFuture<phoenix_backend::types::auth::LocationMetadata> {
+        self.location_metadata_impl()
+    }
+
+    fn register(&self, req: phoenix_backend::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, phoenix_backend::types::auth::RegisterFailure>> {
+        self.register_impl(req)
+    }
+
+    fn cancel_register(&self) {
+        self.inner.register_cancel.send_replace(());
     }
 
     fn mfa_options(&self) -> phoenix_backend::types::auth::MfaOptions {
@@ -820,6 +1004,16 @@ impl Backend for DiscordBackend {
     fn reset_mfa(&self) {
         self.inner.mfa_ticket.lock().take();
         self.inner.mfa_instance.lock().take();
+        self.inner.mfa_webauthn.lock().take();
+        self.webauthn_cancel();
+    }
+
+    fn webauthn_assert(&self, pin: Option<String>, window: Option<isize>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, WebauthnFailure>> + Send + 'static>> {
+        self.webauthn_impl(pin, window)
+    }
+
+    fn webauthn_cancel(&self) {
+        self.inner.key_cancel.lock().store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     fn remote_auth(&self) -> Option<BoxFuture<ReadyData>> {
@@ -844,6 +1038,22 @@ impl Backend for DiscordBackend {
 
     fn close_suspended(&self) {
         self.inner.suspended_token.lock().take();
+    }
+
+    fn suspended_age_methods(&self) -> BoxFuture<phoenix_backend::backend::AgeMethods> {
+        self.suspended_age_methods_impl()
+    }
+
+    fn suspended_age_request(&self, method: phoenix_backend::backend::AgeMethod) -> BoxFuture<String> {
+        self.suspended_age_request_impl(method)
+    }
+
+    fn suspended_age_check(&self, requested_at: i64) -> BoxFuture<phoenix_backend::backend::AgeCheck> {
+        self.suspended_age_check_impl(requested_at)
+    }
+
+    fn suspended_manual_review(&self) -> BoxFuture<phoenix_backend::backend::ManualReviewReply> {
+        self.suspended_manual_review_impl()
     }
 
     fn request_stream(&self, channel: Id, target: Id, application_id: Option<String>, party: Option<String>, session: Option<String>) -> BoxFuture<()> {
@@ -976,6 +1186,31 @@ impl Backend for DiscordBackend {
         Some(s.adapter.lock().prefs.mutes.opted_in.contains(&channel.0))
     }
 
+    fn channel_is_new(&self, channel: Id) -> bool {
+        use phoenix_backend::types::inbox::is_recent_channel;
+        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+        if !is_recent_channel(channel.0, 0, now) {
+            return false;
+        }
+        let Ok(s) = self.inner.session() else { return false };
+        let Some(c) = s.cache.channel(sf(channel)) else { return false };
+        let Some(g) = c.guild_id.and_then(|g| s.cache.guild(g)) else { return false };
+        let joined = g.joined_at.as_deref().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+        let Some(joined) = joined.map(|at| at.timestamp_millis().max(0) as u64) else { return false };
+        if !g.properties.features.iter().any(|f| f == "COMMUNITY") || !is_recent_channel(channel.0, joined, now) {
+            return false;
+        }
+        let a = s.adapter.lock();
+        !a.prefs.reads.contains_key(&channel.0)
+            && !a.prefs.mutes.opted_in.contains(&channel.0)
+            && !c.parent_id.is_some_and(|p| a.prefs.mutes.opted_in.contains(&p.0))
+    }
+
+    fn dismiss_new_channel(&self, channel: Id) {
+        let Ok(s) = self.inner.session() else { return };
+        s.adapter.lock().mark_read(channel.0, channel.0);
+    }
+
     fn inbox_unreads(&self, guild_order: &[Id]) -> Vec<phoenix_backend::types::inbox::Entry> {
         let Ok(s) = self.inner.session() else { return Vec::new() };
         let notify = s.notify.lock().clone();
@@ -1007,9 +1242,26 @@ impl Backend for DiscordBackend {
         Some((p.tag.filter(|t| !t.is_empty())?, p.badge))
     }
 
+    fn my_membership(&self, guild: Id) -> Option<phoenix_backend::types::home::Membership> {
+        let s = self.inner.session().ok()?;
+        let me = s.cache.current_user()?.id;
+        Some(convert::membership(me, &*s.cache.member(sf(guild), me)?))
+    }
+
+    fn my_role_ids(&self, guild: Id) -> Option<Vec<Id>> {
+        let s = self.inner.session().ok()?;
+        let me = s.cache.current_user()?.id;
+        Some(s.cache.member(sf(guild), me)?.roles.iter().map(|r| Id(r.0)).collect())
+    }
+
     fn guild_incidents(&self, guild: Id) -> Option<phoenix_api::models::IncidentsData> {
         let s = self.inner.session().ok()?;
         s.cache.guild(sf(guild))?.properties.incidents_data.clone()
+    }
+
+    fn guild_discovery(&self, guild: Id) -> (String, Option<String>) {
+        let Ok(s) = self.inner.session() else { return Default::default() };
+        s.cache.guild(sf(guild)).map(|g| (g.properties.description.clone().unwrap_or_default(), g.properties.discovery_splash.clone())).unwrap_or_default()
     }
 
     fn guild_home_header(&self, guild: Id) -> Option<String> {
@@ -1206,21 +1458,38 @@ impl Backend for DiscordBackend {
     }
 
     fn logout(&self) -> BoxFuture<()> {
+        self.inner.commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let revoke = !phoenix_api::rest::agent_scope::scoped(phoenix_api::rest::guard::agent_session(), &self.inner.api_base);
         self.spawn(move |inner| async move {
             inner.saved_token.lock().take();
             inner.mfa_ticket.lock().take();
             inner.mfa_instance.lock().take();
+            inner.mfa_webauthn.lock().take();
+            inner.key_cancel.lock().store(true, std::sync::atomic::Ordering::SeqCst);
             inner.suspended_token.lock().take();
             inner.pre_rest.lock().take();
-            if let Some(s) = inner.session.lock().take() {
-                s.gateway.shutdown();
-            }
-            let _ = tokio::task::spawn_blocking(|| {
-                snapshot::clear();
-                msg_cache::clear();
-            })
-            .await;
-            store_op(&inner.store, |s| s.clear()).await.map_err(err)
+            let session = inner.session.lock().take();
+            let rest = match session {
+                Some(s) => {
+                    s.science.shutdown();
+                    s.gateway.shutdown();
+                    Some(s.rest.clone())
+                }
+                None if revoke => store_op(&inner.store, |s| s.load()).await.ok().flatten().map(|t| inner.rest(&t)),
+                None => None,
+            };
+            let erase = async {
+                forget_cached_account().await;
+                store_op(&inner.store, |s| s.clear()).await.map_err(err)
+            };
+            let revocation = async {
+                if let Some(rest) = rest.filter(|_| revoke)
+                    && !matches!(tokio::time::timeout(Duration::from_secs(10), rest.logout()).await, Ok(Ok(())))
+                {
+                    tracing_warn("could not close the session on the server");
+                }
+            };
+            tokio::join!(erase, revocation).0
         })
     }
 
@@ -1231,20 +1500,20 @@ impl Backend for DiscordBackend {
                 let _ = tokio::task::spawn_blocking(move || phoenix_model::saved_accounts::forget(id)).await;
                 return Err(err(phoenix_i18n::t!("accounts.switch_failed").to_string()));
             };
-            if let Some(s) = inner.session.lock().take() {
-                s.gateway.shutdown();
-            }
-            let _ = tokio::task::spawn_blocking(|| {
-                snapshot::clear();
-                msg_cache::clear();
-            })
-            .await;
-            let res = connect(inner.clone(), tok, true).await;
+            let res = connect(inner.clone(), tok.clone(), true).await;
             if let Err(e) = &res
-                && e.0 == "Invalid token."
+                && e.0 == session_refused().0
             {
-                let _ = store_op(&inner.store, move |s| s.clear_account(id)).await;
-                let _ = tokio::task::spawn_blocking(move || phoenix_model::saved_accounts::forget(id)).await;
+                let cleared = store_op(&inner.store, move |s| {
+                    if !s.load_account(id)?.is_some_and(|t| t.expose() == tok.expose()) {
+                        return Ok(false);
+                    }
+                    s.clear_account(id).map(|()| true)
+                })
+                .await;
+                if cleared == Ok(true) {
+                    let _ = tokio::task::spawn_blocking(move || phoenix_model::saved_accounts::forget(id)).await;
+                }
             }
             res
         })
@@ -1453,16 +1722,7 @@ impl Backend for DiscordBackend {
             }
             let pres: Vec<Option<preupload::Pre>> = files.iter().map(|f| f.pre.and_then(preupload::take)).collect();
             let hero = files.iter().position(|f| f.hero);
-            let mut files: Vec<phoenix_api::rest::FileUpload> = files
-                .into_iter()
-                .map(|f| phoenix_api::rest::FileUpload {
-                    filename: f.filename,
-                    bytes: f.bytes,
-                    description: f.description,
-                    spoiler: f.spoiler,
-                    ..Default::default()
-                })
-                .collect();
+            let mut files: Vec<phoenix_api::rest::FileUpload> = files.into_iter().map(file_upload).collect();
             if let Some(hero) = hero {
                 phoenix_api::rest::uploads::unique_filenames(&mut files);
                 msg.components = phoenix_api::rest::uploads::announcement_components(&msg.content, &files, hero);
@@ -1497,6 +1757,18 @@ impl Backend for DiscordBackend {
             };
             s.adapter.lock().mark_read(m.channel_id.0, m.id.0);
             Ok(convert::message(&m))
+        })
+    }
+
+    fn upload_attachments(&self, channel: Id, files: Vec<phoenix_backend::backend::Upload>) -> BoxFuture<Vec<serde_json::Value>> {
+        self.with_session(move |_, s| async move {
+            let pres: Vec<Option<preupload::Pre>> = files.iter().map(|f| f.pre.and_then(preupload::take)).collect();
+            let files: Vec<phoenix_api::rest::FileUpload> = files.into_iter().map(file_upload).collect();
+            let slots = preupload::resolve(&s.rest, sf(channel), &files, pres, None).await.map_err(|e| match e {
+                e @ ApiError::Api { status: 400..=499, .. } => BackendError::rejected(api_err(e)),
+                e => api_err(e),
+            })?;
+            Ok(phoenix_api::rest::uploads::message_attachments(&files, &slots).as_array().cloned().unwrap_or_default())
         })
     }
 
@@ -1822,6 +2094,24 @@ impl Backend for DiscordBackend {
             s.rest.request_json(reqwest::Method::GET, &path, None).await.map_err(api_err)
         })
     }
+    fn activity_launch(&self, guild: Option<Id>, channel: Id, application: Id) -> BoxFuture<phoenix_backend::backend::ActivityInstance> {
+        self.with_session(move |_, s| async move {
+            let session = phoenix_backend::session::session_id();
+            activities::launch(&s.rest, activities::updates(), &session, guild, channel, application, activities::LAUNCH_WAIT).await
+        })
+    }
+    fn activity_leave(&self, application: Id, location: String, instance: String) -> BoxFuture<()> {
+        self.with_session(move |_, s| async move { activities::leave(&s.rest, &phoenix_backend::session::session_id(), application, &location, &instance).await })
+    }
+    fn activity_proxy_ticket(&self, application: Id) -> BoxFuture<Option<String>> {
+        self.with_session(move |_, s| async move { activities::proxy_ticket(&s.rest, application).await.map_err(api_err) })
+    }
+    fn activity_authorize(&self, path: String, body: serde_json::Value) -> BoxFuture<String> {
+        self.with_session(move |_, s| async move { activities::authorize(&s.rest, &path, body).await })
+    }
+    fn activity_authenticate(&self, access_token: String) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move { s.rest.application_authorization(&access_token).await.map_err(api_err) })
+    }
     fn activity_shelf(&self, guild: Option<Id>) -> BoxFuture<serde_json::Value> {
         self.with_session(move |_, s| async move {
             let path = match guild {
@@ -1845,6 +2135,9 @@ impl Backend for DiscordBackend {
     fn sticker_json(&self, sticker: Id, guild: bool) -> BoxFuture<serde_json::Value> {
         let path = if guild { format!("/stickers/{}/guild", sticker.0) } else { format!("/stickers/{}", sticker.0) };
         self.with_session(move |_, s| async move { s.rest.request_json(reqwest::Method::GET, &path, None).await.map_err(api_err) })
+    }
+    fn sticker_pack_json(&self, pack: Id) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move { s.rest.request_json(reqwest::Method::GET, &format!("/sticker-packs/{}", pack.0), None).await.map_err(api_err) })
     }
     fn emoji_source(&self, emoji: Id) -> BoxFuture<serde_json::Value> {
         self.with_session(move |_, s| async move { s.rest.request_json(reqwest::Method::GET, &format!("/emojis/{}/source", emoji.0), None).await.map_err(api_err) })
@@ -1904,6 +2197,9 @@ impl Backend for DiscordBackend {
     fn user_connections(&self) -> BoxFuture<Option<Vec<phoenix_backend::types::connections::LinkedAccount>>> {
         self.user_connections_impl()
     }
+    fn partner_perk(&self) -> BoxFuture<Option<phoenix_backend::types::partner_perk::PartnerPerk>> {
+        self.partner_perk_impl()
+    }
     fn connection_authorize(&self, path: String) -> BoxFuture<Option<String>> {
         self.connection_authorize_impl(path)
     }
@@ -1925,17 +2221,29 @@ impl Backend for DiscordBackend {
     fn account_standing(&self) -> BoxFuture<Option<u64>> {
         self.account_standing_impl()
     }
+    fn family_links(&self) -> BoxFuture<Option<Vec<phoenix_backend::types::family::FamilyLink>>> {
+        self.family_links_impl()
+    }
     fn guild_affinities(&self) -> BoxFuture<Vec<phoenix_model::Id>> {
         self.guild_affinities_impl()
     }
     fn user_affinities(&self) -> BoxFuture<Vec<phoenix_backend::types::friends::Affinity>> {
         self.user_affinities_impl()
     }
+    fn submit_birthday(&self, date: String) -> BoxFuture<Result<(), phoenix_backend::types::auth::BirthdayFailure>> {
+        self.submit_birthday_impl(date)
+    }
     fn guarded_write(&self, w: phoenix_backend::guard::GuardedWrite) -> BoxFuture<()> {
         self.with_session(move |_, s| async move {
             s.rest.guarded_write(&w).await.map_err(api_err)?;
             Ok(())
         })
+    }
+    fn guarded_json(&self, w: phoenix_backend::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move { send_guarded_json(&s.rest, &w).await })
+    }
+    fn quest_write(&self, w: phoenix_backend::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
+        self.with_session(move |_, s| async move { send_guarded_json(&s.rest, &w).await })
     }
     fn auth_sessions(&self) -> BoxFuture<Option<Vec<phoenix_backend::types::sessions::Session>>> {
         self.auth_sessions_impl()
@@ -1951,6 +2259,9 @@ impl Backend for DiscordBackend {
     }
     fn set_status(&self, status: phoenix_model::Presence, custom: Option<String>) -> BoxFuture<()> {
         self.people_status(status, custom)
+    }
+    fn set_game(&self, name: Option<String>) {
+        self_presence::set_game(&self.inner, name);
     }
     fn save_custom_status(&self, status: phoenix_model::Presence, draft: Option<phoenix_backend::types::status::StatusDraft>) -> BoxFuture<()> {
         self.people_custom_status(status, draft)
@@ -2038,9 +2349,11 @@ impl Backend for DiscordBackend {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 #[used]
-#[unsafe(link_section = ".init_array")]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".CRT$XCU"))]
 static ARM_BEFORE_MAIN: extern "C" fn() = {
     extern "C" fn arm_before_main() {
         phoenix_api::paths::sandbox();
@@ -2048,6 +2361,9 @@ static ARM_BEFORE_MAIN: extern "C" fn() = {
     }
     arm_before_main
 };
+
+#[cfg(test)]
+mod connect_tests;
 
 #[cfg(test)]
 mod ack_tests {

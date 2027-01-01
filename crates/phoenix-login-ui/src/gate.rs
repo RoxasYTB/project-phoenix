@@ -2,7 +2,6 @@ use gpui::{
     AnyElement, Context, Focusable, FontWeight, HighlightStyle, InteractiveText, IntoElement, ParentElement, SharedString, Styled,
     StyledText, Window, div, prelude::*, px, svg,
 };
-use gpui_component::input::Input;
 
 use phoenix_backend::backend::Violation;
 use phoenix_theme::{c, generated::idx, tok, z};
@@ -10,7 +9,7 @@ use phoenix_ui_kit::controls::{BtnKind, button};
 
 use crate::{
     host::{LoginAction, LoginHost},
-    state::{CODE_LEN, HELP_LINK, HubState},
+    state::{AgeStatus, CODE_LEN, HELP_LINK, HubState, ManualMethods},
     text::violation_text,
 };
 
@@ -47,7 +46,7 @@ fn code_boxes<H: LoginHost>(app: &H, window: &Window, cx: &Cx<H>) -> AnyElement 
                 .children(value.get(i).map(|ch| SharedString::from(ch.to_string()))),
         );
     }
-    let hidden = div().absolute().top_0().left_0().w(px(1.)).h(px(1.)).overflow_hidden().opacity(0.).child(Input::new(&app.login().phone));
+    let hidden = div().absolute().top_0().left_0().w(px(1.)).h(px(1.)).overflow_hidden().opacity(0.).child(crate::login::access_input(&app.login().phone, &crate::login::phone_access()));
     div()
         .id("login-phone-code")
         .relative()
@@ -75,11 +74,27 @@ fn resend_subtitle<H: LoginHost>(cx: &Cx<H>) -> AnyElement {
         .child(InteractiveText::new("login-phone-resend", styled).on_click(vec![range], move |_, window, cx| {
             let _ = this.update(cx, |a, cx| a.login_action(LoginAction::PhoneResend, window, cx));
         }))
+        .when(phoenix_ui_kit::a11y::on(), |d| {
+            let this = cx.entity().downgrade();
+            d.child(
+                phoenix_ui_kit::a11y::named(div().id("login-phone-resend-link"), gpui::Role::Link, || phoenix_i18n::t!("login.phone.resend"))
+                    .absolute()
+                    .size(px(0.))
+                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                        let _ = this.update(cx, |a, cx| a.login_action(LoginAction::PhoneResend, window, cx));
+                    }),
+            )
+        })
         .into_any_element()
 }
 
 pub fn phone_form<H: LoginHost>(app: &H, window: &Window, cx: &mut Cx<H>) -> AnyElement {
-    let error = app.login_ui().phone.error.clone().map(|e| div().mt(z(8.)).child(text(e, 14., 18., FontWeight::NORMAL, idx::TEXT_FEEDBACK_CRITICAL)));
+    phoenix_ui_kit::a11y::announce_changed("login-phone-error", app.login_ui().phone.error.as_deref());
+    let error = app.login_ui().phone.error.clone().map(|e| {
+        phoenix_ui_kit::a11y::named(div().id("login-phone-error"), gpui::Role::Alert, || SharedString::from(e.to_string()))
+            .mt(z(8.))
+            .child(text(e.clone(), 14., 18., FontWeight::NORMAL, idx::TEXT_FEEDBACK_CRITICAL))
+    });
     let cancel = button("login-phone-cancel", phoenix_i18n::t!("common.cancel"), BtnKind::Secondary)
         .w_full()
         .on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::PhoneCancel, w, cx)));
@@ -89,7 +104,7 @@ pub fn phone_form<H: LoginHost>(app: &H, window: &Window, cx: &mut Cx<H>) -> Any
         .flex()
         .flex_col()
         .child(
-            div()
+            phoenix_ui_kit::a11y::named(div().id("login-phone-title"), gpui::Role::Heading, || phoenix_i18n::t!("login.phone.title"))
                 .mb(z(8.))
                 .text_size(z(24.))
                 .line_height(z(32.))
@@ -105,8 +120,8 @@ pub fn phone_form<H: LoginHost>(app: &H, window: &Window, cx: &mut Cx<H>) -> Any
 }
 
 fn notice_button(id: &'static str, label: SharedString) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+    let spoken = label.clone();
+    phoenix_ui_kit::a11y::named(div().id(id), gpui::Role::Button, || spoken)
         .ml(z(10.))
         .h(z(24.))
         .px(z(10.))
@@ -138,7 +153,27 @@ fn nagbar(message: SharedString, action: gpui::Stateful<gpui::Div>) -> gpui::Div
         .child(action)
 }
 
-pub fn inline_notice(message: SharedString, action: Option<AnyElement>) -> gpui::Div {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    Info,
+    Success,
+    Warning,
+    Critical,
+}
+
+impl NoticeKind {
+    fn look(self) -> (usize, usize, usize, &'static str) {
+        match self {
+            Self::Info => (idx::BACKGROUND_FEEDBACK_MOD_INFO, idx::INLINENOTICE_BORDER_INFO, idx::ICON_FEEDBACK_INFO, "info"),
+            Self::Success => (idx::BACKGROUND_FEEDBACK_MOD_POSITIVE, idx::INLINENOTICE_BORDER_POSITIVE, idx::ICON_FEEDBACK_POSITIVE, "circle-check"),
+            Self::Warning => (idx::BACKGROUND_FEEDBACK_MOD_WARNING, idx::INLINENOTICE_BORDER_WARNING, idx::ICON_FEEDBACK_WARNING, "standing/warning"),
+            Self::Critical => (idx::BACKGROUND_FEEDBACK_MOD_CRITICAL, idx::INLINENOTICE_BORDER_CRITICAL, idx::ICON_FEEDBACK_CRITICAL, "settings/circle-error"),
+        }
+    }
+}
+
+pub fn inline_notice(kind: NoticeKind, message: SharedString, action: Option<AnyElement>) -> gpui::Div {
+    let (background, border, icon_color, icon) = kind.look();
     div()
         .w_full()
         .flex()
@@ -146,9 +181,9 @@ pub fn inline_notice(message: SharedString, action: Option<AnyElement>) -> gpui:
         .gap(z(16.))
         .p(z(12.))
         .rounded(z(8.))
-        .bg(c(tok(idx::BACKGROUND_FEEDBACK_MOD_CRITICAL)))
+        .bg(c(tok(background)))
         .border_1()
-        .border_color(c(tok(idx::INLINENOTICE_BORDER_CRITICAL)))
+        .border_color(c(tok(border)))
         .child(
             div()
                 .flex_1()
@@ -157,7 +192,7 @@ pub fn inline_notice(message: SharedString, action: Option<AnyElement>) -> gpui:
                 .gap(z(8.))
                 .child(
                     div().h(z(18.)).flex().flex_none().items_center().child(
-                        svg().path(phoenix_theme::icons::path("settings/circle-error")).size(z(16.)).text_color(c(tok(idx::ICON_FEEDBACK_CRITICAL))),
+                        svg().path(phoenix_theme::icons::path(icon)).size(z(16.)).text_color(c(tok(icon_color))),
                     ),
                 )
                 .child(div().flex_1().min_w_0().child(text(message, 14., 18., FontWeight::NORMAL, idx::TEXT_DEFAULT))),
@@ -187,10 +222,10 @@ fn violation_row<H: LoginHost>(v: &Violation, now: chrono::DateTime<chrono::Utc>
         badge(time_ago.into(), false)
     };
     let (body, range) = violation_text(v);
+    let spoken = SharedString::from(body.to_string());
     let hl = HighlightStyle { font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() };
     let id = v.id;
-    div()
-        .id(("suspended-violation", id as usize))
+    phoenix_ui_kit::a11y::named(div().id(("suspended-violation", id as usize)), gpui::Role::Button, || spoken)
         .cursor_pointer()
         .on_click(cx.listener(move |a, _, w, cx| a.login_action(LoginAction::OpenDetail(id), w, cx)))
         .w_full()
@@ -229,8 +264,10 @@ fn violations<H: LoginHost>(app: &H, list: usize, items: &[Violation], now: chro
         phoenix_i18n::t!("login.suspended.expired", count = count)
     };
     let subtitle = if active { phoenix_i18n::t!("login.suspended.active_d") } else { phoenix_i18n::t!("login.suspended.expired_d") };
-    let header = div()
-        .id(("suspended-violations", list))
+    let spoken = title.clone();
+    let header = phoenix_ui_kit::a11y::named(div().id(("suspended-violations", list)), gpui::Role::Button, || spoken);
+    let header = if phoenix_ui_kit::a11y::on() { header.aria_expanded(open) } else { header };
+    let header = header
         .w_full()
         .p(z(8.))
         .flex()
@@ -276,8 +313,7 @@ fn violations<H: LoginHost>(app: &H, list: usize, items: &[Violation], now: chro
         }).collect::<Vec<_>>());
         if shown < total {
             col = col.child(div().w_full().h(px(1.)).bg(c(tok(idx::BORDER_SUBTLE)))).child(
-                div()
-                    .id(("suspended-more", list))
+                phoenix_ui_kit::a11y::named(div().id(("suspended-more", list)), gpui::Role::Button, || phoenix_i18n::t!("login.suspended.more", count = step.to_string()))
                     .mt(z(-8.))
                     .px(z(64.))
                     .py(z(8.))
@@ -309,6 +345,42 @@ fn violations<H: LoginHost>(app: &H, list: usize, items: &[Violation], now: chro
     div().w_full().mb(z(8.)).rounded(z(8.)).bg(c(tok(idx::BACKGROUND_BASE_LOWER))).child(header).children(body).into_any_element()
 }
 
+pub fn age_notice_parts(status: &AgeStatus) -> (NoticeKind, SharedString, Option<(SharedString, LoginAction)>) {
+    let checking = || (NoticeKind::Info, phoenix_i18n::t!("login.age.checking"), None);
+    let underage = || (NoticeKind::Critical, phoenix_i18n::t!("login.age.underage"), Some((phoenix_i18n::t!("login.age.retry"), LoginAction::AgeOpen)));
+    let review = || Some((phoenix_i18n::t!("login.age.request_review"), LoginAction::ManualReview));
+    match status {
+        AgeStatus::Loading | AgeStatus::ManualReview(ManualMethods::Loading) => checking(),
+        AgeStatus::Error(e) if e.is_empty() => (NoticeKind::Critical, phoenix_i18n::t!("login.age.error"), None),
+        AgeStatus::Error(e) => (NoticeKind::Critical, e.clone().into(), None),
+        AgeStatus::Verified => {
+            (NoticeKind::Success, phoenix_i18n::t!("login.age.verified"), Some((phoenix_i18n::t!("login.suspended.log_in"), LoginAction::CloseSuspended)))
+        }
+        AgeStatus::OtherViolations => (NoticeKind::Success, phoenix_i18n::t!("login.age.other_violations"), None),
+        AgeStatus::Underage | AgeStatus::ManualReview(ManualMethods::Available) => underage(),
+        AgeStatus::ManualReview(ManualMethods::Missing) => (NoticeKind::Critical, phoenix_i18n::t!("login.age.underage_review"), review()),
+        AgeStatus::ReviewFailed(e) if e.is_empty() => (NoticeKind::Critical, phoenix_i18n::t!("login.age.failed"), review()),
+        AgeStatus::ReviewFailed(e) => (NoticeKind::Critical, e.clone().into(), review()),
+    }
+}
+
+fn age_notice<H: LoginHost>(status: &AgeStatus, cx: &mut Cx<H>) -> AnyElement {
+    let (kind, message, action) = age_notice_parts(status);
+    let action = action.map(|(label, action)| {
+        button("suspended-age-action", label, BtnKind::Secondary)
+            .on_click(cx.listener(move |a, _, w, cx| a.login_action(action, w, cx)))
+            .into_any_element()
+    });
+    let role = if kind == NoticeKind::Critical { gpui::Role::Alert } else { gpui::Role::Status };
+    let spoken = message.clone();
+    phoenix_ui_kit::a11y::named(div().id("suspended-age-notice"), role, || spoken)
+        .w_full()
+        .mb(z(16.))
+        .child(inline_notice(kind, message, action))
+        .debug_selector(|| "suspended-age-notice".into())
+        .into_any_element()
+}
+
 pub fn suspended_page<H: LoginHost>(app: &H, cx: &mut Cx<H>) -> AnyElement {
     let learn = notice_button("suspended-learn-more", phoenix_i18n::t!("login.suspended.learn_more")).on_click(|_, _, cx| cx.open_url(HELP_LINK));
     let now = chrono::Utc::now();
@@ -317,7 +389,7 @@ pub fn suspended_page<H: LoginHost>(app: &H, cx: &mut Cx<H>) -> AnyElement {
         HubState::Expired => {
             let login = button("suspended-login", phoenix_i18n::t!("login.suspended.log_in"), BtnKind::Secondary)
                 .on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::CloseSuspended, w, cx)));
-            page = page.child(inline_notice(phoenix_i18n::t!("login.suspended.expired_session"), Some(login.into_any_element())));
+            page = page.child(inline_notice(NoticeKind::Critical, phoenix_i18n::t!("login.suspended.expired_session"), Some(login.into_any_element())));
         }
         HubState::Loading => page = page.child(div().flex().justify_center().child(phoenix_ui_kit::spinner::spinner())),
         HubState::Failed => {
@@ -326,14 +398,16 @@ pub fn suspended_page<H: LoginHost>(app: &H, cx: &mut Cx<H>) -> AnyElement {
         }
         HubState::Ready(hub) => {
             let (active, expired) = hub.split(now);
-            let mut col = div().flex().flex_col().child(app.standing_card(hub.state));
+            let notice = app.login_ui().suspended.age.status.as_ref().map(|s| age_notice(s, cx));
+            let mut col = div().flex().flex_col().children(notice).child(app.standing_card(hub.state));
             if !active.is_empty() || !expired.is_empty() {
                 col = col.child(violations(app, 0, &active, now, cx)).child(violations(app, 1, &expired, now, cx));
             }
             page = page.child(col);
         }
     }
-    let layers = crate::appeal::layers(app, cx);
+    let mut layers = crate::appeal::layers(app, cx);
+    layers.extend(crate::age::layer(app, cx));
     let page = div()
         .id("suspended-page")
         .size_full()
@@ -343,7 +417,7 @@ pub fn suspended_page<H: LoginHost>(app: &H, cx: &mut Cx<H>) -> AnyElement {
         .flex_col()
         .items_center()
         .overflow_y_scroll()
-        .child(nagbar(phoenix_i18n::t!("login.suspended.banner"), learn))
+        .when(app.login_ui().suspended.age.status != Some(AgeStatus::Verified), |d| d.child(nagbar(phoenix_i18n::t!("login.suspended.banner"), learn).debug_selector(|| "suspended-banner".into())))
         .child(page);
     div().relative().size_full().child(page).children(layers).into_any_element()
 }

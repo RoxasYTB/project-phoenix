@@ -29,6 +29,7 @@ pub(crate) struct TestWindowState {
     // TODO: Replace with `Rc`
     sprite_atlas: Arc<dyn PlatformAtlas>,
     renderer: Option<Box<dyn PlatformHeadlessRenderer>>,
+    presentation_failed: bool,
     pub(crate) should_close_handler: Option<Box<dyn FnMut() -> bool>>,
     close_callback: Option<Box<dyn FnOnce()>>,
     hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
@@ -55,6 +56,8 @@ pub(crate) struct TestWindowState {
     text_input_configurations: Vec<TextInputConfiguration>,
     text_input_state_changes: Vec<TextInputStateChange>,
     is_fullscreen: bool,
+    // PHOENIX PATCH (hide window)
+    hidden: bool,
     scale_factor: f32,
     appearance: WindowAppearance,
     external_drag_files: Vec<(PathBuf, bool)>,
@@ -101,6 +104,7 @@ impl TestWindow {
             handle,
             sprite_atlas,
             renderer,
+            presentation_failed: false,
             title: Default::default(),
             edited: false,
             document_path: None,
@@ -130,6 +134,7 @@ impl TestWindow {
             text_input_configurations: Vec::new(),
             text_input_state_changes: Vec::new(),
             is_fullscreen: false,
+            hidden: false,
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
@@ -477,6 +482,19 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
+    // PHOENIX PATCH (hide window)
+    fn can_hide(&self) -> bool {
+        true
+    }
+
+    fn hide(&self) {
+        self.0.lock().hidden = true;
+    }
+
+    fn show(&self) {
+        self.0.lock().hidden = false;
+    }
+
     fn zoom(&self) {
         unimplemented!()
     }
@@ -566,8 +584,14 @@ impl PlatformWindow for TestWindow {
         state.frame_scheduled = true;
         let device_size: Size<DevicePixels> = state.bounds.size.to_device_pixels(scale_factor);
         if let Some(renderer) = &mut state.renderer {
-            renderer.render_scene(scene, device_size).warn_on_err();
+            let rendered = renderer.render_scene(scene, device_size);
+            state.presentation_failed = rendered.is_err();
+            rendered.warn_on_err();
         }
+    }
+
+    fn presentation_failed(&self) -> bool {
+        self.0.lock().presentation_failed
     }
 
     fn sprite_atlas(&self) -> sync::Arc<dyn crate::PlatformAtlas> {

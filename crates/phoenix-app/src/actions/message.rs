@@ -17,6 +17,10 @@ pub use phoenix_actions::reminders::list as reminders;
 impl PhoenixApp {
     pub fn open_forward(&mut self, channel: Id, msg: Id, cx: &mut Context<Self>) {
         self.chat.menu = None;
+        if self.is_local_message(channel, msg) {
+            cx.notify();
+            return;
+        }
         open_modal(Modal::Forward(Forward::new(channel, msg)), None);
         cx.notify();
     }

@@ -108,22 +108,15 @@ impl phoenix_chat_ui::message_menu::MenuHost for PhoenixApp {
         }
         super::slash::ensure_loaded(self, cx);
         let e = cx.entity();
-        super::slash::message_commands(self, cx)
-            .into_iter()
-            .map(|c| {
-                let ee = e.clone();
-                let icon = super::slash::app_icon(&c, 20.);
-                let label: SharedString = c.name.clone().into();
-                let run: context_menu::Handler = Rc::new(move |_, _, cx| {
-                    let c = c.clone();
-                    ee.update(cx, |a, cx| {
-                        a.chat.menu = None;
-                        super::slash::run_message_command(a, c, ch, id, cx)
-                    })
-                });
-                context_menu::MenuItem::leading(label, icon, None, Some(run))
+        let commands = super::slash::message_commands(self, cx);
+        let run: phoenix_chat_ui::app_menu::RunCommand = Rc::new(move |c, _, cx| {
+            let c = c.clone();
+            e.update(cx, |a, cx| {
+                a.chat.menu = None;
+                super::slash::run_message_command(a, c, ch, id, cx)
             })
-            .collect()
+        });
+        super::slash::app_menu_items(self, &commands, run, cx)
     }
 
     fn menu_interaction_item(&self, id: crate::model::Id, e: &Entity<Self>) -> Option<context_menu::MenuItem> {
@@ -318,5 +311,147 @@ impl ChatPanelsHost for PhoenixApp {
 
     fn pan_drop_ended() {
         super::file_drop::ended()
+    }
+}
+
+#[cfg(test)]
+mod failed_menu_tests {
+    use std::sync::Arc;
+
+    use gpui::{AppContext as _, ClickEvent, px};
+    use phoenix_chat_ui::{
+        actions::ChatActionsHost as _,
+        message_menu::{MenuHost as _, message_items},
+        state::MenuState,
+    };
+    use phoenix_ui_kit::context_menu::{Handler, MenuItem};
+
+    use crate::{
+        app::PhoenixApp,
+        backend::{Backend, Credentials},
+        mock::MockBackend,
+        model::{ChannelKind, Id, SendState},
+        t,
+    };
+
+    fn handlers(items: &[MenuItem], skip: &[gpui::SharedString], out: &mut Vec<Handler>) {
+        for item in items {
+            match item {
+                MenuItem::Action { label, on_click, .. } if !skip.contains(label) => out.push(on_click.clone()),
+                MenuItem::Submenu { items, .. } => handlers(items, skip, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn labels(items: &[MenuItem]) -> Vec<String> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                MenuItem::Action { label, .. } | MenuItem::Submenu { label, .. } | MenuItem::Disabled { label, .. } => Some(label.to_string()),
+                MenuItem::Custom(_) => Some("quick".into()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[gpui::test]
+    fn failed_message_keeps_the_whole_menu_and_only_resend_writes(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        let ch = window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let g = Id(101);
+                app.select_guild(Some(g), cx);
+                let ch = app.guild_channels[&g].iter().copied().find(|c| app.channels[c].kind == ChannelKind::Text).unwrap();
+                app.select_channel(ch, cx);
+                ch
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let send = |cx: &mut gpui::TestAppContext, text: &'static str| {
+            window
+                .update(cx, |app, window, cx| {
+                    app.composer.update(cx, |s, cx| s.set_value(text, window, cx));
+                    app.submit_composer(window, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        send(cx, "!captcha refused");
+        let (items, id) = window
+            .update(cx, |app, _, cx| {
+                app.prefs.synced.developer_mode = true;
+                let id = app.messages[&ch].msgs.iter().find(|m| m.send_state == SendState::Failed).unwrap().id;
+                (message_items(app, MenuState { channel: ch, msg: id, pos: gpui::point(px(0.), px(0.)) }, cx), id)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let expected = [
+            "quick".into(),
+            t!("msg.add_reaction"),
+            t!("msg.create_thread"),
+            t!("msg.copy_text"),
+            t!("msg.bookmark"),
+            t!("msg.remind"),
+            t!("menu.apps"),
+            t!("msg.resend"),
+            t!("msg.mark_unread"),
+            t!("msg.copy_link"),
+            t!("msg.speak"),
+            t!("msg.delete"),
+            t!("msg.copy_id"),
+        ];
+        assert_eq!(labels(&items), expected.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        let before = backend.write_calls();
+        let mut clicks = Vec::new();
+        handlers(&items, &[t!("msg.resend"), t!("msg.delete"), t!("msg.speak")], &mut clicks);
+        for click in clicks {
+            cx.update_window(window.into(), |_, window, cx| click(&ClickEvent::default(), window, cx)).unwrap();
+            cx.run_until_parked();
+        }
+        window
+            .update(cx, |app, window, cx| {
+                app.menu_react(ch, id, "👍".into(), None, cx);
+                app.request_pin(ch, id, true, cx);
+                app.open_forward(ch, id, cx);
+                app.start_reply(id, window, cx);
+                app.mark_unread_from(ch, id, cx);
+                app.open_create_thread_from(ch, id, window, cx);
+                assert_eq!(app.composing.replying_to, None);
+                assert!(app.chat.create_thread.is_none());
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(backend.write_calls(), before);
+        send(cx, "after");
+        let (sent, after) = window
+            .update(cx, |app, _, cx| {
+                let msgs = &app.messages[&ch].msgs;
+                let ix = msgs.iter().position(|m| m.content.as_ref() == "after").unwrap();
+                let sent = msgs[..ix].iter().rev().find(|m| !crate::ui::chat::pending::is_local(m)).unwrap().id;
+                let after = msgs[ix].id;
+                app.mark_unread_from(ch, after, cx);
+                (sent, after)
+            })
+            .unwrap();
+        assert_ne!(sent, after);
+        assert_eq!(backend.write_calls().last(), Some(&format!("mark_unread {}", sent.0)));
+        let before = backend.write_calls();
+        let mut delete = Vec::new();
+        handlers(&items, &expected.iter().filter(|l| **l != t!("msg.delete")).cloned().collect::<Vec<_>>(), &mut delete);
+        let delete = delete.pop().unwrap();
+        cx.update_window(window.into(), |_, window, cx| delete(&ClickEvent::default(), window, cx)).unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, _, _| {
+                assert!(app.messages[&ch].msgs.iter().all(|m| m.id != id));
+                assert!(app.chat.confirm_delete.is_none());
+            })
+            .unwrap();
+        assert_eq!(backend.write_calls(), before);
     }
 }

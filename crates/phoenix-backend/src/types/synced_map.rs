@@ -83,7 +83,7 @@ pub static ENTRIES: &[Entry] = &[
     b("fc-tab", &[8, 21], false),
     b("game-dms", &[8, 26], true),
     en("ingame", &[8, 28], false, &[1, 2, 3], 0),
-    en("act-where", &[8, 29], false, &[3, 2, 1], 0),
+    en("act-where", &[8, 29], false, &[1, 2, 3], 0),
     inv("data-third", &[8, 30], true),
     en("share-profile", &[8, 32], false, &[3, 2, 1], 0),
     inv("fr-msg", &[8, 33], true),
@@ -183,17 +183,19 @@ pub struct ReadyFlags {
     pub ad_toggles_disabled: bool,
     pub discovery_locked: bool,
     pub discovery_default_opted_out: bool,
+    pub activity_teen_default: bool,
 }
 
 impl ReadyFlags {
-    pub const DEFAULT: Self = Self { ad_toggles_disabled: false, discovery_locked: true, discovery_default_opted_out: true };
+    pub const DEFAULT: Self = Self { ad_toggles_disabled: false, discovery_locked: true, discovery_default_opted_out: true, activity_teen_default: false };
 
-    pub fn from_ready(ad: Option<bool>, locked: Option<bool>, opted_out: Option<bool>) -> Self {
+    pub fn from_ready(ad: Option<bool>, locked: Option<bool>, opted_out: Option<bool>, teen: Option<u64>) -> Self {
         let d = Self::DEFAULT;
         Self {
             ad_toggles_disabled: ad.unwrap_or(d.ad_toggles_disabled),
             discovery_locked: locked.unwrap_or(d.discovery_locked),
             discovery_default_opted_out: opted_out.unwrap_or(d.discovery_default_opted_out),
+            activity_teen_default: teen.is_some_and(|t| t & 8 != 0),
         }
     }
 }
@@ -222,8 +224,9 @@ pub fn disabled(map: &std::collections::HashMap<&'static str, u64>, compact: boo
 pub fn get_pick(map: &std::collections::HashMap<&'static str, u64>, id: &str) -> usize {
     let Some(e) = entry(id) else { return 0 };
     let v = map.get(id).copied();
+    let default = if id == "act-where" && ready_flags().activity_teen_default { 1 } else { e.default as usize };
     match e.kind {
-        Kind::Enum(opts) => v.and_then(|v| opts.iter().position(|o| *o == v)).unwrap_or(e.default as usize),
+        Kind::Enum(opts) => v.and_then(|v| opts.iter().position(|o| *o == v)).unwrap_or(default),
         Kind::Str(_) => v.map(|v| v as usize).unwrap_or(e.default as usize),
         _ => v.unwrap_or(e.default) as usize,
     }
@@ -350,9 +353,21 @@ mod tests {
         set_ready_flags(ReadyFlags::DEFAULT);
         assert!(!get_bool(&m, "data-discovery"));
         assert!(disabled(&m, true, "data-discovery"));
-        set_ready_flags(ReadyFlags::from_ready(None, Some(false), Some(false)));
+        set_ready_flags(ReadyFlags::from_ready(None, Some(false), Some(false), None));
         assert!(get_bool(&m, "data-discovery"));
         assert!(!disabled(&m, true, "data-discovery"));
+
+        for (pick, wire) in [(0, 1), (1, 2), (2, 3)] {
+            assert_eq!(pick_wire("act-where", pick), wire);
+            let raw = change("act-where", wire).unwrap().encode();
+            assert_eq!(get_pick(&read_all(&raw), "act-where"), pick);
+        }
+        for (teen, default) in [(None, 0), (Some(7), 0), (Some(8), 1), (Some(12), 1)] {
+            set_ready_flags(ReadyFlags::from_ready(None, None, None, teen));
+            assert_eq!(get_pick(&Default::default(), "act-where"), default);
+            assert_eq!(get_pick(&std::collections::HashMap::from([("act-where", 0)]), "act-where"), default);
+            assert_eq!(get_pick(&std::collections::HashMap::from([("act-where", 3)]), "act-where"), 2);
+        }
         set_ready_flags(ReadyFlags::DEFAULT);
     }
 

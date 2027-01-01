@@ -33,8 +33,16 @@ pub fn format_time_short(ts: i64) -> SharedString {
 
 pub fn muted_until(end_ms: i64) -> Option<SharedString> {
     let dt = Local.timestamp_millis_opt(end_ms).single()?;
-    let time = if crate::locale() == "en" { dt.format("%-m/%-d, %-I:%M %p") } else { dt.format("%d/%m %H:%M") };
-    Some(crate::t!("thread.muted_until", time = time.to_string()))
+    Some(crate::t!("thread.muted_until", time = mute_end_time(crate::locale(), dt.naive_local())))
+}
+
+fn mute_end_time(code: &str, t: chrono::NaiveDateTime) -> String {
+    let pattern = match code {
+        "en-US" => "%-m/%-d, %-I:%M %p",
+        "en-GB" => "%d/%m, %H:%M",
+        _ => "%d/%m %H:%M",
+    };
+    t.format(pattern).to_string()
 }
 
 pub fn format_day(ts: i64) -> SharedString {
@@ -43,4 +51,17 @@ pub fn format_day(ts: i64) -> SharedString {
         .single()
         .map(|d| crate::long_date(d.date_naive()).into())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mute_end_follows_the_client_locale() {
+        let t = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap().and_hms_opt(15, 4, 0).unwrap();
+        assert_eq!(mute_end_time("en-US", t), "11/5, 3:04 PM");
+        assert_eq!(mute_end_time("en-GB", t), "05/11, 15:04");
+        assert_eq!(mute_end_time("fr", t), "05/11 15:04");
+    }
 }

@@ -31,6 +31,8 @@ pub trait SidebarHost: RailHost + phoenix_shop_ui::host::QuestHost {
     fn has_guide(features: &[String]) -> bool;
     fn guide_open(&self, cx: &App) -> bool;
     fn community_open(&self, cx: &App) -> bool;
+    fn members_open(&self) -> bool;
+    fn open_members(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_guide(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_events(&mut self, guild: Id, cx: &mut Context<Self>);
     fn open_community(&mut self, guild: Id, cx: &mut Context<Self>);
@@ -124,7 +126,7 @@ pub fn reorder_slots<H: SidebarHost>(app: &H, g: Id) -> Vec<channel_dnd::Slot> {
     app.guild_channel_ids(g)
         .iter()
         .filter_map(|id| app.channel(*id))
-        .map(|c| channel_dnd::Slot { id: c.id, kind: c.kind, parent: c.parent, position: c.position })
+        .map(channel_dnd::display_slot)
         .collect()
 }
 
@@ -270,24 +272,40 @@ pub fn sync_prompt<H: SidebarHost>(app: &H, cx: &mut Context<H>) -> Option<AnyEl
     ))
 }
 
+#[derive(Debug, PartialEq)]
+enum BrowseRow {
+    ChannelsAndRoles,
+    Browse,
+}
+
+fn browse_row(features: &[String], opt_in: bool) -> Option<BrowseRow> {
+    let has = |f: &str| features.iter().any(|x| x == f);
+    if has("HUB") || !has("COMMUNITY") {
+        None
+    } else if has("GUILD_ONBOARDING_HAS_PROMPTS") {
+        Some(BrowseRow::ChannelsAndRoles)
+    } else {
+        opt_in.then_some(BrowseRow::Browse)
+    }
+}
+
 pub fn guild_top<H: SidebarHost>(app: &H, entity: Entity<H>, cx: &App) -> impl IntoElement {
     let ev_entity = entity.clone();
     let boost_entity = entity.clone();
+    let members_entity = entity.clone();
     let perms = app.selected_guild().map(|g| app.backend().guild_permissions(g)).unwrap_or(0);
     let mods = has_perm(perms, (1 << 1) | (1 << 2) | (1 << 5));
     let features = app.selected_guild().map(|g| app.guild_features(g)).unwrap_or_default();
     let has = |f: &str| features.iter().any(|x| x == f);
-    let browse: Option<SharedString> = if has("GUILD_ONBOARDING") {
-        Some(phoenix_i18n::t!("guild.top.channels_roles"))
-    } else if has("COMMUNITY") {
-        Some(phoenix_i18n::t!("guild.top.browse"))
-    } else {
-        None
-    };
+    let opt_in = app.selected_guild().is_some_and(|g| app.backend().notify_prefs().is_some_and(|p| p.is_opt_in_enabled(Some(g.0))));
+    let browse: Option<SharedString> = browse_row(&features, opt_in).map(|row| match row {
+        BrowseRow::ChannelsAndRoles => phoenix_i18n::t!("guild.top.channels_roles"),
+        BrowseRow::Browse => phoenix_i18n::t!("guild.top.browse"),
+    });
     let guide = has("COMMUNITY") && H::has_guide(&features);
     let member_safety = mods
         && (has("COMMUNITY") || has("ENABLED_MODERATION_EXPERIENCE_FOR_NON_COMMUNITY") || has("MEMBER_VERIFICATION_MANUAL_APPROVAL"));
-    let (guide_on, page_on) = (app.guide_open(cx), app.community_open(cx));
+    let (guide_on, page_on, members_on) = (app.guide_open(cx), app.community_open(cx), app.members_open());
     let item = |id: &'static str, glyph: &'static str, label: SharedString, on: bool| {
         div().pl(z(space::xs())).pr(z(8.)).py(z(1.)).child(
             div()
@@ -370,7 +388,21 @@ pub fn guild_top<H: SidebarHost>(app: &H, entity: Entity<H>, cx: &App) -> impl I
                     .child(item("g-browse", "channel-browse", label, page_on)),
             )
         })
-        .when(member_safety, |d| d.child(item("g-members", "members", phoenix_i18n::t!("guild.top.members"), false)))
+        .when(member_safety, |d| {
+            d.child(
+                div()
+                    .id("g-members-open")
+                    .debug_selector(|| "g-members".into())
+                    .on_click(move |_, _, cx| {
+                        members_entity.update(cx, |a, cx| {
+                            if let Some(g) = a.selected_guild() {
+                                a.open_members(g, cx);
+                            }
+                        })
+                    })
+                    .child(item("g-members", "members", phoenix_i18n::t!("guild.top.members"), members_on)),
+            )
+        })
         .child(
             div()
                 .id("g-boosts-open")
@@ -452,4 +484,19 @@ fn panels_card<H: SidebarHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement
         .children(app.voice_panel(cx))
         .children(app.clips_activity(cx))
         .child(crate::user_panel::render(app, cx))
+}
+
+#[cfg(test)]
+mod browse_row_tests {
+    use super::{BrowseRow, browse_row};
+
+    #[test]
+    fn the_row_needs_prompts_or_opt_in() {
+        let f = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(browse_row(&f(&["COMMUNITY"]), false), None);
+        assert_eq!(browse_row(&f(&["COMMUNITY"]), true), Some(BrowseRow::Browse));
+        assert_eq!(browse_row(&f(&["COMMUNITY", "GUILD_ONBOARDING_HAS_PROMPTS"]), false), Some(BrowseRow::ChannelsAndRoles));
+        assert_eq!(browse_row(&f(&["GUILD_ONBOARDING_HAS_PROMPTS"]), true), None);
+        assert_eq!(browse_row(&f(&["COMMUNITY", "HUB"]), true), None);
+    }
 }

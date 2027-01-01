@@ -4,7 +4,7 @@ CSS: ~/discord-phoenix-ref/current-client/css/300559.*.css. Dump: vanilla-guild-
 
 | element | CSS source | property | CSS value | our code | status |
 |---|---|---|---|---|---|
-| window | Electron `frame: false` | decorations | frameless | lib.rs window_options `WindowDecorations::Client` | ⚠ live CDP 2026-12-02: the client is frameless (web drawn `winButton_3zSH5d` 32×32 at x 1176 / 1212 / 1248, y 0, no system frame); the Phoenix offscreen automation host has no real window and draws no window buttons, so the Phoenix side is not observable there |
+| window | Electron `frame: false` | decorations | frameless | lib.rs window_options `WindowDecorations::Client` | ✅ 2026-12-28: real binary `discord-phoenix` (offline mock, network namespace) under a private Xvfb 1280×800 with the xfwm4 compositor: `_MOTIF_WM_HINTS` = 2,0,0,0,0 (no decorations), `_NET_FRAME_EXTENTS` = 0,0,0,0, window buttons drawn by the app (capture px-fenetre-x11); demo with `PHX_CSD=1` at 1×: the three buttons are 32×32 at x 1176 / 1212 / 1248, y 0, the client values (live CDP 2026-12-02). Without any compositor, X11 falls back to the system frame (`gpui-pre-linux` `request_decorations`, hints 2,0,1,0,0 observed under a bare Xvfb) |
 | top bar | `bar_3zSH5d` | height | `--custom-app-top-bar-height` 32px | title_bar.rs render | ✅ measured 2026-12-02: live CDP guild route, guild list and channel list start at y 32 in the client and in Phoenix `ui_tree` (`guilds` region y 32, `channel-header` y 32.67 vs header toolbar y 40.67 on both) |
 | top bar | `bar_3zSH5d` | `-webkit-app-region` | drag | window_chrome::drag_region (move on drag, dblclick = maximize) | ✅ |
 | bar buttons | `clickable_` / `winButtons_` | `-webkit-app-region` / pointer-events | no-drag / auto | `.occlude()` | ✅ |
@@ -25,7 +25,7 @@ CSS: ~/discord-phoenix-ref/current-client/css/300559.*.css. Dump: vanilla-guild-
 | Windows buttons | Electron `frame: false` on win32, `winButton_` | min / max-restore / close | native caption actions | `cfg!(windows)`: buttons always drawn, each one is a `WindowControlArea` (`HTMINBUTTON` / `HTMAXBUTTON` / `HTCLOSE`), so gpui-pre-windows minimizes, toggles maximize and restore, and posts `WM_CLOSE` (tray rule in `on_window_should_close`); free bar = `WindowControlArea::Drag` (`HTCAPTION`). `Window::zoom_window` only maximizes on Windows, so it is not used there | ✅ code / ⚠ not run on Windows here (#14) |
 
 State coverage: default, hover, active (min/max), close hover. No focus/tooltip on window buttons in the client.
-| close button | client "Minimize to tray" (default on) | behaviour | hide to tray | title_bar win-close → minimize when tray is up; tray.rs SNI Open/Quit | ⚠ minimised, not hidden: see "Hide to tray on Wayland" below |
+| close button | client "Minimize to tray" (default on) | behaviour | hide to tray | title_bar win-close and the window manager close → `tray::close_to_tray` hides the window when the tray is up; tray.rs SNI Open/Quit | ✅ X11 (xfwm4) and Wayland (weston 10), mock mode; KWin and Mutter not tried: see "Hide to tray" below |
 
 ## System tray (`tray.rs`)
 
@@ -43,21 +43,25 @@ web client's `SystemTrayManager` (strings `CK()`, states `C$()`).
 
 Tests run on a separate process only: the user's Phoenix and windows are never closed or minimised.
 
-## Hide to tray on Wayland
+## Hide to tray
 
-The client hides its window (`BrowserWindow.hide()`) when "Minimize to tray" is on. Phoenix minimises
-instead, on purpose:
+The client hides its window (`BrowserWindow.hide()`) when "Minimize to tray" is on.
 
-* an `xdg_toplevel` can only disappear by being unmapped (null buffer + commit), and mapping it again
-  needs a fresh initial commit / configure cycle;
-* GPUI 0.3.12 has no hide / show for a window (`PlatformWindow` has `minimize`, `activate` and
-  `remove`): an unmap done behind its back would be undone by the next frame, or break the configure
-  handshake;
-* closing the window and opening a new one on Open would rebuild the root view's window state
-  (focus handles, text inputs, IME, scroll positions, subscriptions) and needs GPUI work first.
-
-So the close button minimises when the tray is up (KWin keeps the task bar entry), and the tray Open
-action raises it with the token above. Revisit if GPUI gains `hide`/`show` for Wayland windows.
+* **X11:** the close button withdraws the window (`Window::hide_window`, `gpui-patches.md` section 42).
+  The tray's Open, a notification click or a `discord://` link map the same window again (draft, focus,
+  scroll, maximized state and position kept) and activate it after its first frame. Run on 2026-12-29
+  under Xvfb, xfwm4 and `crates/phoenix-desktop/examples/fake_sni_watcher.rs`, not on a real desktop.
+* **Lost tray:** the tray thread follows the watcher's bus name and its host registration. Without one the
+  close button quits again; after 5 s hidden windows are shown, and the item registers again when the
+  watcher comes back.
+* **Wayland:** the role objects (decoration, `xdg_toplevel`, `xdg_surface`) are destroyed and a null
+  buffer committed; showing creates them again on the same `wl_surface` (`gpui-patches.md` section 42).
+  The compositor chooses the position again. Run on 2026-12-29 under weston 10 (desktop-shell, x11
+  backend on a private Xvfb) and the fake watcher: draft, focus, scroll, maximized or windowed size kept,
+  quit while hidden, no protocol error. KWin and Mutter were not tried, and weston 10 has no
+  `xdg_activation`.
+* **macOS:** minimises. **Windows:** GPUI hides and shows, but Phoenix has no tray there, so the close
+  button does not use it.
 
 ## Floating PiP, Call Popout & Compact Window Mode
 

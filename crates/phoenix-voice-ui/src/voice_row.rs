@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -119,6 +120,7 @@ pub fn options_button<H: VoiceRowHost>(user: Id, guild: Option<Id>, _in_call: bo
                 .size(z(16.))
                 .text_color(c(tok(idx::CHANNELS_DEFAULT))),
         )
+        .a11y_button(|| phoenix_i18n::t!("header.more"))
         .on_click(move |ev, window, cx| {
             cx.stop_propagation();
             H::open_user_menu(user, guild, ev.position(), window);
@@ -442,6 +444,7 @@ pub fn stream_preview<H: VoiceRowHost>(app: &H, user: Id, entity: gpui::Entity<H
                     .text_color(c(tok(idx::CONTROL_CONNECTED_TEXT_DEFAULT)))
                     .child(svg().path(phoenix_theme::icons::path("voice/screen")).size(z(16.)).text_color(c(tok(idx::CONTROL_CONNECTED_TEXT_DEFAULT))))
                     .child(phoenix_i18n::t!("voice.watch_stream"))
+                    .a11y_button(|| phoenix_i18n::t!("voice.watch_stream"))
                     .on_click(move |_, _, cx| {
                         let k = watch_key.clone();
                         entity.update(cx, |a, cx| watch_from_sidebar(a, k, cx));
@@ -568,8 +571,7 @@ pub fn stream_card_with_header<H: VoiceRowHost>(
                 .child(badge),
         )
         .child(
-            div()
-                .id(("profile-stream-more", user.0))
+            phoenix_ui_kit::a11y::named(div().id(("profile-stream-more", user.0)), gpui::Role::Button, || phoenix_i18n::t!("profile.more"))
                 .flex()
                 .mr(z(4.))
                 .cursor_pointer()
@@ -583,8 +585,7 @@ pub fn stream_card_with_header<H: VoiceRowHost>(
         );
     let watch_key = key.clone();
     let watch_entity = entity.clone();
-    let preview = div()
-        .id(("profile-stream-preview", user.0))
+    let preview = phoenix_ui_kit::a11y::named(div().id(("profile-stream-preview", user.0)), gpui::Role::Button, || phoenix_i18n::t!("profile.live_card"))
         .group("profile-stream-preview")
         .relative()
         .w_full()
@@ -667,8 +668,7 @@ pub fn stream_card_with_header<H: VoiceRowHost>(
                 .gap(z(2.))
                 .child(svg().path(phoenix_theme::icons::path(voice_icon)).size(z(12.)).flex_none().text_color(subtle))
                 .child(
-                    div()
-                        .id(("profile-stream-channel", user.0))
+                    phoenix_ui_kit::a11y::named(div().id(("profile-stream-channel", user.0)), gpui::Role::Button, || cname.clone())
                         .min_w_0()
                         .cursor_pointer()
                         .text_size(z(12.))

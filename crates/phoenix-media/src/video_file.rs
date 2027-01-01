@@ -12,6 +12,8 @@ use phoenix_voice::media::ffmpeg;
 pub const MAX_DOWNLOAD: usize = 200 * 1024 * 1024;
 pub const MAX_FPS: f64 = 30.;
 const AUDIO_BUFFER_SECS: usize = 2;
+const MAX_LATE: f64 = 0.25;
+const MAX_GAP: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Probe {
@@ -392,6 +394,7 @@ pub struct Session {
     wall: f64,
     resumed: Option<Instant>,
     drained_at: Option<f64>,
+    clock: Arc<AtomicU64>,
     pub size: (u32, u32),
 }
 
@@ -406,6 +409,22 @@ pub struct SessionSpec<'a> {
     pub volume: f32,
 }
 
+fn deliver(mut next: impl FnMut() -> Option<(u32, u32, Vec<u8>)>, tx: &SyncSender<Frame>, start: f64, step: f64, clock: &AtomicU64) {
+    let mut k = 0u64;
+    let mut sent = Instant::now();
+    while let Some((width, height, data)) = next() {
+        let time = start + k as f64 * step;
+        k += 1;
+        if time < f64::from_bits(clock.load(Ordering::Relaxed)) - MAX_LATE && sent.elapsed() < MAX_GAP {
+            continue;
+        }
+        if tx.send(Frame { time, width, height, data }).is_err() {
+            break;
+        }
+        sent = Instant::now();
+    }
+}
+
 impl Session {
     pub fn spawn(spec: &SessionSpec) -> Option<Self> {
         let mut child = ffmpeg::ffmpeg_command()
@@ -418,17 +437,13 @@ impl Session {
         let stdout = child.stdout.take()?;
         let (tx, rx) = sync_channel::<Frame>(3);
         let (start, step) = (spec.start, spec.rate / spec.fps.max(1.));
+        let clock = Arc::new(AtomicU64::new(spec.start.to_bits()));
+        let shown = clock.clone();
         std::thread::Builder::new()
             .name("phoenix-video-in".into())
             .spawn(move || {
                 let mut r = std::io::BufReader::with_capacity(1 << 20, stdout);
-                let mut k = 0u64;
-                while let Some((width, height, data)) = ffmpeg::read_pam(&mut r) {
-                    if tx.send(Frame { time: start + k as f64 * step, width, height, data }).is_err() {
-                        break;
-                    }
-                    k += 1;
-                }
+                deliver(|| ffmpeg::read_pam(&mut r), &tx, start, step, &shown);
             })
             .ok()?;
         let audio = if spec.audio && !spec.looped { AudioOut::spawn(spec.path, spec.start, spec.rate, spec.volume) } else { None };
@@ -444,6 +459,7 @@ impl Session {
             wall: 0.,
             resumed: None,
             drained_at: None,
+            clock,
             size: spec.max,
         })
     }
@@ -508,6 +524,7 @@ impl Session {
             self.drained_at = Some(pos);
         }
         let clock = self.position();
+        self.clock.store(clock.to_bits(), Ordering::Relaxed);
         let mut shown = None;
         loop {
             if self.pending.is_none() {
@@ -617,6 +634,47 @@ mod tests {
             .status()
             .is_ok_and(|s| s.success());
         ok.then_some(out)
+    }
+
+    #[test]
+    fn a_source_slower_than_real_time_still_delivers_pictures() {
+        let (tx, rx) = sync_channel::<Frame>(16);
+        let mut left = 12;
+        let source = || {
+            std::thread::sleep(Duration::from_millis(50));
+            left -= 1;
+            (left >= 0).then(|| (1, 1, vec![0; 4]))
+        };
+        deliver(source, &tx, 0., 0.033, &AtomicU64::new(1000f64.to_bits()));
+        let got = rx.try_iter().count();
+        assert!((2..12).contains(&got), "{got}");
+    }
+
+    #[test]
+    fn a_slow_reader_gets_a_picture_on_time() {
+        if !available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("phoenix-video-late-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let args = ["-f", "lavfi", "-i", "color=c=red:s=160x90:r=10:d=8", "-c:v", "libx264", "-pix_fmt", "yuv420p"];
+        if let Some(path) = generated(&dir, "late.mp4", &args) {
+            let spec = SessionSpec { path: &path, start: 0., rate: 1., fps: 10., max: (80, 80), looped: false, audio: false, volume: 0. };
+            let mut s = Session::spawn(&spec).unwrap();
+            let t = Instant::now();
+            while s.first_frame().is_none() && t.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            s.set_paused(false);
+            let _ = s.poll();
+            std::thread::sleep(Duration::from_secs(2));
+            let _ = s.poll();
+            std::thread::sleep(Duration::from_millis(200));
+            let f = s.poll().expect("a frame");
+            let late = s.position() - f.time;
+            assert!(late < 0.5, "{late}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

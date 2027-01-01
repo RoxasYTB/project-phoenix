@@ -1,8 +1,10 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, FontWeight, HighlightStyle, IntoElement, ObjectFit, ParentElement, SharedString,
-    StyledText, Styled, Window, div, img, prelude::*, px, rgba,
+    ImageSource, ImgResourceLoader, StyledText, Styled, Window, div, img, prelude::*, px, rgba,
 };
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Input, InputContentType, InputState};
 
 pub use phoenix_modals_ui::fields::field_label;
 use phoenix_theme::{Palette, c, generated::idx, tok, z};
@@ -41,9 +43,43 @@ pub fn label(text: SharedString) -> gpui::Div {
         .child(div().ml(z(4.)).text_color(c(tok(idx::TEXT_FEEDBACK_CRITICAL))).child("*"))
 }
 
-pub fn error_line(error: Option<&str>) -> Option<impl IntoElement> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Email,
+    Secret,
+    NewSecret,
+}
+
+impl Kind {
+    pub fn content_type(self) -> Option<InputContentType> {
+        match self {
+            Self::Text => None,
+            Self::Email => Some(InputContentType::EmailAddress),
+            Self::Secret => Some(InputContentType::Password),
+            Self::NewSecret => Some(InputContentType::NewPassword),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Access {
+    pub id: &'static str,
+    pub label: SharedString,
+    pub kind: Kind,
+}
+
+impl Access {
+    pub fn new(id: &'static str, label: SharedString, kind: Kind) -> Self {
+        Self { id, label, kind }
+    }
+}
+
+pub fn error_line(id: &'static str, error: Option<&str>) -> Option<impl IntoElement> {
+    phoenix_ui_kit::a11y::announce_changed(id, error);
     error.map(|e| {
-        div()
+        let spoken = SharedString::from(e.to_owned());
+        phoenix_ui_kit::a11y::named(div().id(id), gpui::Role::Alert, || spoken)
             .w_full()
             .min_w_0()
             .mt(z(4.))
@@ -71,7 +107,7 @@ pub fn error_line(error: Option<&str>) -> Option<impl IntoElement> {
     })
 }
 
-pub fn field(state: &Entity<InputState>, h: f32, pad: f32, error: bool, trailing: Option<AnyElement>, window: &Window, cx: &App) -> gpui::Div {
+pub fn field(state: &Entity<InputState>, (h, pad): (f32, f32), error: bool, trailing: Option<AnyElement>, access: &Access, window: &Window, cx: &App) -> gpui::Div {
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     let border = if error {
         idx::INPUT_BORDER_ERROR_DEFAULT
@@ -95,13 +131,45 @@ pub fn field(state: &Entity<InputState>, h: f32, pad: f32, error: bool, trailing
         .gap(z(4.))
         .text_size(z(16.))
         .text_color(c(tok(if error { idx::INPUT_TEXT_ERROR_DEFAULT } else { idx::INPUT_TEXT_DEFAULT })))
-        .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).bordered(false).px_0().py_0().text_size(z(16.)).line_height(z(20.))))
+        .child(div().flex_1().min_w_0().child(access_input(state, access).appearance(false).bordered(false).px_0().py_0().text_size(z(16.)).line_height(z(20.))))
         .children(trailing)
 }
 
+pub fn access_input(state: &Entity<InputState>, access: &Access) -> Input {
+    let input = Input::new(state).aria_label(access.label.clone()).accessibility_id(access.id);
+    match access.kind.content_type() {
+        Some(kind) => input.content_type(kind),
+        None => input,
+    }
+}
+
+pub fn email_access() -> Access {
+    Access::new("login-email-input", phoenix_i18n::t!("login.email"), Kind::Email)
+}
+
+pub fn password_access() -> Access {
+    Access::new("login-password-input", phoenix_i18n::t!("login.password"), Kind::Secret)
+}
+
+pub fn token_access() -> Access {
+    Access::new("login-token-input", phoenix_i18n::t!("login.token"), Kind::Secret)
+}
+
+pub fn new_password_access() -> Access {
+    Access::new("register-password", phoenix_i18n::t!("register.password"), Kind::NewSecret)
+}
+
+pub fn mfa_access(label: SharedString) -> Access {
+    Access::new("mfa-code-input", label, Kind::Secret)
+}
+
+pub fn phone_access() -> Access {
+    Access::new("login-phone-code-input", phoenix_i18n::t!("login.phone.title"), Kind::Secret)
+}
+
 pub fn text_link(id: &'static str, text: SharedString) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+    let spoken = text.clone();
+    phoenix_ui_kit::a11y::named(div().id(id), gpui::Role::Link, || spoken)
         .text_size(z(14.))
         .line_height(z(18.))
         .text_color(c(tok(idx::TEXT_LINK)))
@@ -110,7 +178,27 @@ pub fn text_link(id: &'static str, text: SharedString) -> gpui::Stateful<gpui::D
         .child(text)
 }
 
-pub(crate) fn backdrop() -> gpui::Div {
+static ARTWORK_USED: AtomicBool = AtomicBool::new(false);
+
+pub fn release_artwork(window: &mut Window, cx: &mut App) {
+    if !ARTWORK_USED.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    window.defer(cx, |window, cx| {
+        let ImageSource::Resource(artwork) = ImageSource::from(ARTWORK) else { return };
+        if let Some(Ok(image)) = cx.fetch_asset::<ImgResourceLoader>(&artwork) {
+            cx.drop_image(image, Some(window));
+        }
+        cx.remove_asset::<ImgResourceLoader>(&artwork);
+    });
+}
+
+fn artwork() -> gpui::Img {
+    ARTWORK_USED.store(true, Ordering::Relaxed);
+    img(ARTWORK)
+}
+
+pub(crate) fn backdrop(covered: bool) -> gpui::Div {
     div()
         .relative()
         .size_full()
@@ -122,13 +210,16 @@ pub(crate) fn backdrop() -> gpui::Div {
             gpui::linear_color_stop(c(0x1C0C6B), 0.),
             gpui::linear_color_stop(c(0x0B7FF5), 1.),
         ))
-        .child(img(ARTWORK).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill))
+        .when(!covered, |d| d.child(artwork().absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill)))
         .child(div().absolute().top(z(48.)).left(z(48.)).w(z(124.)).h(z(24.)).child(img(LOGO).size_full()).tag(|| "login-logo".into()))
 }
 
+pub fn reveal_label(revealed: bool) -> SharedString {
+    if revealed { phoenix_i18n::t!("login.a11y.hide_password") } else { phoenix_i18n::t!("login.a11y.show_password") }
+}
+
 pub fn reveal_button<H: LoginHost>(revealed: bool, cx: &mut Context<H>) -> AnyElement {
-    div()
-        .id("login-reveal")
+    phoenix_ui_kit::a11y::named(div().id("login-reveal"), gpui::Role::Button, || reveal_label(revealed))
         .tag(|| "login-reveal".into())
         .size(z(32.))
         .flex_none()
@@ -158,18 +249,18 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
     if let Some(form) = app.login_ui().register.as_ref()
         && !app.login().with_token
     {
-        return backdrop().child(crate::register::render(form, window, cx)).into_any_element();
+        return backdrop(app.covered_by_boot()).child(crate::register::render(form, window, cx)).into_any_element();
     }
     if app.login().mfa_step && !app.login().with_token {
-        return backdrop().child(crate::mfa::render(app, window, cx)).into_any_element();
+        return backdrop(app.covered_by_boot()).child(crate::mfa::render(app, window, cx)).into_any_element();
     }
     if let Some(status) = app.login().account
         && !app.login().with_token
     {
         return match status {
-            phoenix_backend::backend::AccountStatus::PhoneAuthorization => backdrop().child(crate::gate::phone_form(app, window, cx)).into_any_element(),
+            phoenix_backend::backend::AccountStatus::PhoneAuthorization => backdrop(app.covered_by_boot()).child(crate::gate::phone_form(app, window, cx)).into_any_element(),
             phoenix_backend::backend::AccountStatus::Suspended => crate::gate::suspended_page(app, cx),
-            _ => backdrop().child(account_status(app, status, cx)).into_any_element(),
+            _ => backdrop(app.covered_by_boot()).child(account_status(app, status, cx)).into_any_element(),
         };
     }
     let err: Option<&str> = app.login().error.as_ref().map(AsRef::<str>::as_ref);
@@ -182,7 +273,7 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .flex_col()
         .items_center()
         .child(
-            div()
+            phoenix_ui_kit::a11y::named(div().id("login-heading"), gpui::Role::Heading, || phoenix_i18n::t!("login.welcome"))
                 .text_size(z(24.))
                 .line_height(z(32.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -205,8 +296,8 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
             .flex_col()
             .mb(z(20.))
             .child(label(phoenix_i18n::t!("login.token")))
-            .child(field(&app.login().token, 44., 10., err.is_some(), None, window, cx))
-            .children(error_line(err))
+            .child(field(&app.login().token, (44., 10.), err.is_some(), None, &token_access(), window, cx))
+            .children(error_line("login-token-error", err))
             .child(
                 div()
                     .mt(z(8.))
@@ -226,21 +317,20 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
                     .flex()
                     .flex_col()
                     .child(label(phoenix_i18n::t!("login.email")).tag(|| "login-email-label".into()))
-                    .child(field(&app.login().email, 44., 10., err_login.is_some(), None, window, cx).tag(|| "login-email".into()))
-                    .children(error_line(err_login)),
+                    .child(field(&app.login().email, (44., 10.), err_login.is_some(), None, &email_access(), window, cx).tag(|| "login-email".into()))
+                    .children(error_line("login-email-error", err_login)),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .child(label(phoenix_i18n::t!("login.password")).tag(|| "login-password-label".into()))
-                    .child(field(&app.login().password, 40., 12., err_password.is_some(), Some(reveal), window, cx).tag(|| "login-password".into()))
-                    .children(error_line(err_password)),
+                    .child(field(&app.login().password, (40., 12.), err_password.is_some(), Some(reveal), &password_access(), window, cx).tag(|| "login-password".into()))
+                    .children(error_line("login-password-error", err_password)),
             )
             .child(div().mt(z(4.)).mb(z(20.)).flex().child(text_link("login-forgot", phoenix_i18n::t!("login.forgot")).tag(|| "login-forgot".into())))
     };
-    let submit = div()
-        .id("login-btn")
+    let submit = phoenix_ui_kit::a11y::named(div().id("login-btn"), gpui::Role::Button, || phoenix_i18n::t!("login.login"))
         .tag(|| "login-btn".into())
         .mb(z(8.))
         .h(z(40.))
@@ -294,7 +384,7 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .child(header)
         .child(div().w_full().min_w_0().mt(z(20.)).flex().flex_col().child(fields).child(submit).child(footer).when(show_toggle, |d| d.child(div().flex().child(toggle))));
 
-    backdrop()
+    backdrop(app.covered_by_boot())
         .child(
             div()
                 .tag(|| "login-card".into())
@@ -320,7 +410,8 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
 }
 
 fn qr_heading(text: SharedString) -> impl IntoElement {
-    div()
+    let spoken = text.clone();
+    phoenix_ui_kit::a11y::named(div().id("qr-heading"), gpui::Role::Heading, || spoken)
         .tag(|| "qr-title".into())
         .w_full()
         .mb(z(8.))
@@ -347,8 +438,22 @@ fn qr_body(text: SharedString) -> impl IntoElement {
         .child(styled)
 }
 
+fn passkey_note() -> impl IntoElement {
+    let text = phoenix_i18n::t!("login.passkey_unavailable");
+    phoenix_ui_kit::a11y::announce_changed("qr-passkey-note", Some(&text));
+    let spoken = text.clone();
+    phoenix_ui_kit::a11y::named(div().id("qr-passkey-note"), gpui::Role::Alert, || spoken)
+        .tag(|| "qr-passkey-note".into())
+        .w_full()
+        .text_size(z(14.))
+        .line_height(z(18.))
+        .text_color(c(tok(idx::TEXT_DEFAULT)))
+        .text_center()
+        .child(text)
+}
+
 fn qr_box(inner: AnyElement) -> impl IntoElement {
-    div()
+    phoenix_ui_kit::a11y::named(div().id("qr-image"), gpui::Role::Image, || phoenix_i18n::t!("login.qr_title"))
         .tag(|| "qr-box".into())
         .size(z(QR_BOX))
         .flex_none()
@@ -391,7 +496,14 @@ pub fn qr_panel<H: LoginHost>(app: &H, cx: &mut Context<H>) -> impl IntoElement 
             col.child(qr_box(inner))
                 .child(qr_heading(phoenix_i18n::t!("login.qr_title")))
                 .child(qr_body(phoenix_i18n::t!("login.qr_hint")))
-                .child(div().p(z(8.)).flex().justify_center().child(text_link("qr-passkey", phoenix_i18n::t!("login.passkey")).tag(|| "qr-passkey".into())))
+                .child(
+                    div().p(z(8.)).flex().justify_center().child(
+                        text_link("qr-passkey", phoenix_i18n::t!("login.passkey"))
+                            .tag(|| "qr-passkey".into())
+                            .on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::Passkey, w, cx))),
+                    ),
+                )
+                .children(app.login_ui().passkey_note.then(passkey_note))
         }
     }
 }
@@ -458,8 +570,7 @@ pub fn account_status<H: LoginHost>(app: &H, status: phoenix_backend::backend::A
     } else {
         (phoenix_i18n::t!("login.account.deletion_title"), phoenix_i18n::t!("login.account.deletion_body"))
     };
-    let button = div()
-        .id("login-account-return")
+    let button = phoenix_ui_kit::a11y::named(div().id("login-account-return"), gpui::Role::Button, || phoenix_i18n::t!("login.account.return"))
         .w_full()
         .h(z(40.))
         .rounded(z(8.))
@@ -493,7 +604,7 @@ pub fn account_status<H: LoginHost>(app: &H, status: phoenix_backend::backend::A
         .flex_col()
         .items_center()
         .child(
-            div()
+            phoenix_ui_kit::a11y::named(div().id("login-account-title"), gpui::Role::Heading, || title.clone())
                 .mb(z(8.))
                 .text_size(z(24.))
                 .line_height(z(32.))
@@ -513,4 +624,118 @@ pub fn account_status<H: LoginHost>(app: &H, status: phoenix_backend::backend::A
         )
         .child(div().w_full().flex().flex_col().child(button).child(restore))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui::Render;
+
+    use super::*;
+
+    type Emitted = Rc<RefCell<Vec<(&'static str, Option<gpui::Role>)>>>;
+
+    struct Probe {
+        fields: Vec<(Access, Entity<InputState>)>,
+        emitted: Emitted,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let fields: Vec<_> = self.fields.iter().map(|(a, s)| (a.id, s.clone())).collect();
+            let emitted = self.emitted.clone();
+            div()
+                .children(self.fields.iter().map(|(a, s)| access_input(s, a)))
+                .on_children_prepainted(move |_, window, cx| {
+                    *emitted.borrow_mut() = fields
+                        .iter()
+                        .map(|(id, state)| {
+                            state.update(cx, |state, cx| {
+                                let input = state.render(window, cx).into_element();
+                                (*id, input.a11y_role())
+                            })
+                        })
+                        .collect();
+                })
+        }
+    }
+
+    #[gpui::test]
+    fn secret_fields_stay_password_inputs_when_revealed(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let accesses = [
+            email_access(),
+            password_access(),
+            token_access(),
+            new_password_access(),
+            mfa_access("Code".into()),
+            phone_access(),
+        ];
+        let emitted = Emitted::default();
+        let captured = emitted.clone();
+        let (probe, cx) = cx.add_window_view(move |window, cx| Probe {
+            fields: accesses
+                .into_iter()
+                .map(|a| {
+                    let masked = a.kind != Kind::Email;
+                    (a, cx.new(|cx| InputState::new(window, cx).masked(masked).default_value("hunter2")))
+                })
+                .collect(),
+            emitted,
+        });
+        for revealed in [false, true] {
+            cx.update(|window, cx| {
+                probe.update(cx, |probe, cx| {
+                    for (access, state) in &probe.fields {
+                        if access.kind != Kind::Email {
+                            state.update(cx, |s, cx| s.set_masked(!revealed, window, cx));
+                        }
+                    }
+                    cx.notify();
+                });
+                window.draw(cx).clear(cx);
+            });
+            let values = captured.borrow();
+            assert_eq!(values.len(), 6);
+            assert_eq!(values[0].1, Some(gpui::Role::EmailInput));
+            for (id, role) in &values[1..] {
+                assert_eq!(*role, Some(gpui::Role::PasswordInput), "{id} revealed={revealed}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod artwork_tests {
+    use super::*;
+    use gpui::Render;
+
+    struct Screen {
+        login: bool,
+    }
+
+    impl Render for Screen {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if self.login {
+                return backdrop(false).into_any_element();
+            }
+            release_artwork(window, cx);
+            div().into_any_element()
+        }
+    }
+
+    #[gpui::test]
+    fn the_artwork_is_dropped_once_the_login_screen_is_left(cx: &mut gpui::TestAppContext) {
+        let ImageSource::Resource(artwork) = ImageSource::from(ARTWORK) else { panic!("artwork is a resource") };
+        let (view, cx) = cx.add_window_view(|_, _| Screen { login: true });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| cx.has_asset::<ImgResourceLoader>(&artwork)));
+        view.update(cx, |screen, cx| {
+            screen.login = false;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| cx.has_asset::<ImgResourceLoader>(&artwork)));
+    }
 }

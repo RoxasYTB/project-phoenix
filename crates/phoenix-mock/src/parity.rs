@@ -96,6 +96,14 @@ pub fn shop(key: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+pub fn directory(path: &str) -> Option<Value> {
+    directory_from(load()?, path)
+}
+
+fn directory_from(data: &Value, path: &str) -> Option<Value> {
+    data.get("directory")?.get(path.split('?').next()?).cloned()
+}
+
 pub fn shop_promo(key: &str) -> Value {
     if std::env::var_os(SHOP_PROMO_ENV).is_none() {
         return Value::Null;
@@ -129,9 +137,9 @@ fn relative_times(v: &mut Value, now: i64) {
     }
 }
 
-pub fn guild_permissions(guild: Id) -> u64 {
+pub fn guild_permissions(guild: Id, owner: bool) -> u64 {
     let listed = |d: &&Value| guild == crate::PARITY_GUILD || d.get("admin_guilds").and_then(Value::as_array).is_some_and(|a| a.iter().any(|v| v.as_u64() == Some(guild.0)));
-    let base = load().filter(listed).and_then(|d| d.get("permissions")).and_then(Value::as_u64).unwrap_or(0);
+    let base = load().filter(listed).and_then(|d| d.get("permissions")).and_then(Value::as_u64).unwrap_or(if owner && !not_owned(guild) { u64::MAX } else { 0 });
     let deny = std::env::var(DENY_ENV).ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
     without(base, deny)
 }
@@ -207,6 +215,8 @@ pub fn experiments() -> Vec<(u32, i64)> {
     list.extend(account_assignments(load()));
     let mana = std::env::var(MANA_ENV).ok().and_then(|v| v.trim().parse::<i64>().ok());
     dump_assignment(&mut list, MANA_MENU, mana);
+    let announce = std::env::var("PHX_MOCK_ANNOUNCE").ok().and_then(|v| v.trim().parse::<i64>().ok());
+    dump_assignment(&mut list, phoenix_api::rest::experiments::ANNOUNCEMENT_COMPOSER, announce);
     list
 }
 
@@ -486,6 +496,13 @@ pub fn billing() -> Option<phoenix_backend::types::billing::Billing> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn dump_directory_replies_match_the_path_without_its_query() {
+        let data = serde_json::json!({"directory": {"/store/published-listings/skus": [1]}});
+        assert_eq!(super::directory_from(&data, "/store/published-listings/skus?application_id=4"), Some(serde_json::json!([1])));
+        assert_eq!(super::directory_from(&data, "/applications/4/store-layout"), None);
+    }
+
+    #[test]
     fn dump_collectibles_go_to_the_target_and_the_next_member() {
         let data = serde_json::json!({"collectibles": [
             {"decoration": "https://cdn.discordapp.com/media/v1/collectibles-shop/1/static", "nameplate": "https://cdn.discordapp.com/assets/collectibles/nameplates/a/static.png", "palette": 0x0131c2},
@@ -563,6 +580,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_owner_has_every_permission_unless_denied() {
+        let nick = 1 << 27;
+        assert_eq!(guild_permissions(Id(7), false) & 8, 0);
+        let all = guild_permissions(Id(7), true);
+        assert_ne!(all & 8, 0);
+        assert_eq!(without(u64::MAX, nick) & nick, 0);
+        assert_ne!(without(u64::MAX, nick) & (1 << 1), 0);
+    }
 
     #[test]
     fn deny_expands_administrator_then_removes_bits() {

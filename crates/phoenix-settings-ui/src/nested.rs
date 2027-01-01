@@ -1,12 +1,15 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, relative};
 
 use parking_lot::RwLock;
 use phoenix_backend::backend::Backend as _;
 use phoenix_backend::guard::GuardedWrite;
+use phoenix_backend::types::family::{FamilyLink, MAX_LINKS};
 use phoenix_model::User;
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{self, BtnKind};
 
+use crate::blocks::set_proto_bool;
 use crate::host::SettingsHost;
 use crate::widgets::{bracket_runs, cat_header, links, subtitle, text};
 
@@ -35,13 +38,19 @@ pub fn account_standing() -> Standing {
 pub fn fetch_sessions<H: SettingsHost>(app: &H, cx: &mut Context<H>) {
     crate::sessions::fetch(app, cx);
     let fut = app.backend().account_standing();
-    cx.spawn(async move |this, cx| {
-        if let Ok(Some(n)) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(Some(n)) = res {
             *STANDING.write() = Some(n);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *STANDING.write() = None;
+    KEYS.with_borrow_mut(|k| *k = None);
+    KEYS_LOADING.with(|l| l.set(false));
+    FAMILY.with_borrow_mut(FamilyCache::clear);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -287,6 +296,7 @@ fn mfa<H: NestedHost>(app: &H, cx: &mut Context<H>) -> Div {
             .child(
                 div()
                     .id("mfa-sms-reveal")
+                    .a11y_button(|| phoenix_i18n::t!("common.reveal"))
                     .text_size(z(16.))
                     .line_height(z(20.))
                     .font_weight(FontWeight::MEDIUM)
@@ -342,6 +352,7 @@ fn family_tabs<H: NestedHost>(tab: usize, cx: &mut Context<H>) -> Div {
         let bar = |color: usize| div().absolute().left_0().right_0().bottom(z(-1.)).h(z(2.)).rounded_t(z(2.)).bg(c(tok(color)));
         div()
             .id(("family-tab", ix))
+            .a11y_selected(gpui::Role::Tab, active, || phoenix_i18n::t!(key))
             .group("family-tab")
             .relative()
             .when(ix > 0, |d| d.ml(z(30.)))
@@ -543,7 +554,90 @@ fn family_step(n: usize, title: &str, desc: &str) -> Div {
         )
 }
 
-fn family_members() -> Div {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Family {
+    #[default]
+    Idle,
+    Loading,
+    Failed,
+    Ready(Vec<FamilyLink>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct FamilyView {
+    pub title: Option<SharedString>,
+    pub lines: Vec<SharedString>,
+    pub retry: bool,
+}
+
+impl Family {
+    pub fn view(&self) -> FamilyView {
+        let (title, lines) = match self {
+            Self::Idle | Self::Loading => (None, vec![phoenix_i18n::t!("common.loading")]),
+            Self::Failed => (None, vec![phoenix_i18n::t!("settings.family.load_error")]),
+            Self::Ready(links) => (
+                Some(phoenix_i18n::t!("settings.family.connected", count = links.len(), max = MAX_LINKS)),
+                if links.is_empty() {
+                    vec![phoenix_i18n::t!("settings.family.none")]
+                } else {
+                    links.iter().map(|link| link.name.clone().into()).collect()
+                },
+            ),
+        };
+        FamilyView { title, lines, retry: *self == Self::Failed }
+    }
+}
+
+#[derive(Default)]
+struct FamilyCache {
+    owner: u64,
+    request: u64,
+    state: Family,
+}
+
+impl FamilyCache {
+    fn state_for(&self, owner: u64) -> Family {
+        if self.owner == owner { self.state.clone() } else { Family::Idle }
+    }
+
+    fn start(&mut self, owner: u64) -> u64 {
+        self.owner = owner;
+        self.request = self.request.wrapping_add(1);
+        self.state = Family::Loading;
+        self.request
+    }
+
+    fn finish(&mut self, request: u64, links: Option<Vec<FamilyLink>>) {
+        if self.request == request && self.state == Family::Loading {
+            self.state = links.map_or(Family::Failed, Family::Ready);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.request = self.request.wrapping_add(1);
+        self.state = Family::Idle;
+    }
+}
+
+fn load_family<H: NestedHost>(app: &H, cx: &mut Context<H>) {
+    let request = FAMILY.with_borrow_mut(|family| family.start(app.me().id.0));
+    let fut = app.backend().family_links();
+    cx.spawn(async move |this, cx| {
+        let links = fut.await.ok().flatten();
+        let _ = this.update(cx, |_, cx| {
+            FAMILY.with_borrow_mut(|family| family.finish(request, links));
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
+fn family_members<H: NestedHost>(app: &H, cx: &mut Context<H>) -> Div {
+    let owner = app.me().id.0;
+    if FAMILY.with_borrow(|family| family.state_for(owner)) == Family::Idle {
+        load_family(app, cx);
+    }
+    let view = FAMILY.with_borrow(|family| family.state_for(owner)).view();
     let banner = family_box()
         .p(z(32.))
         .overflow_hidden()
@@ -573,22 +667,41 @@ fn family_members() -> Div {
                 .child(family_step(2, "settings.family.step2_t", "settings.family.step2_d"))
                 .child(family_step(3, "settings.family.step3_t", "settings.family.step3_d")),
         );
+    let retry = view.retry.then(|| {
+        controls::button("family-retry", phoenix_i18n::t!("common.retry"), BtnKind::Secondary).on_click(cx.listener(|a: &mut H, _, _, cx| {
+            load_family(a, cx);
+            cx.notify();
+        }))
+    });
     let connected = div()
-        .child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, phoenix_i18n::t!("settings.family.connected", count = 0, max = 8)).mb(z(8.)))
-        .child(div().p(z(32.)).flex().flex_col().items_center().justify_center().child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_MUTED, phoenix_i18n::t!("settings.family.none"))));
+        .when_some(view.title, |d, title| d.child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT, title).mb(z(8.))))
+        .child(
+            div()
+                .p(z(32.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(z(8.))
+                .children(view.lines.into_iter().map(|line| text(14., 18., FontWeight::MEDIUM, idx::TEXT_MUTED, line)))
+                .children(retry),
+        );
     div().max_w(z(800.)).flex().flex_col().gap(z(32.)).child(banner).child(connected)
 }
 
-fn family_settings<H: NestedHost>(app: &H) -> Div {
+fn family_settings<H: NestedHost>(app: &H, cx: &mut Context<H>) -> Div {
     let synced = &app.prefs().synced;
-    let row = |id: &'static str, title: &str, desc: &str, on: bool, last: bool| {
-        div()
-            .id(id)
+    let row = |id: &'static str, setting: &'static str, title: &str, desc: &str, last: bool| {
+        let on = synced.flag(setting);
+        let spoken = phoenix_i18n::t!(title);
+        phoenix_ui_kit::a11y::switch(div().id(id), spoken, on)
             .py(z(12.))
             .flex()
             .flex_col()
             .gap(z(8.))
-            .cursor(gpui::CursorStyle::OperationNotAllowed)
+            .group(controls::SWITCH_ROW)
+            .cursor_pointer()
+            .on_click(cx.listener(move |a: &mut H, _, _, cx| set_proto_bool(a, setting, !on, cx)))
             .when(!last, |d| d.border_b_1().border_color(c(tok(idx::BORDER_SUBTLE))))
             .child(
                 div()
@@ -605,15 +718,15 @@ fn family_settings<H: NestedHost>(app: &H) -> Div {
         .flex()
         .flex_col()
         .child(text(16., 20., FontWeight::SEMIBOLD, idx::TEXT_STRONG, phoenix_i18n::t!("settings.family.general")).mb(z(8.)))
-        .child(row("family-tab-switch", "settings.family.enable_tab", "settings.family.enable_tab_d", synced.flag("fc-tab"), false))
-        .child(row("family-digest-switch", "settings.family.digest", "settings.family.digest_d", synced.flag("e-family"), true))
+        .child(row("family-tab-switch", "fc-tab", "settings.family.enable_tab", "settings.family.enable_tab_d", false))
+        .child(row("family-digest-switch", "e-family", "settings.family.digest", "settings.family.digest_d", true))
 }
 
 fn family_center<H: NestedHost>(app: &H, cx: &mut Context<H>) -> Div {
     let tab = FAMILY_TAB.with(std::cell::Cell::get);
     let body = match tab {
-        1 => family_members(),
-        2 => family_settings(app),
+        1 => family_members(app, cx),
+        2 => family_settings(app, cx),
         _ => family_activity(cx),
     };
     div().pt(z(12.)).flex().flex_col().child(family_tabs(tab, cx)).child(body)
@@ -676,15 +789,12 @@ fn security_keys<H: NestedHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
         if !KEYS_LOADING.with(std::cell::Cell::get) {
             KEYS_LOADING.with(|l| l.set(true));
             let fut = app.backend().webauthn_credentials();
-            cx.spawn(async move |this, cx| {
-                let keys = fut.await.map(|v| parse_keys(&v)).unwrap_or_default();
-                let _ = this.update(cx, |_, cx| {
-                    KEYS.with_borrow_mut(|k| *k = Some(keys));
-                    KEYS_LOADING.with(|l| l.set(false));
-                    cx.notify();
-                });
-            })
-            .detach();
+            phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+                let keys = res.map(|v| parse_keys(&v)).unwrap_or_default();
+                KEYS.with_borrow_mut(|k| *k = Some(keys));
+                KEYS_LOADING.with(|l| l.set(false));
+                cx.notify();
+            });
         }
         return div().h(z(48.)).into_any_element();
     };
@@ -706,6 +816,7 @@ fn security_keys<H: NestedHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
                 .child(
                     div()
                         .id(SharedString::from(format!("mfa-key-{}", k.id)))
+                        .a11y_button(|| phoenix_i18n::t!("common.delete"))
                         .size(z(32.))
                         .rounded(z(8.))
                         .flex()
@@ -729,6 +840,7 @@ thread_local! {
     static KEYS_LOADING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SHOW_PHONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static FAMILY_TAB: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FAMILY: std::cell::RefCell<FamilyCache> = std::cell::RefCell::default();
 }
 
 pub fn set_family_tab(ix: usize) {
@@ -738,11 +850,27 @@ pub fn set_family_tab(ix: usize) {
 pub fn reset() {
     SHOW_PHONE.with(|c| c.set(false));
     FAMILY_TAB.with(|t| t.set(0));
+    FAMILY.with_borrow_mut(FamilyCache::clear);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn family_answers_stay_with_the_account_that_asked() {
+        let link = FamilyLink { user_id: "1".into(), name: "Teen".into() };
+        let mut family = FamilyCache::default();
+        let first = family.start(10);
+        assert_eq!(family.state_for(11), Family::Idle);
+        let second = family.start(11);
+        family.finish(first, Some(vec![link]));
+        assert_eq!(family.state_for(11), Family::Loading);
+        family.finish(second, None);
+        assert_eq!(family.state_for(11), Family::Failed);
+        family.clear();
+        assert_eq!(family.state_for(11), Family::Idle);
+    }
 
     #[test]
     fn last_used_follows_moment_from_now() {

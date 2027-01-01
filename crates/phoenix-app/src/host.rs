@@ -257,6 +257,11 @@ impl AppHost for PhoenixApp {
 
     fn remind_message(&mut self, channel: Id, msg: Id, due_unix: u64, cx: &mut Context<Self>) {
         let found = phoenix_chat_ui::actions::ChatActionsHost::find_msg(self, channel, msg).cloned();
+        if found.as_ref().is_some_and(crate::ui::chat::pending::is_local) {
+            self.chat.menu = None;
+            cx.notify();
+            return;
+        }
         phoenix_actions::message::remind_message(self, channel, msg, due_unix, found, cx);
     }
 
@@ -348,6 +353,10 @@ impl AppHost for PhoenixApp {
 
     fn open_create_event(&mut self, guild: Id, cx: &mut Context<Self>) {
         PhoenixApp::open_create_event(self, guild, cx);
+    }
+
+    fn open_edit_event(&mut self, guild: Id, event: &crate::commands::GuildEvent, cx: &mut Context<Self>) {
+        PhoenixApp::open_edit_event(self, guild, event, cx);
     }
 
     fn inline_markdown(&self, src: &str, base: gpui::Hsla, weight: gpui::FontWeight, font_px: f32, custom: bool) -> gpui::AnyElement {
@@ -627,6 +636,12 @@ impl AppHost for PhoenixApp {
 }
 
 impl phoenix_menus_ui::host::MenusHost for PhoenixApp {
+    fn share_profile(&mut self, user: Id, cx: &mut Context<Self>) {
+        self.chat.menu = None;
+        crate::actions::open_modal(crate::ui::modals::Modal::Forward(crate::ui::modals::forward::Forward::share_profile(user)), None);
+        cx.notify();
+    }
+
     fn open_role_settings(&mut self, guild: Id, role: u64, cx: &mut Context<Self>) {
         PhoenixApp::open_role_settings(self, guild, role, cx);
     }
@@ -657,6 +672,20 @@ impl phoenix_menus_ui::host::MenusHost for PhoenixApp {
 
     fn set_member_role(&mut self, guild: Id, user: Id, role: Id, add: bool, cx: &mut Context<Self>) {
         phoenix_actions::user::set_member_role(self, guild, user, role, add, cx);
+    }
+
+    fn profile_view_switch(&self, user: Id) -> Option<bool> {
+        let guild = self.sel.guild.filter(|_| self.people.modal == Some(user))?;
+        if self.users.get(&user).is_some_and(|u| u.bot) {
+            return None;
+        }
+        let p = self.people.profiles.get(&user)?;
+        (p.guild == Some(guild) && p.main.is_some()).then(phoenix_profile_ui::card::main_view)
+    }
+
+    fn toggle_main_profile(&mut self, cx: &mut Context<Self>) {
+        phoenix_profile_ui::card::set_main_view(!phoenix_profile_ui::card::main_view());
+        cx.notify();
     }
 
     fn open_full_profile(&mut self, user: Id, cx: &mut Context<Self>) {

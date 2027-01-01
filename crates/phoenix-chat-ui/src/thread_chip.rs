@@ -34,8 +34,7 @@ pub fn thread_chip(t: &ThreadRef, system: bool, author_avatar: Option<ImageRef>,
             )
             .child(div().flex_none().ml(z(8.)).text_color(tk(idx::TEXT_MUTED)).child(phoenix_model::thread_recent::ago(now - r.ts)))
     });
-    div()
-        .id(("thread-chip", t.id.0))
+    phoenix_ui_kit::a11y::named(div().id(("thread-chip", t.id.0)), gpui::Role::Button, || t.name.clone())
         .group(group.clone())
         .when(!system, |d| d.mt(z(8.)))
         .max_w(z(480.))
@@ -55,7 +54,7 @@ pub fn thread_chip(t: &ThreadRef, system: bool, author_avatar: Option<ImageRef>,
                 .line_height(z(18.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(div().min_w_0().mr(z(8.)).text_ellipsis().whitespace_nowrap().text_color(tk(idx::TEXT_STRONG)).child(t.name.clone()))
-                .child(div().flex_none().text_color(tk(idx::TEXT_LINK)).group_hover(group, |s| s.underline()).child(cta)),
+                .child(div().flex_none().text_color(tk(idx::TEXT_LINK)).id("thread-chip-cta").group_hover(group, |s| s.underline()).child(cta)),
         )
         .children(bottom)
         .on_click(move |_, w, cx| on_open(w, cx))

@@ -14,7 +14,7 @@ pub struct LocaleData {
     min_group: usize,
     plural: &'static [u8],
     fmts: HashMap<&'static str, &'static str>,
-    months: HashMap<&'static str, Vec<&'static str>>,
+    pub(crate) months: HashMap<&'static str, Vec<&'static str>>,
     weekdays: Vec<&'static str>,
     periods_auto: Vec<&'static str>,
     periods_h12: Vec<&'static str>,
@@ -169,7 +169,7 @@ impl Parts {
     }
 }
 
-fn months_for(style: &str) -> &'static str {
+pub(crate) fn months_for(style: &str) -> &'static str {
     match style {
         "ll" => "ll",
         "LLLL" => "LLLL",

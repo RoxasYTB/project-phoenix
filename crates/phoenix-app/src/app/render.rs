@@ -23,6 +23,7 @@ impl Render for PhoenixApp {
             .map(crate::fonts::ui_root)
             .text_color(c(Palette::TEXT_NORMAL))
             .bg(c(Palette::BG_TERTIARY))
+            .child(crate::ui::chat::video_player::frame_probe().absolute().size_0())
             .children(crate::theme::client_theme::backdrop(window))
             .child({
                 let (dx, dy) = ui::easter::shake_offset(window);

@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_backend::types::keybind::{ACTIONS, Action, Keybind};
 use phoenix_model::Id;
@@ -135,6 +136,7 @@ pub fn kb_entry<H: KeybindsHost>(app: &H, k: &Keybind, cx: &mut Context<H>) -> D
     let action = dropdown_with(
         app,
         static_id(format!("kb-act-{id}")),
+        phoenix_i18n::t!("kb.action"),
         kb_field(static_id(format!("kb-act-field-{id}")), k.action.label(), true),
         ACTIONS.iter().map(|a| a.label()).collect(),
         cur,
@@ -159,6 +161,7 @@ pub fn kb_entry<H: KeybindsHost>(app: &H, k: &Keybind, cx: &mut Context<H>) -> D
         .child(
             div()
                 .id(eid(format!("kb-rm-{id}")))
+                .a11y_button(|| phoenix_i18n::t!("common.delete"))
                 .size(z(32.))
                 .rounded(z(8.))
                 .flex()
@@ -178,7 +181,7 @@ pub fn kb_entry<H: KeybindsHost>(app: &H, k: &Keybind, cx: &mut Context<H>) -> D
             div()
                 .relative()
                 .tip(if enabled { phoenix_i18n::t!("kb.disable") } else { phoenix_i18n::t!("kb.enable") })
-                .child(controls::switch(eid(format!("kb-on-{id}")), enabled).on_click(cx.listener(move |a, _, _, cx| a.edit_keybind(id, |b| b.enabled = !enabled, cx)))),
+                .child(controls::switch(eid(format!("kb-on-{id}")), enabled).a11y_toggle(gpui::Role::Switch, enabled, || if enabled { phoenix_i18n::t!("kb.disable") } else { phoenix_i18n::t!("kb.enable") }).on_click(cx.listener(move |a, _, _, cx| a.edit_keybind(id, |b| b.enabled = !enabled, cx)))),
         );
     let channel = (k.action == Action::SwitchToVoiceChannel).then(|| {
         let sel = k.channel.map(Id).and_then(|cid| app.channel(cid).map(|ch| (cid, ch)));

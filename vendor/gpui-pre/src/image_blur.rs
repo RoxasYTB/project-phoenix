@@ -108,6 +108,7 @@ pub fn blurred(
     if filter.sigma <= 0.0 || width == 0 || height == 0 {
         return None;
     }
+    let frame = source.streamed_frame(frame).map_or(frame, |(index, _)| index);
     let key = Key {
         image: source.id.0,
         frame,
@@ -129,9 +130,14 @@ pub fn blurred(
             evicted: Vec::new(),
         });
     }
-    let pixels = source.transient_pixels();
-    let bytes = pixels.get(frame)?.buffer().as_raw().as_slice();
-    let size = source.size(frame);
+    let streamed = source.streamed_frame(frame);
+    let pixels = streamed.is_none().then(|| source.transient_pixels());
+    let decoded = match &streamed {
+        Some((_, shown)) => shown.as_ref(),
+        None => pixels.as_ref()?.get(frame)?,
+    };
+    let bytes = decoded.buffer().as_raw().as_slice();
+    let size = source.size(if streamed.is_some() { 0 } else { frame });
     let (image, pad) = blur_bgra(
         bytes,
         size.width.0.max(0) as u32,

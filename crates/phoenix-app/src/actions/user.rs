@@ -1,6 +1,6 @@
 use gpui::{App, Context};
 use phoenix_api::rest::{members::VoiceMod, reporting::ReportTarget};
-use phoenix_backend::reducers::members;
+use phoenix_backend::{perms::{CONNECT, has_perm}, reducers::members};
 
 use super::{ActionRequest, DEAFEN_MEMBERS, MOVE_MEMBERS, MUTE_MEMBERS, has};
 use crate::{
@@ -178,6 +178,11 @@ fn move_items(app: &PhoenixApp, current: Id, guild: Id, user: Id, e: &Ent) -> Op
         .channels
         .values()
         .filter(|c| c.guild == Some(guild) && c.id != current && matches!(c.kind, ChannelKind::Voice | ChannelKind::Stage))
+        .filter(|c| {
+            let mine = app.backend.channel_permissions(c.id);
+            let theirs = if me { None } else { app.backend.member_permissions(c.id, user) };
+            move_target(me, mine, theirs, crate::ui::call_view::channel_full(app, c.id))
+        })
         .map(|c| (c.position, c.id, c.name.clone()))
         .collect();
     targets.sort_by_key(|t| (t.0, t.1.0));
@@ -187,16 +192,24 @@ fn move_items(app: &PhoenixApp, current: Id, guild: Id, user: Id, e: &Ent) -> Op
     let rows = targets
         .into_iter()
         .map(|(_, ch, name)| {
-            item(e, name, move |a, cx| {
-                if me {
-                    a.join_voice(Some(ch), cx);
-                } else {
-                    voice_moderate(a, guild, user, VoiceMod::Move(Some(sf(ch))), cx);
-                }
-            })
+            item(e, name, move |a, cx| move_member(a, guild, user, ch, cx))
         })
         .collect();
     Some(MenuItem::submenu(crate::t!("voice.move_to"), rows))
+}
+
+fn move_target(me: bool, mine: Option<u64>, theirs: Option<u64>, full: bool) -> bool {
+    let may = |p: Option<u64>, bit| p.is_none_or(|p| has_perm(p, bit));
+    let reachable = if me { may(mine, CONNECT) } else { may(mine, MOVE_MEMBERS) && (may(mine, CONNECT) || may(theirs, CONNECT)) };
+    reachable && !full
+}
+
+pub fn move_member(app: &mut PhoenixApp, guild: Id, user: Id, channel: Id, cx: &mut Context<PhoenixApp>) {
+    if user == app.me.id {
+        app.join_voice(Some(channel), cx);
+    } else {
+        voice_moderate(app, guild, user, VoiceMod::Move(Some(sf(channel))), cx);
+    }
 }
 
 fn hierarchy(app: &PhoenixApp, guild: Id) -> members::Hierarchy<'_> {
@@ -205,6 +218,10 @@ fn hierarchy(app: &PhoenixApp, guild: Id) -> members::Hierarchy<'_> {
 
 pub fn can_manage_user(app: &PhoenixApp, guild: Id, user: Id) -> bool {
     hierarchy(app, guild).can_manage_user(user)
+}
+
+pub fn can_grant_role(app: &PhoenixApp, guild: Id, role: &crate::model::Role) -> bool {
+    hierarchy(app, guild).can_grant_role(app.backend.my_role_ids(guild).as_deref(), role)
 }
 
 pub fn can_manage_role(app: &PhoenixApp, guild: Id, role: &crate::model::Role) -> bool {
@@ -219,4 +236,78 @@ pub fn is_admin(app: &PhoenixApp, guild: Id, user: Id) -> bool {
             .and_then(|v| v.first())
             .and_then(|ch| app.backend.member_permissions(*ch, user))
             .is_some_and(|p| p & super::ADMINISTRATOR != 0)
+}
+
+#[cfg(test)]
+mod voice_menu_tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{backend::{Backend, Credentials}, mock::MockBackend};
+
+    fn labels(items: &[MenuItem]) -> Vec<String> {
+        items
+            .iter()
+            .filter_map(|i| match i {
+                MenuItem::Action { label, .. } | MenuItem::Check { label, .. } | MenuItem::Submenu { label, .. } => Some(label.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn move_targets_follow_the_client_rules() {
+        assert!(move_target(true, None, None, false));
+        assert!(!move_target(true, Some(0), None, false));
+        assert!(move_target(true, Some(CONNECT), None, false));
+        assert!(!move_target(true, Some(CONNECT), None, true));
+        assert!(!move_target(false, Some(CONNECT), Some(CONNECT), false));
+        assert!(move_target(false, Some(MOVE_MEMBERS), Some(CONNECT), false));
+        assert!(!move_target(false, Some(MOVE_MEMBERS), Some(0), false));
+    }
+
+    #[gpui::test]
+    fn voice_participant_menu_depends_on_who_is_in_voice(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let g = Id(101);
+                app.select_guild(Some(g), cx);
+                let voice = app.guild_channels[&g].iter().copied().filter(|c| matches!(app.channels[c].kind, ChannelKind::Voice | ChannelKind::Stage)).collect::<Vec<_>>();
+                let me = app.me.id;
+                let other = Id(3);
+                let e = cx.entity();
+                app.channels.values_mut().for_each(|c| c.voice_users.clear());
+                let outside = voice_items(app, other, Some(g), &e);
+                assert!(outside.moves.is_none() && outside.mods.is_empty() && outside.watch.is_none());
+                app.channels.get_mut(&voice[0]).unwrap().voice_users = vec![me, other];
+                let mine = voice_items(app, me, Some(g), &e);
+                assert_eq!(labels(&mine.mods), vec![crate::t!("voice.server_mute").to_string(), crate::t!("voice.server_deafen").to_string()]);
+                let targets = match mine.moves {
+                    Some(MenuItem::Submenu { items, .. }) => labels(&items),
+                    _ => Vec::new(),
+                };
+                assert_eq!(targets, voice[1..].iter().map(|c| app.channels[c].name.to_string()).collect::<Vec<_>>());
+                backend.set_channel_permissions(voice[1], 0);
+                let limited = match voice_items(app, me, Some(g), &e).moves {
+                    Some(MenuItem::Submenu { items, .. }) => labels(&items),
+                    _ => Vec::new(),
+                };
+                assert_eq!(limited, voice[2..].iter().map(|c| app.channels[c].name.to_string()).collect::<Vec<_>>());
+                let theirs = voice_items(app, other, Some(g), &e);
+                assert_eq!(
+                    labels(&theirs.mods),
+                    vec![crate::t!("voice.server_mute").to_string(), crate::t!("voice.server_deafen").to_string(), crate::t!("menu.disconnect_member").to_string()]
+                );
+                let own = crate::ui::voice_panel::user_menu_items(app, me, false, cx);
+                assert_eq!(labels(&own)[..2], [crate::t!("voice.mute").to_string(), crate::t!("voice.deafen").to_string()]);
+                let their_local = crate::ui::voice_panel::user_menu_items(app, other, false, cx);
+                assert_eq!(labels(&their_local)[..3], [crate::t!("voice.mute").to_string(), crate::t!("voice.mute_soundboard").to_string(), crate::t!("voice.disable_video").to_string()]);
+            })
+            .unwrap();
+    }
 }

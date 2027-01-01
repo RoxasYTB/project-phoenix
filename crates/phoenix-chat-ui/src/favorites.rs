@@ -68,7 +68,7 @@ pub fn apply(f: &mut Frecency, req: &ActionRequest, undo: bool, removed: &mut Op
                 (Some(g), false) => {
                     let entry = phoenix_api::rest::frecency::favorite_gif_entry(g, 0);
                     let preview = phoenix_api::rest::frecency::favorite_gif_preview(&entry.src);
-                    f.favorite_gifs.insert(0, GifItem { url: key.into(), preview: preview.into(), width: g.width, height: g.height });
+                    f.favorite_gifs.insert(0, GifItem { url: key.into(), preview: preview.into(), media: entry.src.into(), width: g.width, height: g.height });
                 }
                 (None, true) => {
                     if let Some(prev) = removed.take() {
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn removed_gif_comes_back_on_undo() {
-        let gif = GifItem { url: "https://x/a.gif".into(), preview: "p".into(), width: 1, height: 1 };
+        let gif = GifItem { url: "https://x/a.gif".into(), preview: "p".into(), media: "m".into(), width: 1, height: 1 };
         let mut f = Frecency { favorite_gifs: vec![gif.clone()], ..Default::default() };
         let mut gone = None;
         let req = ActionRequest::FavoriteGif { url: "https://x/a.gif".into(), add: None };

@@ -2,6 +2,10 @@ use super::*;
 use phoenix_shell_ui::main_window::{Regions, ShellHost};
 
 impl ShellHost for PhoenixApp {
+    fn shell_immersive(&self, window: &Window) -> bool {
+        ui::call_view::immersive(self, window)
+    }
+
     fn shell_title(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         match self.regions.as_ref() {
             Some(r) => {

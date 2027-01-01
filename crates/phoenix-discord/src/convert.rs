@@ -91,6 +91,22 @@ pub fn presence(status: &str) -> phoenix_model::Presence {
     }
 }
 
+fn shown_activities(session: &Value) -> Option<&Vec<Value>> {
+    let status = session.get("status").and_then(Value::as_str);
+    matches!(status, Some("online" | "idle" | "dnd")).then(|| session.get("activities").and_then(Value::as_array)).flatten()
+}
+
+pub(super) fn status_label(status: Option<&str>) -> &'static str {
+    match status {
+        Some("online") => "online",
+        Some("idle") => "idle",
+        Some("dnd") => "dnd",
+        Some("invisible") => "invisible",
+        Some("offline") => "offline",
+        _ => "unknown",
+    }
+}
+
 pub fn activity(activities: &[Value]) -> Option<SharedString> {
     let a = activities.iter().find(|a| a.get("type").and_then(Value::as_u64) != Some(6))?;
     let kind = a.get("type").and_then(Value::as_u64).unwrap_or(0);
@@ -972,6 +988,7 @@ pub fn guild(g: &api::Guild, channels: &[phoenix_model::Channel], muted: bool) -
         system_channel_flags: g.properties.system_channel_flags.unwrap_or(0),
         rules_channel: g.properties.rules_channel_id.map(id),
         member_count: g.member_count,
+        joined_at: g.joined_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp()),
         splash: g.properties.splash.clone().map(Into::into),
         age_restricted: guild_age_restricted(&g.properties),
     }
@@ -1007,6 +1024,9 @@ pub fn build_ready(cache: &Cache, ready: &Ready, prefs: &Prefs) -> ReadyData {
     let rc = prefs.ctx();
     let me = cache.current_user().map(|u| user(&u)).unwrap_or_else(|| user(&ready.user));
     phoenix_backend::types::account::set_from_user(cache.current_user().as_deref().unwrap_or(&ready.user));
+    phoenix_backend::types::account::set_age_gated(
+        ready.regional_feature_config.as_ref().and_then(|c| c.get("age_gated_features")).and_then(serde_json::Value::as_u64).is_some_and(|f| f != 0),
+    );
     phoenix_backend::types::sessions::set_current_hash(ready.auth_session_id_hash.clone());
     crate::dave_key::set_session(ready.static_client_session_id.clone());
     phoenix_backend::types::account::set_connections(ready.connected_accounts.len());
@@ -1014,6 +1034,7 @@ pub fn build_ready(cache: &Cache, ready: &Ready, prefs: &Prefs) -> ReadyData {
         ready.ad_personalization_toggles_disabled,
         ready.swp_message_promotion_locked,
         ready.swp_message_promotion_default_opted_out,
+        ready.regional_feature_config.as_ref().and_then(|c| c.get("teen_by_default_settings")).and_then(serde_json::Value::as_u64),
     ));
 
     let mut ids: Vec<api::Snowflake> = cache.guilds().iter().filter(|g| !g.unavailable).map(|g| g.id).collect();
@@ -1357,6 +1378,12 @@ impl Adapter {
         (out, missing)
     }
 
+    pub fn note_ready_status(&mut self, r: &phoenix_api::gateway::events::Ready) {
+        if let Some(AppEvent::PresenceUpdate { presence, .. }) = self_status(r) {
+            self.statuses.insert(self.me.0, presence);
+        }
+    }
+
     pub fn take_authors(&mut self) -> HashMap<u64, Vec<api::Snowflake>> {
         std::mem::take(&mut self.chunked)
     }
@@ -1375,11 +1402,11 @@ impl Adapter {
                 members.push(phoenix_model::Member {
                     user: id(u),
                     roles: m.roles.iter().copied().map(id).collect(),
-                    presence: if u == self.me {
+                    presence: self.statuses.get(&u.0).copied().unwrap_or(if u == self.me {
                         phoenix_model::Presence::Online
                     } else {
-                        self.statuses.get(&u.0).copied().unwrap_or(phoenix_model::Presence::Offline)
-                    },
+                        phoenix_model::Presence::Offline
+                    }),
                     activity: None,
                     nick: m.nick.as_deref().filter(|n| !n.is_empty()).map(|n| collapse_ws(n).into()),
                     avatar: member_avatar_url(guild, u, &m),
@@ -1568,7 +1595,10 @@ impl Adapter {
                 }
                 self.emit_members(cache, c.guild_id, &mut out);
             }
-            GatewayEvent::UserUpdate(u) => out.push(AppEvent::Users(vec![user(u)])),
+            GatewayEvent::UserUpdate(u) => {
+                phoenix_backend::types::account::update_from_user(u);
+                out.extend([AppEvent::Users(vec![user(u)]), AppEvent::MeUpdate(user(u))]);
+            }
             GatewayEvent::VoiceChannelEffectSend(e) => out.push(AppEvent::VoiceEffect(phoenix_backend::types::soundboard::Effect {
                 channel: Id(e.channel_id.0),
                 user: Id(e.user_id.0),
@@ -1676,13 +1706,19 @@ impl Adapter {
                 }
             }
             GatewayEvent::Unknown { name, data } if name == "SESSIONS_REPLACE" => {
-                let all = data.as_array().into_iter().flatten().find(|s| s.get("session_id").and_then(Value::as_str) == Some("all"));
-                if let Some(st) = all.and_then(|s| s.get("status")).and_then(Value::as_str) {
+                let sessions = data.as_array().map(Vec::as_slice).unwrap_or_default();
+                let statuses: Vec<&str> = sessions.iter().map(|s| status_label(s.get("status").and_then(Value::as_str))).collect();
+                tracing::info!(count = sessions.len(), ?statuses, "SESSIONS_REPLACE");
+                let mine = sessions.iter().find(|s| s.get("session_id").and_then(Value::as_str) == Some("all")).or(match sessions {
+                    [only] => Some(only),
+                    _ => None,
+                });
+                if let Some(st) = mine.and_then(|s| s.get("status")).and_then(Value::as_str).filter(|st| *st != "unknown") {
                     let p = presence(st);
                     self.statuses.insert(self.me.0, p);
                     out.push(AppEvent::PresenceUpdate { user: id(self.me), presence: p });
                 }
-                if let Some(acts) = all.and_then(|s| s.get("activities")).and_then(Value::as_array) {
+                if let Some(acts) = mine.and_then(shown_activities) {
                     out.push(AppEvent::Activities { user: id(self.me), activities: crate::presence_parse::parse_activities(acts) });
                 }
             }
@@ -1706,6 +1742,16 @@ impl Adapter {
                     self.prefs.mutes.apply_guild_entry(g, data);
                     self.guild_state(cache, api::Snowflake(g), &mut out);
                     out.push(AppEvent::GuildMutes(Id(g)));
+                }
+            }
+            GatewayEvent::Unknown { name, data } if name == "QUESTS_USER_STATUS_UPDATE" => {
+                if let Some(status) = data.get("user_status") {
+                    out.push(AppEvent::QuestStatus(status.clone()));
+                }
+            }
+            GatewayEvent::Unknown { name, data } if name.starts_with("ENTITLEMENT_") => {
+                if let Some(perk) = phoenix_backend::types::partner_perk::from_entitlement(name, data) {
+                    out.push(AppEvent::PartnerPerk(perk));
                 }
             }
             GatewayEvent::Fatal { code, reason } => {
@@ -1817,12 +1863,16 @@ pub fn self_activities(r: &phoenix_api::gateway::events::Ready) -> Option<AppEve
     }
     let sessions = r.sessions.as_ref()?.as_array()?;
     let s = sessions.iter().find(|s| s.get("session_id").and_then(Value::as_str) == Some("all")).or_else(|| sessions.first())?;
-    let acts = s.get("activities").and_then(Value::as_array)?;
+    let acts = shown_activities(s)?;
     Some(AppEvent::Activities { user: id(r.user.id), activities: crate::presence_parse::parse_activities(acts) })
 }
 
 pub(super) fn premium_unix(m: &api::Member) -> Option<i64> {
     m.premium_since.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp())
+}
+
+pub(crate) fn membership(me: api::UserId, m: &api::Member) -> phoenix_backend::types::home::Membership {
+    phoenix_backend::types::home::Membership { user: Id(me.0), pending: m.pending == Some(true), flags: m.flags, joined_at: joined_unix(m) }
 }
 
 pub(super) fn joined_unix(m: &api::Member) -> Option<i64> {

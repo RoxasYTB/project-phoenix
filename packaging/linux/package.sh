@@ -12,6 +12,16 @@ NAME="discord-phoenix-$VERSION-linux-$ARCH"
 
 FHS="$WORK/fhs/usr"
 install -Dm755 "$BIN" "$FHS/bin/discord-phoenix"
+HELPER="$(dirname "$BIN")/phoenix-activity"
+if [ ! -f "$HELPER" ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+  sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev
+  cargo build --manifest-path "$ROOT/Cargo.toml" --release --locked -p phoenix-activity --features webview
+fi
+RECOMMENDS=""
+if [ -f "$HELPER" ]; then
+  install -Dm755 "$HELPER" "$FHS/bin/phoenix-activity"
+  RECOMMENDS=$'\nRecommends: libwebkit2gtk-4.1-0'
+fi
 install -Dm644 "$HERE/discord-phoenix.desktop" "$FHS/share/applications/discord-phoenix.desktop"
 if [ -f "$ICON" ]; then
   install -Dm644 "$ICON" "$FHS/share/icons/hicolor/512x512/apps/$ICON_NAME.png"
@@ -24,6 +34,7 @@ fi
 for f in LICENSE-MIT LICENSE-APACHE README.md; do
   install -Dm644 "$ROOT/$f" "$FHS/share/doc/discord-phoenix/$f"
 done
+install -Dm644 "$ROOT/crates/phoenix-voice/assets/segmentation/README.md" "$FHS/share/doc/discord-phoenix/segmentation-model.md"
 
 mkdir -p "$WORK/$NAME"
 cp -r "$FHS/bin" "$FHS/share" "$WORK/$NAME/"
@@ -40,7 +51,7 @@ Maintainer: Discord Phoenix contributors <noreply@github.com>
 Homepage: https://github.com/RoxasYTB/project-phoenix
 Section: net
 Priority: optional
-Depends: libc6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libxcb1, libfontconfig1, libasound2 | libasound2t64, libssl3 | libssl3t64
+Depends: libc6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libvulkan1, libxcb1, libfontconfig1, libasound2 | libasound2t64, libssl3 | libssl3t64$RECOMMENDS
 Description: Unofficial native Discord client
  GPU-accelerated desktop client written in Rust with GPUI.
  Not affiliated with or endorsed by Discord Inc.

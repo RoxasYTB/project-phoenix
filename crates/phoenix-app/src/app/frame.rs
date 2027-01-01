@@ -7,11 +7,14 @@ impl FrameHost for PhoenixApp {
         crate::media::lru::next_frame(self.sel.channel.map_or(0, |c| c.0), full);
         if full {
             ui::profile_fx::sweep(cx);
+            crate::media::lottie::sweep(cx);
         }
         crate::perf::frame_painted();
         crate::automation::frame();
         crate::perf::on_render(self.sel.channel.map(|c| c.0), self.sel.channel.and_then(|c| self.messages.get(&c)).is_some_and(|e| e.loaded_once));
         self.arm_second_tick(cx);
+        let app = cx.entity().downgrade();
+        crate::media::lru::arm_sweep(move |cx| app.upgrade()?.read(cx).regions.as_ref().map(ui::region::Regions::placed), cx);
         full
     }
 
@@ -60,6 +63,9 @@ impl FrameHost for PhoenixApp {
         self.chat_sync_style();
         if ui::focus_ring::sync(window, cx) {
             phoenix_shell_ui::frame::defer_notify(cx);
+        }
+        if ui::a11y::on() {
+            window.defer(cx, ui::focus_ring::settle);
         }
     }
 }

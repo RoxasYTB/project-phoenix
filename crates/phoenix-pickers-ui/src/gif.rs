@@ -6,7 +6,7 @@ use phoenix_host::AppHost;
 use phoenix_theme::{c, generated::idx, tok};
 use phoenix_ui_kit::{scrollbar::{self, Bar}, tag::Tag as _};
 
-use crate::parts::empty_state;
+use crate::{frame::PICKER_H, parts::empty_state};
 
 #[derive(Default)]
 pub struct GifState {
@@ -132,28 +132,61 @@ pub struct GifBody {
     pub favorite: FavoriteButton,
 }
 
+fn home_spans(n: usize) -> Vec<(f32, f32)> {
+    (0..n).map(|i| (PAD + (i / 2) as f32 * (TILE_H + GAP), TILE_H)).collect()
+}
+
+fn result_layout(results: &[GifItem], col_w: f32) -> (Vec<usize>, Vec<(f32, f32)>) {
+    let mut ends = [PAD; 2];
+    results
+        .iter()
+        .map(|gif| {
+            let h = if gif.width > 0 { col_w * gif.height as f32 / gif.width as f32 } else { col_w * 0.75 };
+            let h = h.clamp(60., 400.);
+            let k = if ends[0] <= ends[1] { 0 } else { 1 };
+            let y = ends[k];
+            ends[k] += h + GAP;
+            (k, (y, h))
+        })
+        .unzip()
+}
+
+fn near_view(spans: &[(f32, f32)], scroll: f32, vh: f32) -> Vec<bool> {
+    let end = spans.iter().fold(0f32, |m, (y, h)| m.max(y + h)) + PAD;
+    let top = scroll.clamp(0., (end - vh).max(0.));
+    spans.iter().map(|(y, h)| y + h >= top - vh && *y <= top + 2. * vh).collect()
+}
+
 pub fn render_body(props: GifBody, cx: &App) -> AnyElement {
     let g = cx.global::<GifState>();
     let GifBody { typed, favs, picker, col_w, on_event, favorite } = props;
+    let handle = scrollbar::handle("gif-scroll");
+    let measured = f32::from(handle.bounds().size.height);
+    let vh = if measured > 0. { measured } else { PICKER_H };
+    let scroll = -f32::from(handle.offset().y);
     let content: AnyElement = if g.shown.is_none() && !typed {
         let Some(home) = g.home.clone() else {
             return empty_state(if g.home_loading { phoenix_i18n::t!("picker.loading_gifs") } else { phoenix_i18n::t!("picker.gifs_unavailable") });
         };
         let (fe, te) = (on_event.clone(), on_event.clone());
+        let near = near_view(&home_spans(home.categories.len() + 2), scroll, vh);
         let mut tiles: Vec<AnyElement> = vec![
-            tile(("gif-favorites", 0), phoenix_i18n::t!("picker.favorites"), favorite_tile_preview(&favs, picker), col_w, true, None)
+            tile(("gif-favorites", 0), phoenix_i18n::t!("picker.favorites"), favorite_tile_preview(&favs, picker).filter(|_| near[0]), col_w, true, None)
                 .on_click(move |_, w, cx| fe(GifEvent::Favorites, w, cx))
+                .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("picker.favorites")))
                 .into_any_element(),
-            tile(("gif-trending", 0), phoenix_i18n::t!("picker.trending"), home.trending_preview.clone(), col_w, false, Some("picker/trending"))
+            tile(("gif-trending", 0), phoenix_i18n::t!("picker.trending"), home.trending_preview.clone().filter(|_| near[1]), col_w, false, Some("picker/trending"))
                 .on_click(move |_, w, cx| te(GifEvent::Trending, w, cx))
+                .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("picker.trending")))
                 .into_any_element(),
         ];
         for (i, cat) in home.categories.iter().enumerate() {
             let name = cat.name.clone();
             let e = on_event.clone();
             tiles.push(
-                tile(("gif-cat", i), cat.name.clone(), Some(cat.preview.clone()), col_w, false, None)
+                tile(("gif-cat", i), cat.name.clone(), near[i + 2].then(|| cat.preview.clone()), col_w, false, None)
                     .on_click(move |_, w, cx| e(GifEvent::Category(name.clone()), w, cx))
+                    .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || cat.name.clone()))
                     .into_any_element(),
             );
         }
@@ -163,16 +196,15 @@ pub fn render_body(props: GifBody, cx: &App) -> AnyElement {
     } else if g.results.is_empty() {
         return empty_state(if g.error.is_some() { phoenix_i18n::t!("picker.gifs_unavailable") } else { phoenix_i18n::t!("picker.no_gifs") });
     } else {
-        let mut cols: [(f32, Vec<AnyElement>); 2] = [(0., Vec::new()), (0., Vec::new())];
+        let mut cols: [Vec<AnyElement>; 2] = Default::default();
+        let (columns, spans) = result_layout(&g.results, col_w);
+        let near = near_view(&spans, scroll, vh);
         for (i, gif) in g.results.iter().enumerate() {
-            let h = if gif.width > 0 { col_w * gif.height as f32 / gif.width as f32 } else { col_w * 0.75 };
-            let h = h.clamp(60., 400.);
-            let k = if cols[0].0 <= cols[1].0 { 0 } else { 1 };
-            cols[k].0 += h + GAP;
+            let (k, h) = (columns[i], spans[i].1);
             let item = gif.clone();
             let fav_group: SharedString = format!("gif-fav-pick-{i}").into();
             let e = on_event.clone();
-            cols[k].1.push(
+            cols[k].push(
                 div()
                     .id(("gif", i))
                     .relative()
@@ -186,18 +218,19 @@ pub fn render_body(props: GifBody, cx: &App) -> AnyElement {
                     .cursor_pointer()
                     .hover(|s| s.border_2().border_color(c(tok(idx::BORDER_FOCUS))))
                     .on_click(move |_, w, cx| e(GifEvent::Pick(item.clone()), w, cx))
-                    .child({
+                    .when(near[i] && !gif.preview.is_empty(), |d| d.child({
                         let mut im = img(gif.preview.clone());
                         if let Some(cache) = phoenix_media::lru::chat() {
                             im = im.image_cache(&cache);
                         }
                         im.id(phoenix_media::anim_id(&gif.preview)).size_full().rounded(px(5.)).object_fit(ObjectFit::Cover)
-                    })
+                    }))
                     .child(favorite(i, gif, fav_group, cx))
+                    .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || gif_label(i, &gif.url)))
                     .into_any_element(),
             );
         }
-        let [(_, a), (_, b)] = cols;
+        let [a, b] = cols;
         div()
             .flex()
             .gap(px(COL_GAP))
@@ -209,7 +242,7 @@ pub fn render_body(props: GifBody, cx: &App) -> AnyElement {
         .size_full()
         .bg(c(tok(idx::BACKGROUND_BASE_LOWER)))
         .tag(|| "gif-grid".into())
-        .child(div().id("gif-scroll").size_full().overflow_y_scroll().track_scroll(&scrollbar::handle("gif-scroll")).p(px(PAD)).child(content))
+        .child(div().id("gif-scroll").size_full().overflow_y_scroll().track_scroll(&handle).p(px(PAD)).child(content))
         .children(scrollbar::bar_for("gif-scroll", Bar::ThinFade))
         .into_any_element()
 }
@@ -226,6 +259,11 @@ pub fn is_picked_gif(content: &str) -> bool {
     let host = rest.split(['/', '?']).next().unwrap_or_default().to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host);
     !c.contains(char::is_whitespace) && (GIF_HOSTS.contains(&host) || c.ends_with(".gif"))
+}
+
+fn gif_label(i: usize, url: &str) -> SharedString {
+    let slug = url.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    phoenix_i18n::t!("a11y.gif_n", n = i + 1, name = slug.replace('-', " "))
 }
 
 fn hc_outline<E: Styled>(d: E) -> E {
@@ -245,7 +283,7 @@ fn tile(id: (&'static str, usize), name: SharedString, preview: Option<SharedStr
         .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
         .when(phoenix_theme::high_contrast(), hc_outline)
         .cursor_pointer()
-        .when_some(preview, |d, u| {
+        .when_some(preview.filter(|p| !p.is_empty()), |d, u| {
             let mut im = img(u.clone());
             if let Some(cache) = phoenix_media::lru::chat() {
                 im = im.image_cache(&cache);
@@ -306,9 +344,62 @@ mod tests {
     use phoenix_api::rest::{CreateMessage, agent_scope};
     use reqwest::Method;
 
+    fn results(n: usize) -> Vec<GifItem> {
+        (0..n).map(|i| GifItem { url: format!("https://klipy.com/gifs/{i}").into(), preview: format!("https://static.klipy.com/{i}.gif").into(), media: format!("https://static.klipy.com/{i}.gif").into(), width: 100, height: 100 }).collect()
+    }
+
+    fn shown(near: &[bool]) -> Vec<usize> {
+        near.iter().enumerate().filter_map(|(i, v)| v.then_some(i)).collect()
+    }
+
+    #[test]
+    fn only_tiles_within_one_view_of_the_scroll_window_are_near() {
+        let spans = home_spans(40);
+        assert_eq!(spans[3], (PAD + TILE_H + GAP, TILE_H));
+        assert_eq!(shown(&near_view(&spans, 0., 244.)), (0..8).collect::<Vec<_>>());
+        assert_eq!(shown(&near_view(&spans, 1220., 244.)), (14..28).collect::<Vec<_>>());
+        assert_eq!(shown(&near_view(&spans, 99999., 244.)), (32..40).collect::<Vec<_>>());
+        assert!(near_view(&[], 500., 244.).is_empty());
+    }
+
+    struct Body;
+
+    impl gpui::Render for Body {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+            let props = GifBody { typed: true, favs: Vec::new(), picker: None, col_w: 200., on_event: Rc::new(|_, _, _| {}), favorite: Box::new(|_, _, _, _| div().into_any_element()) };
+            div().w(px(437.)).h(px(400.)).child(render_body(props, cx))
+        }
+    }
+
+    #[gpui::test]
+    fn far_tiles_request_no_image_until_scrolled_to(cx: &mut gpui::TestAppContext) {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::<usize>::new()));
+        let log = asked.clone();
+        cx.update(|cx| {
+            cx.set_http_client(gpui::http_client::FakeHttpClient::create(move |req| {
+                let name = req.uri().path().trim_start_matches('/').trim_end_matches(".gif").to_string();
+                log.lock().unwrap().extend(name.parse::<usize>().ok());
+                async { Ok(gpui::http_client::Response::builder().status(404).body(Default::default()).unwrap()) }
+            }));
+            cx.set_global(GifState { shown: Some(String::new()), results: results(100), ..Default::default() });
+        });
+        let (view, cx) = cx.add_window_view(|_, _| Body);
+        cx.run_until_parked();
+        let first: Vec<usize> = asked.lock().unwrap().iter().copied().collect();
+        assert!(first.contains(&0) && *first.last().unwrap() < 20, "{first:?}");
+        asked.lock().unwrap().clear();
+        scrollbar::handle("gif-scroll").set_offset(gpui::point(px(0.), px(-5000.)));
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let later: Vec<usize> = asked.lock().unwrap().iter().copied().collect();
+        assert!(!later.is_empty() && *later.first().unwrap() > 30 && *later.last().unwrap() < 70, "{later:?}");
+    }
+
     #[test]
     fn picked_gif_message_is_built_and_kept_inside_the_test_channels() {
-        let gif = GifItem { url: "https://klipy.com/gifs/scuba-scuba-cat".into(), preview: "https://static.klipy.com/ii/k/4f/0f/x.gif".into(), width: 498, height: 280 };
+        const FIX: agent_scope::TestChannels = agent_scope::TestChannels { text: 9000000000000000001, general: 9000000000000000002, voice: 9000000000000000003, voice2: Some(9000000000000000004), activity: None };
+        assert!(agent_scope::install(FIX));
+        let gif = GifItem { url: "https://klipy.com/gifs/scuba-scuba-cat".into(), preview: "https://static.klipy.com/ii/k/4f/0f/x.gif".into(), media: "https://static.klipy.com/ii/k/4f/0f/x.gif".into(), width: 498, height: 280 };
         let content = picked_gif_content(&gif);
         assert_eq!(content, "https://klipy.com/gifs/scuba-scuba-cat");
         assert!(is_picked_gif(&content));
@@ -318,10 +409,10 @@ mod tests {
         let body = serde_json::to_value(CreateMessage::text(format!("[Test Phoenix] envoyé depuis le client Rust (Phoenix) — GIF du sélecteur\n{content}"))).unwrap();
         assert!(body["content"].as_str().is_some_and(|c| c.starts_with("[Test Phoenix]") && c.ends_with(&content)));
         let path = |c: u64| format!("/channels/{c}/messages");
-        assert!(agent_scope::allows(&Method::POST, &path(agent_scope::SANDBOX), Some(&body)));
-        assert!(agent_scope::allows(&Method::POST, &path(agent_scope::GENERAL), Some(&body)));
+        assert!(agent_scope::allows(&Method::POST, &path(FIX.text), Some(&body)));
+        assert!(agent_scope::allows(&Method::POST, &path(FIX.general), Some(&body)));
         assert!(!agent_scope::allows(&Method::POST, &path(1507838362562859119), Some(&body)));
-        assert!(!agent_scope::allows(&Method::POST, &path(agent_scope::VOICE), Some(&body)));
+        assert!(!agent_scope::allows(&Method::POST, &path(FIX.voice), Some(&body)));
         assert!(phoenix_api::trap::refusal(&Method::POST, &path(1507838362562859119), Some(&body)).is_some());
     }
 }

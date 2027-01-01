@@ -264,7 +264,7 @@ pub enum LoginResponse {
         totp: bool,
         sms: bool,
         backup: bool,
-        webauthn: bool,
+        webauthn: Option<String>,
         login_instance_id: Option<String>,
     },
 }
@@ -282,7 +282,7 @@ impl std::fmt::Debug for LoginResponse {
                 .field("totp", totp)
                 .field("sms", sms)
                 .field("backup", backup)
-                .field("webauthn", webauthn)
+                .field("webauthn", &webauthn.as_ref().map(|_| "<redacted>"))
                 .finish(),
         }
     }
@@ -447,6 +447,13 @@ impl RestClient {
         Self::build(token, props, base.into())
     }
 
+    pub fn without_retries(mut self) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.max_retries = 0;
+        }
+        self
+    }
+
     fn build(token: Option<String>, props: ClientProperties, base: String) -> Self {
         let http = net::client();
         let chrome = props.user_agent().split("Chrome/").nth(1).and_then(|r| r.split(' ').next()).unwrap_or(crate::props::DEFAULT_CHROME_VERSION).to_owned();
@@ -514,7 +521,7 @@ impl RestClient {
 
     fn headers(&self, method: &Method) -> HeaderMap {
         let mut h = HeaderMap::new();
-        h.insert("sec-ch-ua-platform", HeaderValue::from_static("\"Linux\""));
+        h.insert("sec-ch-ua-platform", HeaderValue::from_static(crate::props::sec_ch_ua_platform(&self.inner.props.os)));
         if let Some(t) = &self.inner.token
             && let Ok(v) = HeaderValue::from_str(t)
         {
@@ -657,6 +664,9 @@ impl RestClient {
         }
         loop {
             while let Some(wait) = self.inner.limiter.acquire(&route, &major, Instant::now()) {
+                if self.inner.max_retries == 0 && wait > ratelimit::PROBE_WAIT {
+                    return Err(Error::RateLimited { retry_after: wait, global: false });
+                }
                 tracing::debug!(%route, ?wait, "rate limit: waiting");
                 tokio::time::sleep(wait).await;
             }
@@ -805,6 +815,27 @@ impl RestClient {
             return Ok(Value::Null);
         }
         Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    pub async fn application_authorization(&self, access_token: &str) -> Result<Value> {
+        const PATH: &str = "/oauth2/@me";
+        if let Some(err) = crate::offline::refusal(&Method::GET, PATH) {
+            return Err(err);
+        }
+        let mut bearer = HeaderValue::from_str(&format!("Bearer {access_token}")).map_err(|_| guard::blocked(&Method::GET, "/oauth2/@me (invalid token)"))?;
+        bearer.set_sensitive(true);
+        let client = net::builder().redirect(net::redirect::Policy::none()).build()?;
+        let response = client
+            .get(format!("{}{PATH}", self.inner.base))
+            .header(net::header::AUTHORIZATION, bearer)
+            .header(net::header::USER_AGENT, self.inner.props.user_agent())
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(Error::Api { status: status.as_u16(), body: Box::default(), raw: String::new() });
+        }
+        Ok(serde_json::from_slice(&response.bytes().await?)?)
     }
 
     pub async fn request_json_with(&self, method: Method, path: &str, body: Option<Value>, extra: &[(&'static str, String)]) -> Result<Value> {
@@ -1067,7 +1098,11 @@ fn parse_login(raw: RawLogin) -> Result<LoginResponse> {
             totp: raw.totp,
             sms: raw.sms,
             backup: raw.backup,
-            webauthn: raw.webauthn.is_some_and(|v| !v.is_null()),
+            webauthn: raw.webauthn.and_then(|v| match v {
+                Value::Null => None,
+                Value::String(s) => Some(s),
+                other => Some(other.to_string()),
+            }),
             login_instance_id: raw.login_instance_id,
         });
     }
@@ -1083,6 +1118,16 @@ fn fill_nonce(msg: &mut CreateMessage) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn platform_hint_follows_props() {
+        use crate::props::DesktopOs;
+        for (os, hint) in [(DesktopOs::Linux, "\"Linux\""), (DesktopOs::Windows, "\"Windows\""), (DesktopOs::MacOs, "\"macOS\"")] {
+            let props = ClientProperties::from_parts(os, &crate::BuildInfo::default_for(os), &crate::props::Host::current());
+            let rest = RestClient::unauthenticated(props);
+            assert_eq!(rest.headers(&Method::GET)["sec-ch-ua-platform"], hint);
+        }
+    }
 
     #[test]
     fn ack_cycles_the_token_like_the_client() {
@@ -1117,10 +1162,14 @@ mod tests {
             LoginResponse::MfaRequired { ticket, totp, webauthn, .. } => {
                 assert_eq!(ticket, "tkt");
                 assert!(totp);
-                assert!(!webauthn);
+                assert!(webauthn.is_none());
             }
             _ => panic!(),
         }
+        let o: RawLogin = serde_json::from_str(r#"{"mfa":true,"ticket":"tkt","webauthn":{"publicKey":{"challenge":"c2VjcmV0"}}}"#).unwrap();
+        let o = parse_login(o).unwrap();
+        assert!(!format!("{o:?}").contains("c2VjcmV0"));
+        assert!(matches!(o, LoginResponse::MfaRequired { webauthn: Some(c), .. } if c == r#"{"publicKey":{"challenge":"c2VjcmV0"}}"#));
     }
 
     #[test]

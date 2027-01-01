@@ -12,9 +12,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use phoenix_api::{
     Cache, GatewayEvent,
     gateway::{RawDispatchHook, RawPayload, ResumeState, events::Ready, expand, parse_dispatch},
+    rest::settings::merge_settings_proto,
 };
 
 use phoenix_backend::backend::AppEvent;
@@ -24,7 +26,7 @@ use phoenix_backend::types::home::NavEvent;
 
 use super::{
     convert::{self, Adapter},
-    nav,
+    nav, self_presence,
 };
 
 const NAMES: [&str; 2] = ["READY", "READY_SUPPLEMENTAL"];
@@ -213,6 +215,27 @@ pub fn hook() -> RawDispatchHook {
     })
 }
 
+type Held = Vec<(String, RawPayload, Option<u64>)>;
+
+pub fn held(to: RawDispatchHook) -> (RawDispatchHook, impl FnOnce() + Send) {
+    let held = Arc::new(Mutex::new(Some(Held::new())));
+    let (queue, target) = (held.clone(), to.clone());
+    let hook: RawDispatchHook = Arc::new(move |name: &str, raw: RawPayload, seq: Option<u64>| {
+        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+        match q.as_mut() {
+            Some(q) => q.push((name.to_owned(), raw, seq)),
+            None => target(name, raw, seq),
+        }
+    });
+    let release = move || {
+        let mut q = held.lock().unwrap_or_else(|e| e.into_inner());
+        for (name, raw, seq) in q.take().into_iter().flatten() {
+            to(&name, raw, seq);
+        }
+    };
+    (hook, release)
+}
+
 pub fn flush() {
     let Some(w) = WRITER.get() else { return };
     let (ack, done) = mpsc::channel();
@@ -303,15 +326,17 @@ fn load(fresh: bool, hint_tx: mpsc::Sender<Option<ResumeState>>) -> Option<Loade
     };
     phoenix_base::perf::span("snapshot_read", t0);
     let _ = hint_tx.send(hint(fresh, &raw, journal.as_deref()));
-    let GatewayEvent::Ready(ready) = parse_dispatch("READY", &raw) else { return None };
+    let GatewayEvent::Ready(mut ready) = parse_dispatch("READY", &raw) else { return None };
     phoenix_base::perf::span("snapshot_parsed", t0);
     drop(raw);
+    let settings_known = journal.as_deref().is_none_or(|j| replay_settings(&mut ready.user_settings_proto, j));
     let cache = Cache::default();
     let ev = GatewayEvent::Ready(ready);
     cache.apply(&ev);
     let GatewayEvent::Ready(ready) = ev else { return None };
     let me = convert::id(ready.user.id);
     let mut adapter = Adapter::new(ready.user.id, convert::Prefs::from_ready(&ready));
+    adapter.note_ready_status(&ready);
     let mut people = Vec::new();
     if let Some(sup) = supplemental {
         let ev = parse_dispatch("READY_SUPPLEMENTAL", &sup);
@@ -331,7 +356,7 @@ fn load(fresh: bool, hint_tx: mpsc::Sender<Option<ResumeState>>) -> Option<Loade
     phoenix_api::rest::experiments::set_apex(ready.apex_experiments.as_ref());
     events.extend(nav::snapshot(&cache, &ready));
     events.extend(people);
-    let resume = (fresh && !other_owner())
+    let resume = (fresh && settings_known && !other_owner())
         .then_some(last_seq)
         .flatten()
         .map(|seq| ResumeState { session_id: ready.session_id.clone(), resume_url: ready.resume_gateway_url.clone(), seq });
@@ -341,12 +366,12 @@ fn load(fresh: bool, hint_tx: mpsc::Sender<Option<ResumeState>>) -> Option<Loade
 
 fn presence_events(events: Vec<AppEvent>) -> impl Iterator<Item = AppEvent> {
     events.into_iter().filter(|e| {
-        matches!(e, AppEvent::PresenceReset | AppEvent::PresenceUpdate { .. } | AppEvent::Activities { .. } | AppEvent::Nav(NavEvent::Activity { .. }))
+        matches!(e, AppEvent::PresenceReset(_) | AppEvent::PresenceUpdate { .. } | AppEvent::Activities { .. } | AppEvent::Nav(NavEvent::Activity { .. }))
     })
 }
 
 fn compact_people(people: &mut Vec<AppEvent>, me: Id) {
-    let reset = people.iter().rposition(|e| matches!(e, AppEvent::PresenceReset));
+    let reset = people.iter().rposition(|e| matches!(e, AppEvent::PresenceReset(_)));
     let key = |e: &AppEvent| match e {
         AppEvent::PresenceUpdate { user, .. } if *user != me => Some((0u8, *user)),
         AppEvent::Activities { user, .. } if *user != me => Some((1, *user)),
@@ -376,6 +401,35 @@ fn journal_records(journal: &[u8]) -> impl Iterator<Item = (&str, &str, &str)> {
         let mut parts = line?.splitn(3, '\t');
         Some((parts.next()?, parts.next()?, parts.next()?))
     })
+}
+
+fn replay_settings(settings: &mut Option<String>, journal: &[u8]) -> bool {
+    let decode = |b64: &str| STANDARD.decode(b64.trim()).ok();
+    let mut bytes = settings.as_deref().and_then(decode);
+    let mut changed = false;
+    let mut known = true;
+    for (_, name, raw) in journal_records(journal) {
+        if name != "USER_SETTINGS_PROTO_UPDATE" {
+            continue;
+        }
+        let Ok(data) = serde_json::from_str::<serde_json::Value>(raw) else {
+            known = false;
+            continue;
+        };
+        let Some((proto, partial)) = self_presence::settings_dispatch(&data) else { continue };
+        match proto.and_then(decode).and_then(|u| merge_settings_proto(bytes.as_deref(), &u, partial)) {
+            Some(next) => {
+                known |= !partial;
+                changed = true;
+                bytes = Some(next);
+            }
+            None => known = false,
+        }
+    }
+    if changed {
+        *settings = bytes.map(|b| STANDARD.encode(b));
+    }
+    known
 }
 
 fn replay(journal: &[u8], cache: &Cache, adapter: &mut Adapter, people: &mut Vec<AppEvent>, me: Id) -> Option<u64> {
@@ -436,6 +490,16 @@ pub fn preload() {
     }
 }
 
+#[cfg(test)]
+pub fn preload_here() {
+    let (tx, rx) = mpsc::channel();
+    let (hint_tx, hint_rx) = mpsc::channel();
+    let _ = tx.send(load(true, hint_tx));
+    *SHARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Shared { rx: Some(rx), ..Default::default() });
+    *HINT.lock().unwrap_or_else(|e| e.into_inner()) = Some(hint_rx);
+    FRESH.store(true, Ordering::Relaxed);
+}
+
 pub fn preload_once() {
     if SHARED.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         preload();
@@ -482,6 +546,19 @@ pub fn take_core(hint: &ResumeState) -> Option<Core> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn dispatches_are_held_until_the_connection_is_accepted() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let (hook, release) = held(Arc::new(move |_: &str, _: RawPayload, seq: Option<u64>| log.lock().unwrap().push(seq)));
+        let payload = || RawPayload::new("{}");
+        hook("READY", payload(), Some(1));
+        assert!(seen.lock().unwrap().is_empty());
+        release();
+        hook("MESSAGE_CREATE", payload(), Some(2));
+        assert_eq!(*seen.lock().unwrap(), vec![Some(1), Some(2)]);
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("phoenix-owner-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -502,7 +579,7 @@ mod tests {
             nav(2, Some("a")),
             pu(1, Presence::Idle),
             pu(3, Presence::Online),
-            AppEvent::PresenceReset,
+            AppEvent::PresenceReset(me),
             pu(2, Presence::Dnd),
             pu(1, Presence::Online),
             nav(2, None),
@@ -515,7 +592,7 @@ mod tests {
                 AppEvent::PresenceUpdate { user, presence } => format!("p{}:{presence:?}", user.0),
                 AppEvent::Activities { user, .. } => format!("a{}", user.0),
                 AppEvent::Nav(NavEvent::Activity { user, activity }) => format!("n{}:{activity:?}", user.0),
-                AppEvent::PresenceReset => "reset".into(),
+                AppEvent::PresenceReset(_) => "reset".into(),
                 _ => "other".into(),
             })
             .collect();
@@ -546,6 +623,27 @@ mod tests {
             }
             assert_eq!(got, want, "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn replayed_settings_updates_reach_the_cached_ready() {
+        let update = |kind: u8, proto: &[u8], partial: bool| {
+            let proto = STANDARD.encode(proto);
+            format!("1\tUSER_SETTINGS_PROTO_UPDATE\t{{\"settings\":{{\"type\":{kind},\"proto\":\"{proto}\"}},\"partial\":{partial}}}\n")
+        };
+        let start = Some(STANDARD.encode([0x6a, 0x02, 0x08, 0x01, 0x72, 0x02, 0x08, 0x01]));
+        let mut settings = start.clone();
+        assert!(replay_settings(&mut settings, b"1\tTYPING_STOP\t{}\n"));
+        assert_eq!(settings, start);
+        let journal = update(1, &[0x6a, 0x02, 0x08, 0x02], true) + &update(2, &[0x72, 0x00], false);
+        assert!(replay_settings(&mut settings, journal.as_bytes()));
+        assert_eq!(settings, Some(STANDARD.encode([0x6a, 0x02, 0x08, 0x02, 0x72, 0x02, 0x08, 0x01])));
+        let mut settings = start.clone();
+        assert!(!replay_settings(&mut settings, update(1, &[0x6a, 0x09], true).as_bytes()));
+        assert_eq!(settings, start);
+        let mut missing = None;
+        assert!(!replay_settings(&mut missing, update(1, &[0x72, 0x00], true).as_bytes()));
+        assert_eq!(missing, None);
     }
 
     #[test]

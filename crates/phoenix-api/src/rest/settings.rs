@@ -226,19 +226,24 @@ pub fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
 }
 
 pub(crate) fn fields(b: &[u8]) -> Vec<(u32, u8, u64, &[u8])> {
+    scan(b).0
+}
+
+#[allow(clippy::type_complexity)]
+fn scan(b: &[u8]) -> (Vec<(u32, u8, u64, &[u8])>, bool) {
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
-        let Some(key) = read_varint(b, &mut i) else { break };
+        let Some(key) = read_varint(b, &mut i) else { return (out, false) };
         let (tag, wt) = ((key >> 3) as u32, (key & 7) as u8);
         match wt {
             0 => match read_varint(b, &mut i) {
                 Some(v) => out.push((tag, 0, v, &b[0..0])),
-                None => break,
+                None => return (out, false),
             },
             1 | 5 => {
                 let n = if wt == 1 { 8 } else { 4 };
-                let Some(raw) = b.get(i..i + n) else { break };
+                let Some(raw) = b.get(i..i + n) else { return (out, false) };
                 let mut v = 0u64;
                 for (k, x) in raw.iter().enumerate() {
                     v |= (*x as u64) << (8 * k);
@@ -247,15 +252,15 @@ pub(crate) fn fields(b: &[u8]) -> Vec<(u32, u8, u64, &[u8])> {
                 i += n;
             }
             2 => {
-                let Some(n) = read_varint(b, &mut i) else { break };
-                let Some(d) = usize::try_from(n).ok().and_then(|n| b.get(i..i.checked_add(n)?)) else { break };
+                let Some(n) = read_varint(b, &mut i) else { return (out, false) };
+                let Some(d) = usize::try_from(n).ok().and_then(|n| b.get(i..i.checked_add(n)?)) else { return (out, false) };
                 out.push((tag, 2, 0, d));
                 i += d.len();
             }
-            _ => break,
+            _ => return (out, false),
         }
     }
-    out
+    (out, true)
 }
 
 pub fn proto_read(raw: &[u8], path: &[u32], wrapper: bool, as_str: bool) -> Option<ProtoValue> {
@@ -484,6 +489,67 @@ pub fn with_guild_join_sound(raw: &[u8], guild: u64, sound: Option<JoinSound>) -
     })
 }
 
+pub fn with_guild_restrictions(raw: &[u8], guild: u64, dms: Option<bool>, activity: Option<bool>) -> Vec<u8> {
+    let privacy = privacy_fields(raw);
+    let edits: Vec<(u32, Vec<u64>)> = [(3, dms), (13, activity)]
+        .into_iter()
+        .filter_map(|(tag, allowed)| {
+            let allowed = allowed?;
+            let mut ids = id_list(&privacy, tag);
+            if ids.contains(&guild) != allowed {
+                return None;
+            }
+            if allowed {
+                ids.retain(|id| *id != guild);
+            } else {
+                ids.push(guild);
+            }
+            Some((tag, ids))
+        })
+        .collect();
+    with_privacy_lists(raw, &privacy, edits)
+}
+
+pub fn with_activity_restricted(raw: &[u8], guilds: &[u64]) -> Vec<u8> {
+    let privacy = privacy_fields(raw);
+    let edits = if id_list(&privacy, 13) == guilds { Vec::new() } else { vec![(13, guilds.to_vec())] };
+    with_privacy_lists(raw, &privacy, edits)
+}
+
+fn privacy_fields(raw: &[u8]) -> Vec<(u32, u8, u64, &[u8])> {
+    fields(raw).into_iter().filter(|f| f.0 == 8 && f.1 == 2).flat_map(|f| fields(f.3)).collect()
+}
+
+fn id_list(privacy: &[(u32, u8, u64, &[u8])], tag: u32) -> Vec<u64> {
+    let mut ids = Vec::new();
+    for &(t, wire, number, data) in privacy {
+        match wire {
+            1 if t == tag => ids.push(number),
+            2 if t == tag => ids.extend(data.as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b))),
+            _ => {}
+        }
+    }
+    ids
+}
+
+fn with_privacy_lists(raw: &[u8], privacy: &[(u32, u8, u64, &[u8])], edits: Vec<(u32, Vec<u64>)>) -> Vec<u8> {
+    if edits.is_empty() {
+        return raw.to_vec();
+    }
+    let mut out = Vec::new();
+    for &(tag, wire, number, data) in privacy {
+        if !edits.iter().any(|e| e.0 == tag) {
+            reencode(tag, wire, number, data, &mut out);
+        }
+    }
+    for (tag, ids) in edits {
+        if !ids.is_empty() {
+            field_bytes(tag, &ids.iter().flat_map(|id| id.to_le_bytes()).collect::<Vec<_>>(), &mut out);
+        }
+    }
+    replace_field(raw, 8, &out)
+}
+
 fn update_guild_settings(raw: &[u8], guild: u64, update: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
     let mut entries = guild_entries(raw);
     if let Some((_, value)) = entries.iter_mut().find(|(key, _)| *key == guild) {
@@ -641,6 +707,54 @@ pub fn proto_delta(before: &[u8], after: &[u8]) -> Vec<u8> {
     out
 }
 
+pub fn merge_settings_proto(base: Option<&[u8]>, update: &[u8], partial: bool) -> Option<Vec<u8>> {
+    if !scan(update).1 {
+        return None;
+    }
+    if !partial {
+        return Some(update.to_vec());
+    }
+    let mut all = by_tag(base?);
+    all.extend(by_tag(update));
+    Some(all.into_values().flatten().collect())
+}
+
+fn same_settings(a: &[u8], b: &[u8]) -> bool {
+    let (mut a, mut b) = (by_tag(a), by_tag(b));
+    a.remove(&1);
+    b.remove(&1);
+    a == b
+}
+
+fn decode_proto(b64: Option<&str>) -> Option<Vec<u8>> {
+    STANDARD.decode(b64?.trim()).ok().filter(|b| scan(b).1)
+}
+
+#[derive(Default)]
+struct ProtoCopy {
+    bytes: Option<Vec<u8>>,
+    live: bool,
+    rev: u64,
+    in_flight: Option<Vec<(Vec<u8>, bool)>>,
+}
+
+impl ProtoCopy {
+    fn settle(&mut self, rev: u64, sent: &Result<Vec<u8>>) {
+        let seen = self.in_flight.take();
+        match sent {
+            Err(e) if e.is_write_blocked() => {}
+            Err(_) => self.bytes = None,
+            Ok(reply) if self.rev == rev => self.bytes = Some(reply.clone()),
+            Ok(reply) => {
+                let replayed = seen.and_then(|updates| {
+                    updates.iter().try_fold(reply.clone(), |base, (update, partial)| merge_settings_proto(Some(&base), update, *partial))
+                });
+                self.bytes = replayed.filter(|r| same_settings(r, reply)).map(|_| reply.clone());
+            }
+        }
+    }
+}
+
 type ProtoEdit = Box<dyn FnOnce(Vec<u8>) -> Vec<u8> + Send>;
 type ProtoReply = tokio::sync::oneshot::Sender<std::result::Result<Vec<u8>, String>>;
 
@@ -648,9 +762,45 @@ type ProtoReply = tokio::sync::oneshot::Sender<std::result::Result<Vec<u8>, Stri
 pub(crate) struct ProtoWriter {
     queue: parking_lot::Mutex<Vec<(ProtoEdit, ProtoReply)>>,
     lock: tokio::sync::Mutex<()>,
+    copy: parking_lot::Mutex<ProtoCopy>,
 }
 
 impl RestClient {
+    pub fn seed_settings_proto(&self, b64: Option<&str>, live: bool) {
+        let mut c = self.inner.proto_writer.copy.lock();
+        c.bytes = decode_proto(b64);
+        c.live = live;
+        c.rev += 1;
+        c.in_flight = None;
+    }
+
+    pub fn apply_settings_proto(&self, b64: Option<&str>, partial: bool) {
+        let update = decode_proto(b64);
+        let mut c = self.inner.proto_writer.copy.lock();
+        c.rev += 1;
+        c.bytes = update.as_deref().and_then(|u| merge_settings_proto(c.bytes.as_deref(), u, partial));
+        match update {
+            Some(u) => {
+                if let Some(seen) = c.in_flight.as_mut() {
+                    seen.push((u, partial));
+                }
+            }
+            None => c.in_flight = None,
+        }
+    }
+
+    pub fn set_settings_proto_live(&self, live: bool) {
+        self.inner.proto_writer.copy.lock().live = live;
+    }
+
+    pub async fn settings_proto(&self) -> Result<Vec<u8>> {
+        let copy = self.inner.proto_writer.copy.lock().bytes.clone();
+        match copy {
+            Some(raw) => Ok(raw),
+            None => self.get_settings_proto_raw().await,
+        }
+    }
+
     pub async fn edit_settings_proto(&self, edit: impl FnOnce(Vec<u8>) -> Vec<u8> + Send + 'static) -> Result<Vec<u8>> {
         let w = &self.inner.proto_writer;
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -670,7 +820,15 @@ impl RestClient {
     }
 
     async fn flush_settings_proto(&self, edits: Vec<ProtoEdit>) -> Result<Vec<u8>> {
-        let before = self.get_settings_proto_raw().await?;
+        let copy = &self.inner.proto_writer.copy;
+        let cached = {
+            let c = copy.lock();
+            c.bytes.clone().filter(|_| c.live)
+        };
+        let before = match cached {
+            Some(raw) => raw,
+            None => self.get_settings_proto_raw().await?,
+        };
         let n = edits.len();
         let after = edits.into_iter().fold(before.clone(), |raw, e| e(raw));
         let delta = proto_delta(&before, &after);
@@ -678,6 +836,17 @@ impl RestClient {
             return Ok(before);
         }
         tracing::debug!(edits = n, bytes = delta.len(), "settings-proto write");
+        let rev = {
+            let mut c = copy.lock();
+            c.in_flight = Some(Vec::new());
+            c.rev
+        };
+        let sent = self.send_settings_proto(&delta).await;
+        copy.lock().settle(rev, &sent);
+        sent
+    }
+
+    async fn send_settings_proto(&self, delta: &[u8]) -> Result<Vec<u8>> {
         let b: ProtoBody = self
             .call(Method::PATCH, "/users/@me/settings-proto/1", Body::Json(json!({ "settings": STANDARD.encode(delta) })))
             .await?;
@@ -763,32 +932,6 @@ struct ProtoBody {
 }
 
 impl RestClient {
-    pub async fn get_settings_proto(&self) -> Result<PreloadedUserSettings> {
-        let b: ProtoBody = self.call(Method::GET, "/users/@me/settings-proto/1", Body::None).await?;
-        PreloadedUserSettings::decode_base64(&b.settings)
-    }
-
-    pub async fn patch_settings_proto(&self, patch: &PreloadedUserSettings) -> Result<PreloadedUserSettings> {
-        let b: ProtoBody = self
-            .call(
-                Method::PATCH,
-                "/users/@me/settings-proto/1",
-                Body::Json(json!({ "settings": patch.encode_base64() })),
-            )
-            .await?;
-        PreloadedUserSettings::decode_base64(&b.settings)
-    }
-
-    pub async fn patch_setting(&self, change: &SettingChange) -> Result<PreloadedUserSettings> {
-        let b: ProtoBody = self.call(Method::GET, "/users/@me/settings-proto/1", Body::None).await?;
-        let mut raw = STANDARD.decode(b.settings.trim()).map_err(|e| Error::Protocol(format!("settings base64: {e}")))?;
-        raw.extend(change.encode());
-        let b: ProtoBody = self
-            .call(Method::PATCH, "/users/@me/settings-proto/1", Body::Json(json!({ "settings": STANDARD.encode(raw) })))
-            .await?;
-        PreloadedUserSettings::decode_base64(&b.settings)
-    }
-
     pub async fn save_custom_status(&self, custom: Option<&CustomStatusProto>) -> Result<Vec<u8>> {
         let custom = custom.cloned();
         self.edit_settings_proto(move |raw| with_custom_status(&raw, custom.as_ref())).await
@@ -1089,6 +1232,58 @@ mod tests {
         assert_eq!(s.theme(), Theme::Ash);
         assert!(s.compact());
         assert_eq!(s.locale(), Some("fr"));
+    }
+
+    #[test]
+    fn guild_restrictions_edit_only_the_two_lists() {
+        let mut privacy = Vec::new();
+        field_varint(4, 1, &mut privacy);
+        field_fixed64(3, 7, &mut privacy);
+        field_fixed64(3, 8, &mut privacy);
+        field_bytes(13, &9u64.to_le_bytes(), &mut privacy);
+        field_varint(15, 2, &mut privacy);
+        field_bytes(29, b"act", &mut privacy);
+        let mut raw = Vec::new();
+        field_bytes(8, &privacy, &mut raw);
+        let lists = |raw: &[u8]| {
+            let p = PreloadedUserSettings::decode_raw(raw).unwrap().privacy.unwrap();
+            (p.restricted_guild_ids, p.activity_restricted_guild_ids, p.default_guilds_restricted)
+        };
+        let off = with_guild_restrictions(&raw, 5, Some(false), Some(false));
+        assert_eq!(lists(&off), (vec![7, 8, 5], vec![9, 5], true));
+        assert!(!proto_delta(&raw, &off).is_empty());
+        assert!(proto_delta(&off, &with_guild_restrictions(&off, 5, Some(false), Some(false))).is_empty());
+        assert!(proto_delta(&raw, &with_guild_restrictions(&raw, 5, Some(true), Some(true))).is_empty());
+        assert!(proto_delta(&raw, &with_guild_restrictions(&raw, 5, None, None)).is_empty());
+        assert_eq!(lists(&with_guild_restrictions(&raw, 5, Some(false), None)), (vec![7, 8, 5], vec![9], true));
+        let on = with_guild_restrictions(&off, 5, Some(true), Some(true));
+        assert_eq!(lists(&on), (vec![7, 8], vec![9], true));
+        let kept = fields(fields(&on)[0].3);
+        assert!(kept.iter().any(|f| (f.0, f.2) == (4, 1)) && kept.iter().any(|f| (f.0, f.2) == (15, 2)));
+        assert!(kept.iter().any(|f| f.0 == 29 && f.3 == b"act"));
+        assert_eq!(lists(&with_guild_restrictions(&raw, 9, Some(true), Some(true))).1, Vec::<u64>::new());
+    }
+
+    #[test]
+    fn toggle_all_replaces_only_the_activity_list() {
+        let mut privacy = Vec::new();
+        field_fixed64(3, 7, &mut privacy);
+        field_bytes(13, &9u64.to_le_bytes(), &mut privacy);
+        field_varint(15, 2, &mut privacy);
+        let mut raw = Vec::new();
+        field_bytes(8, &privacy, &mut raw);
+        let lists = |raw: &[u8]| {
+            let p = PreloadedUserSettings::decode_raw(raw).unwrap().privacy.unwrap();
+            (p.restricted_guild_ids, p.activity_restricted_guild_ids)
+        };
+        let off = with_activity_restricted(&raw, &[100, 101]);
+        assert_eq!(lists(&off), (vec![7], vec![100, 101]));
+        assert!(!proto_delta(&raw, &off).is_empty());
+        assert!(proto_delta(&off, &with_activity_restricted(&off, &[100, 101])).is_empty());
+        let on = with_activity_restricted(&off, &[]);
+        assert_eq!(lists(&on), (vec![7], Vec::new()));
+        assert!(!proto_delta(&off, &on).is_empty());
+        assert!(fields(fields(&on)[0].3).iter().any(|f| (f.0, f.2) == (15, 2)));
     }
 
     #[test]

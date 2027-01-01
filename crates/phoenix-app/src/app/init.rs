@@ -1,4 +1,3 @@
-use phoenix_chat_ui::history::HistoryHost as _;
 use super::*;
 
 pub(super) struct Wiring {
@@ -15,6 +14,7 @@ pub(super) fn wire(
     cx: &mut Context<PhoenixApp>,
 ) -> Wiring {
     let mut subs = Vec::new();
+    subs.push(cx.observe_self(PhoenixApp::activity_sync));
     subs.push(cx.observe_window_activation(window, |this, window, cx| {
         let active = window.is_window_active();
         this.profile_fx_clock.set_active(active);
@@ -145,6 +145,7 @@ pub(super) fn wire(
                         crate::commands::on_resync(this, crate::commands::Resync(ready), cx)
                     }
                     Ok(ready) => this.apply_ready(ready, cx),
+                    Err(e) if e.is_superseded() => {}
                     Err(e) => {
                         if this.screen == Screen::Main {
                             this.clear_session();

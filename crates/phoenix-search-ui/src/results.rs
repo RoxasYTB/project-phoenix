@@ -23,6 +23,7 @@ use crate::parts::{
 
 pub struct SearchState {
     pub input: Entity<InputState>,
+    pub home: (Option<Id>, Option<Id>),
     pub request: Option<SearchRequest>,
     pub page: Option<SearchPage>,
     pub loading: bool,
@@ -72,11 +73,19 @@ pub fn close<H: AppHost>(app: &mut H, window: &mut Window, cx: &mut Context<H>) 
 }
 
 pub fn run<H: AppHost>(app: &mut H, req: SearchRequest, cx: &mut Context<H>) {
-    run_attempt(app, req, 0, cx);
+    let Some(seq) = cx.try_global::<Search>().and_then(|s| s.0.as_ref()).map(|s| s.seq) else { return };
+    run_attempt(app, seq, req, 0, cx);
 }
 
-fn run_attempt<H: AppHost>(app: &mut H, req: SearchRequest, attempts: u32, cx: &mut Context<H>) {
-    let Some(s) = cx.global_mut::<Search>().0.as_mut() else { return };
+fn state_mut(cx: &mut App, seq: u64) -> Option<&mut SearchState> {
+    if cx.try_global::<Search>().and_then(|s| s.0.as_ref()).is_some_and(|s| s.seq == seq) {
+        return cx.global_mut::<Search>().0.as_mut();
+    }
+    crate::scope::kept_state_mut(cx, seq)
+}
+
+fn run_attempt<H: AppHost>(app: &mut H, target: u64, req: SearchRequest, attempts: u32, cx: &mut Context<H>) {
+    let Some(s) = state_mut(cx, target) else { return };
     s.seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let seq = s.seq;
     s.loading = attempts == 0;
@@ -91,8 +100,7 @@ fn run_attempt<H: AppHost>(app: &mut H, req: SearchRequest, attempts: u32, cx: &
                 if let Ok(p) = &res {
                     app.adopt_search_threads(p, cx);
                 }
-                let live = cx.global::<Search>().0.as_ref().is_some_and(|s| s.seq == seq);
-                let s = if live { cx.global_mut::<Search>().0.as_mut()? } else { crate::scope::kept_state_mut(cx, seq)? };
+                let s = state_mut(cx, seq)?;
                 s.loading = false;
                 let mut retry = None;
                 match res {
@@ -116,9 +124,7 @@ fn run_attempt<H: AppHost>(app: &mut H, req: SearchRequest, attempts: u32, cx: &
         let Some((wait, attempts)) = retry else { return };
         cx.background_executor().timer(std::time::Duration::from_secs_f64(wait)).await;
         let _ = this.update(cx, |app, cx| {
-            if cx.try_global::<Search>().and_then(|s| s.0.as_ref()).is_some_and(|s| s.seq == seq) {
-                run_attempt(app, req, attempts, cx);
-            }
+            run_attempt(app, seq, req, attempts, cx);
         });
     })
     .detach();
@@ -137,13 +143,21 @@ pub fn set_query<H: AppHost>(q: &str, window: &mut Window, cx: &mut Context<H>) 
     input.update(cx, |s, cx| s.set_value(q, window, cx));
 }
 
+fn excerpt(content: &str) -> String {
+    if content.contains("||") {
+        content.to_owned()
+    } else {
+        content.chars().take(400).collect()
+    }
+}
+
 fn result_card<H: AppHost>(app: &H, ix: usize, m: &Message, query: &str, cx: &mut Context<H>) -> AnyElement {
     let guild = app.channel_guild(m.channel).or(app.selected_guild());
     let author_cow = app.member_user(guild, m.author);
     let author = author_cow.as_deref();
     let channel = m.channel;
     let id = m.id;
-    let content: String = m.content.chars().take(400).collect();
+    let content = excerpt(&m.content);
     let rich = !content.is_empty();
     let extras: Vec<AnyElement> = app.message_extras(m, cx);
     let shown: SharedString = m
@@ -159,6 +173,17 @@ fn result_card<H: AppHost>(app: &H, ix: usize, m: &Message, query: &str, cx: &mu
     let badges = app.author_badges(guild, m.author, author);
     let deco = app.avatar_deco(author, 40. * phoenix_theme::zoom());
     let time = app.format_timestamp_full(m.timestamp);
+    let spoken: Option<SharedString> = phoenix_ui_kit::a11y::on().then(|| {
+        let content = phoenix_ui_kit::a11y::spoken_source(&content, &phoenix_ui_kit::a11y::spoiler_label());
+        phoenix_ui_kit::a11y::message(&phoenix_ui_kit::a11y::MessageParts {
+            author: &shown,
+            replied_author: None,
+            content: &content,
+            edited: false,
+            accessories: &[],
+            time: &time,
+        })
+    });
     div()
         .id(("search-hit", ix))
         .mb(z(8.))
@@ -181,6 +206,10 @@ fn result_card<H: AppHost>(app: &H, ix: usize, m: &Message, query: &str, cx: &mu
                 cx.stop_propagation();
                 a.open_search_result_menu(&hit, ev.position, w, cx);
             })
+        })
+        .map(|d| match spoken {
+            Some(s) => phoenix_ui_kit::a11y::named(d, gpui::Role::ListItem, || s),
+            None => d,
         })
         .children(reply)
         .child(
@@ -210,6 +239,7 @@ fn result_card<H: AppHost>(app: &H, ix: usize, m: &Message, query: &str, cx: &mu
                         false,
                     )
                     .id(("search-author", ix))
+                    .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Link, || shown.clone()))
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .on_click(open_author)
@@ -249,6 +279,7 @@ fn result_card<H: AppHost>(app: &H, ix: usize, m: &Message, query: &str, cx: &mu
                         cx.stop_propagation();
                         a.jump_to_message(channel, id, cx)
                     }))
+                    .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("pins.jump")))
                     .child(phoenix_i18n::t!("pins.jump")),
             ),
         )
@@ -285,6 +316,7 @@ fn reply_line<H: AppHost>(app: &H, m: &Message, cx: &mut Context<H>) -> gpui::Di
                         false,
                     )
                     .id(("search-reply-author", m.id.0))
+                    .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Link, || name.clone()))
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .on_click(open_author)
@@ -340,10 +372,11 @@ pub fn live_bar<H: AppHost>(input: &Entity<InputState>, active: bool, cx: &mut C
         .occlude()
         .flex()
         .items_center()
-        .child(div().flex_1().min_w_0().px(z(6.)).text_size(z(14.)).font_weight(FontWeight::MEDIUM).child(Input::new(input).appearance(false).bordered(false)))
+        .child(div().flex_1().min_w_0().px(z(6.)).text_size(z(14.)).font_weight(FontWeight::MEDIUM).child(Input::new(input).aria_label(phoenix_i18n::t!("search.placeholder")).appearance(false).bordered(false)))
         .child(
             div()
                 .id("search-bar-close")
+                .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("common.close")))
                 .node("button", || "search-bar-close".into())
                 .size(z(24.))
                 .p(z(4.))
@@ -399,7 +432,7 @@ pub fn results_panel<H: AppHost>(
                 .child(sm_secondary("search-results-filters", "inbox/filter", phoenix_i18n::t!("search.filters")).on_click(cx.listener(|a, _, w, cx| {
                     a.open_search_filters(w, cx);
                 })))
-                .child(sm_secondary("search-results-sort", "sort", phoenix_i18n::t!("search.sort")).on_mouse_down(
+                .child(phoenix_ui_kit::a11y::pressed(sm_secondary("search-results-sort", "sort", phoenix_i18n::t!("search.sort"))).on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|_, _, _, cx| {
                         cx.stop_propagation();
@@ -411,7 +444,8 @@ pub fn results_panel<H: AppHost>(
                     }),
                 ))
                 .when(dm_scope, |d| {
-                    d.child(icon_secondary("search-results-dm-settings", "gear").on_mouse_down(
+                    let gear = phoenix_ui_kit::a11y::named(icon_secondary("search-results-dm-settings", "gear"), gpui::Role::Button, || phoenix_i18n::t!("a11y.search_dm_settings"));
+                    d.child(phoenix_ui_kit::a11y::pressed(gear).on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|_, _, _, cx| {
                             cx.stop_propagation();
@@ -561,4 +595,16 @@ fn pager<H: AppHost>(cur: u32, pages: u32, cx: &mut Context<H>) -> gpui::Div {
 fn go_page<H: AppHost>(app: &mut H, p: u32, cx: &mut Context<H>) {
     phoenix_ui_kit::scrollbar::handle("search-results").set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
     rerun(app, |r| r.offset = p.saturating_sub(1) * PAGE, cx);
+}
+
+#[cfg(test)]
+mod excerpt_tests {
+    use super::excerpt;
+
+    #[test]
+    fn long_spoiler_keeps_its_closing_marks() {
+        let long = format!("||{}||", "a".repeat(500));
+        assert_eq!(excerpt(&long), long);
+        assert_eq!(excerpt(&"b".repeat(500)).len(), 400);
+    }
 }

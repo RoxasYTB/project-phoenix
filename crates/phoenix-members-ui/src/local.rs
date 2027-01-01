@@ -26,7 +26,10 @@ pub fn local_rows(roles: &[Role], members: &[Member], users: &HashMap<Id, User>)
         if b.is_empty() {
             continue;
         }
-        b.sort_by_cached_key(|x| users.get(&members[*x].user).map(|u| u.display_name.to_lowercase()));
+        b.sort_by_cached_key(|x| {
+            let m = &members[*x];
+            m.nick.as_ref().or_else(|| users.get(&m.user).map(|u| &u.display_name)).map(|n| n.to_lowercase())
+        });
         let role = hoisted.get(bi).copied();
         let count = b.len();
         rows.push(match role {
@@ -83,5 +86,45 @@ mod tests {
     fn presence_header_is_translated_when_rendered() {
         let row = MemberRow::Presence { offline: false, count: 8 };
         assert_eq!(row.header_text().as_deref(), Some(format!("{} — 8", t!("status.online")).as_str()));
+    }
+
+    #[test]
+    fn local_rows_sort_by_the_server_nickname() {
+        let member = |id, nick: Option<&'static str>| Member {
+            user: Id(id),
+            roles: Vec::new(),
+            presence: Presence::Online,
+            activity: None,
+            nick: nick.map(Into::into),
+            avatar: None,
+            decoration: None,
+            nameplate: None,
+            joined_at: None,
+            rejoined: false,
+            premium_since: None,
+        };
+        let user = |id, name: &'static str| {
+            (Id(id), User {
+                id: Id(id),
+                name: name.into(),
+                display_name: name.into(),
+                avatar: phoenix_model::ImageRef::Default(0),
+                bot: false,
+                verified_bot: false,
+                tag: None,
+                tag_guild: None,
+                nameplate: None,
+                name_style: None,
+                decoration: None,
+                flags: 0,
+            })
+        };
+        let users = HashMap::from([user(1, "Zed"), user(2, "Bob")]);
+        let rows = local_rows(&[], &[member(1, Some("Al")), member(2, None)], &users);
+        let order: Vec<usize> = rows.iter().filter_map(|r| match r {
+            MemberRow::Member(i) => Some(*i),
+            _ => None,
+        }).collect();
+        assert_eq!(order, [0, 1]);
     }
 }

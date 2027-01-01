@@ -301,6 +301,7 @@ pub fn init() -> Vec<PathBuf> {
         ("gg sans", 600, false, "2df2c3ff74408972.woff2"),
         ("gg sans", 700, false, "189422196a4f8b53.woff2"),
         ("ABC Ginto Discord Nord", 700, true, "404896f5b47121de.woff2"),
+        ("ABC Ginto Discord Nord", 700, false, "f83f3e7b5185847e.woff2"),
     ];
     let Some(dir) = out_dir() else { return Vec::new() };
     let mut written = Vec::new();
@@ -882,7 +883,11 @@ mod tests {
 
     fn touch_dir(dir: &Path, secs: u64) {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
-        std::fs::File::open(dir).unwrap().set_modified(t).unwrap();
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(options.write(true), 0x0200_0000);
+        options.open(dir).unwrap().set_modified(t).unwrap();
     }
 
     #[test]

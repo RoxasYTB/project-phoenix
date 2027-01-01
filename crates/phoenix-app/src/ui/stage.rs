@@ -5,10 +5,15 @@ use phoenix_api::rest::stage::{PRIVACY_GUILD_ONLY, StageCall};
 
 use crate::actions::ActionRequest;
 use crate::app::PhoenixApp;
+use phoenix_host::AppHost as _;
 use crate::discord_backend::convert::sf;
 use crate::model::{Channel, Id};
 pub use phoenix_voice_ui::stage::*;
 pub use phoenix_voice_ui::stage_view::*;
+
+const MUSIC_MUTED: &str = "stage-music-muted";
+const MANAGE_EVENTS: u64 = 1 << 33;
+const CREATE_EVENTS: u64 = 1 << 44;
 
 pub fn live(ch: &Channel) -> bool {
     ch.guild.is_some_and(|g| crate::guild_live::get(g.0).stages.values().any(|c| *c == ch.id.0))
@@ -141,5 +146,22 @@ impl StageHost for PhoenixApp {
 
     fn stage_leave(&mut self, cx: &mut Context<Self>) {
         self.join_voice(None, cx)
+    }
+
+    fn stage_music_muted(&self) -> bool {
+        self.prefs.local.flag(MUSIC_MUTED, false)
+    }
+
+    fn stage_set_music_muted(&mut self, muted: bool) {
+        self.prefs.local.ui.insert(MUSIC_MUTED.into(), u64::from(muted));
+        self.prefs.local.save();
+    }
+
+    fn stage_deafened(&self) -> bool {
+        self.vc.deafened
+    }
+
+    fn stage_can_create_event(&self, guild: Id) -> bool {
+        self.has_permission(Some(guild), MANAGE_EVENTS) || self.has_permission(Some(guild), CREATE_EVENTS)
     }
 }

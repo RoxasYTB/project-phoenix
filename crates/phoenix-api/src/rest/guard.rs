@@ -117,12 +117,36 @@ impl GuardedWrite {
         me_patch(&[("email", Some(email)), ("email_token", email_token), ("password", Some(password))])
     }
 
+    pub fn date_of_birth(date: &str) -> Self {
+        me_patch(&[("date_of_birth", Some(date))])
+    }
+
     pub fn send_email_code() -> Self {
         write(Method::PUT, "/users/@me/email", None)
     }
 
     pub fn verify_email_code(code: &str) -> Self {
         write(Method::POST, "/users/@me/email/verify-code", Some(json!({ "code": code })))
+    }
+
+    pub fn hub_email_send(email: &str, guild: Option<u64>) -> Self {
+        let mut body = json!({ "email": email, "allow_multiple_guilds": true, "use_verification_code": true });
+        if let Some(g) = guild {
+            body["guild_id"] = json!(g.to_string());
+        }
+        write(Method::POST, "/guilds/automations/email-domain-lookup", Some(body))
+    }
+
+    pub fn hub_email_code(code: &str, guild: Option<u64>, email: &str) -> Self {
+        let mut body = json!({ "code": code, "email": email });
+        if let Some(g) = guild {
+            body["guild_id"] = json!(g.to_string());
+        }
+        write(Method::POST, "/guilds/automations/email-domain-lookup/verify-code", Some(body))
+    }
+
+    pub fn hub_waitlist(email: &str, school: &str) -> Self {
+        write(Method::POST, "/hub-waitlist/signup", Some(json!({ "email": email, "school": school })))
     }
 
     pub fn username_attempt(username: &str) -> Self {
@@ -175,6 +199,26 @@ impl GuardedWrite {
 
     pub fn safety_request_review(classification: u64, signal: Option<u8>, user_input: &str) -> Self {
         write(Method::PUT, format!("/safety-hub/request-review/{classification}"), Some(json!({ "signal": signal, "user_input": user_input })))
+    }
+
+    pub fn suspended_request_review(token: &str, classification: u64, signal: Option<u8>, user_input: &str) -> Self {
+        write(
+            Method::PUT,
+            format!("/safety-hub/suspended/request-review/{classification}"),
+            Some(json!({ "signal": signal, "user_input": user_input, "token": token })),
+        )
+    }
+
+    pub fn suspended_age_request(token: &str, method: &Value, vendor: &Value) -> Self {
+        write(Method::POST, "/safety-hub/suspended/request-verification/v2", Some(json!({ "token": token, "method": method, "vendor": vendor })))
+    }
+
+    pub fn suspended_age_check(token: &str, requested_at: i64) -> Self {
+        write(Method::POST, "/safety-hub/suspended/check-verification/v2", Some(json!({ "token": token, "requested_at": requested_at })))
+    }
+
+    pub fn suspended_manual_review(token: &str) -> Self {
+        write(Method::POST, "/age-verification/suspended/manual-review", Some(json!({ "token": token })))
     }
 
     pub fn delete_webauthn(credential: &str) -> Self {
@@ -319,6 +363,10 @@ impl GuardedWrite {
         write(Method::PUT, format!("/guilds/{guild}/members/@me"), None)
     }
 
+    pub fn join_nickname(guild: u64, nick: &str) -> Self {
+        write(Method::PATCH, format!("/guilds/{guild}/members/@me"), Some(super::members::nick_body(nick)))
+    }
+
     pub fn create_sticker(guild: u64, sticker: &super::form::StickerUpload) -> Self {
         GuardedWrite { form: Some(sticker.form()), ..write(Method::POST, format!("/guilds/{guild}/stickers"), None) }
     }
@@ -347,6 +395,14 @@ impl GuardedWrite {
         write(Method::POST, format!("/quests/{quest}/video-progress"), Some(json!({ "timestamp": timestamp })))
     }
 
+    pub fn partner_perk_claim(perk: u8) -> Self {
+        write(Method::POST, format!("/users/@me/partner-perks/{perk}"), Some(json!({})))
+    }
+
+    pub fn partner_perk_cancel(perk: u8) -> Self {
+        write(Method::DELETE, format!("/users/@me/partner-perks/{perk}"), None)
+    }
+
     pub fn accept_game_friend(user: u64, application: u64) -> Self {
         write(Method::PUT, format!("/users/@me/game-relationships/{user}/{application}"), Some(json!({ "type": 1 })))
     }
@@ -357,6 +413,14 @@ impl GuardedWrite {
 
     pub fn ring_call(channel: u64) -> Self {
         write(Method::POST, format!("/channels/{channel}/call/ring"), Some(json!({ "recipients": null })))
+    }
+
+    pub fn ring_call_user(channel: u64, user: u64) -> Self {
+        write(Method::POST, format!("/channels/{channel}/call/ring"), Some(json!({ "recipients": [user.to_string()], "analytics_location": "user_context_menu" })))
+    }
+
+    pub fn stop_ringing_user(channel: u64, user: u64) -> Self {
+        write(Method::POST, format!("/channels/{channel}/call/stop-ringing"), Some(json!({ "recipients": [user.to_string()] })))
     }
 
     pub fn batch_channel_update(guild: u64, body: Value) -> Self {
@@ -451,6 +515,7 @@ mod tests {
             GuardedWrite::remove_user_burst_reaction(1, 2, &crate::models::ReactionEmoji { id: None, name: Some("👍".into()), animated: false }, 3),
             GuardedWrite::change_username("name", None, "pw"),
             GuardedWrite::change_email("a@b.c", Some("tok"), "pw"),
+            GuardedWrite::date_of_birth("2000-01-31"),
             GuardedWrite::send_email_code(),
             GuardedWrite::verify_email_code("123456"),
             GuardedWrite::username_attempt("name"),
@@ -468,6 +533,7 @@ mod tests {
             GuardedWrite::put_onboarding(5, json!({ "default_channel_ids": ["6"] })),
             GuardedWrite::put_home_settings(5, json!({ "guild_id": "5" })),
             GuardedWrite::put_channel_overwrite(6, 5, json!({ "id": "5", "type": 0 })),
+            GuardedWrite { method: Method::POST, path: "/oauth2/authorize?client_id=9&scope=bot".into(), body: Some(json!({ "authorize": true, "guild_id": "5", "permissions": "0" })), form: None },
             GuardedWrite::change_call_region(5, "rotterdam"),
             GuardedWrite::automod_alert_action(5, 6, 7, 3),
             GuardedWrite::automod_clear_mention_raid(5),
@@ -484,6 +550,8 @@ mod tests {
             GuardedWrite::quest_enroll(8, 11),
             GuardedWrite::quest_claim(8, 10),
             GuardedWrite::ring_call(9),
+            GuardedWrite::ring_call_user(9, 2),
+            GuardedWrite::stop_ringing_user(9, 2),
             GuardedWrite::add_recipient(9, 2),
             GuardedWrite::disable_account("pw"),
             GuardedWrite::unban(5, 7),
@@ -491,6 +559,10 @@ mod tests {
             GuardedWrite::set_member_roles(5, 7, &[]),
             GuardedWrite::rename_webauthn("9", "Clé"),
             GuardedWrite::delete_webauthn("9"),
+            GuardedWrite::suspended_request_review("sut", 5, Some(1), "note"),
+            GuardedWrite::suspended_age_request("sut", &json!(3), &json!("K_ID")),
+            GuardedWrite::suspended_age_check("sut", 1700000000),
+            GuardedWrite::suspended_manual_review("sut"),
             GuardedWrite::delete_account("pw"),
             GuardedWrite::create_role(5, "new role"),
             GuardedWrite::prune(5, 7, &[6]),
@@ -498,6 +570,12 @@ mod tests {
             GuardedWrite::sku_purchase(7, true, 599, "eur"),
             GuardedWrite::quest_dismiss(8, 11),
             GuardedWrite::quest_video_progress(8, 0.),
+            GuardedWrite::partner_perk_claim(1),
+            GuardedWrite::partner_perk_cancel(1),
+            GuardedWrite::join_nickname(5, "Al"),
+            GuardedWrite::hub_email_send("a@b.edu", Some(5)),
+            GuardedWrite::hub_email_code("123456", Some(5), "a@b.edu"),
+            GuardedWrite::hub_waitlist("a@b.edu", "School"),
         ]
     }
 
@@ -512,6 +590,36 @@ mod tests {
 
     #[test]
     fn bodies_match_the_client() {
+        let review = GuardedWrite::suspended_request_review("sut", 5, Some(1), "note");
+        assert_eq!(
+            (review.method, review.path.as_str(), review.body),
+            (Method::PUT, "/safety-hub/suspended/request-review/5", Some(json!({ "signal": 1, "user_input": "note", "token": "sut" })))
+        );
+        let ask = GuardedWrite::suspended_age_request("sut", &json!(3), &json!("K_ID"));
+        assert_eq!(
+            (ask.method, ask.path.as_str(), ask.body),
+            (Method::POST, "/safety-hub/suspended/request-verification/v2", Some(json!({ "token": "sut", "method": 3, "vendor": "K_ID" })))
+        );
+        let check = GuardedWrite::suspended_age_check("sut", 1700000000);
+        assert_eq!(
+            (check.method, check.path.as_str(), check.body),
+            (Method::POST, "/safety-hub/suspended/check-verification/v2", Some(json!({ "token": "sut", "requested_at": 1700000000 })))
+        );
+        let manual = GuardedWrite::suspended_manual_review("sut");
+        assert_eq!((manual.method, manual.path.as_str(), manual.body), (Method::POST, "/age-verification/suspended/manual-review", Some(json!({ "token": "sut" }))));
+        let hub = GuardedWrite::hub_email_send("a@b.edu", None);
+        assert_eq!(
+            (hub.method, hub.path.as_str(), hub.body),
+            (Method::POST, "/guilds/automations/email-domain-lookup", Some(json!({ "email": "a@b.edu", "allow_multiple_guilds": true, "use_verification_code": true })))
+        );
+        assert_eq!(GuardedWrite::hub_email_send("a@b.edu", Some(5)).body.unwrap()["guild_id"], "5");
+        let code = GuardedWrite::hub_email_code("123456", Some(5), "a@b.edu");
+        assert_eq!(
+            (code.method, code.path.as_str(), code.body),
+            (Method::POST, "/guilds/automations/email-domain-lookup/verify-code", Some(json!({ "code": "123456", "guild_id": "5", "email": "a@b.edu" })))
+        );
+        let wait = GuardedWrite::hub_waitlist("a@b.edu", "School");
+        assert_eq!((wait.method, wait.path.as_str(), wait.body), (Method::POST, "/hub-waitlist/signup", Some(json!({ "email": "a@b.edu", "school": "School" }))));
         let pw = GuardedWrite::change_password("old", "new");
         assert_eq!((pw.method.clone(), pw.path.as_str()), (Method::PATCH, "/users/@me"));
         assert_eq!(pw.body, Some(json!({ "password": "old", "new_password": "new" })));
@@ -566,10 +674,19 @@ mod tests {
         );
         let ring = GuardedWrite::ring_call(9);
         assert_eq!((ring.method, ring.path.as_str(), ring.body), (Method::POST, "/channels/9/call/ring", Some(json!({ "recipients": null }))));
+        let one = GuardedWrite::ring_call_user(9, 2);
+        assert_eq!(
+            (one.method, one.path.as_str(), one.body),
+            (Method::POST, "/channels/9/call/ring", Some(json!({ "recipients": ["2"], "analytics_location": "user_context_menu" })))
+        );
+        let stop = GuardedWrite::stop_ringing_user(9, 2);
+        assert_eq!((stop.method, stop.path.as_str(), stop.body), (Method::POST, "/channels/9/call/stop-ringing", Some(json!({ "recipients": ["2"] }))));
         let game = GuardedWrite::accept_game_friend(3, 4);
         assert_eq!((game.method, game.path.as_str(), game.body), (Method::PUT, "/users/@me/game-relationships/3/4", Some(json!({ "type": 1 }))));
         let drop = GuardedWrite::remove_game_relationship(3, 4);
         assert_eq!((drop.method, drop.path.as_str(), drop.body), (Method::DELETE, "/users/@me/game-relationships/3/4", None));
+        let nick = GuardedWrite::join_nickname(5, " Al ");
+        assert_eq!((nick.method, nick.path.as_str(), nick.body), (Method::PATCH, "/guilds/5/members/@me", Some(json!({ "nick": "Al" }))));
         assert_eq!(GuardedWrite::quest_dismiss(8, 11).path, "/quests/8/dismissible-content/11/dismiss");
         assert_eq!(GuardedWrite::quest_video_progress(8, 2.5).body, Some(json!({ "timestamp": 2.5 })));
         let buy = GuardedWrite::sku_purchase(7, false, 120, "discord_orb");

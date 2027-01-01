@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::{Cell, RefCell};
 
 use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, img, prelude::*};
@@ -315,7 +316,7 @@ pub fn reveal_date(code: &str, starts_at: Option<i64>, day: u32) -> Option<Strin
     let long = phoenix_i18n::intl::month_name(code, local.month(), false);
     Some(if code.starts_with("en") {
         let dot = if short == long { "" } else { "." };
-        format!("{short}{dot} {}", local.day())
+        phoenix_i18n::month_day(code, &format!("{short}{dot}"), &local.day().to_string())
     } else {
         format!("{} {}", local.day(), phoenix_i18n::intl::month_name(code, local.month(), true))
     })
@@ -365,8 +366,10 @@ fn asset(u: &SharedString) -> AnyElement {
 }
 
 fn overlay_primary(id: SharedString, label: SharedString) -> gpui::Stateful<gpui::Div> {
+    let spoken = label.clone();
     div()
         .id(id)
+        .a11y_button(|| spoken)
         .w_full()
         .h(z(40.))
         .rounded(z(8.))
@@ -428,8 +431,9 @@ fn locked_tile(d: &DayOffer, hint: bool, starts_at: Option<i64>, block: usize) -
         .into_any_element()
 }
 
-fn door(d: &DayOffer, group: Option<SharedString>) -> gpui::Div {
+fn door(d: &DayOffer, group: Option<SharedString>) -> gpui::Stateful<gpui::Div> {
     door_fill(div())
+        .id("shop-day-door")
         .relative()
         .flex_1()
         .min_h_0()
@@ -562,6 +566,7 @@ fn offer_header<H: ShopHost>(daily: &Daily, cx: &mut Context<H>) -> AnyElement {
                     .id("shop-daily-help")
                     .flex()
                     .cursor_pointer()
+                    .a11y_button(|| phoenix_i18n::t!("a11y.help"))
                     .on_click(move |_, _, cx| cx.open_url(&url))
                     .child(gpui::svg().path(phoenix_theme::icons::path("info")).size(z(18.)).flex_none().text_color(tk(idx::ICON_OVERLAY_LIGHT))),
             )
@@ -582,6 +587,7 @@ fn offer_header<H: ShopHost>(daily: &Daily, cx: &mut Context<H>) -> AnyElement {
         .line_height(z(20.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(tk(idx::CONTROL_OVERLAY_SECONDARY_TEXT_DEFAULT))
+        .a11y_button(|| phoenix_i18n::t!("shop.daily_view_all"))
         .on_click(cx.listener(move |_, _, _, cx| {
             crate::page::open_collection(collection);
             cx.notify();
@@ -636,9 +642,48 @@ pub fn carousel<H: ShopHost>(app: &H, home: &Home, block: usize, daily: &Daily, 
 }
 
 #[cfg(test)]
+mod door_tests {
+    use super::{DOOR_BUMP, DayOffer, door};
+    use gpui::{Modifiers, div, point, prelude::*, px};
+    use phoenix_theme::z;
+
+    struct Tile;
+
+    impl gpui::Render for Tile {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let day = DayOffer { day: 1, large: false, locked: None, hint: None, idle: None, reveal: None };
+            div().flex().flex_col().pt(px(40.)).child(
+                div().id("tile").group("tile").flex().flex_col().w(px(100.)).h(px(100.)).child(door(&day, Some("tile".into())).debug_selector(|| "door".into())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn shop_door_lifts_when_its_tile_is_hovered(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Tile);
+        cx.run_until_parked();
+        let rest = cx.debug_bounds("door").unwrap().origin.y;
+        cx.simulate_mouse_move(point(px(50.), px(90.)), None, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(rest - cx.debug_bounds("door").unwrap().origin.y, z(DOOR_BUMP));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn reveal_date_follows_the_english_region() {
+        let at = |date: &str| chrono::DateTime::parse_from_rfc3339(date).ok().map(|d| d.timestamp());
+        let december = at("2026-12-01T12:00:00+00:00");
+        assert_eq!(reveal_date("en-US", december, 1).as_deref(), Some("Dec. 1"));
+        assert_eq!(reveal_date("en-GB", december, 1).as_deref(), Some("1 Dec."));
+        let may = at("2026-05-01T12:00:00+00:00");
+        assert_eq!(reveal_date("en-US", may, 1).as_deref(), Some("May 1"));
+        assert_eq!(reveal_date("en-GB", may, 1).as_deref(), Some("1 May"));
+    }
 
     fn offers() -> Value {
         json!({

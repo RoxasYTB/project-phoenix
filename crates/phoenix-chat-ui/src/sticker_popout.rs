@@ -10,7 +10,7 @@ use crate::emoji_popout::{
     local_source, parse_guild, skeleton, text,
 };
 use phoenix_backend::backend::Backend as _;
-use phoenix_backend::types::pickers::StickerData;
+use phoenix_backend::types::pickers::{StickerData, StickerPackData};
 use phoenix_media::StickerFormat;
 use phoenix_model::Id;
 use phoenix_theme::{c, generated::idx, tok, z};
@@ -151,20 +151,69 @@ pub fn pack_others(pack: &[StickerData], sticker: Id) -> Vec<StickerData> {
         .collect()
 }
 
-fn pack_kind(pack: u64, sticker: Id, cx: &App) -> Option<Kind> {
+#[derive(Debug, PartialEq)]
+enum PackLookup {
+    Listed(Kind),
+    Unlisted,
+}
+
+fn find_pack(packs: &[StickerPackData], pack: u64, sticker: Id) -> PackLookup {
+    match packs.iter().find(|p| p.id.0 == pack) {
+        Some(p) => PackLookup::Listed(Kind::Pack {
+            name: p.name.clone(),
+            premium: true,
+            others: pack_others(&p.stickers, sticker),
+        }),
+        None => PackLookup::Unlisted,
+    }
+}
+
+fn unlisted_pack(v: &serde_json::Value, sticker: Id) -> Kind {
+    let Some(name) = v.get("name").and_then(|n| n.as_str()) else {
+        return Kind::Unknown;
+    };
+    let stickers: Vec<StickerData> = v
+        .get("stickers")
+        .and_then(|s| s.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(parse_sticker)
+        .collect();
+    Kind::Pack {
+        name: name.to_owned().into(),
+        premium: false,
+        others: pack_others(&stickers, sticker),
+    }
+}
+
+fn pack_lookup(pack: u64, sticker: Id, cx: &App) -> Option<PackLookup> {
     let packs = cx
         .try_global::<phoenix_pickers_ui::state::Pickers>()?
         .stickers
         .packs
         .as_ref()?;
-    Some(match packs.iter().find(|p| p.id.0 == pack) {
-        Some(p) => Kind::Pack {
-            name: p.name.clone(),
-            premium: true,
-            others: pack_others(&p.stickers, sticker),
-        },
-        None => Kind::Unknown,
-    })
+    Some(find_pack(packs, pack, sticker))
+}
+
+fn resolve_pack<H: PopoutHost>(app: &mut H, key: &SharedString, pack: u64, sticker: Id, found: PackLookup, cx: &mut Context<H>) {
+    match found {
+        PackLookup::Listed(kind) => {
+            set(key, |o| o.kind = kind);
+            cx.notify();
+        }
+        PackLookup::Unlisted => {
+            let fut = app.backend().sticker_pack_json(Id(pack));
+            let key = key.clone();
+            cx.spawn(async move |this, cx| {
+                let v = fut.await.unwrap_or_default();
+                let _ = this.update(cx, |_, cx| {
+                    set(&key, |o| o.kind = unlisted_pack(&v, sticker));
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
 }
 
 fn guild_kind<H: PopoutHost>(app: &H, s: &StickerData) -> (Kind, bool) {
@@ -233,16 +282,11 @@ pub fn toggle<H: PopoutHost>(
             };
             if let Some(pack) = info.pack {
                 a.load_sticker_packs(cx);
-                let kind = pack_kind(pack, info.data.id, cx);
-                set(&key, |o| {
-                    o.sticker = info.data.clone();
-                    if let Some(k) = kind {
-                        o.kind = k;
-                    }
-                });
+                set(&key, |o| o.sticker = info.data.clone());
                 cx.notify();
-                if OPEN.with_borrow(|o| o.as_ref().is_some_and(|o| o.kind == Kind::Loading)) {
-                    wait_packs(key.clone(), pack, info.data.id, cx);
+                match pack_lookup(pack, info.data.id, cx) {
+                    Some(found) => resolve_pack(a, &key, pack, info.data.id, found, cx),
+                    None => wait_packs(key.clone(), pack, info.data.id, cx),
                 }
                 return;
             }
@@ -267,15 +311,14 @@ fn wait_packs<H: PopoutHost>(key: SharedString, pack: u64, sticker: Id, cx: &mut
                 .timer(std::time::Duration::from_millis(100))
                 .await;
             let done = this
-                .update(cx, |_, cx| {
+                .update(cx, |a, cx| {
                     if !is_open(&key) {
                         return true;
                     }
-                    let Some(kind) = pack_kind(pack, sticker, cx) else {
+                    let Some(found) = pack_lookup(pack, sticker, cx) else {
                         return false;
                     };
-                    set(&key, |o| o.kind = kind);
-                    cx.notify();
+                    resolve_pack(a, &key, pack, sticker, found, cx);
                     true
                 })
                 .unwrap_or(true);
@@ -369,7 +412,7 @@ fn pack_body<H: PopoutHost>(
         phoenix_i18n::t!("sticker.popout.pack_gone")
     };
     let e = entity.clone();
-    container()
+    container("picker.stickers")
         .child(
             div()
                 .p(z(16.))
@@ -430,6 +473,7 @@ fn more_stickers<H: PopoutHost>(entity: &Entity<H>, o: &Open, g: &SourceGuild) -
         .child(
             div()
                 .id("sticker-pop-more")
+                .map(|d| phoenix_ui_kit::a11y::expander(d, expanded, || phoenix_i18n::t!("sticker.popout.more")))
                 .mt(z(8.))
                 .flex()
                 .items_center()
@@ -476,6 +520,7 @@ fn more_stickers<H: PopoutHost>(entity: &Entity<H>, o: &Open, g: &SourceGuild) -
                         let dim = hovered.is_some_and(|h| h != sid);
                         div()
                             .id(ElementId::Name(format!("sticker-pop-other-{sid}").into()))
+                            .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Image, || x.name.clone()))
                             .mx(z(2.))
                             .my(z(4.))
                             .size(z(32.))
@@ -522,7 +567,7 @@ fn guild_body<H: PopoutHost>(
         link,
         cta_button(entity, kind, source.map(|g| g.id)),
     );
-    let mut card = container().child(top);
+    let mut card = container("picker.stickers").child(top);
     if let Some(g) = source {
         let title = if joined {
             phoenix_i18n::t!("sticker.popout.from")
@@ -547,8 +592,8 @@ fn body<H: PopoutHost>(entity: &Entity<H>, o: &Open) -> AnyElement {
         | Kind::Guild {
             guild_loaded: false,
             ..
-        } => container().child(skeleton()).into_any_element(),
-        Kind::Unknown => container()
+        } => container("picker.stickers").child(skeleton()).into_any_element(),
+        Kind::Unknown => container("picker.stickers")
             .child(asset_section(
                 graphic(&o.sticker, 48.),
                 o.sticker.name.clone(),
@@ -594,6 +639,7 @@ pub fn wrap<H: PopoutHost>(
         .id(ElementId::Name(format!("msg-sticker-{key}").into()))
         .relative()
         .cursor_pointer()
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || tip_name.clone()))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             let (k, n) = (key.clone(), name.clone());
@@ -660,6 +706,16 @@ mod tests {
         assert_eq!(i.data.guild, None);
         let g = serde_json::json!({"id": "42", "name": "Club", "features": ["DISCOVERABLE"], "stickers": [{"id": "1", "name": "a", "format_type": 1}]});
         assert_eq!(parse_guild(&g).unwrap().stickers.len(), 1);
+    }
+
+    #[test]
+    fn a_pack_outside_the_nitro_list_is_fetched_and_shown_without_the_button() {
+        assert_eq!(find_pack(&[], 5, Id(2)), PackLookup::Unlisted);
+        let v = serde_json::json!({"id": "5", "name": "Old Pack", "stickers": [{"id": "1", "name": "a"}, {"id": "2", "name": "b"}]});
+        let Kind::Pack { name, premium, others } = unlisted_pack(&v, Id(2)) else { panic!("no pack card") };
+        assert_eq!((name.as_ref(), premium), ("Old Pack", false));
+        assert_eq!(others.iter().map(|s| s.id.0).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(unlisted_pack(&serde_json::Value::Null, Id(2)), Kind::Unknown);
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub mod gift_nitro;
 pub mod guild_notify;
 pub mod guild_tag;
 pub mod host;
+pub mod hub_join;
 pub mod ignore;
 pub mod leave_link;
 pub mod member;

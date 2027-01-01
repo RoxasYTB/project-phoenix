@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
@@ -95,12 +96,12 @@ pub fn iso(at: i64) -> String {
 }
 
 pub fn day_month(d: NaiveDate) -> String {
-    let month = phoenix_i18n::t!(&format!("month.{}", d.month()));
-    if phoenix_i18n::locale() == "en" {
-        format!("{month} {}", d.day())
-    } else {
-        format!("{} {month}", d.day())
-    }
+    day_month_in(phoenix_i18n::locale(), d)
+}
+
+fn day_month_in(code: &str, d: NaiveDate) -> String {
+    let month = phoenix_i18n::t_in(code, &format!("month.{}", d.month()), &[]);
+    phoenix_i18n::month_day(code, &month, &d.day().to_string())
 }
 
 pub fn bar_text(at: i64) -> SharedString {
@@ -170,7 +171,7 @@ pub fn shift_month(d: NaiveDate, by: i32) -> NaiveDate {
 }
 
 pub fn week_starts_sunday() -> bool {
-    phoenix_i18n::locale() == "en"
+    phoenix_i18n::week_starts_sunday(phoenix_i18n::locale())
 }
 
 pub fn month_grid(month: NaiveDate, sunday: bool) -> Vec<Vec<NaiveDate>> {
@@ -210,8 +211,10 @@ pub fn with_day(at: i64, day: NaiveDate) -> i64 {
 }
 
 pub fn date_field(id: &'static str, value: SharedString) -> gpui::Stateful<gpui::Div> {
+    let spoken = value.clone();
     div()
         .id(id)
+        .a11y_button(|| spoken)
         .h(z(40.))
         .px(z(12.))
         .py(z(8.))
@@ -250,6 +253,7 @@ pub fn time_list<H: 'static>(
 ) -> AnyElement {
     let mut col = div()
         .id("sched-list")
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::ListBox, || phoenix_i18n::t!("sched.time")))
         .track_scroll(scroll)
         .absolute()
         .top(z(8.))
@@ -281,6 +285,7 @@ pub fn time_list<H: 'static>(
                 } else {
                     idx::TEXT_DEFAULT
                 })))
+                .map(|d| phoenix_ui_kit::a11y::option(d, sel, || text.clone()))
                 .when(sel, |d| d.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))))
                 .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -320,6 +325,11 @@ fn nav_button<H: 'static>(
     };
     div()
         .id(id)
+        .map(|d| {
+            phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || {
+                if next { phoenix_i18n::t!("a11y.next_month") } else { phoenix_i18n::t!("a11y.prev_month") }
+            })
+        })
         .absolute()
         .top(z(20.))
         .when(next, |d| d.right(z(20.)))
@@ -415,6 +425,8 @@ pub fn calendar_view<H: 'static>(
                                 pick(CalPick::Day(day));
                                 cx.notify();
                             }))
+                            .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::medium_date(day).into()))
+                            .when(phoenix_ui_kit::a11y::on(), |d| d.aria_selected(sel))
                     })
                     .child(SharedString::from(d.day().to_string()))
                     .when(sel, |d| {
@@ -491,6 +503,13 @@ pub fn create_call(channel: Id, at: i64, message: &phoenix_api::rest::CreateMess
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_day_follows_the_english_region() {
+        let d = NaiveDate::from_ymd_opt(2026, 11, 5).unwrap();
+        assert_eq!(day_month_in("en-US", d).to_lowercase(), "november 5");
+        assert_eq!(day_month_in("en-GB", d).to_lowercase(), "5 november");
+    }
 
     fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(y, mo, d, h, mi, 0).single().unwrap()

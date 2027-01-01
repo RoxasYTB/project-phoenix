@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::{collections::HashSet, rc::Rc};
 
 use gpui::{
@@ -606,6 +607,7 @@ fn progress<H: Host>(c: &Ctx, cur: usize, cx: &mut Context<H>) -> AnyElement {
         if clickable {
             item = item
                 .cursor_pointer()
+                .a11y_button(|| phoenix_i18n::t!("a11y.step", n = i + 1))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     set_step(guild, i);
                     cx.notify();
@@ -616,8 +618,9 @@ fn progress<H: Host>(c: &Ctx, cur: usize, cx: &mut Context<H>) -> AnyElement {
     bar.into_any_element()
 }
 
-fn link(s: SharedString) -> gpui::Div {
+fn link(id: &'static str, s: SharedString) -> gpui::Stateful<gpui::Div> {
     text(14., 18., FontWeight::MEDIUM, idx::TEXT_LINK, s)
+        .id(id)
         .cursor_pointer()
         .hover(|s| s.underline())
 }
@@ -632,6 +635,7 @@ fn body_sm(s: SharedString) -> gpui::Div {
 
 fn unlock_button(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
     button_sm(id, SharedString::default(), BtnKind::Secondary)
+        .a11y_button(|| phoenix_i18n::t!("gs2.obw.unlock"))
         .gap(z(4.))
         .child(icon("lock", 16., idx::CONTROL_SECONDARY_TEXT_DEFAULT))
         .child(phoenix_i18n::t!("gs2.obw.unlock"))
@@ -663,6 +667,7 @@ fn channel_row<H: Host>(
     } else {
         unlock_button(SharedString::from(format!("obw-unlock-{}", ch.id))).into_any_element()
     };
+    let (spoken, spoken_on): (SharedString, bool) = (ch.name.clone().into(), public);
     div()
         .id(SharedString::from(format!("obw-ch-{}", ch.id)))
         .w_full()
@@ -677,6 +682,7 @@ fn channel_row<H: Host>(
         .justify_between()
         .cursor_pointer()
         .hover(|s| s.bg(t(idx::BACKGROUND_MOD_NORMAL)))
+        .a11y_toggle(gpui::Role::CheckBox, spoken_on, || spoken.clone())
         .on_click(cx.listener(move |_, _, _, cx| {
             if public {
                 toggle_default(guild, id.clone());
@@ -744,6 +750,7 @@ fn browser<H: Host>(c: &Ctx, cx: &mut Context<H>) -> gpui::Div {
                 let ctl = div()
                     .id(SharedString::from(format!("obw-cat-{}", k.id)))
                     .cursor_pointer()
+                    .a11y_toggle(gpui::Role::CheckBox, on, || k.name.clone().into())
                     .on_click(cx.listener(move |_, _, _, cx| {
                         toggle_default(guild, kid.clone());
                         cx.notify();
@@ -944,6 +951,7 @@ fn defaults_step<H: Host>(c: &Ctx, cx: &mut Context<H>) -> AnyElement {
                 .top(z(8.))
                 .right(z(8.))
                 .cursor_pointer()
+                .a11y_button(|| phoenix_i18n::t!("a11y.expand"))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     crate::set_flag(guild, "obw-collapse-defaults", !collapsed);
                     cx.notify();
@@ -964,7 +972,7 @@ fn defaults_step<H: Host>(c: &Ctx, cx: &mut Context<H>) -> AnyElement {
             div()
                 .mt(z(8.))
                 .mb(z(16.))
-                .child(link(phoenix_i18n::t!(if c.advanced {
+                .child(link("obw-mode-channels", phoenix_i18n::t!(if c.advanced {
                     "gs2.obw.to_regular"
                 } else {
                     "gs2.obw.to_advanced"
@@ -1027,6 +1035,7 @@ fn prompt_list<H: Host>(c: &Ctx, prejoin: bool, cx: &mut Context<H>) -> gpui::Di
             .items_center()
             .justify_center()
             .cursor_pointer()
+            .a11y_button(|| phoenix_i18n::t!("common.add"))
             .on_click(cx.listener(move |_, _, _, cx| {
                 let id = format!(
                     "{}",
@@ -1093,6 +1102,7 @@ fn prompt_card<H: Host>(
                 .flex_col()
                 .justify_center()
                 .cursor_pointer()
+                .a11y_button(|| phoenix_i18n::t!("a11y.option", n = j + 1))
                 .on_click({
                     let pp = p.clone();
                     cx.listener(move |_, _, _, cx| {
@@ -1149,6 +1159,7 @@ fn prompt_card<H: Host>(
     options = options.child(
         div()
             .id(SharedString::from(format!("obw-add-ans-{}", p.id)))
+            .a11y_button(|| phoenix_i18n::t!("common.add"))
             .on_click({
                 let pp = p.clone();
                 cx.listener(move |_, _, _, cx| {
@@ -1290,6 +1301,7 @@ fn prompt_card<H: Host>(
                         .invisible()
                         .group_hover("obw-card", |s| s.visible())
                         .cursor_pointer()
+                        .a11y_button(|| phoenix_i18n::t!("common.delete"))
                         .on_click(cx.listener(move |_, _, _, cx| {
                             let id = pid3.clone();
                             edit(guild, move |d| d.prompts.retain(|x| x.id != id));
@@ -1387,6 +1399,7 @@ fn questions_step<H: Host>(c: &Ctx, cx: &mut Context<H>) -> AnyElement {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
+                                .a11y_button(|| phoenix_i18n::t!("a11y.expand"))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     crate::set_flag(guild, "obw-coverage", !open);
                                     cx.notify();
@@ -1448,11 +1461,11 @@ fn questions_step<H: Host>(c: &Ctx, cx: &mut Context<H>) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(z(8.))
-                .child(link(phoenix_i18n::t!("gs2.obw.examples")))
+                .child(link("obw-examples", phoenix_i18n::t!("gs2.obw.examples")))
                 .child(dot())
-                .child(link(phoenix_i18n::t!("gs2.obw.preview")))
+                .child(link("obw-preview", phoenix_i18n::t!("gs2.obw.preview")))
                 .child(dot())
-                .child(link(phoenix_i18n::t!(if c.advanced {
+                .child(link("obw-mode-footer", phoenix_i18n::t!(if c.advanced {
                     "gs2.obw.to_regular"
                 } else {
                     "gs2.obw.to_advanced"
@@ -1514,8 +1527,10 @@ fn emoji_disc(child: AnyElement) -> gpui::Div {
 }
 
 fn dashed_add(id: &'static str, label: SharedString) -> gpui::Stateful<gpui::Div> {
+    let spoken = label.clone();
     div()
         .id(id)
+        .a11y_button(|| spoken)
         .mt(z(12.))
         .w_full()
         .p(z(16.))
@@ -1678,6 +1693,7 @@ fn home_step<H: Host>(c: &Ctx, cx: &mut Context<H>) -> AnyElement {
                 .rounded(z(12.))
                 .bg(t(idx::BACKGROUND_BASE_LOWER))
                 .cursor_pointer()
+                .a11y_button(|| phoenix_i18n::t!("common.edit"))
                 .on_click(open_welcome)
                 .child(text(
                     14.,
@@ -1846,7 +1862,7 @@ fn home_step<H: Host>(c: &Ctx, cx: &mut Context<H>) -> AnyElement {
             )
             .when_some(edit, |d, (i, _)| {
                 d.child(
-                    button_sm(("obw-task-edit", i), SharedString::default(), BtnKind::Primary)
+                    button_sm(("obw-task-edit", i), SharedString::default(), BtnKind::Primary).a11y_button(|| phoenix_i18n::t!("common.edit"))
                         .min_w(z(32.))
                         .w(z(32.))
                         .px(z(0.))
@@ -2135,6 +2151,7 @@ fn banner_section<H: Host>(guild: Id, enabled: bool, cx: &mut Context<H>) -> gpu
             .tooltip(phoenix_ui_kit::tooltip::tip(phoenix_i18n::t!("gs2.obw.learn_more")))
             .child(icon("boost", 12., idx::INTERACTIVE_TEXT_DEFAULT))
             .child(text(14., 18., FontWeight::MEDIUM, idx::TEXT_SUBTLE, phoenix_i18n::t!("gs2.obw.level2")))
+            .a11y_button(|| phoenix_i18n::t!("gs2.obw.learn_more"))
             .on_click(cx.listener(move |_, _, _, cx| {
                 crate::guide_editors::open_boost_upsell(guild);
                 cx.notify();
@@ -2219,6 +2236,7 @@ fn pill<H: Host>(
     v: bool,
     cx: &mut Context<H>,
 ) -> gpui::Stateful<gpui::Div> {
+    let spoken = label.clone();
     div()
         .id(id)
         .flex_1()
@@ -2232,6 +2250,7 @@ fn pill<H: Host>(
         .items_center()
         .justify_center()
         .cursor_pointer()
+        .a11y_selected(gpui::Role::Tab, on, || spoken.clone())
         .on_click(cx.listener(move |_, _, _, cx| {
             crate::set_flag(guild, "obw-preview-member", v);
             cx.notify();
@@ -2300,6 +2319,7 @@ fn review_row<H: Host>(
         button_sm(id, phoenix_i18n::t!("gs2.edit"), BtnKind::Secondary)
     } else {
         button_sm(id, SharedString::default(), BtnKind::Secondary)
+            .a11y_button(|| phoenix_i18n::t!("gs2.obw.set_up"))
             .gap(z(4.))
             .child(phoenix_i18n::t!("gs2.obw.set_up"))
             .child(icon(
@@ -2568,14 +2588,14 @@ fn enabled_review<H: Host>(c: &Ctx, rows: gpui::Div, cx: &mut Context<H>) -> Any
             div()
                 .flex()
                 .items_center()
-                .child(link(phoenix_i18n::t!("gs2.obw.examples")).id("obw-on-ex").on_click(|_, _, cx| cx.open_url(EXAMPLES_URL)))
+                .child(link("obw-on-ex", phoenix_i18n::t!("gs2.obw.examples")).a11y_named(gpui::Role::Link, || phoenix_i18n::t!("gs2.obw.examples")).on_click(|_, _, cx| cx.open_url(EXAMPLES_URL)))
                 .child(div().mx(z(8.)).child(dot()))
-                .child(link(phoenix_i18n::t!("gs2.obw.preview")).id("obw-on-pv").on_click(cx.listener(move |a, _, _, cx| {
+                .child(link("obw-on-pv", phoenix_i18n::t!("gs2.obw.preview")).a11y_named(gpui::Role::Link, || phoenix_i18n::t!("gs2.obw.preview")).on_click(cx.listener(move |a, _, _, cx| {
                     a.close_modal(cx);
                     a.open_onboarding_preview(guild, data.clone(), cx);
                 })))
                 .child(div().mx(z(8.)).child(dot()))
-                .child(link(phoenix_i18n::t!(if advanced { "gs2.obw.to_regular" } else { "gs2.obw.to_advanced" }))),
+                .child(link("obw-mode-bottom", phoenix_i18n::t!(if advanced { "gs2.obw.to_regular" } else { "gs2.obw.to_advanced" }))),
         )
         .child(
             div()
@@ -2616,7 +2636,7 @@ fn enabled_review<H: Host>(c: &Ctx, rows: gpui::Div, cx: &mut Context<H>) -> Any
                                 .child(text(16., 20., FontWeight::MEDIUM, idx::TEXT_STRONG, phoenix_i18n::t!("gs2.obw.on_switch")))
                                 .child(text(14., 18., FontWeight::NORMAL, idx::TEXT_MUTED, phoenix_i18n::t!("gs2.obw.on_switch_desc"))),
                         )
-                        .child(phoenix_ui_kit::controls::switch("obw-on-switch", true).on_click(cx.listener(move |a, _, _, cx| {
+                        .child(phoenix_ui_kit::controls::switch("obw-on-switch", true).a11y_toggle(gpui::Role::Switch, true, || phoenix_i18n::t!("gs2.obw.on_switch")).on_click(cx.listener(move |a, _, _, cx| {
                             for w in toggle_writes(guild.0, true, &home, false) {
                                 a.blocked_write(w, cx);
                             }
@@ -2683,7 +2703,8 @@ fn arrow_button(
         16.,
         fg,
     );
-    let b = button_sm(id, SharedString::default(), kind).gap(z(4.));
+    let spoken = label.clone();
+    let b = button_sm(id, SharedString::default(), kind).a11y_button(|| spoken).gap(z(4.));
     let b = if left {
         b.child(ic).child(label)
     } else {

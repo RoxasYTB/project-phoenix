@@ -19,7 +19,7 @@ use x11rb::{
     connection::Connection,
     cookie::{Cookie, VoidCookie},
     errors::ConnectionError,
-    properties::{WmHints, WmSizeHints},
+    properties::{WmHints, WmSizeHints, WmSizeHintsSpecification},
     protocol::{
         sync,
         xinput::{self, ConnectionExt as _},
@@ -227,6 +227,17 @@ fn find_visuals(xcb: &XCBConnection, screen_index: usize) -> VisualSet {
     set
 }
 
+#[derive(Debug)]
+struct SoftwareAlphaVisual;
+
+impl Display for SoftwareAlphaVisual {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("software rendering cannot present to a transparent visual")
+    }
+}
+
+impl std::error::Error for SoftwareAlphaVisual {}
+
 #[derive(Debug, Clone, Copy)]
 struct RawWindow {
     connection: *mut c_void,
@@ -256,6 +267,16 @@ pub struct Callbacks {
     button_layout_changed: Option<Box<dyn FnMut()>>,
 }
 
+// PHOENIX PATCH (hide window)
+#[derive(Clone, Copy)]
+struct Withdrawn {
+    x: i32,
+    y: i32,
+    fullscreen: bool,
+    maximized_vertical: bool,
+    maximized_horizontal: bool,
+}
+
 pub struct X11WindowState {
     parent: Option<X11WindowStatePtr>,
     children: FxHashSet<xproto::Window>,
@@ -279,12 +300,16 @@ pub struct X11WindowState {
     maximized_vertical: bool,
     maximized_horizontal: bool,
     hidden: bool,
+    // PHOENIX PATCH (hide window)
+    withdrawn: Option<Withdrawn>,
+    unmaximized: Option<(i32, i32, u32, u32)>,
     active: bool,
     /// Owned by the client's `WindowRef`, which combines the mapped state with
     /// `VisibilityNotify`; this is the last value it reported.
     visibility: WindowVisibility,
     hovered: bool,
     force_render_after_recovery: bool,
+    presentation_failed: bool,
     fullscreen: bool,
     client_side_decorations_supported: bool,
     decorations: WindowDecorations,
@@ -462,7 +487,7 @@ impl X11WindowState {
         executor: ForegroundExecutor,
         gpu_context: gpui_wgpu::GpuContext,
         compositor_gpu: Option<CompositorGpuHint>,
-        params: WindowParams,
+        params: &WindowParams,
         xcb: &Rc<XCBConnection>,
         client_side_decorations_supported: bool,
         x_main_screen_index: usize,
@@ -473,6 +498,7 @@ impl X11WindowState {
         parent_window: Option<X11WindowStatePtr>,
         supports_xinput_gestures: bool,
         is_bgr: bool,
+        opaque_visual: bool,
     ) -> anyhow::Result<Self> {
         // Native popups are not implemented on X11 yet. Rejecting lets callers fall back to
         // gpui's in-window popovers.
@@ -487,6 +513,7 @@ impl X11WindowState {
         let visual_set = find_visuals(xcb, x_screen_index);
 
         let visual = match visual_set.transparent {
+            _ if opaque_visual => visual_set.inherit,
             Some(visual) => visual,
             None => {
                 log::warn!("Unable to find a transparent visual",);
@@ -588,8 +615,8 @@ impl X11WindowState {
                     xcb.configure_window(x_window, &xproto::ConfigureWindowAux::new().x(x).y(y)),
                 )?;
             }
-            if let Some(titlebar) = params.titlebar
-                && let Some(title) = titlebar.title
+            if let Some(titlebar) = &params.titlebar
+                && let Some(title) = &titlebar.title
             {
                 check_reply(
                     || "X11 ChangeProperty8 on WM_NAME failed.",
@@ -779,6 +806,14 @@ impl X11WindowState {
                 WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
             };
 
+            if !opaque_visual && visual.depth == 32
+                && renderer
+                    .gpu_specs()
+                    .is_some_and(|gpu| gpu.is_software_emulated)
+            {
+                return Err(SoftwareAlphaVisual.into());
+            }
+
             renderer.set_subpixel_layout(is_bgr);
 
             // Set max window size hints based on the GPU's maximum texture dimension.
@@ -800,7 +835,7 @@ impl X11WindowState {
                 size_hints.set_normal_hints(xcb, x_window),
             )?;
 
-            if let Some(image) = params.icon {
+            if let Some(image) = &params.icon {
                 // https://specifications.freedesktop.org/wm-spec/1.4/ar01s05.html#id-1.6.13
                 let property_size = 2 + (image.width() * image.height()) as usize;
                 let mut property_data: Vec<u32> = Vec::with_capacity(property_size);
@@ -844,9 +879,12 @@ impl X11WindowState {
                 visibility: WindowVisibility::Hidden,
                 hovered: false,
                 force_render_after_recovery: false,
+                presentation_failed: false,
                 fullscreen: false,
                 maximized_vertical: false,
                 maximized_horizontal: false,
+                withdrawn: None,
+                unmaximized: None,
                 hidden: false,
                 appearance,
                 handle,
@@ -936,14 +974,14 @@ impl X11Window {
         supports_xinput_gestures: bool,
         is_bgr: bool,
     ) -> anyhow::Result<Self> {
-        let ptr = X11WindowStatePtr {
-            state: Rc::new(RefCell::new(X11WindowState::new(
+        let create_state = |opaque_visual| {
+            X11WindowState::new(
                 handle,
-                client,
-                executor,
-                gpu_context,
+                client.clone(),
+                executor.clone(),
+                gpu_context.clone(),
                 compositor_gpu,
-                params,
+                &params,
                 xcb,
                 client_side_decorations_supported,
                 x_main_screen_index,
@@ -951,10 +989,21 @@ impl X11Window {
                 atoms,
                 scale_factor,
                 appearance,
-                parent_window,
+                parent_window.clone(),
                 supports_xinput_gestures,
                 is_bgr,
-            )?)),
+                opaque_visual,
+            )
+        };
+        let state = match create_state(false) {
+            Err(error) if error.is::<SoftwareAlphaVisual>() => {
+                log::info!("x11: {error}, using the root visual");
+                create_state(true)
+            }
+            result => result,
+        }?;
+        let ptr = X11WindowStatePtr {
+            state: Rc::new(RefCell::new(state)),
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
             xcb: xcb.clone(),
             x_window,
@@ -988,6 +1037,119 @@ impl X11Window {
                 xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
                 message,
             ),
+        )?;
+        xcb_flush(&self.0.xcb);
+        Ok(())
+    }
+
+    // PHOENIX PATCH (hide window): ICCCM 4.1.4, unmap and tell the root window.
+    fn withdraw(&self) -> anyhow::Result<()> {
+        let root = {
+            let state = self.0.state.borrow();
+            if state.withdrawn.is_some() {
+                return Ok(());
+            }
+            state.x_root_window
+        };
+        let origin = get_reply(
+            || "X11 TranslateCoordinates failed.",
+            self.0.xcb.translate_coordinates(self.0.x_window, root, 0, 0),
+        )?;
+        {
+            let mut state = self.0.state.borrow_mut();
+            state.withdrawn = Some(Withdrawn {
+                x: origin.dst_x.into(),
+                y: origin.dst_y.into(),
+                fullscreen: state.fullscreen,
+                maximized_vertical: state.maximized_vertical,
+                maximized_horizontal: state.maximized_horizontal,
+            });
+        }
+        check_reply(
+            || "X11 UnmapWindow failed.",
+            self.0.xcb.unmap_window(self.0.x_window),
+        )?;
+        let message = xproto::UnmapNotifyEvent {
+            response_type: xproto::UNMAP_NOTIFY_EVENT,
+            sequence: 0,
+            event: root,
+            window: self.0.x_window,
+            from_configure: false,
+        };
+        check_reply(
+            || "X11 SendEvent to withdraw a window failed.",
+            self.0.xcb.send_event(
+                false,
+                root,
+                xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
+                message,
+            ),
+        )?;
+        xcb_flush(&self.0.xcb);
+        Ok(())
+    }
+
+    fn restore_withdrawn(&self) -> anyhow::Result<()> {
+        let (mut withdrawn, atoms, unmaximized) = {
+            let mut state = self.0.state.borrow_mut();
+            let Some(withdrawn) = state.withdrawn.take() else {
+                return Ok(());
+            };
+            (withdrawn, state.atoms, state.unmaximized)
+        };
+        let enlarged = withdrawn.fullscreen
+            || withdrawn.maximized_vertical
+            || withdrawn.maximized_horizontal;
+        if let Some((x, y, width, height)) = unmaximized.filter(|_| enlarged) {
+            (withdrawn.x, withdrawn.y) = (x, y);
+            check_reply(
+                || "X11 ConfigureWindow restoring the unmaximized geometry failed.",
+                self.0.xcb.configure_window(
+                    self.0.x_window,
+                    &xproto::ConfigureWindowAux::new()
+                        .x(x)
+                        .y(y)
+                        .width(width)
+                        .height(height),
+                ),
+            )?;
+        }
+        let mut states = Vec::new();
+        if withdrawn.fullscreen {
+            states.push(atoms._NET_WM_STATE_FULLSCREEN);
+        }
+        if withdrawn.maximized_vertical {
+            states.push(atoms._NET_WM_STATE_MAXIMIZED_VERT);
+        }
+        if withdrawn.maximized_horizontal {
+            states.push(atoms._NET_WM_STATE_MAXIMIZED_HORZ);
+        }
+        check_reply(
+            || "X11 ChangeProperty32 restoring _NET_WM_STATE failed.",
+            self.0.xcb.change_property32(
+                xproto::PropMode::REPLACE,
+                self.0.x_window,
+                atoms._NET_WM_STATE,
+                xproto::AtomEnum::ATOM,
+                &states,
+            ),
+        )?;
+        let mut hints = WmSizeHints::get_normal_hints(self.0.xcb.as_ref(), self.0.x_window)?
+            .reply()?
+            .unwrap_or_default();
+        hints.position = Some((
+            WmSizeHintsSpecification::UserSpecified,
+            withdrawn.x,
+            withdrawn.y,
+        ));
+        hints.win_gravity = Some(xproto::Gravity::STATIC);
+        check_reply(
+            || "X11 change of WM_SIZE_HINTS failed.",
+            hints.set_normal_hints(self.0.xcb.as_ref(), self.0.x_window),
+        )?;
+        check_reply(
+            || "X11 MapWindow failed.",
+            self.0.xcb.map_window(self.0.x_window),
         )?;
         xcb_flush(&self.0.xcb);
         Ok(())
@@ -1141,6 +1303,14 @@ impl X11WindowStatePtr {
             }
         }
 
+        // PHOENIX PATCH (hide window): the window manager drops these states from a
+        // withdrawn window, which has to come back with them.
+        if let Some(withdrawn) = state.withdrawn {
+            state.fullscreen = withdrawn.fullscreen;
+            state.maximized_vertical = withdrawn.maximized_vertical;
+            state.maximized_horizontal = withdrawn.maximized_horizontal;
+        }
+
         // The urgency hint has no withdrawal signal of its own; ICCCM leaves that to
         // the client, and focus is the conventional means for the user to zero it.
         if state.active && !was_active {
@@ -1290,7 +1460,52 @@ impl X11WindowStatePtr {
         bounds.map(|b| b.scale(scale_factor))
     }
 
+    // PHOENIX PATCH (hide window): a window hidden while maximized needs the geometry
+    // to give back to the window manager for a later unmaximize.
+    fn remember_unmaximized(&self, width: i32, height: i32) -> anyhow::Result<()> {
+        let (root, atoms) = {
+            let state = self.state.borrow();
+            if state.withdrawn.is_some() {
+                return Ok(());
+            }
+            (state.x_root_window, state.atoms)
+        };
+        let reply = get_reply(
+            || "X11 GetProperty for _NET_WM_STATE failed.",
+            self.xcb.get_property(
+                false,
+                self.x_window,
+                atoms._NET_WM_STATE,
+                xproto::AtomEnum::ATOM,
+                0,
+                u32::MAX,
+            ),
+        )?;
+        let enlarged = reply.value32().is_some_and(|mut states| {
+            states.any(|atom| {
+                atom == atoms._NET_WM_STATE_FULLSCREEN
+                    || atom == atoms._NET_WM_STATE_MAXIMIZED_VERT
+                    || atom == atoms._NET_WM_STATE_MAXIMIZED_HORZ
+            })
+        });
+        if !enlarged {
+            let origin = get_reply(
+                || "X11 TranslateCoordinates failed.",
+                self.xcb.translate_coordinates(self.x_window, root, 0, 0),
+            )?;
+            self.state.borrow_mut().unmaximized = Some((
+                origin.dst_x.into(),
+                origin.dst_y.into(),
+                width.max(1) as u32,
+                height.max(1) as u32,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn set_bounds(&self, bounds: Bounds<i32>) -> anyhow::Result<()> {
+        self.remember_unmaximized(bounds.size.width, bounds.size.height)
+            .log_err();
         let (is_resize, content_size, scale_factor) = {
             let mut state = self.state.borrow_mut();
             let bounds = bounds.map(|f| px(f as f32 / state.scale_factor));
@@ -1671,6 +1886,19 @@ impl PlatformWindow for X11Window {
         .log_err();
     }
 
+    // PHOENIX PATCH (hide window)
+    fn can_hide(&self) -> bool {
+        true
+    }
+
+    fn hide(&self) {
+        self.withdraw().log_err();
+    }
+
+    fn show(&self) {
+        self.restore_withdrawn().log_err();
+    }
+
     fn zoom(&self) {
         let state = self.0.state.borrow();
         self.set_wm_hints(
@@ -1775,11 +2003,16 @@ impl PlatformWindow for X11Window {
             return;
         }
 
-        renderer.draw(scene);
+        // PHOENIX PATCH (identical frames)
+        inner.presentation_failed = !renderer.draw(scene);
 
         if renderer.needs_redraw() {
             inner.force_render_after_recovery = true;
         }
+    }
+
+    fn presentation_failed(&self) -> bool {
+        self.0.state.borrow().presentation_failed
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

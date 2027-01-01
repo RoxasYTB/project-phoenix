@@ -71,16 +71,11 @@ pub fn highlight_plain(text: SharedString, hl: &Highlighter) -> gpui::StyledText
 }
 
 pub fn group_digits(n: u32) -> String {
-    let sep = if phoenix_i18n::locale() == "en" { ',' } else { '\u{202f}' };
-    let d = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in d.chars().enumerate() {
-        if i > 0 && (d.len() - i).is_multiple_of(3) {
-            out.push(sep);
-        }
-        out.push(ch);
-    }
-    out
+    group_digits_in(phoenix_i18n::locale(), n)
+}
+
+fn group_digits_in(code: &str, n: u32) -> String {
+    phoenix_i18n::intl::number(code, n.into())
 }
 
 pub fn page_items(cur: u32, last: u32) -> Vec<Option<u32>> {
@@ -125,6 +120,7 @@ pub fn sm_secondary(id: &'static str, glyph: &str, label: SharedString) -> gpui:
         .text_color(tk(idx::TEXT_STRONG))
         .node("button", || id.into())
         .child(named(glyph, 16., tk(idx::TEXT_STRONG)))
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || label.clone()))
         .child(label)
 }
 
@@ -183,6 +179,22 @@ pub fn empty_state(text: SharedString, error: bool) -> gpui::Div {
 }
 
 pub fn pager_with<H: AppHost>(cur: u32, pages: u32, go: GoPage<H>, cx: &mut Context<H>) -> gpui::Div {
+    pager_of(cur, pages, page_items(cur, pages), go, cx)
+}
+
+pub fn items_hiding_last(cur: u32, last: u32) -> Vec<Option<u32>> {
+    let mut items = page_items(cur, last);
+    if items.len() > 1 && items[items.len() - 2].is_none() {
+        items.pop();
+    }
+    items
+}
+
+pub fn pager_hiding_last<H: AppHost>(cur: u32, pages: u32, go: GoPage<H>, cx: &mut Context<H>) -> gpui::Div {
+    pager_of(cur, pages, items_hiding_last(cur, pages), go, cx)
+}
+
+fn pager_of<H: AppHost>(cur: u32, pages: u32, items: Vec<Option<u32>>, go: GoPage<H>, cx: &mut Context<H>) -> gpui::Div {
     let caret = |next: bool| {
         let g = named("chevron-right", 16., tk(idx::TEXT_STRONG));
         if next { g } else { g.with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI))) }
@@ -204,6 +216,7 @@ pub fn pager_with<H: AppHost>(cur: u32, pages: u32, go: GoPage<H>, cx: &mut Cont
             .when(!enabled, |d| d.opacity(0.5))
             .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(tk(idx::BACKGROUND_MOD_SUBTLE))))
             .when(!next, |d| d.child(caret(false)))
+            .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || label.clone()))
             .child(label)
             .when(next, |d| d.child(caret(true)))
     };
@@ -214,7 +227,7 @@ pub fn pager_with<H: AppHost>(cur: u32, pages: u32, go: GoPage<H>, cx: &mut Cont
         prev = prev.on_click(cx.listener(move |a, _, _, cx| go(a, cur - 1, cx)));
     }
     nav = nav.child(prev);
-    for (k, item) in page_items(cur, pages).into_iter().enumerate() {
+    for (k, item) in items.into_iter().enumerate() {
         nav = nav.child(match item {
             None => div()
                 .id(("search-page-gap", k))
@@ -245,6 +258,8 @@ pub fn pager_with<H: AppHost>(cur: u32, pages: u32, go: GoPage<H>, cx: &mut Cont
                         let go = go.clone();
                         d.text_color(tk(idx::TEXT_STRONG)).cursor_pointer().hover(|s| s.bg(tk(idx::BACKGROUND_MOD_SUBTLE))).on_click(cx.listener(move |a, _, _, cx| go(a, p, cx)))
                     })
+                    .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("a11y.page_n", n = p)))
+                    .when(phoenix_ui_kit::a11y::on(), |d| d.aria_selected(on))
                     .child(p.to_string())
             }
         });
@@ -288,6 +303,7 @@ pub fn dm_popover<H: AppHost>(all: bool, on_pick: OnDmScope<H>, cx: &mut Context
             .cursor_pointer()
             .hover(|s| s.bg(tk(idx::BACKGROUND_MOD_SUBTLE)))
             .on_click(cx.listener(move |a, _, w, cx| on_pick(a, value, w, cx)))
+            .map(|d| if phoenix_ui_kit::a11y::on() { phoenix_ui_kit::a11y::check(d, gpui::Role::RadioButton, phoenix_i18n::t!(key), on) } else { d })
             .child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::MEDIUM).text_color(tk(idx::TEXT_STRONG)).child(phoenix_i18n::t!(key)))
             .child(phoenix_ui_kit::controls::radio_indicator(on))
     };
@@ -355,6 +371,7 @@ pub fn sort_popover<H: AppHost>(cur: SortOrder, on_pick: OnSort<H>, cx: &mut Con
                     cx.listener(move |a, _, w, cx| on_pick(a, o, w, cx))
                 })
                 .child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::MEDIUM).text_color(tk(idx::TEXT_STRONG)).child(phoenix_i18n::t!(key)))
+                .map(|d| if phoenix_ui_kit::a11y::on() { phoenix_ui_kit::a11y::check(d, gpui::Role::RadioButton, phoenix_i18n::t!(key), o == cur) } else { d })
                 .child(phoenix_ui_kit::controls::radio_indicator(o == cur))
         }))
 }
@@ -431,6 +448,13 @@ pub fn divider() -> gpui::Div {
 mod tests {
     use super::*;
 
+    #[test]
+    fn result_counts_use_the_locale_separator() {
+        assert_eq!(group_digits_in("en-US", 12345), "12,345");
+        assert_eq!(group_digits_in("en-GB", 12345), "12,345");
+        assert_eq!(group_digits_in("fr", 12345), "12\u{202f}345");
+    }
+
 
     #[test]
     fn pager_pages() {
@@ -439,6 +463,9 @@ mod tests {
         assert_eq!(page_items(10, 164), vec![Some(1), None, Some(9), Some(10), Some(11), None, Some(164)]);
         assert_eq!(page_items(164, 164), vec![Some(1), None, Some(162), Some(163), Some(164)]);
         assert_eq!(page_items(1, 2), vec![Some(1), Some(2)]);
+        assert_eq!(items_hiding_last(1, 100), vec![Some(1), Some(2), Some(3), None]);
+        assert_eq!(items_hiding_last(99, 100), vec![Some(1), None, Some(98), Some(99), Some(100)]);
+        assert_eq!(items_hiding_last(1, 2), vec![Some(1), Some(2)]);
     }
 
     #[test]

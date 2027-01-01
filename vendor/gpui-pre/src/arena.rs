@@ -78,7 +78,30 @@ impl Chunk {
     }
 }
 
+// PHOENIX PATCH (give frame memory back, docs/gpui-patches.md)
+const SHRINK_AFTER: u32 = 30;
+
+// PHOENIX PATCH (give frame memory back)
+#[derive(Default)]
+pub(crate) struct Slack {
+    low: u32,
+    peak: usize,
+}
+
+impl Slack {
+    pub(crate) fn observe(&mut self, used: usize, capacity: usize) -> Option<usize> {
+        if used.saturating_mul(2) >= capacity {
+            *self = Self::default();
+            return None;
+        }
+        self.low += 1;
+        self.peak = self.peak.max(used);
+        (self.low >= SHRINK_AFTER).then(|| std::mem::take(self).peak)
+    }
+}
+
 pub struct Arena {
+    slack: Slack,
     chunks: Vec<Chunk>,
     elements: Vec<ArenaElement>,
     valid: Rc<Cell<bool>>,
@@ -97,6 +120,7 @@ impl Arena {
     pub fn new(chunk_size: usize) -> Self {
         let chunk_size = NonZeroUsize::try_from(chunk_size).unwrap();
         Self {
+            slack: Slack::default(),
             chunks: vec![Chunk::new(chunk_size)],
             elements: Vec::new(),
             valid: Rc::new(Cell::new(true)),
@@ -150,11 +174,17 @@ impl Arena {
     fn force_clear(&mut self) {
         self.valid.set(false);
         self.valid = Rc::new(Cell::new(true));
+        let used = if self.elements.is_empty() { 0 } else { self.current_chunk_index + 1 };
         self.elements.clear();
         for chunk_index in 0..=self.current_chunk_index {
             self.chunks[chunk_index].reset();
         }
         self.current_chunk_index = 0;
+        if let Some(peak) = self.slack.observe(used, self.chunks.len()) {
+            self.chunks.truncate(peak.max(1));
+            self.chunks.shrink_to_fit();
+            self.elements.shrink_to_fit();
+        }
     }
 
     #[inline(always)]
@@ -309,6 +339,60 @@ mod tests {
         arena.alloc(|| 4u32);
 
         assert_eq!(arena.capacity(), 24);
+    }
+
+    fn frame(arena: &mut Arena, values: usize) {
+        for value in 0..values {
+            assert_eq!(*arena.alloc(|| value as u64), value as u64);
+        }
+        arena.clear();
+    }
+
+    #[test]
+    fn test_arena_gives_chunks_back_after_a_peak() {
+        let mut arena = Arena::new(16);
+        frame(&mut arena, 16);
+        assert_eq!(arena.capacity(), 8 * 16);
+        for _ in 1..SHRINK_AFTER {
+            frame(&mut arena, 4);
+            assert_eq!(arena.capacity(), 8 * 16);
+        }
+        frame(&mut arena, 4);
+        assert_eq!(arena.capacity(), 2 * 16);
+        frame(&mut arena, 16);
+        assert_eq!(arena.capacity(), 8 * 16);
+        for _ in 0..SHRINK_AFTER {
+            frame(&mut arena, 0);
+        }
+        assert_eq!(arena.capacity(), 16);
+    }
+
+    #[test]
+    fn test_arena_keeps_its_chunks_under_steady_use() {
+        let mut arena = Arena::new(16);
+        frame(&mut arena, 8);
+        for _ in 0..SHRINK_AFTER * 3 {
+            frame(&mut arena, 4);
+        }
+        assert_eq!(arena.capacity(), 4 * 16);
+        for i in 0..SHRINK_AFTER * 3 {
+            frame(&mut arena, if i % 10 == 0 { 8 } else { 2 });
+        }
+        assert_eq!(arena.capacity(), 4 * 16);
+    }
+
+    #[test]
+    fn test_arena_keeps_chunks_while_a_scope_is_active() {
+        let mut arena = Arena::new(16);
+        frame(&mut arena, 16);
+        arena.begin_scope();
+        let value = arena.alloc(|| 9u64);
+        for _ in 0..SHRINK_AFTER * 2 {
+            arena.clear();
+        }
+        assert_eq!(*value, 9);
+        assert_eq!(arena.capacity(), 8 * 16);
+        arena.end_scope();
     }
 
     #[test]

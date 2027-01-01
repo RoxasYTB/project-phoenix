@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*};
@@ -11,7 +12,6 @@ use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::switch;
 
 use crate::{
-    card::input_box,
     host::{ModalsHost, sf},
     settings_layout::{Act, Pick, SideItem, overlay, overlay_with, unsaved_bar_with},
     slot,
@@ -635,7 +635,7 @@ fn thread_overview<H: ModalsHost>(s: &State, t: &ThreadFields, cx: &mut Context<
     });
     let mut d = div().flex().flex_col();
     if let Some(i) = &s.name {
-        d = d.child(label(phoenix_i18n::t!("thread.name"))).child(input_box(i));
+        d = d.child(label(phoenix_i18n::t!("thread.name"))).child(crate::card::input_box_named(i, Some(phoenix_i18n::t!("thread.name"))));
     }
     let slow_sel = SLOWMODE.iter().position(|x| *x == s.slow).unwrap_or(0);
     let auto_sel = AUTO_ARCHIVE.iter().position(|x| x.0 == t.auto).unwrap_or(2);
@@ -643,19 +643,20 @@ fn thread_overview<H: ModalsHost>(s: &State, t: &ThreadFields, cx: &mut Context<
         div()
             .mt(z(24.))
             .child(label(phoenix_i18n::t!("admin.slowmode")))
-            .child(dropdown("ts-slow", SLOWMODE.iter().map(|x| slowmode_label(*x)).collect(), slow_sel, s.open_select == Some(1), toggle(1), slow_pick, cx))
+            .child(dropdown("ts-slow", phoenix_i18n::t!("admin.slowmode"), SLOWMODE.iter().map(|x| slowmode_label(*x)).collect(), slow_sel, s.open_select == Some(1), toggle(1), slow_pick, cx))
             .child(description(phoenix_i18n::t!("thread.slowmode_desc")).pt(z(8.))),
     )
     .child(
         div()
             .mt(z(24.))
             .child(label(phoenix_i18n::t!("thread.hide_after")))
-            .child(dropdown("ts-auto", AUTO_ARCHIVE.iter().map(|(_, k)| phoenix_i18n::t!(k)).collect(), auto_sel, s.open_select == Some(2), toggle(2), auto_pick, cx))
+            .child(dropdown("ts-auto", phoenix_i18n::t!("thread.hide_after"), AUTO_ARCHIVE.iter().map(|(_, k)| phoenix_i18n::t!(k)).collect(), auto_sel, s.open_select == Some(2), toggle(2), auto_pick, cx))
             .child(description(phoenix_i18n::t!("thread.hide_after_desc")).pt(z(8.))),
     )
     .child(
         div()
             .id("ts-spoiler")
+            .a11y_toggle(gpui::Role::Switch, t.flags & SPOILER_CHANNEL != 0, || phoenix_i18n::t!("thread.spoiler"))
             .mt(z(24.))
             .flex()
             .items_center()
@@ -685,6 +686,7 @@ fn thread_overview<H: ModalsHost>(s: &State, t: &ThreadFields, cx: &mut Context<
         d.child(
             div()
                 .id("ts-invitable")
+                .a11y_toggle(gpui::Role::Switch, on, || phoenix_i18n::t!("thread.invitable"))
                 .mt(z(24.))
                 .flex()
                 .items_center()

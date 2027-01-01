@@ -108,3 +108,121 @@ fn voice_sounds(app: &PhoenixApp, cx: &mut Cx) -> AnyElement {
     div().flex().flex_col().gap(z(10.)).children(notice).child(super::pages::render(app, super::pages::VOICE_SOUNDS, cx)).into_any_element()
 }
 
+
+#[cfg(test)]
+mod background_tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use phoenix_voice::media::effects::Effect;
+    use phoenix_voice_session::prefs::{VideoBackground, prefs};
+
+    use crate::{
+        app::PhoenixApp,
+        backend::{Backend, Credentials},
+        mock::MockBackend,
+    };
+
+    fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not on screen"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn clicking_a_background_tile_saves_it_and_arms_the_effect(cx: &mut gpui::TestAppContext) {
+        let mock = MockBackend::synchronous();
+        let ready = futures::executor::block_on(mock.login(Credentials::Token("test".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(Arc::new(mock), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                crate::ui::settings::open(app, cx);
+                app.settings.as_mut().unwrap().page = crate::ui::settings::Page::VoiceVideo;
+                cx.notify();
+            })
+            .unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(6000.)));
+        let chosen = || {
+            let effect = phoenix_voice_session::background::effect();
+            let effect = effect.lock().unwrap().clone();
+            (prefs().lock().video_background, effect)
+        };
+        let shows = |cx: &mut gpui::VisualTestContext, rgba: [u8; 4]| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                cx.run_until_parked();
+                if let (VideoBackground::Custom, Effect::Image(image)) = chosen()
+                    && image.data[..4] == rgba
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "the custom background never showed {rgba:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let picked = phoenix_api::paths::sandbox_root().unwrap_or_else(|| std::env::temp_dir().join(format!("phoenix-picked-{}", std::process::id()))).join("picked.png");
+        std::fs::create_dir_all(picked.parent().unwrap()).unwrap();
+
+        click(&mut cx, "vo-bg-1");
+        assert!(matches!(chosen(), (VideoBackground::Blur, Effect::Blur)));
+        for rgba in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+            image::RgbaImage::from_pixel(64, 36, image::Rgba(rgba)).save(&picked).unwrap();
+            click(&mut cx, "vo-bg-2");
+            assert!(cx.did_prompt_for_paths());
+            let path = picked.clone();
+            cx.simulate_path_prompt_response(move |_| Some(vec![path]));
+            shows(&mut cx, rgba);
+        }
+        click(&mut cx, "vo-bg-3");
+        assert!(matches!(chosen(), (VideoBackground::Preset(1), Effect::Image(_))));
+        click(&mut cx, "vo-bg-0");
+        assert!(matches!(chosen(), (VideoBackground::None, Effect::None)));
+    }
+
+    #[gpui::test]
+    fn the_video_test_survives_slow_frames_and_stops_with_the_page(cx: &mut gpui::TestAppContext) {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
+        let mock = MockBackend::synchronous();
+        let ready = futures::executor::block_on(mock.login(Credentials::Token("test".into()))).unwrap();
+        cx.update(gpui_component::init);
+        prefs().lock().camera_device = Some(phoenix_voice::media::camera::TEST_PATTERN.to_owned());
+        let window = cx.add_window(|w, cx| PhoenixApp::new(Arc::new(mock), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                crate::ui::settings::open(app, cx);
+                app.settings.as_mut().unwrap().page = crate::ui::settings::Page::VoiceVideo;
+                cx.notify();
+            })
+            .unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(6000.)));
+
+        click(&mut cx, "vo-test-video");
+        for _ in 0..2 {
+            std::thread::sleep(Duration::from_millis(2200));
+            assert!(cx.update(|w, cx| w.simulate_next_frame(cx)) > 0, "the preview stopped asking for frames");
+            cx.run_until_parked();
+            assert!(phoenix_voice_session::call::video_test_running(), "a slow frame stopped the camera");
+            assert!(cx.debug_bounds("vo-preview").is_some(), "the preview is not on screen");
+        }
+
+        window
+            .update(&mut cx, |app, _, cx| {
+                app.settings = None;
+                cx.notify();
+            })
+            .unwrap();
+        for _ in 0..2 {
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.run_until_parked();
+        }
+        assert!(!phoenix_voice_session::call::video_test_running(), "the camera outlived the page");
+    }
+}

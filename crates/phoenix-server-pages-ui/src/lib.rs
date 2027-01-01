@@ -1,7 +1,9 @@
 pub mod analytics;
 pub mod automod;
 pub mod boost_layer;
+pub mod boost_perk_modal;
 pub mod boost;
+pub mod boost_powerups;
 pub mod community;
 pub mod community_page;
 pub mod delete;
@@ -23,6 +25,7 @@ pub mod view_as;
 
 pub use pages::{content, escape, modal, notice, open_sub, prepare};
 
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::{cell::RefCell, collections::HashMap};
 
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
@@ -207,7 +210,13 @@ pub fn area_field<H: crate::Host>(guild: Id, key: &str, initial: &str, rows: usi
         .text_size(z(16.))
         .line_height(z(20.));
     match area(guild, key, initial, rows, cx) {
-        Some(e) => shell.child(gpui_component::input::Textarea::new(&e).appearance(false).bordered(false)),
+        Some(e) => {
+            let mut area = gpui_component::input::Textarea::new(&e).appearance(false).bordered(false);
+            if let Some(name) = input_name(key) {
+                area = area.aria_label(name);
+            }
+            shell.child(area)
+        }
         None => shell.child(text(16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT, initial.to_owned())),
     }
 }
@@ -236,9 +245,38 @@ pub fn forget_input(guild: Id, key: &str) {
     });
 }
 
+fn input_name(key: &str) -> Option<gpui::SharedString> {
+    let numbered = |prefix: &str| key.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok()).map(|n| n + 1);
+    Some(match key {
+        "vanity" => phoenix_i18n::t!("a11y.vanity_url"),
+        "tpl-name" => phoenix_i18n::t!("a11y.template_name"),
+        "tpl-desc" => phoenix_i18n::t!("a11y.template_description"),
+        "delete-mfa-code" => phoenix_i18n::t!("a11y.mfa_code"),
+        "delete-name" => phoenix_i18n::t!("a11y.server_name"),
+        "pr-desc" | "com2-desc" => phoenix_i18n::t!("a11y.server_description"),
+        "pr-about" => phoenix_i18n::t!("a11y.profile_about"),
+        "eu-name" => phoenix_i18n::t!("a11y.name"),
+        "eu-desc" => phoenix_i18n::t!("eu.description"),
+        "obe-welcome" => phoenix_i18n::t!("obe.welcome_message"),
+        "obe-task-title" => phoenix_i18n::t!("obe.task_what"),
+        "obe-res-title" => phoenix_i18n::t!("obe.res_name"),
+        "obe-res-desc" => phoenix_i18n::t!("obe.res_desc"),
+        "obe-ans-title" => phoenix_i18n::t!("obe.answer_label"),
+        "obe-ans-desc" => phoenix_i18n::t!("obe.answer_desc_placeholder"),
+        "tag" => phoenix_i18n::t!("gs2.tag_name"),
+        _ if key.starts_with("obw-q:") => phoenix_i18n::t!("a11y.question"),
+        _ if key.starts_with("am-rx:") => phoenix_i18n::t!("gs2.am_regex"),
+        _ if key.starts_with("am-kw") => phoenix_i18n::t!("a11y.keywords"),
+        _ if key.starts_with("am-allow") => phoenix_i18n::t!("a11y.allowed_words"),
+        _ if key.starts_with("pr-social-") => phoenix_i18n::t!("a11y.social_link", n = numbered("pr-social-")?),
+        _ if key.starts_with("pr-reason-") => phoenix_i18n::t!("a11y.trait_reason", n = numbered("pr-reason-")?),
+        _ => return None,
+    })
+}
+
 pub fn field<H: crate::Host>(guild: Id, key: &str, initial: &str, cx: &mut Context<H>) -> gpui::Div {
     match input(guild, key, initial, cx) {
-        Some(e) => phoenix_modals_ui::card::input_box(&e),
+        Some(e) => phoenix_modals_ui::card::input_box_named(&e, input_name(key)),
         None => div()
             .h(z(40.))
             .px(z(12.))
@@ -318,6 +356,18 @@ pub fn cached(guild: Id, call: &ServerCall) -> Option<Value> {
     })
 }
 
+pub fn forget_data(guild: Id) {
+    let base = format!("/guilds/{}/", guild.0);
+    let permissions = format!("/guilds/{}/commands/", guild.0);
+    with(|s| {
+        s.data.retain(|(g, path), l| {
+            let integrations = path.strip_prefix(&base).is_some_and(|p| p.starts_with("integrations") || p == "webhooks" || p.starts_with("application-commands/"))
+                || (path.starts_with("/applications/") && path.contains(&permissions));
+            *g != guild || !integrations || matches!(l, Load::Pending)
+        });
+    });
+}
+
 pub fn fetch<H: crate::Host>(app: &H, guild: Id, call: ServerCall, cx: &mut Context<H>) -> Option<Value> {
     debug_assert!(call.is_read());
     let key = phoenix_api::rest::guild_server::build(&call).path;
@@ -394,8 +444,8 @@ pub fn description(s: impl Into<SharedString>) -> gpui::Div {
     text(14., 18., FontWeight::NORMAL, idx::TEXT_SUBTLE, s)
 }
 
-pub fn link(s: impl Into<SharedString>) -> gpui::Div {
-    text(14., 18., FontWeight::MEDIUM, idx::TEXT_LINK, s).cursor_pointer().hover(|s| s.underline())
+pub fn link(id: impl Into<gpui::ElementId>, s: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+    text(14., 18., FontWeight::MEDIUM, idx::TEXT_LINK, s).id(id).cursor_pointer().hover(|s| s.underline())
 }
 
 pub fn page() -> gpui::Div {
@@ -430,6 +480,7 @@ pub fn pill(s: impl Into<SharedString>) -> gpui::Div {
 pub fn back<H: crate::Host>(guild: Id, section: &'static str, cx: &mut Context<H>) -> impl IntoElement {
     div()
         .id(SharedString::from(format!("gs-back-{section}")))
+        .a11y_button(|| phoenix_i18n::t!("common.back"))
         .h(z(24.))
         .mb(z(32.))
         .flex()

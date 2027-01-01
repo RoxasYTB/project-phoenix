@@ -54,8 +54,11 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
         .items_center()
         .justify_center()
         .children(image.map(|img| gpui::img(gpui::ImageSource::Render(img)).size_full().object_fit(gpui::ObjectFit::Contain)))
-        .when(running, |d| d.child(gpui::canvas(|_, _, _| {}, |_, _, w, _| w.request_animation_frame()).size_0()));
-    let cams = phoenix_settings_ui::voice_video::cameras();
+        .when(running, |d| d.child(phoenix_settings_ui::voice_page::video_test_surface()));
+    let cams = phoenix_settings_ui::voice_page::camera_names();
+    let preview = preview.when(phoenix_settings_ui::voice_page::camera_scan_pending(), |d| {
+        d.child(gpui::canvas(|_, _, _| {}, |_, _, window, _| window.request_animation_frame()).size_0())
+    });
     let picked = phoenix_voice_session::prefs::prefs().lock().camera_device.clone();
     let cur = phoenix_settings_ui::voice_sounds::picked_camera(&cams, picked.as_deref()).unwrap_or(0);
     let opts: Vec<gpui::SharedString> =
@@ -64,6 +67,7 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> AnyElement {
     let backend = app.backend.clone();
     let select = phoenix_modals_ui::settings_form::dropdown(
         "campreview-camera",
+        crate::t!("voice.camera"),
         opts,
         cur,
         SELECT_OPEN.with(|o| o.get()),

@@ -37,6 +37,7 @@ pub mod types {
     pub mod account;
     pub mod actions;
     pub mod authorized_apps;
+    pub mod partner_perk;
     pub mod auth;
     pub mod billing;
     pub mod clips;
@@ -45,6 +46,7 @@ pub mod types {
     pub mod commands_state;
     pub mod connections;
     pub mod events;
+    pub mod family;
     pub mod friends;
     pub mod game_mention;
     pub mod guide;

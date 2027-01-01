@@ -8,6 +8,7 @@ pub struct Regions {
 }
 
 pub trait ShellHost: AppHost {
+    fn shell_immersive(&self, window: &Window) -> bool;
     fn shell_title(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement;
     fn shell_regions(&mut self, cx: &mut Context<Self>) -> Regions;
     fn shell_notice(&mut self, cx: &mut Context<Self>) -> Option<AnyElement>;
@@ -30,6 +31,10 @@ fn below_notice(el: AnyElement, grow: bool, notice_h: Option<Pixels>) -> AnyElem
 }
 
 pub fn render<H: ShellHost>(host: &mut H, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
+    if host.shell_immersive(window) {
+        crate::title_bar::record_viewport(window);
+        return div().size_full().flex().child(host.shell_regions(cx).pane).into_any_element();
+    }
     let title = host.shell_title(window, cx);
     let Regions { rail, sidebar, pane } = host.shell_regions(cx);
     let notice = host.shell_notice(cx);

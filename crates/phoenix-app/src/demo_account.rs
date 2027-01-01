@@ -1,4 +1,5 @@
 pub use phoenix_mock::demo_account::{DEV_ENV, ID, active, enabled_with, gated, saved_user, targets_for, user};
+use phoenix_ui_kit::a11y::A11yExt as _;
 use phoenix_chat_ui::history::HistoryHost as _;
 use phoenix_mock::demo_account::fresh_sink;
 use std::cell::RefCell;
@@ -40,8 +41,12 @@ pub fn parked_id() -> Option<u64> {
     PARKED.with(|p| p.borrow().as_ref().map(|p| p.real_id))
 }
 
-pub fn targets(me: u64) -> Vec<crate::model::User> {
-    targets_for(enabled(), me, active(), parked_id(), crate::saved_accounts::load())
+pub fn saved(backend: &Arc<dyn Backend>) -> Vec<crate::saved_accounts::SavedAccount> {
+    PARKED.with(|p| p.borrow().as_ref().map(|p| p.backend.saved_accounts())).unwrap_or_else(|| backend.saved_accounts())
+}
+
+pub fn targets(me: u64, backend: &Arc<dyn Backend>) -> Vec<crate::model::User> {
+    targets_for(enabled(), me, parked_id().is_some(), parked_id(), saved(backend))
 }
 
 pub fn badge() -> gpui::Div {
@@ -84,6 +89,7 @@ pub fn notice(_app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> Option<gpui::A
             .line_height(z(22.))
             .cursor_pointer()
             .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
+            .a11y_button(|| crate::t!("accounts.demo_back"))
             .on_click(cx.listener(|a, _, _, cx| a.leave_demo(cx)))
             .child(crate::t!("accounts.demo_back"))
     };
@@ -117,6 +123,7 @@ pub fn notice(_app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> Option<gpui::A
 impl PhoenixApp {
     fn reset_for_switch(&mut self, cx: &mut Context<Self>) {
         crate::ui::game_overlay::close(cx);
+        self.activity_stop(cx);
         crate::actions::close_modal();
         self.persist_chat_position();
         self.settings = None;

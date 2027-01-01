@@ -1,11 +1,16 @@
 [workspace]
 resolver = "3"
 members = ["gpui-pre", "gpui-pre-wgpu", "gpui-pre-linux"]
-exclude = ["gpui-base", "cosmic-text"]
+exclude = ["gpui-base", "cosmic-text", "xim-ctext"]
 
 [patch.crates-io]
 gpui-pre = { path = "gpui-pre" }
 cosmic-text = { path = "cosmic-text" }
+zed-xim = { git = "https://github.com/clem-pnt/xim-rs", rev = "e17370753ff60d5c7c73ee3b1ed8daf8fb931324" }
+xim-ctext = { path = "xim-ctext" }
+
+[patch."https://github.com/clem-pnt/xim-rs"]
+xim-ctext = { path = "xim-ctext" }
 
 [profile.dev]
 debug = "line-tables-only"

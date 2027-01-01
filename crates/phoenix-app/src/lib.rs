@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod activity;
 pub mod app;
 pub mod app_menu;
 pub mod assets;
@@ -46,9 +47,11 @@ pub mod notifications;
 pub mod paths {
     pub use phoenix_base::paths::*;
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     #[used]
-    #[unsafe(link_section = ".init_array")]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+    #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+    #[cfg_attr(target_os = "windows", unsafe(link_section = ".CRT$XCU"))]
     static ARM_BEFORE_MAIN: extern "C" fn() = {
         extern "C" fn arm_before_main() {
             phoenix_api::paths::sandbox();
@@ -59,6 +62,7 @@ pub mod paths {
 }
 pub use phoenix_base::perf;
 pub use phoenix_base::prefs;
+pub use phoenix_base::web_client;
 pub mod presence;
 pub use phoenix_text::richtext;
 pub use phoenix_model::saved_accounts;
@@ -68,6 +72,7 @@ mod slices;
 pub mod sounds;
 pub use phoenix_spell as spell;
 pub mod streamer;
+mod games;
 pub mod theme;
 pub use phoenix_model::thread_recent;
 pub mod tts;
@@ -79,6 +84,9 @@ pub mod tray {
         false
     }
     pub fn spawn(_: &mut gpui::App) {}
+    pub fn close_to_tray(_: bool, _: &gpui::Window) -> bool {
+        false
+    }
     pub fn set_target(_: &mut gpui::App, _: gpui::WeakEntity<crate::app::PhoenixApp>) {}
 }
 pub mod ui;
@@ -113,6 +121,7 @@ fn init_base(cx: &mut App) {
     perf::mark("component_init");
     gpui::set_smooth_wheel_scroll(std::env::var_os("PHX_INSTANT_WHEEL").is_none());
     Theme::change(ThemeMode::Dark, None, cx);
+    theme::rest_idle_caret(cx);
     app::bind_keys(cx);
     app_menu::install(cx);
     perf::mark("keys_bound");
@@ -146,22 +155,29 @@ pub fn open_main_window(backend: Arc<dyn backend::Backend>, cx: &mut App) -> Opt
         tray::set_target(cx, view.downgrade());
         deeplink::set_target(view.downgrade(), cx);
         streamer::watch(view.downgrade(), cx);
+        games::watch(view.downgrade(), cx);
         ui::device_suggest::watch(view.downgrade(), cx);
         tts::enable_output();
         let weak = view.downgrade();
-        window.on_window_should_close(cx, move |w, cx| {
-            if let Some(view) = weak.upgrade() {
-                view.update(cx, |app, _| app.persist_chat_position());
-            }
-            let hide = tray::running() && w.window_controls().minimize && weak.upgrade().is_some_and(|v| v.read(cx).prefs.local.minimize_to_tray);
-            if hide {
-                w.minimize_window();
-            }
-            !hide
-        });
+        window.on_window_should_close(cx, move |w, cx| window_should_close(&weak, w, cx));
+        window.observe_window_visibility(|visibility, _, cx| ui::chat::video_player::set_hidden(!visibility.is_visible(), cx)).detach();
         view.read(cx).focus.clone().focus(window, cx);
         cx.new(|cx| Root::new(view, window, cx))
     })
     .ok()
     .map(Into::into)
+}
+
+fn window_should_close(view: &gpui::WeakEntity<app::PhoenixApp>, window: &mut gpui::Window, cx: &mut gpui::App) -> bool {
+    let Some(view) = view.upgrade() else { return true };
+    view.update(cx, |app, _| app.persist_chat_position());
+    !tray::close_to_tray(view.read(cx).prefs.local.minimize_to_tray, window)
+}
+
+#[cfg(test)]
+mod sandbox_tests {
+    #[test]
+    fn app_tests_are_sandboxed_before_any_setup() {
+        assert!(phoenix_api::paths::is_sandboxed());
+    }
 }

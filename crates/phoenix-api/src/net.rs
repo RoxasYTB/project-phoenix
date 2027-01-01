@@ -35,6 +35,24 @@ pub async fn fetch(url: &str, timeout: Option<Duration>, user_agent: Option<&str
     Some(r.bytes().await.ok()?.to_vec())
 }
 
+pub async fn fetch_limited(url: &str, timeout: Duration, max: usize) -> Option<Vec<u8>> {
+    use reqwest::header::{ACCEPT_ENCODING, USER_AGENT};
+    let req = client().get(url).timeout(timeout).header(USER_AGENT, "Mozilla/5.0").header(ACCEPT_ENCODING, "br, gzip");
+    let mut r = req.send().await.ok()?;
+    let official = r.url().scheme() == "https" && r.url().host_str() == Some("discord.com");
+    if !r.status().is_success() || !official || r.content_length().is_some_and(|n| n > max as u64) {
+        return None;
+    }
+    let mut out = Vec::new();
+    while let Some(part) = r.chunk().await.ok()? {
+        if part.len() > max - out.len() {
+            return None;
+        }
+        out.extend_from_slice(&part);
+    }
+    Some(out)
+}
+
 pub fn get(url: &str, timeout: Option<Duration>) -> Option<Vec<u8>> {
     block_on(fetch(url, timeout, None))
 }

@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_api::{models::Snowflake, rest::guild_manage::AdminCall};
 use serde_json::Value;
@@ -128,8 +129,8 @@ fn filter_bar<H: ModalsHost>(s: &State, cx: &mut Cx<H>) -> AnyElement {
         with_state(|s| s.mfilters.open = if s.mfilters.open == Some(n) { None } else { Some(n) });
         cx.notify();
     };
-    let boxed = |id: &'static str, label: SharedString, n: u8, cx: &mut Cx<H>| div().relative().w(z(220.)).child(kit::select_box(id, text(label, 14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT).truncate().into_any_element(), f.open == Some(n)).h(z(32.)).on_click(cx.listener(toggle(n))));
-    let mut flags_box = boxed("ss-mf-flags", flags_label, 0, cx);
+    let boxed = |id: &'static str, title: SharedString, label: SharedString, n: u8, cx: &mut Cx<H>| div().relative().w(z(220.)).child(kit::select_box(id, text(label.clone(), 14., 18., FontWeight::MEDIUM, idx::TEXT_DEFAULT).truncate().into_any_element(), f.open == Some(n)).h(z(32.)).a11y_combo(|| phoenix_ui_kit::a11y::titled(&title, &label), || label.clone()).on_click(cx.listener(toggle(n))));
+    let mut flags_box = boxed("ss-mf-flags", phoenix_i18n::t!("gs.members.flags"), flags_label, 0, cx);
     if f.open == Some(0) {
         let rows = FLAG_LABELS
             .iter()
@@ -145,7 +146,7 @@ fn filter_bar<H: ModalsHost>(s: &State, cx: &mut Cx<H>) -> AnyElement {
             .collect();
         flags_box = flags_box.child(prune_list("ss-mf-flags-list", rows));
     }
-    let mut roles_box = boxed("ss-mf-roles", roles_label, 1, cx);
+    let mut roles_box = boxed("ss-mf-roles", phoenix_i18n::t!("gs.members.roles_filter"), roles_label, 1, cx);
     if f.open == Some(1) {
         let rows = roles
             .iter()
@@ -169,7 +170,7 @@ fn filter_bar<H: ModalsHost>(s: &State, cx: &mut Cx<H>) -> AnyElement {
             .collect();
         roles_box = roles_box.child(prune_list("ss-mf-roles-list", rows));
     }
-    let mut join_box = boxed("ss-mf-join", join_label, 2, cx);
+    let mut join_box = boxed("ss-mf-join", phoenix_i18n::t!("gs.members.col_joined"), join_label, 2, cx);
     if f.open == Some(2) {
         let rows = JOIN_OPTIONS
             .iter()
@@ -297,6 +298,7 @@ fn role_chip(s: &State, id: u64) -> Option<AnyElement> {
 
 fn col_head<H: ModalsHost>(id: (&'static str, usize), label: SharedString, sorted: Option<bool>, w: Option<f32>, cx: &mut Cx<H>) -> AnyElement {
     let col = id.1 as u8;
+    let spoken = label.clone();
     div()
         .id(id)
         .when_some(w, |d, w| d.w(z(w)).flex_none())
@@ -307,6 +309,7 @@ fn col_head<H: ModalsHost>(id: (&'static str, usize), label: SharedString, sorte
         .cursor_pointer()
         .child(text(label, 12., 16., FontWeight::SEMIBOLD, idx::TEXT_SUBTLE))
         .when_some(sorted, |d, asc| d.child(gpui::svg().path(phoenix_theme::icons::path(if asc { "chevron-up" } else { "chevron" })).size(z(16.)).text_color(c(tok(idx::ICON_SUBTLE)))))
+        .a11y_button(|| spoken.clone())
         .on_click(cx.listener(move |a, _, _, cx| {
             with_state(|s| s.member_sort = s.member_sort.next(col));
             super::reload(a, "msearch", cx);
@@ -380,7 +383,7 @@ pub fn members<H: ModalsHost>(app: &H, s: &State, cx: &mut Cx<H>) -> AnyElement 
                 .child(text(ago(r.created), 14., 18., FontWeight::NORMAL, idx::TEXT_DEFAULT).w(z(110.)).flex_none())
                 .child(roles)
                 .child(
-                    kit::icon_btn(("ss-member-more", i), "more-vertical", 32., 16., false).on_click(move |ev, w, cx| {
+                    kit::icon_btn(("ss-member-more", i), "more-vertical", 32., 16., false).a11y_button(|| phoenix_i18n::t!("header.more")).on_click(move |ev, w, cx| {
                         cx.stop_propagation();
                         (super::hooks::get().user_menu)(Id(uid), Some(guild), ev.position(), w)
                     }),
@@ -485,6 +488,7 @@ pub fn invites<H: ModalsHost>(app: &H, s: &State, cx: &mut Cx<H>) -> AnyElement 
                         .group_hover(group.clone(), |s| s.visible())
                         .cursor_pointer()
                         .child(gpui::svg().path(phoenix_theme::icons::path("close-small")).size(z(16.)).text_color(gpui::white()))
+                        .a11y_button(|| phoenix_i18n::t!("common.delete"))
                         .on_click(cx.listener(move |a, _, _, cx| {
                             let code = rid.clone();
                             a.admin_toast(revoke.clone(), Some(phoenix_i18n::t!("gs.inv.revoked")), cx);
@@ -537,8 +541,10 @@ pub fn page_count(n: usize) -> usize {
 }
 
 fn page_button(id: (&'static str, usize), label: SharedString, active: bool) -> gpui::Stateful<gpui::Div> {
+    let spoken = label.clone();
     div()
         .id(id)
+        .a11y_button(|| spoken)
         .m(z(4.))
         .min_w(z(28.))
         .h(z(28.))
@@ -574,6 +580,7 @@ pub fn bans<H: ModalsHost>(_app: &H, s: &State, cx: &mut Cx<H>) -> AnyElement {
         list = list.child(
             div()
                 .id(("ss-ban", i))
+                .a11y_button(|| kit::user_name(&u).into())
                 .on_click(cx.listener(move |_, _, _, cx| {
                     with_state(|s| s.ban_open = Some(uid));
                     cx.notify();
@@ -687,15 +694,15 @@ pub fn ban_modal<H: ModalsHost>(s: &State, user: u64, cx: &mut Cx<H>) -> Option<
         .gap(z(4.))
         .child(text(phoenix_i18n::t!("gs.bans.reason"), 16., 20., FontWeight::MEDIUM, idx::TEXT_DEFAULT))
         .child(text(reason.map(SharedString::from).unwrap_or_else(|| phoenix_i18n::t!("gs.bans.no_reason")), 12., 16., FontWeight::MEDIUM, idx::TEXT_SUBTLE));
-    let c2 = close.clone();
     let c3 = close.clone();
     let footer = div()
         .w_full()
         .flex()
         .justify_end()
         .gap(z(8.))
-        .child(kit::critical_secondary("ss-ban-revoke", phoenix_i18n::t!("gs.bans.revoke")).h(z(40.)).px(z(16.)).on_click(cx.listener(move |a, _, w, cx| {
-            c2(w, cx);
+        .child(kit::critical_secondary("ss-ban-revoke", phoenix_i18n::t!("gs.bans.revoke")).h(z(40.)).px(z(16.)).on_click(cx.listener(move |a, _, _, cx| {
+            with_state(|s| s.ban_open = None);
+            cx.notify();
             a.blocked_write(phoenix_backend::guard::GuardedWrite::unban(guild.0, user), cx);
         })))
         .child(phoenix_ui_kit::controls::button("ss-ban-done", phoenix_i18n::t!("gs.bans.done"), BtnKind::Primary).on_click(move |_, w, cx| c3(w, cx)));
@@ -773,12 +780,14 @@ fn prune_body(p: &Prune, count: Option<u64>) -> gpui::StyledText {
 }
 
 fn prune_option(id: (&'static str, usize), label: SharedString, on: bool, multi: bool) -> gpui::Stateful<gpui::Div> {
+    let spoken = label.clone();
     let name = div().flex_1().min_w_0().truncate().text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_STRONG))).child(label);
     if multi {
-        return phoenix_ui_kit::controls::checkbox_option_el(id, name.into_any_element(), on).h(z(40.)).px(z(8.)).items_center().rounded(z(4.)).hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))));
+        return phoenix_ui_kit::controls::checkbox_option_el(id, name.into_any_element(), on).a11y_toggle(gpui::Role::CheckBox, on, || spoken).h(z(40.)).px(z(8.)).items_center().rounded(z(4.)).hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))));
     }
     div()
         .id(id)
+        .a11y_selected(gpui::Role::ListBoxOption, on, || spoken)
         .h(z(40.))
         .pl(z(8.))
         .pr(z(4.))
@@ -837,7 +846,7 @@ pub fn prune_modal<H: ModalsHost>(app: &H, s: &State, p: &Prune, cx: &mut Cx<H>)
     });
     let days_label = |d: u32| phoenix_i18n::t("gs.prune.days", &[("days", &d.to_string())]);
     let mut days_box = div().relative().w_full().child(
-        kit::select_box("ss-prune-days", days_label(p.days).into_any_element(), p.days_open).on_click(cx.listener(|_, _, _, cx| {
+        kit::select_box("ss-prune-days", days_label(p.days).into_any_element(), p.days_open).a11y_combo(|| phoenix_i18n::t!("gs.prune.last_seen"), || days_label(p.days)).on_click(cx.listener(|_, _, _, cx| {
             with_prune(|p| {
                 p.days_open = !p.days_open;
                 p.roles_open = false;
@@ -866,7 +875,7 @@ pub fn prune_modal<H: ModalsHost>(app: &H, s: &State, p: &Prune, cx: &mut Cx<H>)
     }
     let picked: Vec<String> = roles.iter().filter(|(id, _)| p.roles.contains(id)).map(|(_, n)| n.clone()).collect();
     let mut roles_box = div().relative().w_full().child(
-        kit::select_box("ss-prune-roles", SharedString::from(picked.join(", ")).into_any_element(), p.roles_open).on_click(cx.listener(|_, _, _, cx| {
+        kit::select_box("ss-prune-roles", SharedString::from(picked.join(", ")).into_any_element(), p.roles_open).a11y_combo(|| phoenix_i18n::t!("gs.prune.roles"), || picked.join(", ").into()).on_click(cx.listener(|_, _, _, cx| {
             with_prune(|p| {
                 p.roles_open = !p.roles_open;
                 p.days_open = false;
@@ -898,16 +907,15 @@ pub fn prune_modal<H: ModalsHost>(app: &H, s: &State, p: &Prune, cx: &mut Cx<H>)
         .child(div().flex().flex_col().gap(z(8.)).child(text(phoenix_i18n::t!("gs.prune.roles"), 14., 18., FontWeight::MEDIUM, idx::TEXT_STRONG)).child(roles_box))
         .child(div().text_size(z(14.)).line_height(z(18.)).font_weight(FontWeight::NORMAL).text_color(c(tok(idx::TEXT_DEFAULT))).whitespace_normal().child(prune_body(p, count)));
     let c2 = close.clone();
-    let c3 = close.clone();
     let footer = div()
         .w_full()
         .flex()
         .justify_end()
         .gap(z(8.))
         .child(phoenix_ui_kit::controls::button("ss-prune-cancel", phoenix_i18n::t!("common.cancel"), BtnKind::Secondary).on_click(move |_, w, cx| c2(w, cx)))
-        .child(phoenix_ui_kit::controls::button("ss-prune-ok", phoenix_i18n::t!("gs.prune.submit"), BtnKind::Primary).on_click(cx.listener(move |a, _, w, cx| {
-            let draft = with_state(|s| s.prune.clone()).flatten();
-            c3(w, cx);
+        .child(phoenix_ui_kit::controls::button("ss-prune-ok", phoenix_i18n::t!("gs.prune.submit"), BtnKind::Primary).on_click(cx.listener(move |a, _, _, cx| {
+            let draft = with_state(|s| s.prune.take()).flatten();
+            cx.notify();
             if let Some(d) = draft {
                 a.blocked_write(d.write(guild), cx);
             }

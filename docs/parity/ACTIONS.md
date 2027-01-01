@@ -38,7 +38,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 
 | kind | done | missing | not needed |
 |---|---|---|---|
-| REST endpoints (906) | 207 | 217 | 482 |
+| REST endpoints (906) | 215 | 213 | 478 |
 | Dispatch events (201) | 83 | 59 | 59 |
 | Opcodes sent (24) | 14 | 10 | 0 |
 
@@ -87,7 +87,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 
 | kind | done | missing | not needed |
 |---|---|---|---|
-| rest | 207 | 217 | 482 |
+| rest | 212 | 215 | 479 |
 | dispatch | 83 | 59 | 59 |
 | opcode | 14 | 10 | 0 |
 
@@ -369,7 +369,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `STICKER` | `/stickers/{}` | Messaging | P0 | missing |
 | `STICKER_ASSET` | `/stickers/{}.{}` | Messaging | P0 | missing |
 | `STICKER_GUILD_DATA` | `/stickers/{}/guild` | Messaging | P0 | missing |
-| `STICKER_PACK` | `/sticker-packs/{}` | Messaging | P0 | missing |
+| `STICKER_PACK` | `/sticker-packs/{}` | Messaging | P0 | done |
 | `THREADS_BULK` | `/threads/bulk` | Messaging | P0 | missing |
 | `USER_NON_CHANNEL_ACK` | `/users/@me/{}/{}/ack` | Gateway session sync | P0 | missing |
 | `USER_PROFILE_WIDGET_CLIP_UPLOAD` | `/users/@me/widgets/clips/upload` | Messaging | P0 | missing |
@@ -498,7 +498,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `ACTIVITY_LEAVE` | `/applications/{}/activities/{}/instances/{}/leave` | Other | P2 | missing |
 | `ACTIVITY_SHELF` | `/activities/shelf` | Other | P2 | missing |
 | `ACTIVITY_TEST_MODE` | `/activities/{}/test-mode` | Other | P2 | missing |
-| `AUTH_LOCATION_METADATA` | `/auth/location-metadata` | Account / auth | P2 | missing |
+| `AUTH_LOCATION_METADATA` | `/auth/location-metadata` | Account / auth | P2 | done |
 | `BACKGROUND_SYNC` | `/users/@me/background-sync` | Other | P2 | missing |
 | `CAPTCHA` | `/users/@me/captcha/verify` | Account / auth | P2 | missing |
 | `CAPTCHA_TEST` | `/captcha/decider` | Account / auth | P2 | missing |
@@ -516,7 +516,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `JOIN_REQUEST` | `/join-requests/{}` | Account / auth | P2 | missing |
 | `JOIN_REQUEST_INTERVIEW` | `/join-requests/{}/interview` | Account / auth | P2 | missing |
 | `LOGIN_GENERATED_USER` | `/auth/login/generated-user/{}` | Account / auth | P2 | missing |
-| `LOGOUT` | `/auth/logout` | Account / auth | P2 | missing |
+| `LOGOUT` | `/auth/logout` | Account / auth | P2 | done (local server only, never sent for real) |
 | `MFA_CODES_VERIFICATION` | `/users/@me/mfa/codes-verification` | Account / auth | P2 | missing |
 | `MFA_SMS_ENABLE` | `/users/@me/mfa/sms/enable` | Account / auth | P2 | missing |
 | `MFA_TOTP_ENABLE` | `/users/@me/mfa/totp/enable` | Account / auth | P2 | missing |
@@ -528,7 +528,7 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `ONE_TIME_LOGIN` | `/auth/one-time-login` | Account / auth | P2 | missing |
 | `PHONE_REVERIFY` | `/users/@me/phone/reverify` | Account / auth | P2 | missing |
 | `PHONE_VERIFY_NO_PASSWORD` | `/users/@me/phone/verify` | Account / auth | P2 | missing |
-| `REGISTER` | `/auth/register` | Account / auth | P2 | missing |
+| `REGISTER` | `/auth/register` | Account / auth | P2 | done |
 | `REGISTER_INCODE_INTERVIEW` | `/age-verification/incode/interview` | Account / auth | P2 | missing |
 | `REGISTER_PHONE` | `/auth/register/phone` | Account / auth | P2 | missing |
 | `REMOTE_AUTH_CANCEL` | `/users/@me/remote-auth/cancel` | Account / auth | P2 | missing |
@@ -769,8 +769,8 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `AGE_VERIFICATION_METHODS_V2` | `/age-verification/methods/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `AGE_VERIFICATION_REACTIVE_CHECK` | `/users/@me/age-verification/check` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `AGE_VERIFICATION_RESET` | `/users/@me/age-verification/reset` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
-| `AGE_VERIFICATION_SUSPENDED_MANUAL_REVIEW` | `/age-verification/suspended/manual-review` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
-| `AGE_VERIFICATION_SUSPENDED_METHODS_V2` | `/age-verification/suspended/methods/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
+| `AGE_VERIFICATION_SUSPENDED_MANUAL_REVIEW` | `/age-verification/suspended/manual-review` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | done |
+| `AGE_VERIFICATION_SUSPENDED_METHODS_V2` | `/age-verification/suspended/methods/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | done |
 | `AI_FIX_GRAMMAR` | `/ai/fix-grammar` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `AI_SUMMARIZE_THREAD` | `/ai/summarize-thread/{}` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `AI_TEXT_TRANSFORM` | `/ai/text-transform` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
@@ -1047,9 +1047,9 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `GUILD_ROLE_SUBSCRIPTION_TRIAL_ELIGIBILITY` | `/guilds/{}/role-subscriptions/subscription-listings/{}/trial/{}/eligibility` | Billing / Nitro / Shop / Quests | P3 | not needed |
 | `HOLIDAY_REDEEM_PRIZE` | `/holidays/redeem-prize` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `HUB_EMAIL_VERIFY` | `/guilds/automations/email-domain-lookup/verify` | Apps / Activities / Connections / Hubs | P3 | not needed |
-| `HUB_EMAIL_VERIFY_CODE` | `/guilds/automations/email-domain-lookup/verify-code` | Apps / Activities / Connections / Hubs | P3 | not needed |
-| `HUB_EMAIL_VERIFY_SEND` | `/guilds/automations/email-domain-lookup` | Apps / Activities / Connections / Hubs | P3 | not needed |
-| `HUB_WAITLIST_SIGNUP` | `/hub-waitlist/signup` | Apps / Activities / Connections / Hubs | P3 | not needed |
+| `HUB_EMAIL_VERIFY_CODE` | `/guilds/automations/email-domain-lookup/verify-code` | Apps / Activities / Connections / Hubs | P3 | done |
+| `HUB_EMAIL_VERIFY_SEND` | `/guilds/automations/email-domain-lookup` | Apps / Activities / Connections / Hubs | P3 | done |
+| `HUB_WAITLIST_SIGNUP` | `/hub-waitlist/signup` | Apps / Activities / Connections / Hubs | P3 | done |
 | `INTEGRATION_APPLICATION_IDS_FOR_MY_GUILDS` | `/users/@me/guilds/integration-application-ids` | Apps / Activities / Connections / Hubs | P3 | not needed |
 | `LAYOUT_SYSTEM` | `/layouts/{}/{}` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `LAYOUT_SYSTEM_TEMPLATE` | `/templates/{}/{}` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
@@ -1129,11 +1129,11 @@ Only the part between the GENERATED markers is rewritten; the sections above are
 | `SAFETY_FLOWS_RESEND_VERIFICATION_CODE` | `/safety-flows/resend/email/reverification/pincode` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SAFETY_FLOWS_TASK` | `/safety-flows/task` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SAFETY_HUB_CHECK_SUSPENDED_AGE_VERIFICATION` | `/safety-hub/suspended/check-verification` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
-| `SAFETY_HUB_CHECK_SUSPENDED_AGE_VERIFICATION_V2` | `/safety-hub/suspended/check-verification/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
+| `SAFETY_HUB_CHECK_SUSPENDED_AGE_VERIFICATION_V2` | `/safety-hub/suspended/check-verification/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | done |
 | `SAFETY_HUB_GET_SUSPENDED_AGE_VERIFICATION_METHODS` | `/age-verification/suspended/methods` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SAFETY_HUB_REQUEST_REVIEW` | `/safety-hub/request-review/{}` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SAFETY_HUB_REQUEST_SUSPENDED_AGE_VERIFICATION` | `/safety-hub/suspended/request-verification` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
-| `SAFETY_HUB_REQUEST_SUSPENDED_AGE_VERIFICATION_V2` | `/safety-hub/suspended/request-verification/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
+| `SAFETY_HUB_REQUEST_SUSPENDED_AGE_VERIFICATION_V2` | `/safety-hub/suspended/request-verification/v2` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | done |
 | `SAFETY_WARNING_FALSE_POSITIVE` | `/channels/{}/safety-warning/report-false-positive` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |
 | `SELF_APPLICATION_IDENTITY_CONFIG` | `/users/@me/application-identities/{}/{}/config` | Apps / Activities / Connections / Hubs | P3 | not needed |
 | `SEND_CLIPS_REMOTE_TRIGGER` | `/channels/{}/clips-remote-trigger` | Not used by a chat client (ads, AI, age checks, family centre, clips, ...) | P3 | not needed |

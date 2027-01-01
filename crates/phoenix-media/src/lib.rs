@@ -27,6 +27,17 @@ pub fn device_scale() -> f32 {
     }
 }
 
+pub fn drop_images_after_draw(images: Vec<std::sync::Arc<gpui::RenderImage>>, cx: &mut App) {
+    if images.is_empty() {
+        return;
+    }
+    cx.defer(move |cx| {
+        for image in images {
+            cx.drop_image(image, None);
+        }
+    });
+}
+
 pub fn device_px(css: f32) -> u32 {
     (css * device_scale()) as u32
 }
@@ -364,9 +375,11 @@ pub fn close_viewer(cx: &mut App) -> bool {
     had
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 #[used]
-#[unsafe(link_section = ".init_array")]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".CRT$XCU"))]
 static ARM_BEFORE_MAIN: extern "C" fn() = {
     extern "C" fn arm_before_main() {
         phoenix_api::paths::sandbox();

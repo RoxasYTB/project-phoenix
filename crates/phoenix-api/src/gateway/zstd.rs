@@ -1,5 +1,7 @@
 use zstd_safe::{CCtx, DCtx, InBuffer, OutBuffer};
 
+const LARGE_OUTPUT: usize = 1024 * 1024;
+
 pub struct ZstdStream {
     ctx: DCtx<'static>,
     out: Vec<u8>,
@@ -34,11 +36,16 @@ impl ZstdStream {
         if self.out.is_empty() {
             return Ok(None);
         }
-        let text = String::from_utf8(self.out.clone()).map_err(|e| e.to_string())?;
-        if self.out.capacity() > 1024 * 1024 {
-            self.out = Vec::with_capacity(64 * 1024);
-        }
+        let text = String::from_utf8(self.take_output()).map_err(|e| e.to_string())?;
         Ok(Some(text))
+    }
+
+    fn take_output(&mut self) -> Vec<u8> {
+        if self.out.capacity() > LARGE_OUTPUT {
+            std::mem::replace(&mut self.out, Vec::with_capacity(64 * 1024))
+        } else {
+            self.out.clone()
+        }
     }
 }
 
@@ -89,6 +96,20 @@ mod tests {
         assert!(again.len() < hello.len());
         assert_eq!(dec.push(&again).unwrap().unwrap(), hello);
         assert_eq!(dec.push(&enc.encode(b"{}")).unwrap().unwrap(), "{}");
+    }
+
+    #[test]
+    fn a_large_message_is_handed_over_without_a_copy() {
+        let mut dec = ZstdStream::new();
+        dec.out = vec![b'a'; 2 * LARGE_OUTPUT];
+        let buffer = dec.out.as_ptr();
+        let large = dec.take_output();
+        assert_eq!(large.as_ptr(), buffer);
+        assert!(dec.out.capacity() <= 64 * 1024);
+        dec.out = vec![b'a'; 16];
+        let buffer = dec.out.as_ptr();
+        let small = dec.take_output();
+        assert_ne!(small.as_ptr(), buffer);
     }
 
     #[test]

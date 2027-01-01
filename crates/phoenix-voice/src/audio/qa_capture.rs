@@ -69,8 +69,12 @@ fn is_hardware(d: &Value) -> bool {
     HARDWARE_KEYS.iter().any(|k| prop(d, k).is_some()) || d.get("ports").and_then(Value::as_array).is_some_and(|p| !p.is_empty())
 }
 
-fn named<'a>(list: &'a Value, wanted: &str) -> Option<&'a Value> {
+pub(crate) fn named<'a>(list: &'a Value, wanted: &str) -> Option<&'a Value> {
     list.as_array()?.iter().find(|d| d.get("name").and_then(Value::as_str) == Some(wanted))
+}
+
+pub(crate) fn monitored_sink(source: &Value) -> Option<&str> {
+    ["monitor_source", "monitor_of_sink"].iter().find_map(|k| source.get(*k)?.as_str().filter(|m| !m.is_empty() && *m != "n/a"))
 }
 
 pub fn check(wanted: &str, sinks: &Value, sources: &Value) -> Result<(), Refusal> {
@@ -81,7 +85,7 @@ pub fn check(wanted: &str, sinks: &Value, sources: &Value) -> Result<(), Refusal
     if is_hardware(src) {
         return refuse(Refusal::Hardware);
     }
-    match src.get("monitor_of_sink").and_then(Value::as_str).filter(|m| !m.is_empty() && *m != "n/a") {
+    match monitored_sink(src) {
         Some(sink_name) => {
             let Some(sink) = named(sinks, sink_name) else {
                 return refuse(Refusal::Missing);
@@ -158,9 +162,9 @@ pub fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<Vec<u8>, 
     Ok(out)
 }
 
-fn pactl_list(kind: &str) -> Result<Value, Refusal> {
+pub(crate) fn pactl_list(kind: &str) -> Result<Value, Refusal> {
     let mut cmd = Command::new("pactl");
-    cmd.env("LC_ALL", "C").args(["-f", "json", "list", kind]);
+    cmd.env_remove("LC_ALL").env("LC_CTYPE", "C.UTF-8").env("LC_NUMERIC", "C").args(["-f", "json", "list", kind]);
     let out = run_with_timeout(cmd, PACTL_TIMEOUT)?;
     serde_json::from_slice(&out).map_err(|e| Refusal::Unavailable(e.to_string()))
 }
@@ -315,7 +319,7 @@ pub fn open(wanted: &str, tx: Sender<Vec<f32>>) -> Result<QaStream, Refusal> {
         }
         carry.extend_from_slice(buf);
         let whole = carry.len() / 4 * 4;
-        let samples: Vec<f32> = carry[..whole].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let samples: Vec<f32> = carry[..whole].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
         carry.drain(..whole);
         if !samples.is_empty() {
             feed.push(samples);
@@ -369,6 +373,13 @@ mod tests {
         let (sinks, sources) = lists();
         assert_eq!(check("phoenix-qa-src.monitor", &sinks, &sources), Ok(()));
         assert_eq!(check("qa-virtual-mic", &sinks, &sources), Ok(()));
+    }
+
+    #[test]
+    fn the_monitor_key_of_pactl_16_is_understood() {
+        let (sinks, _) = lists();
+        let sources = json!([{ "name": "phoenix-qa-src.monitor", "monitor_source": "phoenix-qa-src", "ports": [], "properties": { "factory.name": NULL_SINK_FACTORY, "media.class": "Audio/Sink" } }]);
+        assert_eq!(check("phoenix-qa-src.monitor", &sinks, &sources), Ok(()));
     }
 
     #[test]
@@ -470,6 +481,7 @@ mod tests {
         assert_eq!(validate(QA, 77, PID, &sinks, &sources, &outs), Err(Refusal::Replaced(QA.into())));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_command_that_does_not_answer_in_time_is_a_timeout() {
         let mut cmd = Command::new("sleep");
@@ -483,6 +495,7 @@ mod tests {
         assert!(matches!(run_with_timeout(Command::new("false"), PACTL_TIMEOUT), Err(Refusal::Unavailable(_))));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_probe_timeout_cuts_the_gate() {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -546,9 +559,8 @@ mod tests {
                 let _ = done_tx.send(e.clone());
             },
         );
-        std::thread::sleep(Duration::from_millis(20));
-        gate.push(vec![9.0]);
         assert_eq!(done_rx.recv_timeout(Duration::from_secs(2)).ok(), Some(Refusal::NoOutput(PID)));
+        gate.push(vec![9.0]);
         assert!(gate.is_cut());
         assert_eq!(rx.try_recv().ok(), Some(vec![1.0]));
         assert!(rx.try_recv().is_err());

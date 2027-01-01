@@ -57,6 +57,12 @@ pub fn unread_icon(badge: bool, any_unread: bool, mentions: u32, pending: u32) -
     badge && (any_unread || mentions > 0 || pending > 0)
 }
 
+pub fn unread_totals(channels: impl IntoIterator<Item = (bool, u32, bool)>) -> (bool, u32) {
+    channels.into_iter().fold((false, 0), |(any, total), (unread, mentions, muted)| {
+        (any || (unread && !muted) || mentions > 0, total + mentions)
+    })
+}
+
 pub const LAUNCHER_PATH: &str = "/com/canonical/unity/launcherentry/discord_phoenix";
 
 pub fn launcher_uri() -> String {
@@ -76,6 +82,56 @@ pub enum Cmd {
     VoiceSettings,
     CheckUpdates,
     Acknowledgements,
+    Lost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    Present,
+    Grace,
+    Lost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostEvent {
+    Available,
+    NewWatcher,
+    Unavailable,
+    GraceElapsed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostAction {
+    Register,
+    Suspend,
+    GiveUp,
+}
+
+pub fn host_step(host: Host, event: HostEvent) -> (Host, Option<HostAction>) {
+    match (host, event) {
+        (Host::Present, HostEvent::Available) => (Host::Present, None),
+        (_, HostEvent::Available | HostEvent::NewWatcher) => (Host::Present, Some(HostAction::Register)),
+        (Host::Present, HostEvent::Unavailable) => (Host::Grace, Some(HostAction::Suspend)),
+        (Host::Grace, HostEvent::GraceElapsed) => (Host::Lost, Some(HostAction::GiveUp)),
+        _ => (host, None),
+    }
+}
+
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+const HOST_GRACE: Duration = Duration::from_secs(5);
+
+async fn host_available(conn: &zbus::Connection) -> bool {
+    let owned = conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "NameHasOwner", &(WATCHER,)).await;
+    if !owned.ok().and_then(|m| m.body().deserialize::<bool>().ok()).unwrap_or(false) {
+        return false;
+    }
+    let reply = conn.call_method(Some(WATCHER), WATCHER_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(WATCHER, "IsStatusNotifierHostRegistered")).await;
+    reply.ok().and_then(|m| m.body().deserialize::<zbus::zvariant::OwnedValue>().ok()).and_then(|v| bool::try_from(v).ok()).unwrap_or(true)
+}
+
+async fn register(conn: &zbus::Connection, name: &str) -> zbus::Result<()> {
+    conn.call_method(Some(WATCHER), WATCHER_PATH, Some(WATCHER), "RegisterStatusNotifierItem", &(name,)).await.map(drop)
 }
 
 
@@ -131,11 +187,35 @@ fn load_png(path: &Path) -> Option<image::RgbaImage> {
     Some(image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.to_rgba8())
 }
 
-fn app_pixmap() -> Pixmap {
-    let Ok(img) = image::load_from_memory_with_format(crate::WINDOW_ICON_PNG, image::ImageFormat::Png) else {
-        return Vec::new();
-    };
-    vec![argb(&image::imageops::resize(&img.to_rgba8(), 24, 24, image::imageops::FilterType::Lanczos3))]
+fn app_image() -> Option<image::RgbaImage> {
+    let img = image::load_from_memory_with_format(crate::WINDOW_ICON_PNG, image::ImageFormat::Png).ok()?;
+    Some(image::imageops::resize(&img.to_rgba8(), 24, 24, image::imageops::FilterType::Lanczos3))
+}
+
+fn state_dot(name: &str) -> Option<[u8; 3]> {
+    match name {
+        "tray-unread" => Some([242, 63, 66]),
+        "tray-connected" => Some([181, 186, 193]),
+        "tray-speaking" => Some([35, 165, 90]),
+        "tray-muted" => Some([240, 178, 50]),
+        "tray-deafened" => Some([128, 24, 28]),
+        _ => None,
+    }
+}
+
+fn fallback_pixmap(base: &image::RgbaImage, name: &str) -> Pixmap {
+    let mut img = base.clone();
+    if let Some([r, g, b]) = state_dot(name) {
+        let radius = img.width() as f32 * 0.25;
+        let (cx, cy) = (img.width() as f32 - radius, img.height() as f32 - radius);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            let d = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+            if d <= radius {
+                *p = image::Rgba([r, g, b, 255]);
+            }
+        }
+    }
+    vec![argb(&img)]
 }
 
 pub fn tray_file(dir: &Path, name: &str) -> PathBuf {
@@ -147,12 +227,12 @@ fn client_pixmaps(dir: &Path, name: &str) -> Pixmap {
 }
 
 pub fn icons() -> HashMap<&'static str, Pixmap> {
-    let fallback = app_pixmap();
+    let fallback = app_image();
     let dir = client_tray_dirs().into_iter().next();
     ICON_NAMES
         .iter()
         .map(|&n| {
-            let px = dir.as_ref().map(|d| client_pixmaps(d, n)).filter(|p| !p.is_empty()).unwrap_or_else(|| fallback.clone());
+            let px = dir.as_ref().map(|d| client_pixmaps(d, n)).filter(|p| !p.is_empty()).unwrap_or_else(|| fallback.as_ref().map(|b| fallback_pixmap(b, n)).unwrap_or_default());
             (n, px)
         })
         .collect()
@@ -171,45 +251,100 @@ pub async fn serve(
     let conn = zbus::connection::Builder::session()?
         .name(name.as_str())?
         .serve_at("/StatusNotifierItem", Item { tx: tx.clone(), icons, state: TrayState::default() })?
-        .serve_at("/MenuBar", Menu { tx, labels, state: TrayState::default(), revision: 1 })?
+        .serve_at("/MenuBar", Menu { tx: tx.clone(), labels, state: TrayState::default(), revision: 1 })?
         .build()
         .await?;
-    conn.call_method(
-        Some("org.kde.StatusNotifierWatcher"),
-        "/StatusNotifierWatcher",
-        Some("org.kde.StatusNotifierWatcher"),
-        "RegisterStatusNotifierItem",
-        &(name.as_str(),),
-    )
-    .await?;
-    RUNNING.store(true, Ordering::Relaxed);
+    let owners = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")?
+        .interface("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .arg(0, WATCHER)?
+        .build();
+    let mut owners = zbus::MessageStream::for_match_rule(owners, &conn, None).await?.fuse();
+    let hosts = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(WATCHER)?.path(WATCHER_PATH)?.build();
+    let mut hosts = zbus::MessageStream::for_match_rule(hosts, &conn, None).await?.fuse();
+    let mut grace = async_io::Timer::never();
+    let mut host = Host::Lost;
+    let mut event = Some(if host_available(&conn).await { HostEvent::Available } else { HostEvent::Unavailable });
+    if event == Some(HostEvent::Unavailable) && register(&conn, &name).await.is_ok() {
+        host = Host::Present;
+    }
     let mut count = 0;
-    while let Some(st) = states.next().await {
-        if st.count != count {
-            count = st.count;
-            let _ = conn.emit_signal(None::<&str>, LAUNCHER_PATH, "com.canonical.Unity.LauncherEntry", "Update", &(launcher_uri(), launcher_props(count))).await;
-        }
-        let item = conn.object_server().interface::<_, Item>("/StatusNotifierItem").await?;
-        let icon_changed = {
-            let mut i = item.get_mut().await;
-            let changed = i.state.icon() != st.icon();
-            i.state = st;
-            changed
-        };
-        if icon_changed {
-            Item::new_icon(item.signal_emitter()).await?;
-        }
-        let menu = conn.object_server().interface::<_, Menu>("/MenuBar").await?;
-        let rev = {
-            let mut m = menu.get_mut().await;
-            if m.state == st {
-                continue;
+    loop {
+        if let Some(e) = event.take() {
+            let (next, action) = host_step(host, e);
+            host = next;
+            match action {
+                Some(HostAction::Register) => match register(&conn, &name).await {
+                    Ok(()) => {
+                        grace = async_io::Timer::never();
+                        RUNNING.store(true, Ordering::Relaxed);
+                    }
+                    Err(e) => {
+                        tracing::warn!("tray registration failed: {e}");
+                        RUNNING.store(false, Ordering::Relaxed);
+                        host = Host::Grace;
+                        grace.set_after(HOST_GRACE);
+                    }
+                },
+                Some(HostAction::Suspend) => {
+                    RUNNING.store(false, Ordering::Relaxed);
+                    grace.set_after(HOST_GRACE);
+                }
+                Some(HostAction::GiveUp) => {
+                    let _ = tx.unbounded_send(Cmd::Lost);
+                }
+                None => {}
             }
-            m.state = st;
-            m.revision += 1;
-            m.revision
-        };
-        Menu::layout_updated(menu.signal_emitter(), rev, 0).await?;
+        }
+        let mut elapsed = futures::FutureExt::fuse(&mut grace);
+        futures::select! {
+            msg = owners.next() => {
+                let Some(msg) = msg else { break };
+                let replaced = msg.ok().and_then(|m| m.body().deserialize::<(String, String, String)>().ok()).is_some_and(|(_, _, new)| !new.is_empty());
+                event = Some(match (host_available(&conn).await, replaced) {
+                    (true, true) => HostEvent::NewWatcher,
+                    (true, false) => HostEvent::Available,
+                    (false, _) => HostEvent::Unavailable,
+                });
+            }
+            msg = hosts.next() => {
+                if msg.is_none() {
+                    break;
+                }
+                event = Some(if host_available(&conn).await { HostEvent::Available } else { HostEvent::Unavailable });
+            }
+            _ = elapsed => event = Some(HostEvent::GraceElapsed),
+            st = states.next() => {
+                let Some(st) = st else { break };
+                if st.count != count {
+                    count = st.count;
+                    let _ = conn.emit_signal(None::<&str>, LAUNCHER_PATH, "com.canonical.Unity.LauncherEntry", "Update", &(launcher_uri(), launcher_props(count))).await;
+                }
+                let item = conn.object_server().interface::<_, Item>("/StatusNotifierItem").await?;
+                let icon_changed = {
+                    let mut i = item.get_mut().await;
+                    let changed = i.state.icon() != st.icon();
+                    i.state = st;
+                    changed
+                };
+                if icon_changed {
+                    Item::new_icon(item.signal_emitter()).await?;
+                }
+                let menu = conn.object_server().interface::<_, Menu>("/MenuBar").await?;
+                let rev = {
+                    let mut m = menu.get_mut().await;
+                    if m.state == st {
+                        continue;
+                    }
+                    m.state = st;
+                    m.revision += 1;
+                    m.revision
+                };
+                Menu::layout_updated(menu.signal_emitter(), rev, 0).await?;
+            }
+        }
     }
     Ok(())
 }
@@ -523,12 +658,14 @@ pub fn spawn<H: DesktopHost>(cx: &mut App) {
         acknowledgements: phoenix_i18n::t!("tray.acknowledgements").to_string(),
         quit: phoenix_i18n::t!("tray.quit").to_string(),
     };
+    let lost = tx.clone();
     let spawned = std::thread::Builder::new().name("phoenix-tray".into()).spawn(move || {
         let icons = icons();
         if let Err(e) = zbus::block_on(serve(tx, state_rx, labels, icons)) {
             tracing::warn!("tray icon unavailable: {e}");
         }
         RUNNING.store(false, Ordering::Relaxed);
+        let _ = lost.unbounded_send(Cmd::Lost);
     });
     if spawned.is_err() {
         return;
@@ -550,11 +687,40 @@ pub fn activate(cx: &mut App) {
     let mut token = activation::take();
     for w in cx.windows() {
         let _ = w.update(cx, |_, window, _| {
-            let granted = token.as_deref().is_some_and(|t| activation::activate(window, t));
-            if granted {
-                token = None;
+            if window.is_window_hidden() {
+                reveal(window, token.take());
             } else {
-                window.activate_window();
+                raise(window, &mut token);
+            }
+        });
+    }
+}
+
+fn raise(window: &mut gpui::Window, token: &mut Option<String>) {
+    let granted = token.as_deref().is_some_and(|t| activation::activate(window, t));
+    if granted {
+        *token = None;
+    } else {
+        window.activate_window();
+    }
+}
+
+fn reveal(window: &mut gpui::Window, mut token: Option<String>) {
+    window.show_window();
+    window.on_next_frame(move |window, cx| {
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
+            let _ = handle.update(cx, |_, window, _| raise(window, &mut token));
+        })
+        .detach();
+    });
+}
+
+fn reveal_hidden(cx: &mut App) {
+    for w in cx.windows() {
+        let _ = w.update(cx, |_, window, _| {
+            if window.is_window_hidden() {
+                reveal(window, None);
             }
         });
     }
@@ -565,6 +731,7 @@ fn handle<H: DesktopHost>(cmd: Cmd, cx: &mut App) {
     match cmd {
         Cmd::Quit => H::quit(cx),
         Cmd::Open => activate(cx),
+        Cmd::Lost => reveal_hidden(cx),
         Cmd::Acknowledgements => cx.open_url("https://discord.com/acknowledgements"),
         Cmd::CheckUpdates | Cmd::ToggleMute | Cmd::ToggleDeafen | Cmd::VoiceSettings => {
             if cmd == Cmd::VoiceSettings {
@@ -584,6 +751,16 @@ mod tests {
     #[test]
     fn tray_uses_the_linux_png_like_the_client() {
         assert_eq!(tray_file(Path::new("/s"), "tray-unread"), Path::new("/s/linux/tray-unread.png"));
+    }
+
+    #[test]
+    fn fallback_icons_differ_per_state() {
+        let base = app_image().expect("window icon");
+        let all: Vec<Pixmap> = ICON_NAMES.iter().map(|n| fallback_pixmap(&base, n)).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(all.iter().skip(i + 1).all(|b| a != b), "{}", ICON_NAMES[i]);
+        }
+        assert_eq!(all[0], vec![argb(&base)]);
     }
 
     #[test]
@@ -624,12 +801,36 @@ mod tests {
     }
 
     #[test]
+    fn muting_suppresses_unread_but_preserves_mentions() {
+        assert_eq!(unread_totals([(false, 9, true)]), (true, 9));
+        assert_eq!(unread_totals([(true, 0, true)]), (false, 0));
+        assert_eq!(unread_totals([(true, 0, false)]), (true, 0));
+        assert_eq!(unread_totals([(true, 3, true), (true, 2, false), (false, 1, false)]), (true, 6));
+        assert_eq!(unread_totals([(false, 0, false)]), (false, 0));
+        assert_eq!(unread_totals([]), (false, 0));
+    }
+
+    #[test]
     fn unread_icon_follows_the_badge_setting() {
         assert!(unread_icon(true, true, 0, 0));
         assert!(unread_icon(true, false, 2, 0));
         assert!(unread_icon(true, false, 0, 1));
         assert!(!unread_icon(true, false, 0, 0));
         assert!(!unread_icon(false, true, 3, 1));
+    }
+
+    #[test]
+    fn a_lost_host_reveals_the_windows_only_after_the_grace_period() {
+        assert_eq!(host_step(Host::Present, HostEvent::Unavailable), (Host::Grace, Some(HostAction::Suspend)));
+        assert_eq!(host_step(Host::Grace, HostEvent::Unavailable), (Host::Grace, None));
+        assert_eq!(host_step(Host::Grace, HostEvent::Available), (Host::Present, Some(HostAction::Register)));
+        assert_eq!(host_step(Host::Grace, HostEvent::GraceElapsed), (Host::Lost, Some(HostAction::GiveUp)));
+        assert_eq!(host_step(Host::Lost, HostEvent::Unavailable), (Host::Lost, None));
+        assert_eq!(host_step(Host::Lost, HostEvent::GraceElapsed), (Host::Lost, None));
+        assert_eq!(host_step(Host::Lost, HostEvent::Available), (Host::Present, Some(HostAction::Register)));
+        assert_eq!(host_step(Host::Present, HostEvent::Available), (Host::Present, None));
+        assert_eq!(host_step(Host::Present, HostEvent::GraceElapsed), (Host::Present, None));
+        assert_eq!(host_step(Host::Present, HostEvent::NewWatcher), (Host::Present, Some(HostAction::Register)));
     }
 
     #[test]

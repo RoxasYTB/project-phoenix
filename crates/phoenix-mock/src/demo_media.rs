@@ -87,6 +87,58 @@ pub fn alias(url: &str) -> Option<String> {
     })
 }
 
+pub const QUEST_BANNERS: u32 = 40;
+pub const DEMO_PATH: &str = "/phx-demo/";
+
+pub fn quest_banner_url(index: u32) -> String {
+    format!("{}{DEMO_PATH}quest/{index}.jpg", phoenix_api::models::CDN_BASE)
+}
+
+fn quest_banner(path: &str) -> Option<Vec<u8>> {
+    let index: u32 = path.strip_prefix(DEMO_PATH)?.strip_prefix("quest/")?.strip_suffix(".jpg")?.parse().ok()?;
+    if index >= QUEST_BANNERS {
+        return None;
+    }
+    let img = image::RgbImage::from_fn(1920, 1080, |x, y| {
+        let band = ((x + y * (1 + index % 5)) / (48 + index * 3)) % 2;
+        image::Rgb([(x * 200 / 1920 + index * 37 % 56) as u8, (y * 200 / 1080 + index * 91 % 56) as u8, (band * 120 + index * 6) as u8])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
+    Some(out.into_inner())
+}
+
+pub const QUEST_VIDEO_URL: &str = "https://quest.invalid/phoenix.mp4";
+
+fn quest_video() -> Vec<u8> {
+    let path = std::env::temp_dir().join(format!("phoenix-demo-quest-{}.mp4", std::process::id()));
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=15:d=33", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"])
+        .arg(&path)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    let bytes = if ok { std::fs::read(&path).unwrap_or_default() } else { Vec::new() };
+    let _ = std::fs::remove_file(&path);
+    bytes
+}
+
+pub(crate) fn volume_quests() -> serde_json::Value {
+    let quests: Vec<_> = (0..QUEST_BANNERS)
+        .map(|i| {
+            serde_json::json!({"id": (100 + i).to_string(), "config": {"expires_at": "2999-01-01T00:00:00+00:00",
+                "messages": {"quest_name": format!("Phoenix {}", i + 1), "game_title": "Ferris Quest", "game_publisher": "Phoenix"},
+                "assets": {"hero": quest_banner_url(i)},
+                "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700, "messages": {"name": "700 Orbs"}}]},
+                "task_config_v2": {"tasks": {"PLAY_ON_DESKTOP": {"target": 900}}}},
+                "user_status": null})
+        })
+        .collect();
+    serde_json::json!({ "quests": quests })
+}
+
+const CAPTIONS: &str = "WEBVTT\n\n00:00.000 --> 00:12.000\nLes boosts débloquent des avantages pour tout le serveur.\n\n00:12.000 --> 00:40.000\nChaque niveau en ajoute de nouveaux.\n";
+
 struct AliasClient(Arc<dyn HttpClient>);
 
 impl HttpClient for AliasClient {
@@ -99,6 +151,32 @@ impl HttpClient for AliasClient {
     }
 
     fn send(&self, mut req: Request<AsyncBody>) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
+        if let Some((mime, bytes)) = req.uri().host().and_then(|host| crate::stickers::media(host, req.uri().path())) {
+            return Box::pin(async move { Ok(Response::builder().header("Content-Type", mime).body(AsyncBody::from(bytes))?) });
+        }
+        if crate::stickers::gifs_enabled()
+            && let Some(bytes) = req.uri().host().and_then(|host| crate::stickers::gif_media(host, req.uri().path()))
+        {
+            return Box::pin(async move { Ok(Response::builder().header("Content-Type", "image/gif").body(AsyncBody::from(bytes))?) });
+        }
+        if let Some((mime, bytes)) = crate::parity_server::media(&req.uri().to_string()) {
+            return Box::pin(async move { Ok(Response::builder().header("Content-Type", mime).body(AsyncBody::from(bytes))?) });
+        }
+        if req.uri().path().starts_with(DEMO_PATH) {
+            let path = req.uri().path().to_owned();
+            return Box::pin(async move {
+                Ok(match quest_banner(&path) {
+                    Some(bytes) => Response::builder().header("Content-Type", "image/jpeg").body(AsyncBody::from(bytes))?,
+                    None => Response::builder().status(404).body(AsyncBody::empty())?,
+                })
+            });
+        }
+        if phoenix_backend::rest::discovery::boost_captions_url("fr").is_some_and(|url| *req.uri() == url.as_str()) {
+            return Box::pin(async { Ok(Response::builder().header("Content-Type", "text/vtt").body(AsyncBody::from(CAPTIONS.as_bytes().to_vec()))?) });
+        }
+        if *req.uri() == QUEST_VIDEO_URL || *req.uri() == phoenix_backend::rest::discovery::BOOST_VIDEO_URL {
+            return Box::pin(async { Ok(Response::builder().header("Content-Type", "video/mp4").body(AsyncBody::from(quest_video()))?) });
+        }
         if let Some(uri) = alias(&req.uri().to_string()).and_then(|u| u.parse().ok()) {
             *req.uri_mut() = uri;
         }
@@ -317,6 +395,30 @@ mod tests {
     }
 
     #[test]
+    fn volume_quests_serve_distinct_full_size_banners_locally() {
+        let client = AliasClient(gpui::http_client::FakeHttpClient::with_404_response());
+        let fetch = |url: &str| {
+            let mut response = futures::executor::block_on(client.get(url, Default::default(), true)).unwrap();
+            let mut bytes = Vec::new();
+            futures::executor::block_on(response.body_mut().read_to_end(&mut bytes)).unwrap();
+            (response.status().as_u16(), bytes)
+        };
+        let quests = volume_quests();
+        let list = quests["quests"].as_array().unwrap();
+        assert_eq!(list.len(), QUEST_BANNERS as usize);
+        let mut seen = std::collections::HashSet::new();
+        for quest in [&list[0], &list[1], &list[39]] {
+            let (status, bytes) = fetch(quest["config"]["assets"]["hero"].as_str().unwrap());
+            let banner = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).unwrap();
+            assert_eq!((status, banner.width(), banner.height()), (200, 1920, 1080));
+            assert!(seen.insert(bytes));
+        }
+        let urls: std::collections::HashSet<&str> = list.iter().filter_map(|q| q["config"]["assets"]["hero"].as_str()).collect();
+        assert_eq!(urls.len(), list.len());
+        assert_eq!(fetch(&quest_banner_url(QUEST_BANNERS)).0, 404);
+    }
+
+    #[test]
     fn demo_avatars_are_distinct() {
         let mut ids: Vec<u64> = PEOPLE.iter().map(|p| p.avatar.0).collect();
         ids.sort_unstable();
@@ -327,5 +429,85 @@ mod tests {
     #[test]
     fn demo_urls_pass_the_media_host_filter() {
         assert!(urls().iter().all(|u| phoenix_discord::http::host_allowed(u)));
+    }
+}
+
+#[cfg(test)]
+mod sticker_tests {
+    use super::*;
+    use crate::{MockBackend, PARITY_GUILD};
+    use futures::executor::block_on;
+    use phoenix_backend::backend::Backend;
+    use phoenix_model::{AttachmentKind, Id, StickerFormat};
+
+    #[test]
+    fn catalog_has_unique_guild_and_pack_stickers() {
+        let backend = MockBackend::synchronous();
+        let mut ids = std::collections::HashSet::new();
+        for guild in &backend.inner.lock().unwrap().guilds {
+            let stickers = backend.guild_stickers(guild.id);
+            assert!(!stickers.is_empty());
+            for sticker in stickers {
+                assert_eq!(sticker.guild, Some(guild.id));
+                assert_eq!(sticker.format, StickerFormat::Png);
+                assert!(ids.insert(sticker.id));
+            }
+        }
+        assert!(backend.guild_stickers(Id(0)).is_empty());
+        let packs = block_on(backend.sticker_packs()).unwrap();
+        assert!(!packs.is_empty());
+        for pack in packs {
+            assert!(ids.insert(pack.id));
+            assert!(!pack.stickers.is_empty());
+            for sticker in pack.stickers {
+                assert_eq!(sticker.guild, None);
+                assert_eq!(sticker.format, StickerFormat::Lottie);
+                assert!(ids.insert(sticker.id));
+            }
+        }
+    }
+
+    #[test]
+    fn picker_and_sent_stickers_render_from_local_bytes() {
+        let backend = MockBackend::synchronous();
+        let channel = backend.inner.lock().unwrap().channels.iter()
+            .find(|c| c.guild == Some(PARITY_GUILD) && c.name.as_ref() == "general").unwrap().id;
+        let client = AliasClient(gpui::http_client::FakeHttpClient::with_404_response());
+        let mut stickers = backend.guild_stickers(PARITY_GUILD);
+        for pack in block_on(backend.sticker_packs()).unwrap() {
+            stickers.extend(pack.stickers);
+        }
+        let mut history = block_on(backend.load_messages(channel, None, u32::MAX)).unwrap();
+        for sticker in stickers {
+            let preview = phoenix_media::sticker_url(sticker.id.0, sticker.format)
+                .unwrap_or_else(|| phoenix_media::lottie::url(sticker.id.0));
+            block_on(backend.send_sticker(channel, sticker.id)).unwrap();
+            let updated = block_on(backend.load_messages(channel, None, u32::MAX)).unwrap();
+            assert_eq!(updated.len(), history.len() + 1);
+            let sent = updated.last().unwrap();
+            assert_eq!(sent.channel, channel);
+            let [attachment] = sent.attachments.as_slice() else { panic!("expected one sticker") };
+            assert_eq!(attachment.kind, AttachmentKind::Sticker(sticker.format));
+            assert_eq!(attachment.url, preview);
+            let mut response = block_on(client.get(&preview, Default::default(), true)).unwrap();
+            assert!(response.status().is_success());
+            let mut bytes = Vec::new();
+            block_on(response.body_mut().read_to_end(&mut bytes)).unwrap();
+            match sticker.format {
+                StickerFormat::Png => {
+                    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();
+                    assert!(image.to_rgba8().pixels().any(|pixel| pixel[3] > 0));
+                }
+                StickerFormat::Lottie => {
+                    let root = serde_json::from_slice(&bytes).unwrap();
+                    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+                    let image = phoenix_media::lottie::rasterize_value(&root, &renderer, 96, false).unwrap();
+                    assert!(image.frame_count() > 1);
+                    assert!(image.as_bytes(0).unwrap().as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0));
+                }
+                _ => panic!("unexpected demo sticker format"),
+            }
+            history = updated;
+        }
     }
 }

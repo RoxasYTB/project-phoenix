@@ -1,9 +1,10 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::rc::Rc;
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_api::rest::guild_server::{AutomodRule, ServerCall, action, parse_rules, trigger};
 
-use super::{back, fetch, icon, lead, link, page, sf, t, text, title, write};
+use super::{back, fetch, icon, lead, link, page, sf, t, text, title};
 use phoenix_model::Id;
 use phoenix_theme::{generated::idx, z};
 use phoenix_ui_kit::controls::switch;
@@ -102,6 +103,7 @@ fn header<H: crate::Host>(app: &H, guild: Id, r: &AutomodRule, open: bool, cx: &
         .flex()
         .items_center()
         .when(!open, |d| d.cursor_pointer())
+        .a11y_button(|| r.name.clone().into())
         .on_click(cx.listener(move |_, _, _, cx| {
             super::with(|s| {
                 if s.rule_draft.as_ref().is_some_and(|(g, d)| *g == guild && d.id == rule.id) {
@@ -117,13 +119,21 @@ fn header<H: crate::Host>(app: &H, guild: Id, r: &AutomodRule, open: bool, cx: &
             div()
                 .flex()
                 .items_center()
-                .child(switch(SharedString::from(format!("gs2-am-sw-{id}")), enabled).on_click({
+                .child(switch(SharedString::from(format!("gs2-am-sw-{id}")), enabled).a11y_toggle(gpui::Role::Switch, enabled, || r.name.clone().into()).on_click({
                     let r = r.clone();
                     cx.listener(move |a, _, _, cx| {
                         cx.stop_propagation();
                         let mut r = r.clone();
                         r.enabled = !r.enabled;
-                        write(a, ServerCall::EditAutomodRule { guild: sf(guild), rule: r }, None, cx);
+                        let req = phoenix_backend::types::actions::ActionRequest::Admin(phoenix_api::rest::guild_manage::AdminCall::Server(ServerCall::EditAutomodRule { guild: sf(guild), rule: r }));
+                        super::action(a, req, cx, move |a, res, cx| match res {
+                            Ok(phoenix_backend::types::actions::ActionReply::Json(rule)) if rule.is_object() => {
+                                super::update_cached(guild, &ServerCall::AutomodRules { guild: sf(guild) }, |list| super::upsert_by_id(list, &rule));
+                                cx.notify();
+                            }
+                            Ok(_) => {}
+                            Err(e) => a.toast(e.0.into(), cx),
+                        });
                     })
                 }))
                 .child(
@@ -135,6 +145,7 @@ fn header<H: crate::Host>(app: &H, guild: Id, r: &AutomodRule, open: bool, cx: &
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .a11y_button(|| phoenix_i18n::t!("header.more"))
                         .on_click({
                             let r = r.clone();
                             cx.listener(move |_, ev: &gpui::ClickEvent, _, cx| {
@@ -248,6 +259,7 @@ fn add_row<H: crate::Host>(guild: Id, kind: u8, existing: usize, cx: &mut Contex
         .items_center()
         .gap(z(8.))
         .cursor_pointer()
+        .a11y_button(|| phoenix_i18n::t!("gs2.am_create_named", name = default_name(kind)))
         .on_click(cx.listener(start_new(guild, kind, existing)))
         .child(icon("plus-circle", 20., idx::TEXT_LINK))
         .child(text(16., 20., FontWeight::SEMIBOLD, idx::TEXT_LINK, phoenix_i18n::t!("gs2.am_create_named", name = default_name(kind))))
@@ -341,7 +353,7 @@ fn editor<H: crate::Host>(app: &H, guild: Id, d: &AutomodRule, cx: &mut Context<
         let mut chips = div().flex().flex_wrap().items_center().gap(z(8.));
         for (i, r) in m.regex_patterns.iter().enumerate() {
             let pat = r.clone();
-            chips = chips.child(chip(r).id(("am-rx-chip", i)).cursor_pointer().on_click(cx.listener(move |_, _, _, cx| {
+            chips = chips.child(chip(r).id(("am-rx-chip", i)).cursor_pointer().a11y_button(|| phoenix_i18n::t!("a11y.remove_item", name = r.clone())).on_click(cx.listener(move |_, _, _, cx| {
                 super::with(|s| {
                     if let Some((_, r)) = s.rule_draft.as_mut() {
                         r.trigger_metadata.regex_patterns.retain(|x| *x != pat);
@@ -353,7 +365,7 @@ fn editor<H: crate::Host>(app: &H, guild: Id, d: &AutomodRule, cx: &mut Context<
         if m.regex_patterns.len() < REGEX_MAX {
             let key = format!("am-rx:{}", rule_key(d));
             chips = chips.child(match super::input(guild, &key, "", cx) {
-                Some(e) => div().flex_1().min_w(z(120.)).child(gpui_component::input::Input::new(&e).appearance(false).bordered(false)).into_any_element(),
+                Some(e) => div().flex_1().min_w(z(120.)).child(gpui_component::input::Input::new(&e).aria_label(phoenix_i18n::t!("gs2.am_regex")).appearance(false).bordered(false)).into_any_element(),
                 None => div().into_any_element(),
             });
         }
@@ -427,6 +439,7 @@ fn editor<H: crate::Host>(app: &H, guild: Id, d: &AutomodRule, cx: &mut Context<
                 .items_start()
                 .gap(z(16.))
                 .cursor_pointer()
+                .a11y_toggle(gpui::Role::CheckBox, on, || phoenix_i18n::t!(h))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     super::with(|s| {
                         if let Some((_, r)) = s.rule_draft.as_mut() {
@@ -494,7 +507,21 @@ pub fn rule_menu<H: crate::Host>(guild: Id, m: super::AutomodMenu, cx: &mut Cont
         MenuItem::danger(phoenix_i18n::t!("gs2.am_delete_rule"), None, move |_, _, cx| {
             super::with(|s| s.menu = None);
             let rule = del_rule.id.unwrap_or_default();
-            e2.update(cx, |a, cx| write(a, ServerCall::DeleteAutomodRule { guild: sf(guild), rule }, None, cx));
+            e2.update(cx, |a, cx| {
+                let req = phoenix_backend::types::actions::ActionRequest::Admin(phoenix_api::rest::guild_manage::AdminCall::Server(ServerCall::DeleteAutomodRule { guild: sf(guild), rule }));
+                super::action(a, req, cx, move |a, res, cx| match res {
+                    Ok(_) => {
+                        let id = serde_json::json!(rule.0.to_string());
+                        super::update_cached(guild, &ServerCall::AutomodRules { guild: sf(guild) }, |list| {
+                            if let Some(l) = list.as_array_mut() {
+                                l.retain(|x| x.get("id") != Some(&id));
+                            }
+                        });
+                        cx.notify();
+                    }
+                    Err(e) => a.toast(e.0.into(), cx),
+                });
+            });
         }),
         MenuItem::Separator,
         MenuItem::action(phoenix_i18n::t!("gs2.am_copy_id"), None, move |_, _, cx| {
@@ -526,7 +553,7 @@ pub fn render<H: crate::Host>(app: &H, guild: Id, cx: &mut Context<H>) -> AnyEle
         .child(back(guild, super::safety::SECTION, cx))
         .child(title(phoenix_i18n::t!("gs2.automod_title")))
         .child(div().mt(z(8.)).child(lead(phoenix_i18n::t!("gs2.automod_lead"))))
-        .child(div().mt(z(4.)).child(link(phoenix_i18n::t!("gs2.learn_more"))));
+        .child(div().mt(z(4.)).child(link("gs2-automod-learn", phoenix_i18n::t!("gs2.learn_more"))));
     let Some(rules) = rules else {
         return p.child(super::loading()).into_any_element();
     };

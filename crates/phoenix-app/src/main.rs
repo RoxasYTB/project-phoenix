@@ -8,6 +8,9 @@ use phoenix_app::{assets::Assets, backend::Backend, discord_backend::DiscordBack
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    disable_transparent_huge_pages();
+    shorten_allocator_purge_delay();
     phoenix_app::perf::start();
     phoenix_app::logging::init();
     let restarted = phoenix_desktop::updater::wait_for_restarted_instance();
@@ -18,6 +21,9 @@ fn main() {
     phoenix_app::perf::mark("prefs_loaded");
     phoenix_app::autostart::refresh();
     let mock = std::env::var("PHOENIX_MOCK").is_ok_and(|v| !v.is_empty() && v != "0");
+    if !mock {
+        phoenix_app::web_client::allow();
+    }
     if phoenix_api::rest::guard::env_agent_session() {
         phoenix_app::discord_backend::NO_ACKS.store(true, std::sync::atomic::Ordering::Relaxed);
     } else if !mock {
@@ -98,6 +104,24 @@ fn main() {
         })
         .detach();
     });
+}
+
+fn shorten_allocator_purge_delay() {
+    const PURGE_DELAY_OPTION: std::ffi::c_int = 15;
+    const PURGE_DELAY_MS: std::ffi::c_long = 50;
+    unsafe extern "C" {
+        fn mi_option_set_default(option: std::ffi::c_int, value: std::ffi::c_long);
+    }
+    // SAFETY: mimalloc is linked in as the global allocator; the call only takes integers, ignores
+    // unknown options and leaves a value given by MIMALLOC_PURGE_DELAY in place.
+    unsafe { mi_option_set_default(PURGE_DELAY_OPTION, PURGE_DELAY_MS) };
+}
+
+#[cfg(target_os = "linux")]
+fn disable_transparent_huge_pages() {
+    let (on, unused): (libc::c_ulong, libc::c_ulong) = (1, 0);
+    // SAFETY: PR_SET_THP_DISABLE only takes integers and sets a flag on this process, no memory is passed.
+    unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, on, unused, unused, unused) };
 }
 
 const SPLASH_MAX: std::time::Duration = std::time::Duration::from_secs(3);

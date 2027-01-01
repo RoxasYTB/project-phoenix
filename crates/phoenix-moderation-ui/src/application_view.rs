@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -7,7 +8,7 @@ use serde_json::Value;
 
 use phoenix_backend::{backend::BackendError, types::home::{NavReply, NavRequest}};
 use phoenix_model::{Guild, Id, ImageRef};
-use phoenix_modals_ui::{card::input_box, host::ModalsHost, server_settings::access, settings_form::radio_group};
+use phoenix_modals_ui::{card::input_box_named, host::ModalsHost, server_settings::access, settings_form::radio_group};
 use phoenix_theme::{c, generated::{global, idx}, icons, tok, z};
 use phoenix_ui_kit::{
     controls::{BtnKind, button},
@@ -23,6 +24,7 @@ pub trait ApplicationHost: ModalsHost {
     fn application_guild_card(&self, guild: Id, members: Option<u64>, icon: Option<SharedString>) -> AnyElement;
     fn application_icon_palette(url: &str) -> Option<Vec<[u8; 3]>>;
     fn application_ensure_palette(url: &str, cx: &mut App);
+    fn application_rules_accepted(&mut self, guild: Id);
 }
 
 struct Open {
@@ -203,11 +205,13 @@ fn render_field<H: ApplicationHost>(app: &H, i: usize, f: &Value, answers: &Hash
             }));
             let check = div()
                 .id(("app-form-agree", i))
+                .debug_selector(|| "app-form-agree".into())
                 .mt(z(16.))
                 .flex()
                 .items_center()
                 .gap(z(8.))
                 .cursor_pointer()
+                .a11y_toggle(gpui::Role::CheckBox, agree, || phoenix_i18n::t!("a11y.accept_rules"))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     set_answer(i, Answer::Agree(!agree));
                     cx.notify();
@@ -228,7 +232,7 @@ fn render_field<H: ApplicationHost>(app: &H, i: usize, f: &Value, answers: &Hash
             Some(e) => {
                 let left = PARAGRAPH_MAX.saturating_sub(e.read(cx).value().to_string().chars().count());
                 input_frame(88.)
-                    .child(Textarea::new(e).appearance(false).bordered(false))
+                    .child(Textarea::new(e).aria_label(label.clone()).appearance(false).bordered(false))
                     .child(div().absolute().right(z(10.)).bottom(z(6.)).child(text(left.to_string(), 12., 16., FontWeight::NORMAL, idx::TEXT_MUTED)))
                     .into_any_element()
             }
@@ -251,7 +255,7 @@ fn render_field<H: ApplicationHost>(app: &H, i: usize, f: &Value, answers: &Hash
             )
         }
         _ => match inputs.get(&i) {
-            Some(e) => input_box(e).into_any_element(),
+            Some(e) => input_box_named(e, Some(label.clone())).into_any_element(),
             None => input_frame(40.).child(text(phoenix_i18n::t!("gs.access.pv_answer_ph"), 16., 20., FontWeight::NORMAL, idx::INPUT_PLACEHOLDER_TEXT_DEFAULT)).into_any_element(),
         },
     };
@@ -276,12 +280,12 @@ fn guild_card<H: ApplicationHost>(app: &H, guild: Id) -> (AnyElement, gpui::Back
 }
 
 fn submit<H: ApplicationHost>(a: &mut H, cx: &mut Context<H>) {
-    let Some((guild, body, preview)) = OPEN.with(|o| {
+    let Some((guild, body, preview, rules_only)) = OPEN.with(|o| {
         let mut o = o.borrow_mut();
         let o = o.as_mut()?;
         o.busy = !o.preview;
         o.error = None;
-        Some((o.guild, submit_body(&o.form, &o.answers), o.preview))
+        Some((o.guild, submit_body(&o.form, &o.answers), o.preview, !has_manual_fields(&o.form.fields)))
     }) else {
         return;
     };
@@ -289,18 +293,49 @@ fn submit<H: ApplicationHost>(a: &mut H, cx: &mut Context<H>) {
         close(cx);
         return;
     }
-    a.application_nav(NavRequest::SubmitApplication { guild, body }, cx, |_, res, cx| match res {
-        Ok(_) => close(cx),
+    a.application_nav(submit_request(guild, body, rules_only), cx, move |a, res, cx| match res {
+        Ok(_) => {
+            if rules_only {
+                a.application_rules_accepted(guild);
+            }
+            if settle(guild, None) {
+                cx.refresh_windows();
+            }
+        }
         Err(e) => {
-            OPEN.with(|o| {
-                if let Some(o) = o.borrow_mut().as_mut() {
-                    o.busy = false;
-                    o.error = Some(e.0.into());
-                }
-            });
-            cx.notify();
+            if settle(guild, Some(e.0.into())) {
+                cx.notify();
+            }
         }
     });
+}
+
+fn settle(guild: Id, error: Option<SharedString>) -> bool {
+    OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        if o.as_ref().is_none_or(|o| o.guild != guild) {
+            return false;
+        }
+        match error {
+            None => *o = None,
+            Some(e) => {
+                if let Some(o) = o.as_mut() {
+                    o.busy = false;
+                    o.error = Some(e);
+                }
+            }
+        }
+        true
+    })
+}
+
+fn submit_request(guild: Id, body: Value, rules_only: bool) -> NavRequest {
+    if !rules_only {
+        return NavRequest::SubmitApplication { guild, body };
+    }
+    let version = body.get("version").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let form_fields = body.get("form_fields").and_then(Value::as_array).cloned().unwrap_or_default();
+    NavRequest::SubmitMemberVerification { guild, version, form_fields }
 }
 
 pub fn render<H: ApplicationHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -> Option<AnyElement> {
@@ -334,6 +369,7 @@ pub fn render<H: ApplicationHost>(app: &H, window: &mut Window, cx: &mut Context
     let tip = (disabled && bad && manual).then(|| if bad_terms { phoenix_i18n::t!("gs.access.pv_need_rules") } else { phoenix_i18n::t!("gs.access.pv_need_answers") });
     let submit_btn = div()
         .id("app-form-submit-wrap")
+        .debug_selector(|| "app-form-submit".into())
         .flex_none()
         .ml(z(12.))
         .when_some(tip, |d, t| d.tooltip(tooltip::tip(t)))
@@ -427,8 +463,36 @@ pub fn render<H: ApplicationHost>(app: &H, window: &mut Window, cx: &mut Context
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .a11y_button(|| phoenix_i18n::t!("common.close"))
                 .on_click(move |_, w, cx| close2(w, cx))
                 .child(gpui::svg().path(icons::path("close")).size(z(24.)).text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT)))),
         );
     Some(modal::frame("app-form-backdrop", close_action, body))
+}
+
+#[cfg(test)]
+mod submit_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_late_answer_for_another_server_leaves_the_open_form() {
+        let form = parse_form(&json!({"form_fields": []}));
+        OPEN.with(|o| *o.borrow_mut() = Some(Open { guild: Id(2), form, preview: false, answers: HashMap::new(), inputs: HashMap::new(), areas: HashMap::new(), subs: Vec::new(), focused: false, busy: true, error: None }));
+        assert!(!settle(Id(1), None));
+        assert!(!settle(Id(1), Some("no".into())));
+        OPEN.with(|o| assert!(o.borrow().as_ref().is_some_and(|o| o.busy && o.error.is_none())));
+        assert!(settle(Id(2), Some("no".into())));
+        OPEN.with(|o| assert!(o.borrow().as_ref().is_some_and(|o| !o.busy && o.error.is_some())));
+        assert!(settle(Id(2), None));
+        assert!(!is_open());
+    }
+
+    #[test]
+    fn a_rules_only_form_submits_as_member_verification() {
+        let id = Id(5);
+        let body = json!({"version": "v1", "form_fields": [{"field_type": "TERMS", "response": true}]});
+        assert!(matches!(submit_request(id, body.clone(), true), NavRequest::SubmitMemberVerification { version, form_fields, .. } if version == "v1" && form_fields.len() == 1));
+        assert!(matches!(submit_request(id, body, false), NavRequest::SubmitApplication { .. }));
+    }
 }

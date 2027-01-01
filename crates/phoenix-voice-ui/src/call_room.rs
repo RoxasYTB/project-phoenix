@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -15,7 +16,7 @@ use crate::call_controls::{POPOUT, glyph, named, t as col};
 use crate::call_header::{header_stream_title, header_viewers, header_warning, live_indicator, lobby_bg, lobby_subtitle};
 use crate::call_tile::STREAM_MENU;
 use crate::panel_host::VoicePanelHost;
-use crate::stage_view::{StageHost, audience_toggle, header_summary, header_topic};
+use crate::stage_view::{StageHost, audience_toggle, header_heading};
 
 fn c(i: usize) -> gpui::Hsla {
     phoenix_theme::c(tok(i))
@@ -23,6 +24,8 @@ fn c(i: usize) -> gpui::Hsla {
 
 pub trait CallRoomHost: StageHost + VoicePanelHost + phoenix_host::SharedHost {
     fn call_voice_control(&mut self, control: VoiceControl);
+    fn call_ringing(&self, ch: Id) -> &[Id];
+    fn call_ringing_avatar(&self, user: Id, size: f32) -> AnyElement;
     fn call_private_split(&self) -> bool {
         crate::call_access::private_split(self)
     }
@@ -339,6 +342,7 @@ pub fn popped_out<H: 'static>(close: fn(&mut App), cx: &mut Context<H>) -> gpui:
                 .text_color(col(idx::CONTROL_SECONDARY_TEXT_DEFAULT))
                 .cursor_pointer()
                 .child(t!("call.return_main"))
+                .a11y_button(|| t!("call.return_main"))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.defer(close);
                     cx.notify();
@@ -388,19 +392,21 @@ pub fn top_bar<H: CallRoomHost>(app: &H, name: SharedString, selected: Option<(I
         .items_center()
         .gap(z(10.))
         .children(voice.map(|ch| named(header_icon(app, ch, stage.is_some()), 20., col(idx::CHANNEL_ICON))))
-        .child(
-            div()
-                .when(stage.is_none() && streamer.is_none(), |d| d.flex_1())
-                .min_w_0()
-                .text_size(z(16.))
-                .line_height(z(20.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(col(idx::TEXT_STRONG))
-                .text_ellipsis()
-                .child(name),
-        )
+        .when(stage.is_none(), |d| {
+            d.child(
+                div()
+                    .when(streamer.is_none(), |d| d.flex_1())
+                    .min_w_0()
+                    .text_size(z(16.))
+                    .line_height(z(20.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(col(idx::TEXT_STRONG))
+                    .text_ellipsis()
+                    .child(name.clone()),
+            )
+        })
         .when_some(streamer.filter(|_| stage.is_none()), |d, owner| d.child(header_stream_title(app, owner)).child(div().flex_1()))
-        .when_some(stage, |d, ch| d.children(header_summary(app, ch)).children(header_topic(app, ch, cx)).child(div().flex_1()))
+        .when_some(stage, |d, ch| d.children(header_heading(app, ch, name, cx)).child(div().flex_1()))
         .child(
             div()
                 .flex()
@@ -422,12 +428,15 @@ pub struct Lobby {
     pub names: Vec<String>,
     pub tiles: Vec<AnyElement>,
     pub can_connect: bool,
+    pub reconnect: bool,
     pub chat: Option<AnyElement>,
 }
 
 pub fn lobby<H: 'static>(l: Lobby, on_join: fn(&mut H, Id, &mut Context<H>), cx: &mut Context<H>) -> AnyElement {
     let ch_id = l.ch;
     let can_connect = l.can_connect;
+    let join_label = if !can_connect { t!("call.lobby_locked") } else if l.reconnect { t!("voice.reconnect") } else { t!("call.lobby_join") };
+    let a11y_label = join_label.clone();
     let tiles_el = (!l.tiles.is_empty()).then(|| {
         let row = |slice: Vec<AnyElement>| div().flex().flex_row().items_center().justify_center().gap(z(8.)).children(slice);
         let mut tiles = l.tiles;
@@ -502,8 +511,8 @@ pub fn lobby<H: 'static>(l: Lobby, on_join: fn(&mut H, Id, &mut Context<H>), cx:
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(gpui::rgba(0x060607ff))
                 .when(!can_connect, |d| d.opacity(0.5))
-                .when(can_connect, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0xe3e5e8ff))).on_click(cx.listener(move |a, _, _, cx| on_join(a, ch_id, cx))))
-                .child(if can_connect { t!("call.lobby_join") } else { t!("call.lobby_locked") }),
+                .when(can_connect, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0xe3e5e8ff))).a11y_button(move || a11y_label.clone()).on_click(cx.listener(move |a, _, _, cx| on_join(a, ch_id, cx))))
+                .child(join_label),
         );
 
     let lobby = div()

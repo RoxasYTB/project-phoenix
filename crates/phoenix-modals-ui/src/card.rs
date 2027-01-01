@@ -135,8 +135,7 @@ fn card_inner(
         .child(div().flex_none().h(z(8.)).when(scrolls, |d| d.h(z(8. + hair)).border_t(z(hair)).border_color(c(tok(idx::BORDER_SUBTLE)))))
         .children(footer.map(|f| div().flex_none().pt(z(16.)).px(z(24.)).pb(z(8.)).flex().gap(z(8.)).justify_end().node("footer", || "modal-footer".into()).child(f)))
         .child(
-            div()
-                .id("amodal-close")
+            phoenix_ui_kit::a11y::named(div().id("amodal-close"), gpui::Role::Button, || phoenix_i18n::t!("common.close"))
                 .absolute()
                 .top(z(8.))
                 .right(z(8.))
@@ -172,8 +171,7 @@ pub fn sub_frame(id: &'static str, width: f32, title: SharedString, body: AnyEle
         .child(body)
         .child(div().pt(z(16.)).px(z(24.)).pb(z(8.)).flex().gap(z(8.)).node("footer", || "modal-footer".into()).child(footer))
         .child(
-            div()
-                .id(SharedString::from(format!("{id}-x")))
+            phoenix_ui_kit::a11y::named(div().id(SharedString::from(format!("{id}-x"))), gpui::Role::Button, || phoenix_i18n::t!("common.close"))
                 .absolute()
                 .top(z(8.))
                 .right(z(8.))
@@ -205,6 +203,14 @@ pub fn sub_frame(id: &'static str, width: f32, title: SharedString, body: AnyEle
 }
 
 pub fn input_box(i: &Entity<InputState>) -> gpui::Div {
+    input_box_named(i, None)
+}
+
+pub fn input_box_named(i: &Entity<InputState>, name: Option<SharedString>) -> gpui::Div {
+    let mut input = Input::new(i).appearance(false).bordered(false).px(z(0.)).text_size(z(16.)).line_height(z(20.));
+    if let Some(name) = name {
+        input = input.aria_label(name);
+    }
     div()
         .h(z(40.))
         .px(z(12.))
@@ -215,10 +221,18 @@ pub fn input_box(i: &Entity<InputState>) -> gpui::Div {
         .flex()
         .items_center()
         .text_size(z(16.))
-        .child(Input::new(i).appearance(false).bordered(false).px(z(0.)).text_size(z(16.)).line_height(z(20.)))
+        .child(input)
 }
 
 pub fn area_box(a: &Entity<TextareaState>, rows: usize) -> gpui::Div {
+    area_box_named(a, rows, None)
+}
+
+pub fn area_box_named(a: &Entity<TextareaState>, rows: usize, name: Option<SharedString>) -> gpui::Div {
+    let mut area = Textarea::new(a).appearance(false).bordered(false);
+    if let Some(name) = name {
+        area = area.aria_label(name);
+    }
     div()
         .h(z(rows as f32 * 20.8 + 24.))
         .px(z(10.))
@@ -228,7 +242,7 @@ pub fn area_box(a: &Entity<TextareaState>, rows: usize) -> gpui::Div {
         .border_1()
         .border_color(c(tok(idx::INPUT_BORDER_DEFAULT)))
         .text_size(z(16.))
-        .child(Textarea::new(a).appearance(false).bordered(false))
+        .child(area)
 }
 
 #[cfg(test)]

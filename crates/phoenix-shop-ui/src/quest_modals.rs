@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, div, img, prelude::*};
 
 use phoenix_modals_ui::card::card;
@@ -12,48 +13,22 @@ fn tk(i: usize) -> gpui::Hsla {
     c(tok(i))
 }
 
-fn ring(q: &Quest) -> AnyElement {
-    let pct = if q.completed { 1. } else { q.progress.min(0.99) };
-    div()
-        .size(z(RING))
-        .flex_none()
-        .rounded_full()
-        .border_2()
-        .border_color(if pct > 0. { tk(idx::TEXT_BRAND) } else { tk(idx::BORDER_NORMAL) })
-        .bg(tk(idx::BACKGROUND_MOD_SUBTLE))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(img(crate::quests::REWARD_ART_SMALL).size(z(36.)).rounded_full().object_fit(gpui::ObjectFit::Cover))
-        .into_any_element()
-}
-
 pub fn render_video<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement {
     let portrait = q.video_portrait;
     let (w, h) = video_size(phoenix_ui_kit::viewport::viewport_w_css(), H::viewport_h_css(), portrait);
     let footer_h = if portrait { PORTRAIT_FOOTER_H } else { FOOTER_H };
-    let id = q.id;
-    let play = div()
-        .id("quest-video-play")
-        .size(z(64.))
-        .rounded_full()
-        .bg(gpui::black().opacity(0.6))
-        .hover(|s| s.bg(gpui::black().opacity(0.8)))
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .on_click(cx.listener(move |a, _, _, cx| a.quest_video_progress(id, 0., cx)))
-        .child(gpui::svg().path(phoenix_theme::icons::path("play")).size(z(32.)).text_color(gpui::white()));
+    let player = q.video_url.clone().and_then(|src| H::quest_video_player(video_key(q.id), src, q.video_thumb.clone().unwrap_or_default(), portrait, w, cx));
     let video = div()
         .relative()
         .w_full()
         .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .bg(gpui::black())
-        .children(q.video_thumb.clone().map(|u| img(u).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Contain)))
-        .child(div().absolute().inset_0().flex().items_center().justify_center().child(play));
+        .bg(gpui::black());
+    let video = match player {
+        Some(player) => video.child(div().absolute().inset_0().child(player)),
+        None => video.children(q.video_thumb.clone().map(|u| img(u).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Contain))),
+    };
     let more = {
         let target = q.clone();
         div()
@@ -67,6 +42,7 @@ pub fn render_video<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement 
             .flex()
             .items_center()
             .justify_center()
+            .a11y_button(|| phoenix_i18n::t!("a11y.quest_options"))
             .on_click(move |ev, win, _| H::open_quest_menu(target.clone(), ev.position(), win))
             .child(gpui::svg().path(phoenix_theme::icons::path("more-horizontal")).size(z(20.)).text_color(tk(idx::INTERACTIVE_TEXT_DEFAULT)))
     };
@@ -85,7 +61,7 @@ pub fn render_video<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement 
             .rounded(z(10.))
             .cursor_pointer()
             .hover(|s| s.bg(tk(idx::BACKGROUND_MOD_SUBTLE)))
-            .when_some(link, |d, url| d.on_click(move |_, _, cx| cx.open_url(&url)))
+            .when_some(link, |d, url| d.a11y_named(gpui::Role::Link, || phoenix_i18n::t!("a11y.advertiser")).on_click(move |_, _, cx| cx.open_url(&url)))
             .child(
                 div()
                     .flex_1()
@@ -103,7 +79,7 @@ pub fn render_video<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement 
                             .line_height(z(18.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(tk(idx::TEXT_SUBTLE))
-                            .group_hover("quest-adv", |s| s.text_color(tk(idx::TEXT_STRONG)))
+                            .id("quest-adv-publisher").group_hover("quest-adv", |s| s.text_color(tk(idx::TEXT_STRONG)))
                             .child(gpui::svg().flex_none().path(phoenix_theme::icons::path("circle-check")).size(z(12.)).text_color(tk(idx::ICON_MUTED)).group_hover("quest-adv", |s| s.text_color(tk(idx::ICON_STRONG))))
                             .child(div().flex_none().child(q.publisher.clone()))
                             .when_some(q.cta.clone(), |d, sub| {
@@ -115,7 +91,7 @@ pub fn render_video<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement 
     let primary = q.cta.clone().zip(q.cta_link.clone()).map(|(label, url)| {
         button("quest-video-cta", label, BtnKind::Primary).flex_none().on_click(move |_, _, cx| cx.open_url(&url)).into_any_element()
     });
-    let prefix = Some(ring(q));
+    let prefix = Some(crate::quest_bar::ring(q, RING));
     let footer = if portrait {
         div()
             .w_full()
@@ -157,6 +133,7 @@ pub fn render_video<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement 
         .flex()
         .items_center()
         .justify_center()
+        .a11y_button(|| phoenix_i18n::t!("common.close"))
         .on_click(cx.listener(|_, _, _, cx| {
             H::close_quest_modal();
             cx.notify();
@@ -196,6 +173,7 @@ pub fn render_disclosure<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyEle
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(tk(idx::TEXT_MUTED))
                 .cursor_pointer()
+                .a11y_named(gpui::Role::Link, || phoenix_i18n::t!("quests.privacy_hint"))
                 .on_click(move |_, _, cx| cx.open_url(&url))
                 .child(phoenix_i18n::t!("quests.privacy_hint")),
         );

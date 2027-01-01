@@ -130,6 +130,14 @@ impl<'a> Hierarchy<'a> {
         }
     }
 
+    pub fn can_grant_role(&self, my_roles: Option<&[Id]>, role: &Role) -> bool {
+        let mine = match my_roles {
+            Some(ids) => Some(self.roles.into_iter().flatten().filter(|r| ids.contains(&r.id)).map(|r| r.position).max().unwrap_or(0)),
+            None => highest_role(self.roles, self.members, self.me),
+        };
+        !role.managed && (self.owner == Some(self.me) || mine.is_some_and(|mine| mine > role.position))
+    }
+
     pub fn can_manage_role(&self, role: &Role) -> bool {
         !role.managed && (self.owner == Some(self.me) || highest_role(self.roles, self.members, self.me).is_none_or(|mine| mine > role.position))
     }
@@ -173,6 +181,19 @@ mod tests {
         assert!(!h.can_manage_user(Id(2)));
         let h = Hierarchy { me: Id(9), ..h };
         assert!(h.can_manage_user(Id(2)));
+    }
+
+    #[test]
+    fn granting_needs_a_known_rank_above_the_role() {
+        let roles = vec![role(10, 5, false), role(11, 2, false)];
+        let h = Hierarchy { me: Id(2), owner: Some(Id(9)), roles: Some(&roles), members: None };
+        assert!(!h.can_grant_role(None, &role(11, 2, false)));
+        assert!(h.can_grant_role(Some(&[Id(10)]), &role(11, 2, false)));
+        assert!(!h.can_grant_role(Some(&[Id(10)]), &role(10, 5, false)));
+        assert!(!h.can_grant_role(Some(&[]), &role(11, 2, false)));
+        let members = vec![member(2, &[10])];
+        assert!(Hierarchy { members: Some(&members), ..h }.can_grant_role(None, &role(11, 2, false)));
+        assert!(Hierarchy { me: Id(9), ..h }.can_grant_role(None, &role(10, 5, false)));
     }
 
     #[test]

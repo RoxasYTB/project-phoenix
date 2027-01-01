@@ -37,6 +37,7 @@ pub enum Mention {
     Here,
     Link(Box<ChannelLink>),
     Game(u64),
+    Command(u64),
 }
 
 pub use phoenix_model::game_names::{get as game_name, remember as remember_game};
@@ -149,13 +150,17 @@ pub fn format_timestamp(ts: i64, style: char) -> Option<String> {
     let dt = Local.timestamp_opt(ts, 0).single()?;
     Some(match style {
         't' => phoenix_i18n::clock(dt),
-        'T' => if phoenix_base::prefs::hour24().unwrap_or(phoenix_i18n::locale() != "en") { dt.format("%H:%M:%S").to_string() } else { dt.format("%-I:%M:%S %p").to_string() },
+        'T' => long_time(phoenix_i18n::locale(), &dt, phoenix_base::prefs::hour24()),
         'd' => phoenix_i18n::short_date(dt),
         'D' => phoenix_i18n::long_date(dt.date_naive()),
         'F' => phoenix_i18n::full_datetime(dt),
         'R' => relative(ts - Local::now().timestamp()),
         _ => format!("{} {}", phoenix_i18n::long_date(dt.date_naive()), phoenix_i18n::clock(dt)),
     })
+}
+
+fn long_time<T: chrono::Datelike + chrono::Timelike>(code: &str, dt: &T, hour24: Option<bool>) -> String {
+    phoenix_i18n::intl::format(code, "LTS", &phoenix_i18n::intl::Parts::of(dt), hour24)
 }
 
 fn relative(delta: i64) -> String {
@@ -284,6 +289,12 @@ pub fn parse(src: &str, r: &dyn MentionResolver) -> Vec<Block> {
             break;
         }
         if let Some(b) = line_block(line, r, &mut spoilers) {
+            if matches!(b, Block::Subtext(_)) && para.ends_with("\n\n") && !para.trim().is_empty() {
+                para.pop();
+                let inline = parse_inline(&para, r, &mut spoilers);
+                blocks.push(Block::Paragraph(inline));
+                para.clear();
+            }
             flush(&mut para, false, &mut blocks, &mut spoilers);
             flush(&mut quote, true, &mut blocks, &mut spoilers);
             blocks.push(b);
@@ -357,6 +368,13 @@ pub fn parse_inline(src: &str, r: &dyn MentionResolver, spoiler_counter: &mut us
     };
     ctx.run(src, Style::PLAIN, None);
     out
+}
+
+fn command_mention(inner: &str) -> Option<(&str, u64)> {
+    let (name, id) = inner.strip_prefix('/')?.rsplit_once(':')?;
+    let word = |w: &str| !w.is_empty() && w.chars().count() <= 32 && w.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    let named = name.split(' ').count() <= 3 && name.split(' ').all(word);
+    (named && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok().map(|id| (name, id)))?
 }
 
 struct Ctx<'a> {
@@ -491,6 +509,8 @@ impl Ctx<'_> {
                         let n = self.r.user(id).unwrap_or_else(|| phoenix_i18n::t!("common.unknown_user").to_string());
                         (Mention::User(id), format!("@{n}"))
                     })
+                } else if let Some((name, id)) = command_mention(inner).filter(|_| !vs) {
+                    Some((Mention::Command(id), format!("/{name}")))
                 } else if let Some(id) = inner.strip_prefix('#') {
                     id.parse().ok().map(|id| {
                         let n = self.r.channel(id).unwrap_or_else(|| phoenix_i18n::t!("common.unknown_lower").to_string());
@@ -871,6 +891,15 @@ pub fn clickable(inline: &Inline) -> impl Iterator<Item = &Span> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn long_time_follows_locale_and_clock_setting() {
+        let t = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap().and_hms_opt(15, 4, 6).unwrap();
+        assert_eq!(long_time("en-US", &t, None), "3:04:06 PM");
+        assert_eq!(long_time("en-GB", &t, None), "15:04:06");
+        assert_eq!(long_time("en-US", &t, Some(true)), "15:04:06");
+        assert_eq!(long_time("en-GB", &t, Some(false)), "03:04:06 pm");
+    }
+
     struct R;
     impl MentionResolver for R {
         fn user(&self, id: u64) -> Option<String> {
@@ -1196,6 +1225,21 @@ mod tests {
     fn unicode_safe() {
         let i = inline("héllo **wörld** 🎉 _ok_");
         assert_eq!(i.text, "héllo wörld 🎉 ok");
+    }
+
+    #[test]
+    fn a_blank_line_stays_before_subtext() {
+        let text = |src: &str| parse(src, &NoResolve)[0].inline().map(|i| i.text.clone());
+        assert_eq!(text("a\n\n-# b").as_deref(), Some("a\n"));
+        assert_eq!(text("a\n-# b").as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn command_mentions_show_their_name() {
+        let out = parse_inline("run </help:901> or </config set:902>, not </:3> or </a:b>", &NoResolve, &mut 0);
+        assert_eq!(out.text, "run /help or /config set, not </:3> or </a:b>");
+        let found: Vec<_> = out.spans.iter().filter_map(|s| s.mention.clone()).collect();
+        assert_eq!(found, [Mention::Command(901), Mention::Command(902)]);
     }
 
     #[test]

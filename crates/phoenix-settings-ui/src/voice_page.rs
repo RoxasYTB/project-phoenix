@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,6 +8,8 @@ use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, IntoElement, MouseButton, ParentElement, RenderImage, SharedString, Stateful,
     Styled, deferred, div, prelude::*, relative,
 };
+use phoenix_backend::backend::Backend as _;
+use phoenix_backend::file_types;
 use phoenix_backend::types::voice::MediaFailure;
 use phoenix_i18n::t;
 use phoenix_theme::{Palette, c, generated::idx, tok, z};
@@ -14,13 +17,14 @@ use phoenix_ui_kit::controls;
 use phoenix_ui_kit::icon::{Icon, icon};
 use phoenix_voice::audio::device::MicTest;
 use phoenix_voice::media::VideoFrame;
+use phoenix_voice_session::background;
 use phoenix_voice_session::call::{self, PortalState, manager, portal_state};
-use phoenix_voice_session::prefs::{InputMode, PROFILE_CUSTOM, PROFILE_STUDIO, VoicePrefs, prefs, update};
+use phoenix_voice_session::prefs::{InputMode, PROFILE_CUSTOM, PROFILE_STUDIO, VideoBackground, VoicePrefs, choose_video_background, prefs, update};
 
 use crate::host::SettingsHost;
 use crate::slider::{DB_MIN, TRACK, meter_bar, slider};
 use crate::state::Page;
-use crate::voice_video::{BLUR_IMG, NoiseMode, PRESETS, new_badge, top_rows};
+use crate::voice_video::{BLUR_IMG, NoiseMode, PRESETS, new_badge, tile_background, top_rows};
 
 pub trait VoicePageHost: SettingsHost + phoenix_host::SharedHost {
     fn voice_connected(&self) -> bool;
@@ -46,8 +50,6 @@ thread_local! {
     static OPEN_SELECT: Cell<Option<&'static str>> = const { Cell::new(None) };
     static MIC_TEST: RefCell<Option<(MicTestPlace, MicTest)>> = const { RefCell::new(None) };
     static MIC_ERROR: RefCell<Option<(MicTestPlace, String)>> = const { RefCell::new(None) };
-    static DEVICES: RefCell<Option<(Vec<String>, Vec<String>)>> = const { RefCell::new(None) };
-    static LOADING: Cell<bool> = const { Cell::new(false) };
     static TICKING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -130,6 +132,7 @@ type SetPref = Rc<dyn Fn(&mut VoicePrefs)>;
 
 fn select<H: VoicePageHost>(
     id: &'static str,
+    title: SharedString,
     current: Option<String>,
     options: Vec<String>,
     f: impl Fn(&mut VoicePrefs, Option<String>) + 'static,
@@ -154,10 +157,10 @@ fn select<H: VoicePageHost>(
             (text, selected, set)
         })
         .collect();
-    select_box(id, label, entries, cx)
+    select_box(id, title, label, entries, cx)
 }
 
-fn select_box<H: VoicePageHost>(id: &'static str, label: SharedString, entries: Vec<(SharedString, bool, SetPref)>, cx: &mut Context<H>) -> Div {
+fn select_box<H: VoicePageHost>(id: &'static str, title: SharedString, label: SharedString, entries: Vec<(SharedString, bool, SetPref)>, cx: &mut Context<H>) -> Div {
     let open = OPEN_SELECT.with(Cell::get) == Some(id);
     let mut list = div()
         .id(eid(format!("{id}-list")))
@@ -180,6 +183,7 @@ fn select_box<H: VoicePageHost>(id: &'static str, label: SharedString, entries: 
         list = list.child(
             div()
                 .id(eid(format!("{id}-opt-{ix}")))
+                .a11y_selected(gpui::Role::ListBoxOption, selected, || text.clone())
                 .h(z(40.))
                 .px(z(8.))
                 .rounded(z(4.))
@@ -201,11 +205,13 @@ fn select_box<H: VoicePageHost>(id: &'static str, label: SharedString, entries: 
                 })),
         );
     }
+    let spoken = label.clone();
     div()
         .relative()
         .child(
             div()
                 .id(eid(format!("{id}-box")))
+                .a11y_combo(|| phoenix_ui_kit::a11y::titled(&title, &spoken), || spoken.clone())
                 .h(z(40.))
                 .pl(z(12.))
                 .pr(z(8.))
@@ -334,19 +340,56 @@ fn ensure_ticker<H: VoicePageHost>(cx: &mut Context<H>, settings_open: bool) {
     .detach();
 }
 
-fn ensure_devices<H: VoicePageHost>(cx: &mut Context<H>) {
-    if DEVICES.with(|d| d.borrow().is_some()) || LOADING.with(Cell::get) {
-        return;
+#[derive(Default)]
+struct DeviceList {
+    names: Vec<String>,
+    scan: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+    started: Option<std::time::Instant>,
+}
+
+impl DeviceList {
+    fn snapshot(&mut self, enumerate: impl FnOnce() -> Vec<String> + Send + 'static) -> Vec<String> {
+        use std::sync::mpsc::{TryRecvError, channel};
+        if let Some(rx) = &self.scan {
+            match rx.try_recv() {
+                Ok(names) => {
+                    self.names = names;
+                    self.scan = None;
+                }
+                Err(TryRecvError::Disconnected) => self.scan = None,
+                Err(TryRecvError::Empty) => return self.names.clone(),
+            }
+        }
+        if self.started.is_none_or(|at| at.elapsed() >= Duration::from_secs(15)) {
+            let (tx, rx) = channel();
+            self.started = Some(std::time::Instant::now());
+            let scan = std::thread::Builder::new().name("phoenix-device-list".into()).spawn(move || {
+                let _ = tx.send(enumerate());
+            });
+            if scan.is_ok() {
+                self.scan = Some(rx);
+            }
+        }
+        self.names.clone()
     }
-    LOADING.with(|l| l.set(true));
-    let task = cx.background_executor().spawn(async { call::devices() });
-    cx.spawn(async move |this, cx| {
-        let list = task.await;
-        DEVICES.with(|d| *d.borrow_mut() = Some(list));
-        LOADING.with(|l| l.set(false));
-        let _ = this.update(cx, |_, cx| cx.notify());
-    })
-    .detach();
+
+    fn pending(&self) -> bool {
+        self.scan.is_some()
+    }
+}
+
+thread_local! {
+    static INPUTS: RefCell<DeviceList> = RefCell::new(DeviceList::default());
+    static OUTPUTS: RefCell<DeviceList> = RefCell::new(DeviceList::default());
+    static CAMERAS: RefCell<DeviceList> = RefCell::new(DeviceList::default());
+}
+
+pub fn camera_names() -> Vec<String> {
+    CAMERAS.with_borrow_mut(|list| list.snapshot(crate::voice_video::cameras))
+}
+
+pub fn camera_scan_pending() -> bool {
+    CAMERAS.with_borrow(DeviceList::pending)
 }
 
 fn pct_slider<H: VoicePageHost>(
@@ -501,6 +544,7 @@ fn sensitivity<H: VoicePageHost>(p: &VoicePrefs, cx: &mut Context<H>) -> Div {
         .child(
             div()
                 .id("vs-auto-sens")
+                .a11y_toggle(gpui::Role::Switch, p.auto_sensitivity, || t!("voice.sensitivity"))
                 .group(controls::SWITCH_ROW)
                 .mb(z(16.))
                 .flex()
@@ -583,7 +627,7 @@ fn mic_test_controls<H: VoicePageHost>(place: MicTestPlace, in_call: bool, cx: &
         .when(!compact, |d| {
             d.child(
                 div()
-                    .mt(z(34.))
+                    .mt(z(phoenix_theme::space::xxl() + 4.))
                     .flex()
                     .gap(z(4.))
                     .text_size(z(14.))
@@ -609,9 +653,9 @@ pub fn quick_mic_test<H: VoicePageHost>(cx: &mut Context<H>) -> Div {
 
 pub fn render_top<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> Div {
     ensure_ticker(cx, true);
-    ensure_devices(cx);
     let p = prefs().lock().clone();
-    let (inputs, outputs) = DEVICES.with(|d| d.borrow().clone()).unwrap_or_default();
+    let inputs = INPUTS.with_borrow_mut(|list| list.snapshot(phoenix_voice::audio::device::input_devices));
+    let outputs = OUTPUTS.with_borrow_mut(|list| list.snapshot(phoenix_voice::audio::device::output_devices));
     let top = top_rows(&crate::blocks::query(app, cx));
     div()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
@@ -623,23 +667,23 @@ pub fn render_top<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> Div {
         .when(top[0], |d| {
             d.child(
                 div()
-                    .mt(z(11.))
+                    .mt(z(phoenix_theme::space::xs() - 3.))
                     .flex()
                     .gap(z(16.))
                     .child(column([
                         h5(t!("voice.input_device")).into_any_element(),
-                        select("input", p.input_device.clone(), inputs, |p, v| p.input_device = v, cx).into_any_element(),
+                        select("input", t!("voice.input_device"), p.input_device.clone(), inputs, |p, v| p.input_device = v, cx).into_any_element(),
                     ]))
                     .child(column([
                         h5(t!("voice.output_device")).into_any_element(),
-                        select("output", p.output_device.clone(), outputs, |p, v| p.output_device = v, cx).into_any_element(),
+                        select("output", t!("voice.output_device"), p.output_device.clone(), outputs, |p, v| p.output_device = v, cx).into_any_element(),
                     ])),
             )
         })
         .when(top[1], |d| {
             d.child(
                 div()
-                    .mt(z(30.))
+                    .mt(z(phoenix_theme::space::xl()))
                     .flex()
                     .gap(z(16.))
                     .child(column([
@@ -653,9 +697,9 @@ pub fn render_top<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> Div {
             )
         })
         .when(top[2], |d| {
-            d.child(div().mt(z(35.)).child(mic_test_controls(MicTestPlace::Settings, app.voice_connected(), cx)))
+            d.child(div().mt(z(phoenix_theme::space::xl() + 4.)).child(mic_test_controls(MicTestPlace::Settings, app.voice_connected(), cx)))
         })
-        .when(top.iter().any(|v| *v), |d| d.child(div().mt(z(61.)).mb(z(41.)).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE)))))
+        .when(top.iter().any(|v| *v), |d| d.child(div().mt(z(phoenix_theme::space::xxl() + 16.)).mb(z(phoenix_theme::space::xxl() - 2.)).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE)))))
 }
 
 pub fn adv_divider<H: VoicePageHost>(_: &H, _: &mut Context<H>) -> AnyElement {
@@ -665,10 +709,11 @@ pub fn adv_divider<H: VoicePageHost>(_: &H, _: &mut Context<H>) -> AnyElement {
 pub fn profile_row<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
     let p = prefs().lock().clone();
     let opts: [(&str, &str); 3] = [("sp.vo.iso", "sp.vo.iso_d"), ("sp.vo.studio", "sp.vo.studio_d"), ("sp.vo.custom", "sp.vo.custom_d")];
-    let group = div().pt(z(17.)).flex().flex_col().gap(z(16.)).children(opts.iter().enumerate().map(|(i, (t, d))| {
+    let group = div().pt(z(phoenix_theme::space::md())).flex().flex_col().gap(z(16.)).children(opts.iter().enumerate().map(|(i, (t, d))| {
         let sel = p.audio_profile == i as u32;
         div()
             .id(eid(format!("vo-profile-{i}")))
+            .a11y_toggle(gpui::Role::RadioButton, sel, || t!(*t))
             .flex()
             .gap(z(12.))
             .cursor_pointer()
@@ -731,7 +776,7 @@ fn noise_row<H: VoicePageHost>(p: &VoicePrefs, cx: &mut Context<H>) -> Div {
                     let engine = t!("voice.noise_krisp_engine");
                     d.aria_description(engine.clone()).tooltip(phoenix_ui_kit::tooltip::tip(engine))
                 })
-                .child(select_box("noise-mode", now.label(), entries, cx)),
+                .child(select_box("noise-mode", t!("voice.noise"), now.label(), entries, cx)),
         )
 }
 
@@ -776,6 +821,21 @@ pub fn ptt_row<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
         .into_any_element()
 }
 
+pub fn video_test_surface() -> impl IntoElement {
+    gpui::canvas(
+        |_, window, cx| {
+            window.use_keyed_state("video-test-surface", cx, |_, cx| {
+                cx.on_release(|_, _| {
+                    call::stop_video_test();
+                })
+                .detach();
+            });
+        },
+        |_, _, window, _| window.request_animation_frame(),
+    )
+    .size_0()
+}
+
 pub fn camera_preview<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
     if let Some(f) = call::take_video_test_failure() {
         H::media_failure(&f);
@@ -786,13 +846,14 @@ pub fn camera_preview<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElemen
     let showing = testing || frame.is_some();
     let image = H::camera_image(frame);
     let body = match image {
-        Some(img) => gpui::img(gpui::ImageSource::Render(img)).size_full().object_fit(gpui::ObjectFit::Contain).into_any_element(),
+        Some(img) => gpui::img(gpui::ImageSource::Render(img)).size_full().object_fit(gpui::ObjectFit::Contain).debug_selector(|| "vo-preview".into()).into_any_element(),
         None if showing => div().into_any_element(),
         None => controls::button("vo-test-video", t!("sp.vo.test_video"), controls::BtnKind::Primary)
             .on_click(cx.listener(|_, _, _, cx| {
                 call::start_video_test();
                 cx.notify();
             }))
+            .debug_selector(|| "vo-test-video".into())
             .into_any_element(),
     };
     div()
@@ -809,13 +870,13 @@ pub fn camera_preview<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElemen
                 .items_center()
                 .justify_center()
                 .child(body)
-                .when(showing, |d| d.child(gpui::canvas(|_, _, _| {}, |_, _, w, _| w.request_animation_frame()).size_0())),
+                .when(showing, |d| d.child(video_test_surface())),
         )
         .into_any_element()
 }
 
-pub fn backgrounds<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
-    let cur = app.settings().and_then(|s| s.picks.get("vo-bg").copied()).unwrap_or(0);
+pub fn backgrounds<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
+    let cur = prefs().lock().video_background;
     let label = |icon: &'static str, t: SharedString| {
         div()
             .absolute()
@@ -827,34 +888,38 @@ pub fn backgrounds<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> AnyElement
             .child(div().h(z(24.)).flex().items_center().child(gpui::svg().path(phoenix_theme::icons::path(icon)).size(z(18.)).text_color(gpui::white())))
             .child(div().px(z(4.)).text_size(z(14.)).line_height(z(18.)).text_color(gpui::white()).child(t))
     };
-    let tile = |i: usize, inner: Div, badge: bool, selectable: bool, cx: &mut Context<H>| {
+    let tile = |i: usize, inner: Div, badge: bool, cx: &mut Context<H>| {
+        let choice = tile_background(i);
         div()
             .id(eid(format!("vo-bg-{i}")))
+            .a11y_button(|| phoenix_i18n::t!("a11y.background_n", n = i + 1))
+            .debug_selector(move || format!("vo-bg-{i}"))
             .relative()
             .w(z(162.))
             .h(z(94.))
-            .when(selectable, |d| {
-                d.cursor_pointer().on_click(cx.listener(move |a, _, _, cx| {
-                    if let Some(s) = a.settings_mut() {
-                        s.picks.insert("vo-bg", i);
+            .when_some(choice, |d, choice| {
+                d.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
+                    if choice == VideoBackground::Custom {
+                        pick_background(app, cx);
+                    } else {
+                        choose_video_background(choice);
+                        cx.notify();
                     }
-                    cx.notify();
                 }))
             })
             .child(inner.absolute().inset_0().rounded(z(4.)).overflow_hidden())
-            .when(cur == i, |d| {
+            .when(choice == Some(cur), |d| {
                 d.child(div().absolute().top(z(-4.)).left(z(-4.)).w(z(170.)).h(z(102.)).rounded(z(4.)).border_2().border_color(c(0x5865F2)))
             })
             .when(badge, |d| d.child(new_badge()))
     };
     let mut tiles: Vec<AnyElement> = Vec::new();
-    tiles.push(tile(0, div().bg(c(0x1E1F22)).child(label("deny", t!("sp.vo.bg_none"))), false, true, cx).into_any_element());
+    tiles.push(tile(0, div().bg(c(0x1E1F22)).child(label("deny", t!("sp.vo.bg_none"))), false, cx).into_any_element());
     tiles.push(
         tile(
             1,
             div().bg(c(0x1E1F22)).child(gpui::img(BLUR_IMG).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover)).child(label("blur", t!("sp.vo.bg_blur"))),
             false,
-            true,
             cx,
         )
         .into_any_element(),
@@ -880,18 +945,21 @@ pub fn backgrounds<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> AnyElement
                         .child(div().text_size(z(14.)).line_height(z(18.)).text_color(gpui::white()).child(t!("sp.vo.bg_custom"))),
                 ),
         );
-    tiles.push(tile(2, custom, true, false, cx).into_any_element());
-    for (k, (_, img, badge)) in PRESETS.iter().enumerate() {
+    tiles.push(tile(2, custom, true, cx).into_any_element());
+    for (k, (name, img, badge)) in PRESETS.iter().enumerate() {
         let i = k + 3;
         let inner = match img {
             Some(u) => div().bg(c(0x1E1F22)).child(gpui::img(*u).size_full().object_fit(gpui::ObjectFit::Cover)),
-            None => div().bg(c(0x1E1F22)).child(
-                div().absolute().top(z(4.)).right(z(4.)).size(z(16.)).flex().items_center().justify_center().child(
-                    gpui::svg().path(phoenix_theme::icons::path("play")).size(z(12.)).text_color(gpui::white()),
-                ),
-            ),
+            None => div()
+                .bg(c(0x1E1F22))
+                .child(
+                    div().absolute().top(z(4.)).right(z(4.)).size(z(16.)).flex().items_center().justify_center().child(
+                        gpui::svg().path(phoenix_theme::icons::path("play")).size(z(12.)).text_color(gpui::white()),
+                    ),
+                )
+                .child(div().absolute().inset_0().flex().items_center().justify_center().px(z(4.)).text_size(z(14.)).line_height(z(18.)).text_color(gpui::white()).child(t!(*name))),
         };
-        tiles.push(tile(i, inner, *badge, true, cx).into_any_element());
+        tiles.push(tile(i, inner, *badge, cx).into_any_element());
     }
     div()
         .py(z(10.))
@@ -900,6 +968,31 @@ pub fn backgrounds<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> AnyElement
         .child(h5(t!("sp.vo.bg")).pb_0())
         .child(div().pt(z(24.)).flex().flex_wrap().gap_x(z(16.)).gap_y(z(15.)).children(tiles))
         .into_any_element()
+}
+
+fn pick_background<H: VoicePageHost>(app: &mut H, cx: &mut Context<H>) {
+    if !app.backend().has_premium() {
+        app.open_nitro_settings(cx);
+        return;
+    }
+    let choice = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: None });
+    cx.spawn(async move |app, cx| {
+        let Ok(Ok(Some(paths))) = choice.await else { return };
+        let Some(path) = paths.into_iter().next() else { return };
+        let imported = cx
+            .background_executor()
+            .spawn(async move { file_types::accepts(&path, &file_types::IMAGES) && background::import_custom(&path).inspect_err(|error| tracing::warn!(%error, "could not import the camera background")).is_ok() })
+            .await;
+        let _ = app.update(cx, |app, cx| {
+            if imported {
+                update(|p| p.video_background = VideoBackground::Custom, true);
+            } else {
+                app.toast(t!("eu.unsupported"), cx);
+            }
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 pub fn stream_attenuation<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
@@ -925,4 +1018,31 @@ pub fn stream_strength<H: VoicePageHost>(_: &H, cx: &mut Context<H>) -> AnyEleme
         .child(h5(t!("sp.vo.stream_att_force")))
         .child(pct_slider("attenuation", p.attenuation, 100, |p, v| p.attenuation = v, cx))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod device_list_tests {
+    use super::*;
+
+    #[test]
+    fn stalled_device_scan_keeps_cached_names_and_does_not_restart() {
+        let mut list = DeviceList { names: vec!["Headphones".into()], ..Default::default() };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let names = list.snapshot(move || {
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            vec!["New headset".into()]
+        });
+        assert_eq!(names, ["Headphones"]);
+        assert_eq!(list.snapshot(Vec::new), names);
+        assert!(list.pending());
+        tx.send(()).unwrap();
+        for _ in 0..200 {
+            if list.snapshot(Vec::new) == ["New headset"] {
+                assert!(!list.pending());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("device snapshot never refreshed");
+    }
 }

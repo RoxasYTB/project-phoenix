@@ -43,11 +43,48 @@ impl Default for StreamAudio {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VideoBackground {
+    #[default]
+    None,
+    Blur,
+    Custom,
+    Preset(u8),
+}
+
+impl VideoBackground {
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "blur" => Self::Blur,
+            "custom" => Self::Custom,
+            "preset:bg1" => Self::Preset(1),
+            "preset:bg2" => Self::Preset(2),
+            "preset:bg3" => Self::Preset(3),
+            "preset:bg4" => Self::Preset(4),
+            "preset:bg5" => Self::Preset(5),
+            "preset:bg6" => Self::Preset(6),
+            "preset:bg7" => Self::Preset(7),
+            "preset:bg8" => Self::Preset(8),
+            _ => Self::None,
+        }
+    }
+
+    pub fn key(self) -> String {
+        match self {
+            Self::None => "none".into(),
+            Self::Blur => "blur".into(),
+            Self::Custom => "custom".into(),
+            Self::Preset(n) => format!("preset:bg{n}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoicePrefs {
     pub input_device: Option<String>,
     pub output_device: Option<String>,
     pub camera_device: Option<String>,
+    pub video_background: VideoBackground,
     pub input_volume: u32,
     pub output_volume: u32,
     pub input_mode: InputMode,
@@ -92,6 +129,7 @@ impl Default for VoicePrefs {
             input_device: None,
             output_device: None,
             camera_device: None,
+            video_background: VideoBackground::None,
             input_volume: 100,
             output_volume: 100,
             input_mode: InputMode::VoiceActivity,
@@ -160,6 +198,7 @@ impl VoicePrefs {
             input_device: s("input_device"),
             output_device: s("output_device"),
             camera_device: s("camera_device"),
+            video_background: s("video_background").map(|v| VideoBackground::parse(&v)).unwrap_or_default(),
             input_volume: n("input_volume").map(|x| x.clamp(0., 100.) as u32).unwrap_or(d.input_volume),
             output_volume: n("output_volume").map(|x| x.clamp(0., 200.) as u32).unwrap_or(d.output_volume),
             input_mode: if s("input_mode").as_deref() == Some("ptt") { InputMode::PushToTalk } else { InputMode::VoiceActivity },
@@ -210,6 +249,7 @@ impl VoicePrefs {
             "input_device": self.input_device,
             "output_device": self.output_device,
             "camera_device": self.camera_device,
+            "video_background": self.video_background.key(),
             "input_volume": self.input_volume,
             "output_volume": self.output_volume,
             "input_mode": if self.input_mode == InputMode::PushToTalk { "ptt" } else { "vad" },
@@ -365,12 +405,20 @@ pub fn update(f: impl FnOnce(&mut VoicePrefs), save: bool) {
     if before == after {
         return;
     }
+    if before.video_background != after.video_background {
+        crate::background::refresh();
+    }
     let old = before.controls();
     for c in after.controls() {
         if !old.contains(&c) {
             crate::call::manager().apply_control(None, c);
         }
     }
+}
+
+pub fn choose_video_background(choice: VideoBackground) {
+    update(|p| p.video_background = choice, true);
+    crate::background::refresh();
 }
 
 pub fn stream_audio(owner: Id) -> StreamAudio {
@@ -514,6 +562,17 @@ mod tests {
         let c = VoicePrefs { audio_profile: PROFILE_STUDIO, ..custom }.controls();
         assert!(c.contains(&VoiceControl::SetSensitivity(Some(-84.))));
         assert!(c.contains(&VoiceControl::SetPttKey(None)));
+    }
+
+    #[test]
+    fn video_background_round_trips_and_unknown_means_none() {
+        for b in [VideoBackground::None, VideoBackground::Blur, VideoBackground::Custom, VideoBackground::Preset(1), VideoBackground::Preset(4), VideoBackground::Preset(5), VideoBackground::Preset(8)] {
+            let p = VoicePrefs { video_background: b, ..Default::default() };
+            assert_eq!(VoicePrefs::from_json(&p.to_json()).video_background, b);
+        }
+        for unknown in [json!({}), json!({"video_background": "preset:bg9"}), json!({"video_background": 3})] {
+            assert_eq!(VoicePrefs::from_json(&unknown).video_background, VideoBackground::None);
+        }
     }
 
     #[test]

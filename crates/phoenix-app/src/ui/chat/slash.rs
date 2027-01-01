@@ -20,7 +20,21 @@ pub fn allow_nsfw(app: &PhoenixApp, ch: Id) -> bool {
     nsfw_commands_allowed(adult, guild, app.prefs.synced.flag("age-cmds"))
 }
 
+pub(crate) fn app_menu_items(app: &PhoenixApp, commands: &[SlashCommand], run: phoenix_chat_ui::app_menu::RunCommand, cx: &mut Context<PhoenixApp>) -> Vec<crate::ui::context_menu::MenuItem> {
+    let unloaded = cx.try_global::<crate::ui::pickers::Pickers>().is_some_and(|p| p.frecency.is_none() && !p.frecency_loading);
+    if unloaded && !commands.is_empty() && app.sel.channel.is_some() && phoenix_chat_ui::app_menu::first_ask() {
+        let e = cx.entity();
+        cx.defer(move |cx| e.update(cx, crate::ui::pickers::load_frecency));
+    }
+    let frequent = cx.try_global::<crate::ui::pickers::Pickers>().and_then(|p| p.frecency.as_ref()).map(|f| f.commands.clone()).unwrap_or_default();
+    let guild = app.sel.channel.and_then(|c| app.channels.get(&c)).and_then(|c| c.guild);
+    phoenix_chat_ui::app_menu::items(commands, &frequent, guild, &phoenix_chat_ui::app_menu::query(), run)
+}
+
 pub fn run_message_command(app: &mut PhoenixApp, cmd: SlashCommand, ch: Id, target: Id, cx: &mut Context<PhoenixApp>) {
+    if app.is_local_message(ch, target) {
+        return;
+    }
     let guild = app.channels.get(&ch).and_then(|c| c.guild);
     let nonce = next_nonce();
     let bot = cmd.bot_id.or(cmd.app_id).unwrap_or(Id(0));
@@ -31,7 +45,7 @@ pub fn run_message_command(app: &mut PhoenixApp, cmd: SlashCommand, ch: Id, targ
     cx.spawn(async move |this, cx| {
         if let Err(e) = fut.await {
             let _ = this.update(cx, |a, cx| {
-                command_msg::set_phase(nonce, command_msg::Phase::Failed(Some(crate::t!("slash.failed", e = format!("{e:?}")).to_string())));
+                command_msg::set_phase(nonce, command_msg::Phase::Failed(Some(crate::t!("slash.failed", e = e.user_message()).to_string())));
                 a.refresh_message(ch, Id(nonce));
                 cx.notify();
             });
@@ -97,7 +111,7 @@ impl SlashHost for PhoenixApp {    fn slash_legacy(&self) -> bool {
                     }
                     Err(e) => {
                         let _ = this.update(cx, |a, cx| {
-                            a.chat.error = Some(crate::t!("slash.failed", e = format!("{e:?}")));
+                            a.chat.error = Some(crate::t!("slash.failed", e = e.user_message()));
                             cx.notify();
                         });
                     }
@@ -116,7 +130,7 @@ impl SlashHost for PhoenixApp {    fn slash_legacy(&self) -> bool {
                     }
                     Err(e) => {
                         let _ = this.update(cx, |a, cx| {
-                            a.chat.error = Some(crate::t!("slash.failed", e = format!("{e:?}")));
+                            a.chat.error = Some(crate::t!("slash.failed", e = e.user_message()));
                             cx.notify();
                         });
                     }
@@ -146,7 +160,7 @@ impl SlashHost for PhoenixApp {    fn slash_legacy(&self) -> bool {
         cx.spawn(async move |this, cx| {
             if let Err(e) = fut.await {
                 let _ = this.update(cx, |a, cx| {
-                    command_msg::set_phase(nonce, command_msg::Phase::Failed(Some(crate::t!("slash.failed", e = format!("{e:?}")).to_string())));
+                    command_msg::set_phase(nonce, command_msg::Phase::Failed(Some(crate::t!("slash.failed", e = e.user_message()).to_string())));
                     a.refresh_message(ch, Id(nonce));
                     cx.notify();
                 });

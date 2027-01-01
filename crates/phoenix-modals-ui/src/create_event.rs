@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::rc::Rc;
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone, Timelike, Utc};
@@ -5,6 +6,7 @@ use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, 
 use gpui_component::input::{InputState, Textarea, TextareaState};
 use serde_json::{Value, json};
 
+use phoenix_api::rest::{guild_admin, guild_manage::AdminCall};
 use phoenix_backend::{
     backend::Backend,
     perms::has_perm,
@@ -18,9 +20,9 @@ use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{BtnKind, button, radio_indicator, select_field};
 
 use crate::{
-    card::{close_action, input_box},
+    card::close_action,
     fields::field_label,
-    host::ModalsHost,
+    host::{ModalsHost, sf},
     settings_form::text,
     slot,
 };
@@ -141,6 +143,101 @@ pub enum Open {
     Recur,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventDraft {
+    pub name: String,
+    pub description: String,
+    pub start: i64,
+    pub end: Option<i64>,
+    pub kind: Kind,
+    pub channel: Option<Id>,
+    pub location: String,
+    pub recur: Recur,
+}
+
+impl EventDraft {
+    pub fn of(e: &GuildEvent, kind: Kind) -> Self {
+        Self {
+            name: e.name.clone(),
+            description: e.description.clone(),
+            start: e.start,
+            end: e.end,
+            kind,
+            channel: e.channel,
+            location: e.location.clone().unwrap_or_default(),
+            recur: recur_of(e.recurrence.as_ref()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Editing {
+    pub event: GuildEvent,
+    pub original: EventDraft,
+}
+
+pub fn event_rights(perms: u64, me: Id, event: &GuildEvent) -> (bool, bool) {
+    let allowed = has_perm(perms, MANAGE_EVENTS) || (event.creator == Some(me) && has_perm(perms, CREATE_EVENTS));
+    (allowed, allowed && event.status == 1)
+}
+
+pub fn keeps_choice(editing: bool, current: Option<Kind>, picked: Kind) -> bool {
+    editing && current == Some(picked)
+}
+
+pub fn recur_of(rule: Option<&Value>) -> Recur {
+    let Some(rule) = rule else { return Recur::None };
+    let n = |k: &str| rule.get(k).and_then(Value::as_u64);
+    let days = rule.get("by_weekday").and_then(Value::as_array).map_or(0, Vec::len);
+    match (n("frequency"), n("interval").unwrap_or(1)) {
+        (Some(0), 1) => Recur::Yearly,
+        (Some(1), 1) => Recur::Monthly,
+        (Some(2), 1) => Recur::Weekly,
+        (Some(2), 2) => Recur::Biweekly,
+        (Some(3), 1) if days == 5 => Recur::Weekdays,
+        (Some(3), 1) if days == 0 => Recur::Daily,
+        _ => Recur::None,
+    }
+}
+
+fn draft_body(d: &EventDraft) -> Value {
+    let location = EventPlace::External(d.location.clone());
+    let place = match (d.kind, d.channel) {
+        (Kind::Voice, Some(c)) => EventPlace::Voice(c),
+        (Kind::Stage, Some(c)) => EventPlace::Stage(c),
+        _ => location,
+    };
+    let place = match place {
+        EventPlace::Voice(c) => guild_admin::EventPlace::Voice(sf(c)),
+        EventPlace::Stage(c) => guild_admin::EventPlace::Stage(sf(c)),
+        EventPlace::External(l) => guild_admin::EventPlace::External(l),
+    };
+    guild_admin::event_body(&d.name, &d.description, d.start.max(0) as u64, d.end.map(|e| e.max(0) as u64), &place)
+}
+
+pub fn event_changes(old: &EventDraft, new: &EventDraft) -> Option<Value> {
+    let (a, b) = (draft_body(old), draft_body(new));
+    let moved = (old.kind, old.channel) != (new.kind, new.channel) || (new.kind == Kind::External && old.location.trim() != new.location.trim());
+    let mut out = serde_json::Map::new();
+    for k in ["name", "description", "scheduled_start_time", "scheduled_end_time"] {
+        if a.get(k) != b.get(k) {
+            out.insert(k.to_owned(), b[k].clone());
+        }
+    }
+    if moved {
+        for k in ["entity_type", "channel_id", "entity_metadata"] {
+            out.insert(k.to_owned(), b[k].clone());
+        }
+        if new.kind == Kind::External {
+            out.insert("scheduled_end_time".to_owned(), b["scheduled_end_time"].clone());
+        }
+    }
+    if old.recur != new.recur || (new.recur != Recur::None && old.start != new.start) {
+        out.insert("recurrence_rule".to_owned(), recurrence_rule(new.recur, new.start).unwrap_or(Value::Null));
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
 pub struct State {
     pub guild: Id,
     pub step: usize,
@@ -162,6 +259,7 @@ pub struct State {
     pub stage_upsell_dismissed: bool,
     pub done: bool,
     pub link: Option<SharedString>,
+    pub edit: Option<Box<Editing>>,
 }
 
 pub fn default_start(now: DateTime<Local>) -> i64 {
@@ -191,6 +289,10 @@ pub fn schedule_error(kind: Option<Kind>, start: i64, end: Option<i64>, now: i64
         Some(e) if e < now => Some("event.err_end_past"),
         _ => None,
     }
+}
+
+pub fn start_floor(original: Option<i64>, start: i64, now: i64) -> i64 {
+    if original == Some(start) { now.min(start) } else { now }
 }
 
 pub fn topic_error(name: &str) -> Option<&'static str> {
@@ -251,12 +353,16 @@ pub fn recurrence_rule(recur: Recur, start: i64) -> Option<Value> {
     Some(v)
 }
 
+fn yearly_date(code: &str, month: &str, day: u32) -> String {
+    phoenix_i18n::month_day(code, month, &format!("{day:02}"))
+}
+
 pub fn recur_options(start: i64) -> Vec<(Recur, SharedString)> {
     let d = local(start);
     let weekday = phoenix_i18n::t!(&format!("weekday.{}", d.weekday().num_days_from_monday())).to_string();
     let nth = d.day().div_ceil(7);
     let month = phoenix_i18n::t!(&format!("month_short.{}", d.month()));
-    let date = if phoenix_i18n::locale() == "en" { format!("{month} {:02}", d.day()) } else { format!("{:02} {month}", d.day()) };
+    let date = yearly_date(phoenix_i18n::locale(), &month, d.day());
     let mut v = vec![
         (Recur::None, phoenix_i18n::t!("event.recur.none")),
         (Recur::Weekly, phoenix_i18n::t!("event.recur.weekly", weekday = weekday)),
@@ -332,14 +438,18 @@ pub fn value(i: &Option<Entity<InputState>>, max: usize, cx: &gpui::App) -> Stri
 }
 
 pub fn prepare<H: EventHost>(s: &mut State, window: &mut Window, cx: &mut Context<H>) {
+    let original = s.edit.as_ref().map(|e| &e.original);
     if s.location.is_none() {
-        s.location = Some(cx.new(|cx| InputState::new(window, cx).placeholder(phoenix_i18n::t!("event.location_ph"))));
+        let v = original.map(|o| o.location.clone()).unwrap_or_default();
+        s.location = Some(cx.new(|cx| InputState::new(window, cx).placeholder(phoenix_i18n::t!("event.location_ph")).default_value(v)));
     }
     if s.topic.is_none() {
-        s.topic = Some(cx.new(|cx| InputState::new(window, cx).placeholder(phoenix_i18n::t!("event.topic_ph"))));
+        let v = original.map(|o| o.name.clone()).unwrap_or_default();
+        s.topic = Some(cx.new(|cx| InputState::new(window, cx).placeholder(phoenix_i18n::t!("event.topic_ph")).default_value(v)));
     }
     if s.description.is_none() {
-        s.description = Some(cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10)));
+        let v = original.map(|o| o.description.clone()).unwrap_or_default();
+        s.description = Some(cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).default_value(v)));
     }
 }
 
@@ -350,6 +460,7 @@ fn steps<H: EventHost>(s: &State, valid: [bool; 3], cx: &mut Context<H>) -> AnyE
     let mut row = div().w_full().flex().flex_row().gap(z(8.));
     for (n, label) in labels.into_iter().enumerate() {
         let on = n == step;
+        let spoken = label.clone();
         row = row.child(
             div()
                 .id(("event-step", n))
@@ -358,6 +469,7 @@ fn steps<H: EventHost>(s: &State, valid: [bool; 3], cx: &mut Context<H>) -> AnyE
                 .flex_col()
                 .items_start()
                 .when(n < step || (n > step && reachable), |d| d.cursor_pointer())
+                .a11y_selected(gpui::Role::Tab, on, || spoken.clone())
                 .on_click(cx.listener(move |a, _, _, cx| {
                     if n < step {
                         set_state(|s| {
@@ -380,6 +492,7 @@ type KindOption = (Kind, &'static str, SharedString, SharedString, bool);
 
 fn radio_option<H: EventHost>(id: usize, on: bool, opt: KindOption, cx: &mut Context<H>) -> AnyElement {
     let (kind, icon, name, desc, disabled) = opt;
+    let spoken = name.clone();
     div()
         .id(("event-kind", id))
         .relative()
@@ -387,7 +500,7 @@ fn radio_option<H: EventHost>(id: usize, on: bool, opt: KindOption, cx: &mut Con
         .rounded(z(8.))
         .when(disabled, |d| d.opacity(0.5))
         .when(!disabled, |d| {
-            d.cursor_pointer().on_click(cx.listener(move |a, _, _, cx| {
+            d.cursor_pointer().a11y_toggle(gpui::Role::RadioButton, on, || spoken.clone()).on_click(cx.listener(move |a, _, _, cx| {
                 a.set_event_kind(kind, cx);
             }))
         })
@@ -441,7 +554,7 @@ fn location_step<H: EventHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyEl
     let mut col = div().mt(z(24.)).flex().flex_col().gap(z(16.)).child(heading(phoenix_i18n::t!("event.where_title"), phoenix_i18n::t!("event.where_sub"))).child(group);
     match s.kind {
         Some(Kind::External) => {
-            col = col.child(div().flex().flex_col().child(field_label(phoenix_i18n::t!("event.location_label"), true)).children(s.location.as_ref().map(input_box)));
+            col = col.child(div().flex().flex_col().child(field_label(phoenix_i18n::t!("event.location_label"), true)).children(s.location.as_ref().map(|i| crate::card::input_box_named(i, Some(phoenix_i18n::t!("event.location_label"))))));
         }
         Some(k) => {
             let list = if k == Kind::Stage { stages } else { voices };
@@ -455,9 +568,9 @@ fn location_step<H: EventHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyEl
                     .relative()
                     .flex()
                     .flex_col()
-                    .child(field_label(label, true))
+                    .child(field_label(label.clone(), true))
                     .child(
-                        channel_field(current.map(|(_, n)| (channel_icon(k, locked), n)))
+                        channel_field(label, current.map(|(_, n)| (channel_icon(k, locked), n)))
                             .when(open, |d| d.border_color(c(tok(idx::INPUT_BORDER_ACTIVE))))
                             .on_click(cx.listener(toggle(Open::Channel))),
                     )
@@ -542,6 +655,7 @@ fn stage_callout<H: EventHost>(cx: &mut Context<H>) -> AnyElement {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(tok(idx::TEXT_SUBTLE)))
                         .hover(|d| d.text_color(c(tok(idx::TEXT_DEFAULT))))
+                        .a11y_button(|| phoenix_i18n::t!("event.stage_upsell_dismiss"))
                         .on_click(cx.listener(|_, _, _, cx| {
                             set_state(|s| s.stage_upsell_dismissed = true);
                             cx.notify();
@@ -567,12 +681,13 @@ fn age_notice() -> AnyElement {
         .into_any_element()
 }
 
-fn channel_field(current: Option<(&'static str, SharedString)>) -> gpui::Stateful<gpui::Div> {
+fn channel_field(label: SharedString, current: Option<(&'static str, SharedString)>) -> gpui::Stateful<gpui::Div> {
     let (icon, name) = match current {
         Some((i, n)) => (Some(i), n),
         None => (None, SharedString::default()),
     };
-    select_field("event-channel", SharedString::default()).child(
+    let spoken = name.clone();
+    select_field("event-channel", label.clone(), SharedString::default()).a11y_combo(|| phoenix_ui_kit::a11y::titled(&label, &spoken), || spoken.clone()).child(
         div()
             .absolute()
             .top_0()
@@ -606,6 +721,7 @@ fn channel_list<H: EventHost>(options: Vec<(&'static str, SharedString, i64, boo
         .flex_col();
     for (n, (icon, name, v, sel)) in options.into_iter().enumerate() {
         let pick = pick.clone();
+        let spoken = name.clone();
         col = col.child(
             div()
                 .id(("event-channel-opt", n))
@@ -620,6 +736,7 @@ fn channel_list<H: EventHost>(options: Vec<(&'static str, SharedString, i64, boo
                 .text_color(c(tok(if sel { idx::TEXT_STRONG } else { idx::TEXT_DEFAULT })))
                 .when(sel, |d| d.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))))
                 .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
+                .a11y_selected(gpui::Role::ListBoxOption, sel, || spoken.clone())
                 .on_click(cx.listener(move |_, _, _, cx| {
                     pick(v);
                     cx.notify();
@@ -671,6 +788,7 @@ fn cover_crop_modal<H: EventHost>(crop: &CoverCrop, cx: &mut Context<H>) -> AnyE
                             div()
                                 .id("event-crop-close")
                                 .cursor_pointer()
+                                .a11y_button(|| phoenix_i18n::t!("common.close"))
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     set_state(|s| s.crop = None);
                                     cx.notify();
@@ -784,6 +902,7 @@ fn cover_crop_modal<H: EventHost>(crop: &CoverCrop, cx: &mut Context<H>) -> AnyE
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(tok(idx::TEXT_DEFAULT)))
                         .hover(|d| d.underline())
+                        .a11y_button(|| phoenix_i18n::t!("admin.reset"))
                         .on_click(cx.listener(|_, _, _, cx| {
                             set_state(|s| {
                                 if let Some(c) = &mut s.crop {
@@ -838,6 +957,7 @@ fn cover_field<H: EventHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
                 .h(z(138.))
                 .mb(z(8.))
                 .cursor_pointer()
+                .a11y_button(|| phoenix_i18n::t!("a11y.event_cover"))
                 .on_click(cx.listener(|_, _, _, cx| pick_cover(cx)))
                 .child(div().size_full().rounded(z(8.)).overflow_hidden().child(gpui::img(path).size_full().object_fit(gpui::ObjectFit::Cover)))
                 .child(
@@ -905,6 +1025,11 @@ fn pick_date(which: Open) -> Rc<dyn Fn(CalPick)> {
 }
 
 impl State {
+    pub fn schedule_issue(&self, now: i64) -> Option<&'static str> {
+        let original = self.edit.as_ref().map(|e| e.original.start);
+        schedule_error(self.kind, self.start, self.end, start_floor(original, self.start, now))
+    }
+
     fn set_start(&mut self, at: i64) {
         self.start = at;
         if let Some(e) = self.end
@@ -925,7 +1050,7 @@ fn date_time<H: EventHost>(s: &State, now: i64, end: bool, cx: &mut Context<H>) 
     let shown = if end { s.end.is_some() } else { true };
     let date_label = if end { phoenix_i18n::t!("event.end_date") } else { phoenix_i18n::t!("event.start_date") };
     let time_label = if end { phoenix_i18n::t!("event.end_time") } else { phoenix_i18n::t!("event.start_time") };
-    let time_value: SharedString = if shown && slots(cur.date_naive()).contains(&at) { phoenix_i18n::clock(cur).into() } else { SharedString::default() };
+    let time_value: SharedString = if shown && (s.edit.is_some() || slots(cur.date_naive()).contains(&at)) { phoenix_i18n::clock(cur).into() } else { SharedString::default() };
     let date_value: SharedString = if shown { phoenix_i18n::medium_date(cur.date_naive()).into() } else { SharedString::default() };
     let opts = slots(cur.date_naive()).into_iter().map(|t| (SharedString::from(phoenix_i18n::clock(local(t))), t, t == at)).collect();
     let date = div()
@@ -947,8 +1072,8 @@ fn date_time<H: EventHost>(s: &State, now: i64, end: bool, cx: &mut Context<H>) 
         .relative()
         .flex()
         .flex_col()
-        .child(field_label(time_label, true))
-        .child(select_field(if end { "event-end-time" } else { "event-start-time" }, time_value).when(s.open == Some(time_open), |d| d.border_color(c(tok(idx::INPUT_BORDER_ACTIVE)))).on_click(cx.listener(toggle(time_open))))
+        .child(field_label(time_label.clone(), true))
+        .child(select_field(if end { "event-end-time" } else { "event-start-time" }, time_label.clone(), time_value).when(s.open == Some(time_open), |d| d.border_color(c(tok(idx::INPUT_BORDER_ACTIVE)))).on_click(cx.listener(toggle(time_open))))
         .when(s.open == Some(time_open), |d| {
             d.child(dropdown(
                 opts,
@@ -970,7 +1095,7 @@ fn date_time<H: EventHost>(s: &State, now: i64, end: bool, cx: &mut Context<H>) 
 
 fn info_step<H: EventHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
     let now = Local::now().timestamp();
-    let sched_err = schedule_error(s.kind, s.start, s.end, now);
+    let sched_err = s.schedule_issue(now);
     let recur = recur_options(s.start);
     let recur_label = recur.iter().find(|(r, _)| *r == s.recur).map(|(_, l)| l.clone()).unwrap_or_default();
     let recur_open = s.open == Some(Open::Recur);
@@ -989,7 +1114,7 @@ fn info_step<H: EventHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .child(field_label(phoenix_i18n::t!("event.frequency"), true))
-                .child(select_field("event-recur", recur_label).when(recur_open, |d| d.border_color(c(tok(idx::INPUT_BORDER_ACTIVE)))).on_click(cx.listener(toggle(Open::Recur))))
+                .child(select_field("event-recur", phoenix_i18n::t!("event.frequency"), recur_label).when(recur_open, |d| d.border_color(c(tok(idx::INPUT_BORDER_ACTIVE)))).on_click(cx.listener(toggle(Open::Recur))))
                 .when(recur_open, |d| {
                     d.child(dropdown(
                         recur_opts,
@@ -1015,7 +1140,7 @@ fn info_step<H: EventHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
         .flex()
         .flex_col()
         .gap(z(16.))
-        .child(div().flex().flex_col().child(field_label(phoenix_i18n::t!("event.topic"), true)).children(s.topic.as_ref().map(input_box)))
+        .child(div().flex().flex_col().child(field_label(phoenix_i18n::t!("event.topic"), true)).children(s.topic.as_ref().map(|i| crate::card::input_box_named(i, Some(phoenix_i18n::t!("event.topic"))))))
         .child(schedule)
         .when_some(sched_err, |d, e| d.child(text(phoenix_i18n::t!(e), 12., 16., idx::TEXT_FEEDBACK_CRITICAL).mb(z(8.))))
         .child(
@@ -1048,7 +1173,7 @@ fn info_step<H: EventHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
                                     .child(phoenix_i18n::t!("event.description_ph")),
                             )
                         })
-                        .child(Textarea::new(a).appearance(false).bordered(false))
+                        .child(Textarea::new(a).appearance(false).bordered(false).aria_label(phoenix_i18n::t!("a11y.event_description")))
                 })),
         )
         .child(cover);
@@ -1064,7 +1189,11 @@ fn review_step<H: EventHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
     let name = value(&s.topic, TOPIC_MAX, cx);
     let description = s.description.as_ref().map(|a| a.read(cx).value().chars().take(DESCRIPTION_MAX).collect::<String>()).unwrap_or_default();
     let location = (s.kind == Some(Kind::External)).then(|| value(&s.location, LOCATION_MAX, cx));
+    let kept = s.edit.as_ref().map(|e| &e.event);
     let ev = GuildEvent {
+        id: kept.map_or(Id(0), |e| e.id),
+        image: kept.filter(|_| s.cover.is_none()).and_then(|e| e.image.clone()),
+        user_count: kept.map_or(0, |e| e.user_count),
         name,
         description,
         start: s.start,
@@ -1072,7 +1201,7 @@ fn review_step<H: EventHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
         status: 1,
         channel: if s.kind == Some(Kind::External) { None } else { s.channel },
         location,
-        creator: Some(app.me().id),
+        creator: kept.map_or(Some(app.me().id), |e| e.creator),
         ..Default::default()
     };
     let card = app.event_card(s.guild, &ev).rounded(z(8.)).bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))).border_color(c(tok(idx::BORDER_SUBTLE)));
@@ -1101,7 +1230,7 @@ pub fn validity(s: &State, cx: &gpui::App) -> [bool; 3] {
     let channel = if s.kind == Some(Kind::External) { None } else { s.channel };
     [
         entity_error(s.kind, channel, &loc).is_none(),
-        schedule_error(s.kind, s.start, s.end, now).is_none() && topic_error(&value(&s.topic, TOPIC_MAX, cx)).is_none(),
+        s.schedule_issue(now).is_none() && topic_error(&value(&s.topic, TOPIC_MAX, cx)).is_none(),
         true,
     ]
 }
@@ -1125,6 +1254,7 @@ fn success_slide<H: EventHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
                 .cursor_pointer()
                 .text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT)))
                 .hover(|d| d.text_color(c(tok(idx::INTERACTIVE_TEXT_HOVER))))
+                .a11y_button(|| phoenix_i18n::t!("common.close"))
                 .on_click(cx.listener(|a, _, _, cx| a.close_modal(cx)))
                 .child(gpui::svg().path(phoenix_theme::icons::path("close-small")).size(z(24.)).text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT)))),
         )
@@ -1166,7 +1296,7 @@ fn success_slide<H: EventHost>(s: &State, cx: &mut Context<H>) -> AnyElement {
                         })),
                 ),
         )
-        .child(text(phoenix_i18n::t!("invite.expires"), 12., 16., idx::TEXT_DEFAULT).mt(z(8.)).w_full())
+        .child(text(phoenix_i18n::t!("invite.link_expires_in", age = phoenix_i18n::t!("invite.age_7d")), 12., 16., idx::TEXT_DEFAULT).mt(z(8.)).w_full())
         .into_any_element()
 }
 
@@ -1259,7 +1389,7 @@ pub fn render<H: EventHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyEleme
         _ => review_step(app, s, cx),
     };
     let content = div().id("event-content").p(z(16.)).flex().flex_col().max_h(z(620.)).overflow_y_scroll().child(steps(s, valid, cx)).child(div().w(z(440.)).child(slide));
-    let primary = if s.step == 2 { phoenix_i18n::t!("menu.create_event") } else { phoenix_i18n::t!("event.next") };
+    let primary = if s.step == 2 && s.edit.is_some() { phoenix_i18n::t!("common.save") } else if s.step == 2 { phoenix_i18n::t!("menu.create_event") } else { phoenix_i18n::t!("event.next") };
     let saving = s.saving;
     let footer = div()
         .px(z(24.))
@@ -1285,6 +1415,7 @@ pub fn render<H: EventHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyEleme
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(tok(idx::TEXT_DEFAULT)))
                         .hover(|d| d.underline())
+                        .a11y_button(|| phoenix_i18n::t!("common.back"))
                         .on_click(cx.listener(|_, _, _, cx| {
                             set_state(|s| {
                                 s.step = s.step.saturating_sub(1);
@@ -1327,6 +1458,32 @@ pub fn render<H: EventHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyEleme
 }
 
 
+fn cover_data(s: &State) -> Option<String> {
+    s.cover_bytes
+        .as_deref()
+        .map(|b| crate::file_pick::encode(b, "image/png"))
+        .or_else(|| s.cover.as_deref().and_then(crate::file_pick::data_uri))
+}
+
+pub fn edit_request(s: &State, cx: &gpui::App) -> Option<ActionRequest> {
+    let edit = s.edit.as_ref()?;
+    let new = EventDraft {
+        name: value(&s.topic, TOPIC_MAX, cx),
+        description: s.description.as_ref().map(|a| a.read(cx).value().chars().take(DESCRIPTION_MAX).collect()).unwrap_or_default(),
+        start: s.start,
+        end: s.end,
+        kind: s.kind?,
+        channel: if s.kind == Some(Kind::External) { None } else { s.channel },
+        location: if s.kind == Some(Kind::External) { value(&s.location, LOCATION_MAX, cx) } else { String::new() },
+        recur: s.recur,
+    };
+    let mut body = event_changes(&edit.original, &new);
+    if let Some(image) = cover_data(s) {
+        body.get_or_insert_with(|| json!({}))["image"] = Value::String(image);
+    }
+    Some(ActionRequest::Admin(AdminCall::EditEvent { guild: sf(s.guild), event: sf(edit.event.id), body: body? }))
+}
+
 pub fn create_request(s: &State, cx: &gpui::App) -> Option<ActionRequest> {
     let place = match s.kind? {
         Kind::External => EventPlace::External(value(&s.location, LOCATION_MAX, cx)),
@@ -1341,17 +1498,19 @@ pub fn create_request(s: &State, cx: &gpui::App) -> Option<ActionRequest> {
         end_unix: s.end.map(|e| e.max(0) as u64),
         place,
         recurrence: recurrence_rule(s.recur, s.start),
-        image: s
-            .cover_bytes
-            .as_deref()
-            .map(|b| crate::file_pick::encode(b, "image/png"))
-            .or_else(|| s.cover.as_deref().and_then(crate::file_pick::data_uri)),
+        image: cover_data(s),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yearly_recurrence_date_follows_the_english_region() {
+        assert_eq!(yearly_date("en-US", "Nov", 5), "Nov 05");
+        assert_eq!(yearly_date("en-GB", "Nov", 5), "05 Nov");
+    }
 
     #[test]
     fn default_start_rounds_like_the_client() {
@@ -1370,6 +1529,64 @@ mod tests {
         assert_eq!(schedule_error(Some(Kind::External), 100, Some(90), 0), Some("event.err_end_before"));
         assert_eq!(schedule_error(Some(Kind::Voice), 100, None, 0), None);
         assert_eq!(topic_error(" "), Some("event.err_topic"));
+    }
+
+    #[test]
+    fn edit_and_cancel_follow_the_permissions() {
+        let me = Id(7);
+        let mine = GuildEvent { creator: Some(me), status: 1, ..Default::default() };
+        let other = GuildEvent { creator: Some(Id(8)), status: 1, ..Default::default() };
+        assert_eq!(event_rights(0, me, &mine), (false, false));
+        assert_eq!(event_rights(CREATE_EVENTS, me, &mine), (true, true));
+        assert_eq!(event_rights(CREATE_EVENTS, me, &other), (false, false));
+        assert_eq!(event_rights(MANAGE_EVENTS, me, &other), (true, true));
+        assert_eq!(event_rights(1 << 3, me, &other), (true, true));
+        assert_eq!(event_rights(MANAGE_EVENTS, me, &GuildEvent { status: 2, ..other }), (true, false));
+    }
+
+    #[test]
+    fn recurrence_is_read_back_from_the_rule() {
+        let start = Utc.with_ymd_and_hms(2026, 11, 25, 18, 0, 0).unwrap().timestamp();
+        for r in [Recur::Weekly, Recur::Biweekly, Recur::Monthly, Recur::Yearly, Recur::Daily, Recur::Weekdays] {
+            assert_eq!(recur_of(recurrence_rule(r, start).as_ref()), r);
+        }
+        assert_eq!(recur_of(None), Recur::None);
+        assert_eq!(recur_of(Some(&json!({ "frequency": 2, "interval": 5 }))), Recur::None);
+        assert_eq!(recur_of(Some(&json!({ "frequency": 3, "interval": 1, "by_weekday": [5, 6] }))), Recur::None);
+    }
+
+    #[test]
+    fn picking_the_current_kind_again_keeps_an_edited_event() {
+        assert!(keeps_choice(true, Some(Kind::External), Kind::External));
+        assert!(!keeps_choice(true, Some(Kind::Voice), Kind::External));
+        assert!(!keeps_choice(false, Some(Kind::External), Kind::External));
+    }
+
+    #[test]
+    fn an_edit_sends_only_the_changed_fields() {
+        let ev = GuildEvent { name: "Night".into(), description: "Snacks".into(), start: 2_000_000_000, channel: Some(Id(9)), ..Default::default() };
+        let old = EventDraft::of(&ev, Kind::Voice);
+        assert_eq!(event_changes(&old, &old.clone()), None);
+        let renamed = EventDraft { name: "Day".into(), ..old.clone() };
+        assert_eq!(event_changes(&old, &renamed), Some(json!({ "name": "Day" })));
+        let cleared = EventDraft { description: String::new(), ..old.clone() };
+        assert_eq!(event_changes(&old, &cleared), Some(json!({ "description": "" })));
+        let moved = EventDraft { kind: Kind::External, channel: None, location: "Paris".into(), end: Some(2_000_007_200), ..old.clone() };
+        assert_eq!(
+            event_changes(&old, &moved),
+            Some(json!({ "entity_type": 3, "channel_id": null, "entity_metadata": { "location": "Paris" }, "scheduled_end_time": "2033-05-18T05:33:20Z" }))
+        );
+        let back = EventDraft { kind: Kind::Voice, channel: Some(Id(9)), location: String::new(), ..moved.clone() };
+        let v = event_changes(&moved, &back).unwrap();
+        assert_eq!((v["entity_type"].clone(), v["entity_metadata"].clone(), v.get("name")), (json!(2), Value::Null, None));
+        let weekly = EventDraft { recur: Recur::Weekly, ..old.clone() };
+        let v = event_changes(&old, &weekly).unwrap();
+        assert_eq!((v.as_object().unwrap().len(), v["recurrence_rule"]["frequency"].clone()), (1, json!(2)));
+        let later = EventDraft { start: 2_000_086_400, ..weekly.clone() };
+        let v = event_changes(&weekly, &later).unwrap();
+        assert!(v.get("scheduled_start_time").is_some() && v.get("recurrence_rule").is_some());
+        let v = event_changes(&weekly, &old).unwrap();
+        assert_eq!(v, json!({ "recurrence_rule": null }));
     }
 
     #[test]

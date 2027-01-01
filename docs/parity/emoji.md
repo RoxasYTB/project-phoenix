@@ -103,7 +103,7 @@ Module `767143` of `web.b63d846b329d6470.js` (`MV` Unicode, `iP`/`ee` custom, `Z
 | CTA: Get Nitro (opens Nitro settings) or Join Server (`joinGuild` then route, guarded write) | `cta_button` | ✅ (join never run in tests) |
 | Guild section: "This emoji is from" / "Get this emoji from", icon 32, name heading-sm, "N Online" • "Join Server" link or "Discoverable Server", else "Invite-only server" | `guild_row` | ✅ |
 | Show More Emoji (discoverable, not joined, >1 emoji): chevron rotated −90° when collapsed, up to 12 other emoji 32 px | `body` | ✅ |
-| Pack emoji (Nitro packs) | no CTA, no pack card | ❌ pack card not built |
+| Pack emoji (Nitro packs) | no CTA, no pack card. Client (web module 450707): no CTA and the description `/jdd/7` with a help link (`NITRO_EMOJI_PACKS`, article 43925773089175); the pack card only replaces it under experiment `2026-09-default-emojis` (490035, off by default) (`emoji_popout::pack_note`, `pack_article_url` (test)) | ✅ |
 | "Learn more" link inside `U6vLcA` | inline `InteractiveText` run, opens Nitro settings | ✅ |
 | Close on scroll (`scrollBehavior: close`) and Escape | `chat_on_scroll`, `close_popouts` | ✅ |
 | Get Nitro button | module 465794: Mana button `variant: expressive`, `NitroWheelIcon`, size sm, icon size map `{sm: "xs"}` = 16 px | ✅ |
@@ -123,4 +123,4 @@ Module `r$` of `2420b0c09d1ff9a5.js` (message sticker): `Popout align=center ani
 | Guild icon without image (CDP 30/11, dpr 1.5): `icon_qqAqr1 noIcon iconSizeSmall` 30.3 px circle in a 32 px mask, `background-base-lower` (same as the guild section, so no visible tile), acronym 10 px / 30 px normal `text-default` centred; image icons are the same circle. Card measured 288 wide, sticker 48, name 16/20 semibold, description 14/18, centred on the sticker 8 px to its right | `emoji_popout::acronym_icon` | ✅ |
 | Show More Stickers (not joined): up to 12 other stickers 32 px, the others dim to .5 on hover | `more_stickers` | ✅ (no 2× enlarge on hover) |
 | Pack sticker: name heading-sm, "This is a **pack** sticker." (`auckXz`), 3 other stickers 80 px, View More Stickers (`GPy3Ar`) opens the sticker picker | `pack_body` | ✅ (picker opens on its first category) |
-| Pack not in the loaded Nitro packs (`OzB6e3`) | falls back to the unknown sticker card | ⚠ |
+| Pack not in the loaded Nitro packs (`OzB6e3`) | module of `dfc3525b81a84e72.js` with hook 256449 `Sr`: once the packs are loaded, `GET /sticker-packs/{id}`, then the pack card with `OzB6e3` and no View More button (`sticker_popout::{find_pack, unlisted_pack}`, `Backend::sticker_pack_json` (test `a_pack_outside_the_nitro_list_is_fetched_and_shown_without_the_button`)) | ✅ |

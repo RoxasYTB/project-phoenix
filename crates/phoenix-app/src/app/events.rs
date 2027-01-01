@@ -1,5 +1,10 @@
 use super::*;
 use phoenix_backend::reducers::events as ev;
+use ui::region;
+
+#[cfg(test)]
+#[path = "region_tests.rs"]
+mod region_tests;
 
 thread_local! {
     static NOTIFIED_AT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
@@ -7,9 +12,52 @@ thread_local! {
     static MEMBERS_BUILT: std::cell::Cell<Option<(Id, u64)>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    static PINNED_REVISION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+fn live_revision() -> u64 {
+    #[cfg(test)]
+    if let Some(revision) = PINNED_REVISION.get() {
+        return revision;
+    }
+    phoenix_backend::live_revision::get()
+}
+
+fn touched(ev: &AppEvent) -> u32 {
+    match ev {
+        AppEvent::TypingStart { .. } => region::TYPING,
+        _ => region::ALL,
+    }
+}
+
+fn event_name(ev: &AppEvent) -> &'static str {
+    match ev {
+        AppEvent::MessageCreate(_) => "MessageCreate",
+        AppEvent::TypingStart { .. } => "TypingStart",
+        AppEvent::PresenceUpdate { .. } => "PresenceUpdate",
+        AppEvent::Users(_) => "Users",
+        AppEvent::ChannelUnread { .. } => "ChannelUnread",
+        AppEvent::Voice(_) => "Voice",
+        AppEvent::MemberListRows { .. } => "MemberListRows",
+        AppEvent::Activities { .. } => "Activities",
+        _ => "other",
+    }
+}
+
 impl PhoenixApp {
+    pub(super) fn notify_scope(&mut self, mask: u32, cx: &mut Context<Self>) {
+        let revision = live_revision();
+        if mask != region::ALL && NOTIFIED_AT.get() == Some(revision) && region::notify_only(self, mask, cx) {
+            return;
+        }
+        NOTIFIED_AT.set(Some(revision));
+        cx.notify();
+    }
+
     fn unchanged_by(&self, ev: &AppEvent) -> bool {
-        if NOTIFIED_AT.get() != Some(phoenix_backend::live_revision::get()) {
+        if NOTIFIED_AT.get() != Some(live_revision()) {
             return false;
         }
         match ev {
@@ -27,10 +75,16 @@ impl PhoenixApp {
     }
 
     pub fn handle_event(&mut self, ev: AppEvent, cx: &mut Context<Self>) {
+        let name = event_name(&ev);
+        if crate::perf::enabled() {
+            crate::perf::mark(&format!("event {name}"));
+        }
         if self.unchanged_by(&ev) {
             crate::sounds::watch::watch(self);
+            crate::ui::stage::sync_music(self);
             return;
         }
+        let mask = touched(&ev);
         match ev {
             AppEvent::Ready => {
                 self.pull_server_collapse();
@@ -101,8 +155,9 @@ impl PhoenixApp {
             AppEvent::GuildMembers { guild, members } => {
                 let built = MEMBERS_BUILT.get() == Some((guild, USERS_GEN.get())) && self.sel.guild == Some(guild);
                 if !built || self.members.get(&guild) != Some(&members) {
-                    self.members.insert(guild, members);
+                    let before = self.members.insert(guild, members).unwrap_or_default();
                     crate::member_index::invalidate(guild);
+                    crate::ui::modals::server_settings::members_changed(self, guild, &before);
                     if self.sel.guild == Some(guild) {
                         if !ui::members::remeasure_top(self) {
                             self.rebuild_members();
@@ -166,6 +221,11 @@ impl PhoenixApp {
                     crate::ui::device_suggest::watch(cx.weak_entity(), cx);
                 }
             }
+            AppEvent::MeUpdate(me) => {
+                if me.id == self.me.id {
+                    self.me = me;
+                }
+            }
             AppEvent::Users(users) => {
                 if users.iter().any(|u| self.users.get(&u.id) != Some(u)) {
                     USERS_GEN.set(USERS_GEN.get() + 1);
@@ -177,6 +237,7 @@ impl PhoenixApp {
                 self.set_guild_channels(guild, channels);
                 self.pull_server_collapse();
                 self.refresh_selected_guild_channels(guild, cx);
+                ui::modals::accept_invite::send_pending_nicks(self, cx);
             }
             AppEvent::GuildRoles { guild, roles } => {
                 self.roles.insert(guild, roles);
@@ -202,10 +263,17 @@ impl PhoenixApp {
                 crate::app::members::roles_changed();
                 self.set_guild_channels(gid, channels);
                 self.refresh_selected_guild_channels(gid, cx);
+                crate::ui::add_server::open_created(self, gid, cx);
+                if self.sel.guild == Some(gid) {
+                    ui::join_flow::offer_onboarding(self, cx);
+                }
+                ui::modals::accept_invite::send_pending_nicks(self, cx);
             }
             AppEvent::GuildDelete(gid) => {
                 let was_preview = ui::join_flow::is_lurking(gid);
                 ui::join_flow::clear_lurking(gid);
+                ui::join_flow::forget_guild(gid);
+                self.pending_nicks.retain(|p| p.guild != gid);
                 self.guilds.retain(|g| g.id != gid);
                 self.lists.guild_list.reset(self.guilds.len() + 5);
                 self.set_guild_channels(gid, Vec::new());
@@ -251,12 +319,15 @@ impl PhoenixApp {
                     return;
                 }
             }
-            AppEvent::PresenceReset => {
-                let me = self.me.id;
+            AppEvent::PresenceReset(me) => {
                 self.presences.retain(|u, _| *u == me);
                 self.people.activities.retain(|u, _| *u == me);
             }
             AppEvent::RemoteAuth(u) => crate::auth::on_remote_auth(self, u, cx),
+            AppEvent::QuestStatus(status) => {
+                phoenix_shop_ui::quests::set_status(&status);
+            }
+            AppEvent::PartnerPerk(perk) => phoenix_settings_ui::rewards_claim::on_entitlement(perk),
             AppEvent::Resync(r) => crate::commands::on_resync(self, r, cx),
             AppEvent::Parity(e) => crate::commands::on_event(self, e, cx),
             AppEvent::Connection(up) => self.boot.connection(up, std::time::Instant::now()),
@@ -267,7 +338,8 @@ impl PhoenixApp {
             }
         }
         crate::sounds::watch::watch(self);
-        NOTIFIED_AT.set(Some(phoenix_backend::live_revision::get()));
-        cx.notify();
+        crate::ui::stage::sync_music(self);
+        region::cause(name);
+        self.notify_scope(mask, cx);
     }
 }

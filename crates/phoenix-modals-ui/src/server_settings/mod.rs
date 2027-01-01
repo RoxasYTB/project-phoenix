@@ -3,6 +3,7 @@ pub mod audit;
 mod engagement;
 mod expression;
 pub mod kit;
+pub mod members_page;
 pub mod people;
 mod profile;
 pub mod hooks;
@@ -62,8 +63,20 @@ const GROUPS: [(Option<&str>, &[&str]); 7] = [
 pub const KICK_MEMBERS: u64 = 1 << 1;
 pub const BAN_MEMBERS: u64 = 1 << 2;
 pub const VIEW_AUDIT_LOG: u64 = 1 << 7;
+pub const VIEW_GUILD_ANALYTICS: u64 = 1 << 19;
+pub const MANAGE_WEBHOOKS: u64 = 1 << 29;
 pub const MANAGE_GUILD_EXPRESSIONS: u64 = 1 << 30;
 pub const CREATE_GUILD_EXPRESSIONS: u64 = 1 << 43;
+
+const ACCESS_SETTINGS: u64 = BAN_MEMBERS
+    | phoenix_backend::perms::MANAGE_GUILD
+    | VIEW_AUDIT_LOG
+    | VIEW_GUILD_ANALYTICS
+    | phoenix_backend::perms::MANAGE_NICKNAMES
+    | phoenix_backend::perms::MANAGE_ROLES
+    | MANAGE_WEBHOOKS
+    | MANAGE_GUILD_EXPRESSIONS
+    | CREATE_GUILD_EXPRESSIONS;
 
 pub fn section_index(key: &str) -> usize {
     SECTIONS.iter().position(|k| *k == key).unwrap_or(0)
@@ -105,7 +118,7 @@ pub fn section_label(key: &str) -> SharedString {
 }
 
 pub fn visible_for(perms: u64, owner: bool, community: bool, key: &str) -> bool {
-    use phoenix_backend::perms::{ADMINISTRATOR, MANAGE_GUILD, MANAGE_ROLES, MODERATE_MEMBERS};
+    use phoenix_backend::perms::{ADMINISTRATOR, MANAGE_GUILD, MANAGE_NICKNAMES, MANAGE_ROLES, MODERATE_MEMBERS};
     if !SECTIONS.contains(&key) { return false; }
     if key == "menu.gs.delete" { return owner; }
     if owner || perms & ADMINISTRATOR != 0 {
@@ -113,12 +126,16 @@ pub fn visible_for(perms: u64, owner: bool, community: bool, key: &str) -> bool 
     }
     let has = |b: u64| perms & b != 0;
     match key {
+        "menu.gs.profile" | "menu.gs.engagement" | "menu.gs.boost_perks" | "menu.gs.app_directory" | "menu.gs.community" => has(ACCESS_SETTINGS),
         "menu.gs.emoji" | "menu.gs.stickers" | "menu.gs.soundboard" => has(MANAGE_GUILD_EXPRESSIONS | CREATE_GUILD_EXPRESSIONS),
-        "menu.gs.members" => has(MANAGE_GUILD | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | MANAGE_ROLES),
+        "menu.gs.members" => has(MANAGE_GUILD | KICK_MEMBERS | BAN_MEMBERS | MODERATE_MEMBERS | MANAGE_ROLES | MANAGE_NICKNAMES),
         "menu.gs.roles" => has(MANAGE_ROLES),
         "menu.gs.audit_log" => has(VIEW_AUDIT_LOG),
-        "menu.gs.bans" => has(BAN_MEMBERS),
-        "menu.gs.onboarding" | "menu.gs.analytics" | "menu.gs.discovery" => community && has(MANAGE_GUILD),
+        "menu.gs.bans" => has(BAN_MEMBERS | VIEW_AUDIT_LOG),
+        "menu.gs.integrations" => has(MANAGE_GUILD | MANAGE_WEBHOOKS),
+        "menu.gs.onboarding" => community && has(MANAGE_GUILD) && has(MANAGE_ROLES),
+        "menu.gs.analytics" => community && has(VIEW_GUILD_ANALYTICS),
+        "menu.gs.discovery" => community && has(MANAGE_GUILD),
         _ => has(MANAGE_GUILD),
     }
 }
@@ -670,13 +687,20 @@ pub fn profile_upload_patch(icon: Option<String>, banner: Option<String>) -> Opt
 }
 
 pub fn pick_upload<H: ModalsHost>(key: &'static str, exts: &'static [&'static str], cx: &mut Context<H>) {
-    crate::file_pick::pick(exts, cx, move |a, path, cx| match key {
+    let Some(guild) = with_state(|s| s.guild) else { return };
+    crate::file_pick::pick(exts, cx, move |a, path, cx| upload_picked(a, guild, key, path, cx));
+}
+
+pub fn upload_picked<H: ModalsHost>(a: &mut H, guild: Id, key: &'static str, path: std::path::PathBuf, cx: &mut Context<H>) {
+    if with_state(|s| s.guild) != Some(guild) {
+        return;
+    }
+    match key {
         "emoji" => {
-            let guild = with_state(|s| s.guild);
-            if let (Some(g), Some(image)) = (guild, crate::file_pick::data_uri(&path)) {
-                a.admin(AdminCall::CreateEmoji { guild: sf(g), name: emoji_name_from_file(&path), image }, cx, move |a, r, cx| match r {
+            if let Some(image) = crate::file_pick::data_uri(&path) {
+                a.admin(AdminCall::CreateEmoji { guild: sf(guild), name: emoji_name_from_file(&path), image }, cx, move |a, r, cx| match r {
                     Ok(v) if v.is_object() => {
-                        if live_expr(g, "emojis", ExprOp::Upsert(v)) {
+                        if live_expr(guild, "emojis", ExprOp::Upsert(v)) {
                             cx.notify();
                         }
                     }
@@ -690,7 +714,7 @@ pub fn pick_upload<H: ModalsHost>(key: &'static str, exts: &'static [&'static st
                 s.uploads.insert(key, path);
             });
         }
-    });
+    }
 }
 
 pub fn emoji_name_from_file(path: &std::path::Path) -> String {
@@ -745,6 +769,7 @@ pub fn save<H: ModalsHost>(a: &mut H, _w: &mut Window, cx: &mut Context<H>) {
         cx.notify();
         return;
     }
+    let Some(guild) = with_state(|s| s.guild) else { return };
     with_state(|s| {
         s.saving = calls.len();
         s.save_error = None;
@@ -757,7 +782,7 @@ pub fn save<H: ModalsHost>(a: &mut H, _w: &mut Window, cx: &mut Context<H>) {
             _ => None,
         };
         a.admin(call, cx, move |a, r, cx| {
-            match with_state(|s| save_reply(s, r.map(|v| kind.map(|k| k(v))), cx)).flatten() {
+            match with_state(|s| if s.guild == guild { save_reply(s, r.map(|v| kind.map(|k| k(v))), cx) } else { None }).flatten() {
                 Some(true) => load(a, cx),
                 Some(false) => {
                     phoenix_ui_kit::unsaved::block();
@@ -833,6 +858,59 @@ pub fn roles_changed<H: ModalsHost>(a: &mut H, guild: Id, cx: &mut Context<H>) {
             });
         }
         cx.notify();
+    });
+}
+
+pub fn drop_role_member(s: &mut State, role: u64, user: u64) {
+    let Some(ids) = s.role.as_mut().filter(|e| e.id == role).and_then(|e| e.members.as_mut()) else { return };
+    let Some(at) = ids.iter().position(|x| *x == user) else { return };
+    ids.remove(at);
+    shift_role_count(s, role, -1);
+}
+
+fn shift_role_count(s: &mut State, role: u64, delta: i64) {
+    if delta != 0
+        && let Some(counts) = s.data.get_mut("counts").and_then(Value::as_object_mut)
+    {
+        let total = counts.get(&role.to_string()).and_then(Value::as_i64).unwrap_or(0);
+        counts.insert(role.to_string(), Value::from((total + delta).max(0)));
+    }
+}
+
+pub fn sync_role_members(s: &mut State, before: &[phoenix_model::Member], members: &[phoenix_model::Member]) {
+    let total = s.role.as_ref().and_then(|e| s.get("counts")?.get(e.id.to_string())?.as_u64());
+    let Some(e) = s.role.as_mut() else { return };
+    let role = e.id;
+    let Some(ids) = e.members.as_mut() else { return };
+    let complete = total.is_none_or(|t| t <= ids.len() as u64);
+    let holds = |m: &phoenix_model::Member| m.roles.iter().any(|r| r.0 == role);
+    let held: std::collections::HashMap<phoenix_model::Id, bool> = before.iter().map(|m| (m.user, holds(m))).collect();
+    let mut delta = 0;
+    for m in members {
+        let has = holds(m);
+        let was = held.get(&m.user).copied();
+        match ids.iter().position(|x| *x == m.user.0) {
+            Some(i) if !has => {
+                ids.remove(i);
+                delta -= 1;
+            }
+            None if has && (complete || was == Some(false)) => {
+                ids.push(m.user.0);
+                delta += 1;
+            }
+            None if !has && !complete && was == Some(true) => delta -= 1,
+            _ => {}
+        }
+    }
+    shift_role_count(s, role, delta);
+}
+
+pub fn members_changed<H: ModalsHost>(a: &H, guild: Id, before: &[phoenix_model::Member]) {
+    let Some(members) = a.members(guild) else { return };
+    with_state(|s| {
+        if s.guild == guild {
+            sync_role_members(s, before, members);
+        }
     });
 }
 
@@ -1002,7 +1080,16 @@ mod tests {
         assert!(!visible_for(ADMINISTRATOR, false, false, "menu.gs.onboarding"));
         assert!(visible_for(MANAGE_ROLES, false, true, "menu.gs.roles"));
         assert!(visible_for(MANAGE_ROLES, false, true, "menu.gs.members"));
-        assert!(!visible_for(MANAGE_ROLES, false, true, "menu.gs.profile"));
+        assert!(visible_for(MANAGE_ROLES, false, true, "menu.gs.profile"));
+        assert!(!visible_for(MANAGE_ROLES, false, true, "menu.gs.invites"));
+        assert!(!visible_for(KICK_MEMBERS, false, true, "menu.gs.profile"));
+        assert!(visible_for(VIEW_AUDIT_LOG, false, true, "menu.gs.bans"));
+        assert!(visible_for(MANAGE_WEBHOOKS, false, true, "menu.gs.integrations"));
+        assert!(visible_for(phoenix_backend::perms::MANAGE_NICKNAMES, false, true, "menu.gs.members"));
+        assert!(!visible_for(MANAGE_GUILD, false, true, "menu.gs.onboarding"));
+        assert!(visible_for(MANAGE_GUILD | MANAGE_ROLES, false, true, "menu.gs.onboarding"));
+        assert!(!visible_for(MANAGE_GUILD, false, true, "menu.gs.analytics"));
+        assert!(visible_for(VIEW_GUILD_ANALYTICS, false, true, "menu.gs.analytics"));
         assert!(visible_for(MANAGE_GUILD, false, true, "menu.gs.profile"));
         assert!(!visible_for(MANAGE_GUILD, false, true, "menu.gs.bans"));
         assert!(visible_for(BAN_MEMBERS, false, true, "menu.gs.bans"));

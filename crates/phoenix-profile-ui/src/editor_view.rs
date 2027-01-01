@@ -462,7 +462,7 @@ pub fn card<H: EditorHost>(app: &H, e: &EditorState, bio_focused: bool, cx: &mut
     let strong = if themed { white(0.96) } else { c(tok(idx::TEXT_STRONG)) };
     let heading = if themed { white(0.88) } else { c(tok(idx::TEXT_SUBTLE)) };
     let name: AnyElement = match &e.name {
-        Some(i) => Input::new(i).appearance(false).bordered(false).text_size(z(24.)).font_weight(FontWeight::SEMIBOLD).into_any_element(),
+        Some(i) => Input::new(i).aria_label(phoenix_i18n::t!("pe.display_name")).appearance(false).bordered(false).text_size(z(24.)).font_weight(FontWeight::SEMIBOLD).into_any_element(),
         None => SharedString::from(e.original.name.clone()).into_any_element(),
     };
     let pronouns: AnyElement = match &e.pronouns {
@@ -471,7 +471,7 @@ pub fn card<H: EditorHost>(app: &H, e: &EditorState, bio_focused: bool, cx: &mut
     };
     let bio_text: SharedString = e.bio.as_ref().map(|i| i.read(cx).value().to_string()).unwrap_or_else(|| e.original.bio.clone()).into();
     let bio: AnyElement = match &e.bio {
-        Some(i) if bio_focused || bio_text.is_empty() => Textarea::new(i).appearance(false).bordered(false).into_any_element(),
+        Some(i) if bio_focused || bio_text.is_empty() => Textarea::new(i).aria_label(phoenix_i18n::t!("pe.bio")).appearance(false).bordered(false).into_any_element(),
         Some(i) => {
             let fh = gpui::Focusable::focus_handle(i.read(cx), cx);
             div()
@@ -672,7 +672,7 @@ fn nameplate_url<H: EditorHost>(app: &H, e: &EditorState) -> Option<SharedString
     }
 }
 
-fn applied_item(e: &EditorState, kind: collectibles::Kind, sku: u64) -> Option<&collectibles::Collectible> {
+pub(crate) fn applied_item(e: &EditorState, kind: collectibles::Kind, sku: u64) -> Option<&collectibles::Collectible> {
     let shop = e.shop.as_ref().into_iter().flat_map(|s| s.nitro.iter().chain(&s.shop));
     e.collectibles.iter().flatten().chain(shop).find(|c| c.sku == sku && c.kind == kind)
 }
@@ -775,19 +775,28 @@ fn editor_unsaved_bar<H: EditorHost>(e: &EditorState, cx: &mut Context<H>) -> Di
         std::rc::Rc::new(cx.listener(|a, _, _, cx| a.editor_save(cx))),
     )
 }
+fn editor_root() -> gpui::Stateful<gpui::Div> {
+    let root = phoenix_ui_kit::a11y::named(div().id("profile-editor"), gpui::Role::Dialog, || phoenix_i18n::t!("a11y.user_settings"));
+    phoenix_ui_kit::focus_ring::trap_modal(root, phoenix_ui_kit::hover::key("user-settings"))
+}
+
 pub fn render<H: EditorHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     if app.settings().is_none() {
         return div().into_any_element();
     }
     let Some(e) = app.editor() else {
-        cx.defer_in(window, |a, _, cx| a.editor_init(cx));
-        return div().absolute().inset_0().bg(c(tok(idx::BACKGROUND_SCRIM))).into_any_element();
+        cx.defer_in(window, |a, window, cx| {
+            a.editor_init(cx);
+            phoenix_ui_kit::focus_ring::focus_key(phoenix_ui_kit::hover::key("user-settings"), window, cx);
+        });
+        return editor_root().absolute().inset_0().bg(c(tok(idx::BACKGROUND_SCRIM))).into_any_element();
     };
     ensure_inputs(app, window, cx);
     let dirty = e.dirty(cx);
     let bio_focused = e.bio.as_ref().is_some_and(|i| gpui::Focusable::focus_handle(i.read(cx), cx).is_focused(window));
     let close = div()
         .id("pe-close")
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("common.close")))
         .absolute()
         .top(z(40.))
         .right(z(8.))
@@ -855,6 +864,7 @@ pub fn render<H: EditorHost>(app: &H, window: &mut Window, cx: &mut Context<H>) 
         let r = (mb.radius - 1.).max(0.);
         let close = div()
             .id("pe-close")
+            .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("common.close")))
             .absolute()
             .top(z(8. + mb.system_bar))
             .right(z(8.))
@@ -927,8 +937,7 @@ pub fn render<H: EditorHost>(app: &H, window: &mut Window, cx: &mut Context<H>) 
                     cx.notify();
                 }))
         });
-        return div()
-            .id("profile-editor")
+        return editor_root()
             .absolute()
             .inset_0()
             .bg(c(tok(idx::BACKGROUND_SCRIM)))
@@ -992,8 +1001,7 @@ pub fn render<H: EditorHost>(app: &H, window: &mut Window, cx: &mut Context<H>) 
                 .child(tabs(app, e, cx)),
         )
         .when(dirty || e.error.is_some(), |d| d.child(editor_unsaved_bar(e, cx)));
-    div()
-        .id("profile-editor")
+    editor_root()
         .absolute()
         .inset_0()
         .bg(c(tok(idx::BACKGROUND_SCRIM)))

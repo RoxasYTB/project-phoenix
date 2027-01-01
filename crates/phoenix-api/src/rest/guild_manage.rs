@@ -153,6 +153,8 @@ pub enum AdminCall {
     EventUsers { guild: Snowflake, event: Snowflake },
     MyEventRsvps { guild: Snowflake },
     EventRsvp { guild: Snowflake, event: Snowflake, interested: bool },
+    EditEvent { guild: Snowflake, event: Snowflake, body: Value },
+    DeleteEvent { guild: Snowflake, event: Snowflake },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -254,7 +256,7 @@ pub fn build(call: &AdminCall) -> ApiReq {
                 "flags": message.get("flags").cloned().unwrap_or_else(|| json!(0)),
                 "attachments": [],
             });
-            for k in ["message_reference", "allowed_mentions", "sticker_ids", "poll"] {
+            for k in ["message_reference", "allowed_mentions", "sticker_ids", "poll", "attachments"] {
                 if let Some(v) = message.get(k) {
                     b[k] = v.clone();
                 }
@@ -420,6 +422,8 @@ pub fn build(call: &AdminCall) -> ApiReq {
             let path = format!("/guilds/{guild}/scheduled-events/{event}/users/@me");
             if *interested { req(Method::PUT, path, Some(json!({ "response": 1 }))) } else { req(Method::DELETE, path, None) }
         }
+        C::EditEvent { guild, event, body } => req(Method::PATCH, format!("/guilds/{guild}/scheduled-events/{event}"), Some(body.clone())),
+        C::DeleteEvent { guild, event } => req(Method::DELETE, format!("/guilds/{guild}/scheduled-events/{event}"), None),
     }
 }
 
@@ -645,10 +649,22 @@ mod tests {
     }
 
     #[test]
+    fn event_edit_and_cancel_calls_match_the_client() {
+        let e = Snowflake(5);
+        let r = build(&AdminCall::EditEvent { guild: G, event: e, body: json!({ "name": "n" }) });
+        assert_eq!((r.method, r.path.as_str(), r.body), (Method::PATCH, "/guilds/1/scheduled-events/5", Some(json!({ "name": "n" }))));
+        let r = build(&AdminCall::DeleteEvent { guild: G, event: e });
+        assert_eq!((r.method, r.path.as_str(), r.body), (Method::DELETE, "/guilds/1/scheduled-events/5", None));
+    }
+
+    #[test]
     fn scheduled_message_calls_match_the_client() {
         let r = build(&AdminCall::ScheduleMessage { channel: C, at: "2026-11-25T10:00:00.000Z".into(), message: json!({"content": "hi"}) });
         assert_eq!((r.method, r.path.as_str()), (Method::POST, "/users/@me/scheduled-messages"));
         assert_eq!(r.body.unwrap(), json!({"channel_id": "2", "content": "hi", "scheduled_timestamp": "2026-11-25T10:00:00.000Z", "flags": 0, "attachments": []}));
+        let files = json!([{"id": "0", "filename": "a.png", "uploaded_filename": "x/a.png"}]);
+        let r = build(&AdminCall::ScheduleMessage { channel: C, at: "t".into(), message: json!({"content": "", "attachments": files}) });
+        assert_eq!(r.body.unwrap()["attachments"], files);
         let r = build(&AdminCall::ScheduledMessages);
         assert_eq!((r.method, r.path.as_str(), r.body), (Method::GET, "/users/@me/scheduled-messages", None));
         let r = build(&AdminCall::EditScheduled { id: Snowflake(9), at: Some("x".into()), content: None, flags: None });

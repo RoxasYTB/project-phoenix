@@ -70,6 +70,9 @@ impl PhoenixApp {
     pub fn open_create_thread_from(&mut self, channel: Id, msg: Id, window: &mut Window, cx: &mut Context<Self>) {
         self.chat.menu = None;
         let Some(m) = self.messages.get(&channel).and_then(|x| x.msgs.iter().find(|m| m.id == msg)) else { return };
+        if crate::ui::chat::pending::is_local(m) {
+            return;
+        }
         let poll = crate::commands::store::get(m.id).and_then(|x| x.poll.as_ref().map(|p| p.question.clone()));
         let default = default_thread_name(&m.content, m.embeds.first().and_then(|e| e.title.as_deref()), poll.as_deref());
         self.open_create_thread(channel, window, cx);

@@ -145,7 +145,7 @@ pub fn popout_for<H: RailHost>(app: &H, entity: &Entity<H>, channel: Id) -> Opti
                         .gap(z(4.))
                         .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(th.name.clone()))
                         .child(div().flex_none().text_color(t(idx::TEXT_MUTED)).child("\u{2022}"))
-                        .child(div().flex_none().whitespace_nowrap().text_color(t(idx::TEXT_MUTED)).group_hover(row_group(id.0), |s| s.text_color(t(idx::TEXT_STRONG))).child(when)),
+                        .child(div().flex_none().whitespace_nowrap().text_color(t(idx::TEXT_MUTED)).id("thread-more-when").group_hover(row_group(id.0), |s| s.text_color(t(idx::TEXT_STRONG))).child(when)),
                 )
                 .group(row_group(id.0))
                 .on_click(move |_, _, cx| {

@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use crate::types::commands::SlashCommand;
+
 pub const SUB: u64 = 1;
 pub const GROUP: u64 = 2;
 pub const STRING: u64 = 3;
@@ -78,10 +80,14 @@ pub fn is_key(k: &str) -> bool {
 }
 
 pub fn pairs(args: &str) -> Vec<(String, String)> {
+    split_pairs(args, |_, _| true)
+}
+
+fn split_pairs(args: &str, starts_option: impl Fn(&str, Option<&str>) -> bool) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for word in args.split(' ') {
         match word.split_once(':') {
-            Some((k, v)) if is_key(k) => out.push((k.to_lowercase(), v.to_owned())),
+            Some((k, v)) if is_key(k) && starts_option(&k.to_lowercase(), out.last().map(|(k, _)| k.as_str())) => out.push((k.to_lowercase(), v.to_owned())),
             _ => match out.last_mut() {
                 Some((_, v)) => {
                     v.push(' ');
@@ -256,11 +262,18 @@ pub fn typed(o: &Value, raw: &str, auto: &[(String, Value)]) -> Result<Value, St
 
 pub fn leaf_values(leaf: &Value, args: &str, auto: &[(String, Value)]) -> Result<Vec<Value>, OptError> {
     let opts = options(leaf);
-    let mut given = pairs(args);
+    let default = opts.iter().find(|o| required(o)).or(opts.first());
+    let mut given = split_pairs(args, |key, current| {
+        let target = match current {
+            Some("") | None => default,
+            Some(c) => opts.iter().find(|o| name(o) == c),
+        };
+        opts.iter().any(|o| name(o) == key) || target.is_none_or(|o| kind(o) != 3)
+    });
     if let Some((k, _)) = given.first_mut()
         && k.is_empty()
     {
-        match opts.iter().find(|o| required(o)).or(opts.first()) {
+        match default {
             Some(o) => *k = name(o).to_owned(),
             None => return Err(OptError { option: String::new(), message: phoenix_i18n::t!("slash.no_options").into() }),
         }
@@ -382,6 +395,39 @@ pub fn score(name: &str, description: &str, opts: &[Value], q: &str) -> Option<u
     None
 }
 
+fn subsequence(needle: &str, hay: &str) -> bool {
+    let mut it = hay.chars();
+    needle.chars().all(|n| it.by_ref().any(|h| h == n))
+}
+
+pub fn search_score(cmd: &SlashCommand, q: &str) -> Option<u8> {
+    let q = q.to_lowercase();
+    let names = [Some(cmd.name.as_str()), cmd.raw.get("name_default").and_then(Value::as_str)];
+    let names: Vec<&str> = names.into_iter().flatten().collect();
+    let opts = cmd.options();
+    let description = cmd.description.to_lowercase();
+    let command = names.iter().filter_map(|n| score(n, &cmd.description, opts, &q)).min().or_else(|| {
+        if names.iter().any(|n| subsequence(&q, &n.to_lowercase())) {
+            Some(9)
+        } else if opts.iter().any(|o| subsequence(&q, &name_lc(o))) {
+            Some(10)
+        } else {
+            subsequence(&q, &description).then_some(12)
+        }
+    });
+    let app = cmd.app_name.to_lowercase();
+    let app = if app.starts_with(&q) {
+        Some(5)
+    } else if app.contains(&q) {
+        Some(6)
+    } else if cmd.app_description.to_lowercase().contains(&q) {
+        Some(8)
+    } else {
+        subsequence(&q, &app).then_some(11)
+    };
+    command.into_iter().chain(app).min()
+}
+
 fn name_lc(o: &Value) -> String {
     name(o).to_lowercase()
 }
@@ -409,6 +455,17 @@ mod tests {
         assert!(build_options(&schema(), "user:1 days:x").is_err());
         assert!(build_options(&schema(), "user:1 days:9").is_err());
         assert!(build_options(&schema(), "user:<@&5>").is_err());
+        assert!(build_options(&schema(), "user:1 colour:red").is_err());
+    }
+
+    #[test]
+    fn colons_inside_a_text_value_stay_text() {
+        let s = json!({"name":"tts","options":[{"type":3,"name":"message","required":true}]});
+        for text in ["see https://www.example.com/page", "https://example.com", "meet at 10:30", "Note: bring snacks"] {
+            assert_eq!(build_options(&s, &format!("message:{text}")).unwrap()[0]["value"], text);
+            assert_eq!(build_options(&s, text).unwrap()[0]["value"], text);
+        }
+        assert_eq!(build_options(&schema(), "user:1 reason:at 10:30 days:2").unwrap()[1]["value"], "at 10:30");
         assert!(build_options(&schema(), "user:1 colour:red").is_err());
     }
 
@@ -458,6 +515,28 @@ mod tests {
         assert_eq!(score("xping", "", &[], "pi"), Some(2));
         assert_eq!(score("id", "", &[json!({"name":"member"})], "mem"), Some(3));
         assert_eq!(score("id", "", &[], "zz"), None);
+    }
+
+    #[test]
+    fn command_search_scores_like_the_client() {
+        let cmd = SlashCommand {
+            name: "Citer".into(),
+            description: String::new(),
+            app_name: "Polyglot".into(),
+            app_description: "Traduit les messages".into(),
+            app_icon: None,
+            raw: json!({ "name_default": "Quote it" }),
+            id: "1".into(),
+            app_id: None,
+            bot_id: None,
+            kind: 3,
+            path: Vec::new(),
+            leaf: json!({}),
+            guild_scoped: false,
+            nsfw: false,
+        };
+        let scores = ["cit", "quote i", "quo i", "ite", "poly", "glot", "messages", "ctr", "pgt", "zz"].map(|q| search_score(&cmd, q));
+        assert_eq!(scores, [Some(0), Some(0), Some(1), Some(2), Some(5), Some(6), Some(8), Some(9), Some(11), None]);
     }
 
     #[test]

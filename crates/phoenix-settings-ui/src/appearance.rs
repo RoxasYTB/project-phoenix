@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{self, BtnKind};
@@ -209,6 +210,7 @@ pub fn limited_theme<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElemen
             div().pt(z(20.)).child(
                 div()
                     .id("theme-vice-city")
+                    .a11y_toggle(gpui::Role::RadioButton, selected, || "Vice City".into())
                     .relative()
                     .size(z(48.))
                     .rounded(z(8.))
@@ -240,7 +242,7 @@ pub fn theme_title<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
         .flex()
         .items_center()
         .justify_between()
-        .pb(z(phoenix_theme::space::lg() - 9.))
+        .pb(z(phoenix_theme::space::lg() - 7.))
         .child(div().node_opt("heading", hid).text_size(z(24.)).line_height(z(32.)).font_weight(FontWeight::MEDIUM).text_color(c(tok(idx::TEXT_STRONG))).child(title))
         .child(controls::button(eid("theme-preview"), tr("sp.ap.theme_preview"), BtnKind::Secondary))
         .into_any_element()
@@ -299,6 +301,7 @@ pub fn nitro_themes<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement
         ));
         div()
             .id(eid(format!("nitro-theme-{i}")))
+            .a11y_toggle(gpui::Role::RadioButton, selected, || phoenix_i18n::t!("a11y.theme_n", n = i + 1))
             .relative()
             .flex_none()
             .size(z(48.))

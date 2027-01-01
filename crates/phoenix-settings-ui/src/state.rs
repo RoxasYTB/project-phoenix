@@ -84,9 +84,9 @@ impl Page {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 const APPS_NAV: &[Page] = &[Page::RegisteredGames, Page::ActivityPrivacy, Page::Clips, Page::GameOverlay, Page::Connections];
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 const APPS_NAV: &[Page] = &[Page::RegisteredGames, Page::ActivityPrivacy, Page::Connections];
 
 pub const NAV: &[(&str, &[Page])] = &[
@@ -96,6 +96,10 @@ pub const NAV: &[(&str, &[Page])] = &[
     ("settings.nav.apps", APPS_NAV),
     ("", &[Page::Advanced]),
 ];
+
+pub fn listed(page: Page, overlay: bool) -> bool {
+    overlay || page != Page::GameOverlay
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nested {
@@ -139,6 +143,7 @@ pub struct SettingsState {
     pub open_select: Option<&'static str>,
     pub search: Option<gpui::Entity<gpui_component::input::InputState>>,
     pub search_sub: Option<gpui::Subscription>,
+    pub activity: crate::activity_guilds::ActivityList,
     pub profile: Option<crate::editor::EditorState>,
     pub scroll: gpui::ScrollHandle,
     pub nested: Option<Nested>,
@@ -162,6 +167,14 @@ mod tests {
         assert_eq!(Nested::Mfa.sub_index(), 1);
         assert_eq!(Nested::Standing.sub_index(), 2);
         assert_eq!(Nested::FamilyCenter.sub_index(), 3);
+    }
+
+    #[test]
+    fn the_menu_offers_the_overlay_only_where_it_works() {
+        let pages = |overlay| NAV.iter().flat_map(|(_, pages)| pages.iter().copied()).filter(move |page| listed(*page, overlay));
+        assert_eq!(pages(true).any(|page| page == Page::GameOverlay), cfg!(any(windows, target_os = "linux")));
+        assert!(!pages(false).any(|page| page == Page::GameOverlay));
+        assert_eq!(pages(true).any(|page| page == Page::Clips), cfg!(any(windows, target_os = "linux")));
     }
 
     #[test]

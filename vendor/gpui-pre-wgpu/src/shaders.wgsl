@@ -1240,8 +1240,8 @@ fn vs_underline(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) 
 
 @fragment
 fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
-    const WAVE_FREQUENCY: f32 = 2.0;
-    const WAVE_HEIGHT_RATIO: f32 = 0.8;
+    const WAVE_PERIOD_RATIO: f32 = 7.2;
+    const WAVE_HEIGHT_RATIO: f32 = 2.1;
 
     // Alpha clip first, since we don't have `clip_distance`.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
@@ -1257,7 +1257,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     let half_thickness = underline.thickness * 0.5;
 
     let st = (input.position.xy - underline.bounds.origin) / underline.bounds.size.y - vec2<f32>(0.0, 0.5);
-    let frequency = M_PI_F * WAVE_FREQUENCY * underline.thickness / underline.bounds.size.y;
+    let frequency = M_PI_F * 2.0 * underline.bounds.size.y / (underline.thickness * WAVE_PERIOD_RATIO);
     let amplitude = (underline.thickness * WAVE_HEIGHT_RATIO) / underline.bounds.size.y;
 
     let sine = sin(st.x * frequency) * amplitude;

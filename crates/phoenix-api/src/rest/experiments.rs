@@ -8,7 +8,11 @@ pub const ANNOUNCEMENT_COMPOSER: &str = "2026-02-announcement-composer";
 pub const SOUNDBOARD_NEW_SOUNDS_BADGE: &str = "2026-10-soundboard-new-sounds-badge";
 pub const A11Y_TARGET_SIZE: &str = "2026-09-a11y-chassis-target-size";
 pub const NOTIFY_FRIENDS_ON_CUSTOM_STATUS: &str = "2026-11-notify-friends-on-custom-status-update";
+pub const GIFT_CARDS_MARKETING: &str = "2026-10-gift-cards-in-app-marketing";
 pub const SINGLE_SKU_WIDE_HEADER: &str = "2026-10-slayer-storefront-single-sku-wide-header";
+
+pub const AGE_GATE_INVITE: &str = "2026-08-tiny-bronco";
+pub const GUEST_VOICE_INVITES: &str = "2023-02_guest_voice_invites";
 
 pub fn murmur3(key: &str) -> u32 {
     let data = key.as_bytes();
@@ -81,6 +85,95 @@ pub fn bucket(list: &[(u32, i64)], name: &str) -> i64 {
     list.iter().find(|(x, _)| *x == h).map_or(0, |(_, b)| *b)
 }
 
+pub struct GuildTraits<'a> {
+    pub id: u64,
+    pub features: &'a [String],
+    pub member_count: Option<u32>,
+}
+
+static GUILD: std::sync::RwLock<Value> = std::sync::RwLock::new(Value::Null);
+
+pub fn set_guild(v: Option<&Value>) {
+    if let Ok(mut g) = GUILD.write() {
+        *g = v.cloned().unwrap_or_default();
+    }
+}
+
+pub fn guild_experiment(name: &str, guild: &GuildTraits) -> i64 {
+    GUILD.read().map_or(0, |g| guild_bucket(&g, name, guild))
+}
+
+pub fn guild_bucket(list: &Value, name: &str, guild: &GuildTraits) -> i64 {
+    guild_descriptor(list, murmur3(name), name, guild, 0).unwrap_or(0)
+}
+
+fn guild_descriptor(list: &Value, hash: u32, name: &str, guild: &GuildTraits, depth: u8) -> Option<i64> {
+    let entry = list.as_array()?.iter().filter_map(Value::as_array).find(|e| e.first().and_then(Value::as_u64) == Some(u64::from(hash)))?;
+    let forced = items(entry.get(4)).find(|o| items(o.get("k")).any(|k| snowflake(k) == Some(guild.id)));
+    if let Some(bucket) = forced.and_then(|o| o.get("b")?.as_i64()) {
+        return (bucket != -1).then_some(bucket);
+    }
+    let key = entry.get(1).and_then(Value::as_str).unwrap_or(name);
+    let position = u64::from(murmur3(&format!("{key}:{}", guild.id)) % 10_000);
+    if let Some(bucket) = items(entry.get(5)).find_map(|p| population_bucket(p, guild, position)) {
+        return Some(bucket);
+    }
+    let bucket = population_bucket(entry.get(3)?, guild, position)?;
+    let holdout = entry.get(6).and_then(Value::as_str).filter(|h| *h != name && depth == 0);
+    if let (Some(holdout), Some(control)) = (holdout, entry.get(7).and_then(Value::as_i64))
+        && guild_descriptor(list, murmur3(holdout), holdout, guild, depth + 1) == Some(control)
+    {
+        return None;
+    }
+    Some(bucket)
+}
+
+fn items(v: Option<&Value>) -> impl Iterator<Item = &Value> {
+    v.and_then(Value::as_array).into_iter().flatten()
+}
+
+fn snowflake(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+
+fn population_bucket(populations: &Value, guild: &GuildTraits, position: u64) -> Option<i64> {
+    let population = items(Some(populations)).find(|p| items(p.get(1)).all(|f| filter_passes(f, guild)))?;
+    let inside = |range: &Value| {
+        range.get("s").and_then(Value::as_u64).is_some_and(|s| position >= s) && range.get("e").and_then(Value::as_u64).is_some_and(|e| position < e)
+    };
+    let bucket = items(population.get(0))
+        .find(|rollout| items(rollout.get(1)).any(inside))
+        .and_then(|rollout| rollout.get(0)?.as_i64())
+        .unwrap_or(0);
+    (bucket != -1).then_some(bucket)
+}
+
+fn filter_passes(filter: &Value, guild: &GuildTraits) -> bool {
+    let kind = filter.get(0).and_then(Value::as_u64);
+    let is = |name: &str| kind == Some(u64::from(murmur3(name)));
+    let arg = |name: &str| items(filter.get(1)).find(|a| a.get(0).and_then(Value::as_u64) == Some(u64::from(murmur3(name)))).and_then(|a| a.get(1));
+    let first = || filter.get(1).and_then(|a| a.get(0)).and_then(|a| a.get(1));
+    let within = |v: u64| arg("min_id").and_then(snowflake).is_none_or(|min| v >= min) && arg("max_id").and_then(snowflake).is_none_or(|max| v <= max);
+    if is("guild_ids") {
+        items(arg("guild_ids")).any(|k| snowflake(k) == Some(guild.id))
+    } else if is("guild_id_range") {
+        within(guild.id)
+    } else if is("guild_age_range_days") {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        within(now.saturating_sub((guild.id >> 22) + 1_420_070_400_000) / 86_400_000)
+    } else if is("guild_member_count_range") {
+        guild.member_count.is_some_and(|n| within(u64::from(n)))
+    } else if is("guild_has_feature") {
+        items(first()).filter_map(Value::as_str).any(|f| guild.features.iter().any(|g| g == f))
+    } else if is("guild_in_range_by_hash") {
+        let key = arg("hash_key").and_then(Value::as_str).unwrap_or_default();
+        let target = arg("target").and_then(snowflake).unwrap_or(0);
+        u64::from(murmur3(&format!("{key}:{}", guild.id))) * 2 % 10_000 < target
+    } else {
+        false
+    }
+}
+
 pub const PATH: &str = "/experiments?with_guild_experiments=true";
 
 impl RestClient {
@@ -100,7 +193,10 @@ impl RestClient {
     pub async fn user_experiments(&self) -> Result<Vec<(u32, i64)>> {
         let mut out = apex();
         match self.fetch_experiments().await {
-            Ok(v) => out.extend(assignments(&v)),
+            Ok(v) => {
+                set_guild(v.get("guild_experiments"));
+                out.extend(assignments(&v));
+            }
             Err(e) if out.is_empty() => return Err(e),
             Err(_) => {}
         }
@@ -175,5 +271,29 @@ mod tests {
         assert_eq!(list, vec![(3_013_881_204, 11), (2_988_495_041, 1)]);
         assert_eq!(bucket(&list, ANNOUNCEMENT_COMPOSER), 1);
         assert_eq!(bucket(&list[..1], ANNOUNCEMENT_COMPOSER), 0);
+    }
+
+    #[test]
+    fn guild_experiments_follow_overrides_filters_and_rollouts() {
+        let h = |s: &str| murmur3(s);
+        let features = vec!["COMMUNITY".to_owned()];
+        let guild = GuildTraits { id: 100, features: &features, member_count: Some(50) };
+        let entry = |populations: Value, overrides: Value| serde_json::json!([[h(GUEST_VOICE_INVITES), null, 0, populations, overrides, [], null, null, 0, 0]]);
+        let all = serde_json::json!([[[1, [{"s": 0, "e": 10000}]]], []]);
+        let bucket = |list: &Value| guild_bucket(list, GUEST_VOICE_INVITES, &guild);
+        assert_eq!(bucket(&Value::Null), 0);
+        assert_eq!(bucket(&entry(serde_json::json!([all]), serde_json::json!([]))), 1);
+        assert_eq!(bucket(&entry(serde_json::json!([all]), serde_json::json!([{"b": -1, "k": ["100"]}]))), 0);
+        assert_eq!(bucket(&entry(serde_json::json!([]), serde_json::json!([{"b": 1, "k": ["100"]}]))), 1);
+        let need = |feature: &str| serde_json::json!([[[[1, [{"s": 0, "e": 10000}]]], [[h("guild_has_feature"), [[h("guild_features"), [feature]]]]]]]);
+        assert_eq!(bucket(&entry(need("COMMUNITY"), serde_json::json!([]))), 1);
+        assert_eq!(bucket(&entry(need("PARTNERED"), serde_json::json!([]))), 0);
+        let members = |min: u64| serde_json::json!([[[[1, [{"s": 0, "e": 10000}]]], [[h("guild_member_count_range"), [[h("min_id"), min], [h("max_id"), null]]]]]]);
+        assert_eq!(bucket(&entry(members(10), serde_json::json!([]))), 1);
+        assert_eq!(bucket(&entry(members(100), serde_json::json!([]))), 0);
+        for unknown in ["guild_hub_types", "guild_has_vanity_url", "guild_filter_from_the_future"] {
+            let filtered = serde_json::json!([[[[1, [{"s": 0, "e": 10000}]]], [[h(unknown), [[h(unknown), true]]]]]]);
+            assert_eq!(bucket(&entry(filtered, serde_json::json!([]))), 0, "{unknown}");
+        }
     }
 }

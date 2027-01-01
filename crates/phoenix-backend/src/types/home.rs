@@ -53,6 +53,12 @@ pub struct ChannelExtra {
     pub spoiler: bool,
 }
 
+impl ChannelExtra {
+    pub fn is_group_dm(&self) -> bool {
+        self.owner.is_some() || self.recipients > 1 || self.group_icon.is_some()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct InvitePreview {
     pub code: SharedString,
@@ -69,6 +75,9 @@ pub struct InvitePreview {
     pub features: Vec<String>,
     pub profile: Option<super::guide::GuildProfile>,
     pub splash: Option<SharedString>,
+    pub guest: bool,
+    pub nickname_changeable: bool,
+    pub nsfw_level: u8,
     pub inviter_id: Option<Id>,
     pub inviter_username: Option<SharedString>,
     pub inviter_avatar: Option<ImageRef>,
@@ -80,6 +89,21 @@ pub struct InvitePreview {
     pub event_creator: Option<InviteUser>,
     pub target_type: Option<u8>,
     pub target_user: Option<InviteUser>,
+    pub target_application: Option<InviteApp>,
+    pub roles: Vec<InviteRole>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InviteApp {
+    pub name: SharedString,
+    pub icon: Option<ImageRef>,
+    pub cover: Option<SharedString>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InviteRole {
+    pub name: SharedString,
+    pub color: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -134,6 +158,35 @@ pub enum RelAction {
     ClearSpamAndIgnored,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Membership {
+    pub user: Id,
+    pub pending: bool,
+    pub flags: u64,
+    pub joined_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InviteSettings {
+    pub max_age: u32,
+    pub max_uses: u32,
+    pub temporary: bool,
+    pub flags: u32,
+    pub role_ids: Vec<Id>,
+}
+
+impl InviteSettings {
+    pub const MAX_AGES: [u32; 8] = [1800, 3600, 21600, 43200, 86400, 604800, 2_592_000, 0];
+    pub const MAX_USES: [u32; 7] = [0, 1, 5, 10, 25, 50, 100];
+    pub const GUEST_FLAG: u32 = 1;
+}
+
+impl Default for InviteSettings {
+    fn default() -> Self {
+        Self { max_age: 604800, max_uses: 0, temporary: false, flags: 0, role_ids: Vec::new() }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum NavRequest {
     FetchInvite(String),
@@ -149,9 +202,9 @@ pub enum NavRequest {
     SubmitApplication { guild: Id, body: serde_json::Value },
     SubmitOnboarding { guild: Id, options: Vec<String>, prompts: Vec<String> },
     FetchMemberVerification(Id),
-    SubmitMemberVerification { guild: Id, version: String, rules: Vec<String> },
+    SubmitMemberVerification { guild: Id, version: String, form_fields: Vec<serde_json::Value> },
     JoinGuild(Id),
-    CreateInvite(Id),
+    CreateInvite(Id, InviteSettings),
     LeaveGuild { guild: Id, lurking: bool },
     Relationship { user: Id, action: RelAction },
     FetchRelationships,
@@ -174,6 +227,7 @@ pub enum NavReply {
     Invite(Box<InvitePreview>),
     Ids(Vec<Id>),
     Text(SharedString),
+    CreatedInvite { link: SharedString, manual_approval: bool },
     Channel(Channel),
     Json(serde_json::Value),
     Relationships { records: Vec<Relationship>, users: Vec<phoenix_model::User> },

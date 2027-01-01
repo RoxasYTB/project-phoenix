@@ -35,7 +35,7 @@ Code: `phoenix-api/src/rest/search.rs` (parser), `ui/search_query.rs` (keys, dat
 | Item | Status |
 |---|---|
 | server and channel/DM search use `GET …/messages/search` | ✅ |
-| "search all DMs" uses the client's `POST /users/@me/messages/search/tabs` (read-only query, but not a GET) | ⚠ kept as merged in 3b1e998d; agents must not run it on the real account |
+| "search all DMs" uses the client's `POST /users/@me/messages/search/tabs` (read-only query, but not a GET) | ✅ run once on 2026-12-30 with the test account and the owner present: « Rechercher dans tous les MP » returned results from another DM, then the scope was set back; agents do not run it without an explicit owner decision |
 | 202 "index not ready" (chunk `9329220d4bdc3583.js` module 177068 `SearchFetcher`): retry after `retry-after` seconds (5 s when missing or 0), at most 5 retries, the results show the context text from `Y7()`: `AXPbZr` (server), `Q0JJjv` (DM), `Br0xJA` (all DMs) | the backend returns the 202 at once (`report_indexing`), the panel shows the same text and retries up to 5 times (body `retry_after`, else 5 s); the member page search keeps its own blocking retries | ✅ (⚠ the results chunk that lays this text out is not in the local cache: drawn with the empty-state layout) |
 
 ## Search tabs (live check 27/11)

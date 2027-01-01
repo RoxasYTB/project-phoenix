@@ -152,7 +152,7 @@ pub fn render<H: LoginHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
         .flex_1()
         .on_click(cx.listener(move |a, _, w, cx| request_add(a, saved, w, cx)));
     let footer = div().w_full().flex().when(!demo, |d| d.child(add));
-    let limit = limit_shown().then(|| div().mb(z(16.)).child(crate::gate::inline_notice(phoenix_i18n::t!("accounts.limit", n = MAX_ACCOUNTS), None)));
+    let limit = limit_shown().then(|| div().mb(z(16.)).child(crate::gate::inline_notice(crate::gate::NoticeKind::Critical, phoenix_i18n::t!("accounts.limit", n = MAX_ACCOUNTS), None)));
     let mut body = div().relative().pb(z(16.)).children(limit).child(list);
     if let Some(pos) = MENU.with(|m| m.get()) {
         let e = cx.entity();

@@ -1,8 +1,26 @@
 use super::*;
 
+#[cfg(windows)]
+fn native_window(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+fn native_window(_window: &Window) -> Option<isize> {
+    None
+}
+
 impl phoenix_login_ui::host::LoginHost for PhoenixApp {
     fn login(&self) -> &crate::auth::LoginForm {
         &self.login
+    }
+
+    fn covered_by_boot(&self) -> bool {
+        self.login.busy && self.boot.showing()
     }
 
     fn login_mut(&mut self) -> &mut crate::auth::LoginForm {
@@ -28,7 +46,11 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
             A::MfaBack => auth::go_back(self, cx),
             A::MfaSlide(slide) => auth::set_slide(self, slide, cx),
             A::MfaSubmit => auth::submit_mfa(self, cx),
-            A::MfaWebauthn => auth::webauthn(self, cx),
+            A::MfaWebauthn => auth::webauthn(self, native_window(window), cx),
+            A::Passkey => {
+                self.login_ui.passkey_note = !self.login_ui.passkey_note;
+                cx.notify();
+            }
             A::MfaResendSms => auth::send_sms(self, false, cx),
             A::PhoneResend => gate::resend(self, cx),
             A::PhoneCancel => gate::cancel_phone(self, cx),
@@ -44,6 +66,11 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
             A::AppealBack => gate::appeal_back(self, cx),
             A::SelectSignal(signal) => gate::select_signal(self, signal, window, cx),
             A::ToggleNote => gate::toggle_note(self, cx),
+            A::AgeOpen => gate::open_age(self, cx),
+            A::AgeClose => gate::close_age(self, cx),
+            A::AgeChoose(index) => gate::choose_age_method(self, index, cx),
+            A::AgeDone => gate::age_done(self, cx),
+            A::ManualReview => gate::request_manual_review(self, cx),
             A::AddAccount => self.add_account(cx),
             A::AddAccountBack => ui::modals::add_account::back(self, cx),
             A::AddAccountClose => ui::modals::add_account::close(self, cx),
@@ -57,11 +84,6 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
             }
             A::Register(action) => phoenix_login_ui::register::action(self, action, window, cx),
             A::LogOut => {
-                let fut = self.backend.forget_account(self.me.id.0);
-                cx.spawn(async move |_, _| {
-                    let _ = fut.await;
-                })
-                .detach();
                 crate::actions::close_modal();
                 self.logout(cx);
             }
@@ -84,15 +106,16 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
     }
 
     fn accounts(&self) -> phoenix_login_ui::accounts::AccountsProps {
+        let saved = crate::demo_account::saved(&self.backend);
         phoenix_login_ui::accounts::AccountsProps {
             me: self.users.get(&self.me.id).cloned(),
             name: SharedString::from(self.me.name.to_string()),
-            demo_id: crate::demo_account::ID,
-            demo_shown: crate::demo_account::shown(),
-            demo_active: crate::demo_account::active(),
+            demo_id: if saved.iter().any(|a| a.id == crate::demo_account::ID) { 0 } else { crate::demo_account::ID },
+            demo_shown: crate::demo_account::shown() && crate::demo_account::parked_id().is_some(),
+            demo_active: crate::demo_account::parked_id().is_some(),
             demo_parked: crate::demo_account::parked_id().is_some(),
-            targets: crate::demo_account::targets(self.me.id.0),
-            saved: crate::saved_accounts::load().len(),
+            targets: crate::demo_account::targets(self.me.id.0, &self.backend),
+            saved: saved.len(),
         }
     }
 
@@ -108,5 +131,9 @@ impl phoenix_login_ui::host::LoginHost for PhoenixApp {
     fn finish_login(&mut self, ready: crate::backend::ReadyData, cx: &mut Context<Self>) {
         phoenix_login_ui::register::clear_underage();
         self.apply_ready(ready, cx);
+    }
+
+    fn account_refused(&mut self, status: crate::backend::AccountStatus, cx: &mut Context<Self>) {
+        PhoenixApp::account_refused(self, status, cx);
     }
 }

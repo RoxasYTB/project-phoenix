@@ -1,13 +1,48 @@
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{Body, CaptchaSolution, RestClient};
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 #[derive(Deserialize)]
 struct TokenBody {
     token: String,
+}
+
+#[derive(Serialize)]
+pub struct RegisterBody<'a> {
+    pub fingerprint: &'a str,
+    pub email: &'a str,
+    pub username: &'a str,
+    pub global_name: &'a str,
+    pub password: &'a str,
+    pub invite: Option<&'a str>,
+    pub consent: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_token: Option<&'a str>,
+    pub date_of_birth: &'a str,
+    pub gift_code_sku_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guild_template_code: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub promotional_email_opt_in: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct PromoOptInReply {
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub pre_checked: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct LocationMetadataReply {
+    #[serde(default)]
+    pub consent_required: Option<bool>,
+    #[serde(default)]
+    pub promotional_email_opt_in: Option<PromoOptInReply>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,10 +144,50 @@ pub struct SafetyHub {
     #[serde(default)]
     pub manual_review_decided_underage: Option<bool>,
     #[serde(default)]
+    pub manual_review_fallback_enabled: Option<bool>,
+    #[serde(default)]
     pub username: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct AgeMethodReply {
+    #[serde(default)]
+    pub method: serde_json::Value,
+    #[serde(default)]
+    pub vendor: serde_json::Value,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub provided_by: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct AgeMethodsReply {
+    #[serde(default)]
+    pub methods: Vec<AgeMethodReply>,
+    #[serde(default)]
+    pub footer_message: Option<String>,
+    #[serde(default)]
+    pub outage_banner_message: Option<String>,
+}
+
 impl RestClient {
+    pub async fn register(&self, body: &RegisterBody<'_>) -> Result<String> {
+        let ordered = Body::Ordered(serde_json::to_value(body)?, serde_json::to_vec(body)?);
+        let (_, bytes) = self.raw_with(Method::POST, "/auth/register", ordered, 0, &[]).await?;
+        serde_json::from_slice::<TokenBody>(&bytes).map(|t| t.token).map_err(|_| Error::Protocol("registration reply has no token".into()))
+    }
+
+    pub async fn logout(&self) -> Result<()> {
+        self.call_empty(Method::POST, "/auth/logout", Body::Json(json!({ "provider": null, "voip_provider": null }))).await
+    }
+
+    pub async fn location_metadata(&self) -> Result<LocationMetadataReply> {
+        self.call(Method::GET, "/auth/location-metadata", Body::None).await
+    }
+
     pub async fn verify_phone(&self, phone: &str, code: &str) -> Result<String> {
         let t: TokenBody = self.call(Method::POST, "/phone-verifications/verify", Body::Json(json!({ "phone": phone, "code": code }))).await?;
         Ok(t.token)
@@ -134,9 +209,8 @@ impl RestClient {
         self.call(Method::GET, "/safety-hub/@me", Body::None).await
     }
 
-    pub async fn request_suspended_review(&self, token: &str, classification: &str, signal: Option<u8>, user_input: &str) -> Result<()> {
-        let path = format!("/safety-hub/suspended/request-review/{classification}");
-        self.call_empty(Method::PUT, &path, Body::Json(json!({ "signal": signal, "user_input": user_input, "token": token }))).await
+    pub async fn suspended_age_methods(&self, token: &str) -> Result<AgeMethodsReply> {
+        self.call(Method::POST, "/age-verification/suspended/methods/v2", Body::Json(json!({ "token": token }))).await
     }
 
     pub async fn login_mfa_sms_send(&self, ticket: &str) -> Result<String> {
@@ -230,7 +304,8 @@ mod tests {
         .await;
         let res = timeout(rest.login("a@b.c", "pw")).await.unwrap();
         let LoginResponse::MfaRequired { ticket, totp, sms, backup, webauthn, login_instance_id, .. } = res else { panic!() };
-        assert_eq!((ticket.as_str(), totp, sms, backup, webauthn), ("tkt", true, true, true, true));
+        assert_eq!((ticket.as_str(), totp, sms, backup), ("tkt", true, true, true));
+        assert_eq!(webauthn.as_deref(), Some(r#"{"publicKey":{}}"#));
         assert_eq!(login_instance_id.as_deref(), Some("inst"));
         let token = timeout(rest.login_mfa(LoginMfaType::Totp, &ticket, "123456", login_instance_id.as_deref())).await.unwrap();
         assert_eq!(token, "fresh");
@@ -282,7 +357,6 @@ mod tests {
                 r#"{"classifications":[{"id":"1300000000000000000","description":"Spam","max_expiration_time":"2099-01-01T00:00:00+00:00","explainer_link":"https://discord.com/safety/spam","is_coppa":true,"flagged_content":[{"type":"message","content":"buy now","attachments":[{"filename":"a.png"}]}]}],"guild_classifications":[{"id":"1200000000000000000","description":"Raids","guild_metadata":{"name":"Srv","member_type":1}}],"account_standing":{"state":500},"username":"u","is_appeal_eligible":true,"is_dsa_eligible":true,"appeal_eligibility":[3],"manual_review_decided_underage":false}"#,
             ),
             ("400 Bad Request", r#"{"message":"Invalid token","code":20087}"#),
-            ("204 No Content", ""),
         ])
         .await;
         let err = timeout(rest.login("a@b.c", "pw")).await.unwrap_err();
@@ -301,12 +375,9 @@ mod tests {
         assert_eq!((flagged[0].kind.as_str(), flagged[0].content.as_str(), flagged[0].attachments[0].filename.as_str()), ("message", "buy now", "a.png"));
         assert!(hub.classifications[0].appeal_status.is_none());
         assert_eq!(hub.classifications[0].explainer_link.as_deref(), Some("https://discord.com/safety/spam"));
-        timeout(rest.request_suspended_review("sut", "1300000000000000000", Some(3), "")).await.unwrap();
         let seen = server.await.unwrap();
         assert!(seen[1].0.starts_with("POST /safety-hub/suspended/@me "));
         assert_eq!(seen[1].1, json!({"token":"sut"}));
-        assert!(seen[3].0.starts_with("PUT /safety-hub/suspended/request-review/1300000000000000000 "));
-        assert_eq!(seen[3].1, json!({"signal":3,"user_input":"","token":"sut"}));
     }
 
     #[tokio::test]
@@ -447,9 +518,141 @@ mod tests {
         server.await.unwrap();
     }
 
+    async fn qr_gateway(
+        public: rsa::PublicKey,
+        close_after_ticket: bool,
+        heartbeats: std::sync::Arc<tokio::sync::Semaphore>,
+        closed: std::sync::Arc<tokio::sync::Notify>,
+    ) -> (String, &'static str) {
+        use base64::Engine;
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::{Message, protocol::CloseFrame};
+
+        let mut rng = rand::rngs::SysRng;
+        let token = public.encrypt(&mut rng, rsa::Oaep::<sha2::Sha256>::new(), b"tok").unwrap();
+        let token = base64::engine::general_purpose::STANDARD.encode(token);
+        let response = Box::leak(format!(r#"{{"encrypted_token":"{token}"}}"#).into_boxed_str());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
+            ws.send(Message::text(json!({"op":"hello","heartbeat_interval":50,"timeout_ms":150000}).to_string())).await.unwrap();
+            let init = ws.next().await.unwrap().unwrap();
+            assert!(init.to_text().unwrap().contains(r#""op":"init""#));
+            ws.send(Message::text(json!({"op":"pending_login","ticket":"tkt"}).to_string())).await.unwrap();
+            if close_after_ticket {
+                ws.close(Some(CloseFrame { code: 4003.into(), reason: "".into() })).await.unwrap();
+                closed.notify_one();
+            }
+            while let Some(Ok(msg)) = ws.next().await {
+                if msg.to_text().is_ok_and(|t| t.contains("heartbeat")) {
+                    heartbeats.add_permits(1);
+                }
+            }
+        });
+        (url, response)
+    }
+
+    async fn qr_login(close_after_ticket: bool) -> Vec<crate::remote_auth::RemoteAuthEvent> {
+        let keys = crate::remote_auth::Keys::generate_bits(1024).unwrap();
+        let heartbeats = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+        let closed = std::sync::Arc::new(tokio::sync::Notify::new());
+        let (url, token) = qr_gateway(keys.public_key(), close_after_ticket, heartbeats.clone(), closed.clone()).await;
+        let (rest, server) = serve(vec![
+            ("400 Bad Request", r#"{"captcha_key":["captcha-required"],"captcha_sitekey":"site","captcha_rqtoken":"rqt"}"#),
+            ("200 OK", token),
+        ])
+        .await;
+        rest.set_captcha_solver(Some(crate::captcha::solver(move |body| {
+            let (heartbeats, closed) = (heartbeats.clone(), closed.clone());
+            async move {
+                let wait = std::time::Duration::from_secs(2);
+                if close_after_ticket {
+                    tokio::time::timeout(wait, closed.notified()).await.ok()?;
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                } else {
+                    tokio::time::timeout(wait, heartbeats.acquire_many(2)).await.ok()?.ok()?.forget();
+                }
+                Some(CaptchaSolution::from_challenge("solved".into(), &body))
+            }
+        })));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        timeout(crate::remote_auth::run_with(&url, keys, rest, tx, None)).await.unwrap();
+        server.await.unwrap();
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    #[tokio::test]
+    async fn qr_login_keeps_the_socket_alive_while_the_captcha_is_solved() {
+        assert_eq!(qr_login(false).await, [crate::remote_auth::RemoteAuthEvent::Token("tok".into())]);
+    }
+
+    #[tokio::test]
+    async fn qr_login_survives_a_socket_closed_during_the_captcha() {
+        assert_eq!(qr_login(true).await, [crate::remote_auth::RemoteAuthEvent::Token("tok".into())]);
+    }
+
     #[test]
     fn mfa_paths_match_the_client_routes() {
         assert_eq!(login_mfa_path(LoginMfaType::Totp), "/auth/mfa/totp");
         assert_eq!(login_mfa_path(LoginMfaType::Webauthn), "/auth/mfa/webauthn");
+    }
+
+    fn register_body() -> RegisterBody<'static> {
+        RegisterBody {
+            fingerprint: "fp",
+            email: "a@b.c",
+            username: "name",
+            global_name: "",
+            password: "pw",
+            invite: None,
+            consent: true,
+            phone_token: None,
+            date_of_birth: "2000-01-02",
+            gift_code_sku_id: None,
+            guild_template_code: None,
+            promotional_email_opt_in: None,
+        }
+    }
+
+    #[test]
+    fn the_registration_body_keeps_the_client_order() {
+        let mut body = register_body();
+        let base = r#"{"fingerprint":"fp","email":"a@b.c","username":"name","global_name":"","password":"pw","invite":null,"consent":true,"date_of_birth":"2000-01-02","gift_code_sku_id":null"#;
+        assert_eq!(serde_json::to_string(&body).unwrap(), format!("{base}}}"));
+        body.promotional_email_opt_in = Some(false);
+        assert_eq!(serde_json::to_string(&body).unwrap(), format!(r#"{base},"promotional_email_opt_in":false}}"#));
+    }
+
+    #[tokio::test]
+    async fn a_registration_captcha_is_replayed_with_its_headers() {
+        let (rest, server) = serve(vec![
+            ("400 Bad Request", r#"{"captcha_key":["captcha-required"],"captcha_sitekey":"site","captcha_service":"hcaptcha","captcha_rqtoken":"rq","captcha_session_id":"sess"}"#),
+            ("201 Created", r#"{"token":"fresh"}"#),
+        ])
+        .await;
+        rest.set_captcha_solver(Some(std::sync::Arc::new(|body| {
+            Box::pin(async move { Some(CaptchaSolution::from_challenge("solved".into(), &body)) })
+        })));
+        assert_eq!(timeout(rest.register(&register_body())).await.unwrap(), "fresh");
+        let seen = timeout(server).await.unwrap();
+        assert!(seen.iter().all(|r| r.0.starts_with("POST /auth/register ")));
+        assert_eq!(seen[0].1, seen[1].1);
+        for header in ["x-captcha-key: solved", "x-captcha-rqtoken: rq", "x-captcha-session-id: sess"] {
+            assert!(!seen[0].2.contains(header));
+            assert!(seen[1].2.contains(header));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_registration_is_never_retried() {
+        for (status, response) in [("429 Too Many Requests", r#"{"retry_after":0.01}"#), ("502 Bad Gateway", "{}")] {
+            let (rest, server) = serve(vec![(status, response)]).await;
+            let rest = rest.without_retries();
+            let err = timeout(rest.register(&register_body())).await.unwrap_err();
+            assert!(matches!(err, Error::RateLimited { .. } | Error::Api { status: 502, .. }));
+            assert_eq!(timeout(server).await.unwrap().len(), 1);
+        }
     }
 }

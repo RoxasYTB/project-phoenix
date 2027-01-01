@@ -133,6 +133,28 @@ pub fn locale() -> &'static str {
     languages::LANGUAGES[current().load(Ordering::Relaxed)].code
 }
 
+pub fn week_starts_sunday(code: &str) -> bool {
+    matches!(code, "en-US" | "hi" | "ja" | "ko" | "pt-BR" | "th")
+}
+
+pub fn month_first(code: &str) -> bool {
+    code == "en-US"
+}
+
+pub fn month_day(code: &str, month: &str, day: &str) -> String {
+    if month_first(code) { format!("{month} {day}") } else { format!("{day} {month}") }
+}
+
+pub fn short_month_day(date: chrono::NaiveDate) -> String {
+    short_month_day_in(locale(), date)
+}
+
+fn short_month_day_in(code: &str, date: chrono::NaiveDate) -> String {
+    use chrono::Datelike as _;
+    let month = intl::data(code).months.get(intl::months_for("ll")).and_then(|m| m.get(date.month0() as usize)).copied().unwrap_or("");
+    month_day(code, month, &date.day().to_string())
+}
+
 pub fn is_rtl() -> bool {
     intl::data(locale()).rtl
 }
@@ -266,6 +288,24 @@ pub fn ago_short(secs: i64) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weeks_start_like_the_client_date_locales() {
+        for code in ["en-US", "hi", "ja", "ko", "pt-BR", "th"] {
+            assert!(super::week_starts_sunday(code), "{code}");
+        }
+        for code in ["en-GB", "fr", "de", "es-ES", "zh-CN", "zh-TW", "ru", "en"] {
+            assert!(!super::week_starts_sunday(code), "{code}");
+        }
+    }
+
+    #[test]
+    fn only_american_english_puts_the_month_first() {
+        assert_eq!(super::month_day("en-US", "Nov", "05"), "Nov 05");
+        assert_eq!(super::month_day("en-GB", "Nov", "05"), "05 Nov");
+        assert_eq!(super::month_day("fr", "nov.", "5"), "5 nov.");
+        assert_eq!(super::short_month_day_in("fr", chrono::NaiveDate::from_ymd_opt(2030, 1, 12).unwrap()), "12 janv.");
+    }
 
     #[test]
     fn every_english_key_exists_in_french() {

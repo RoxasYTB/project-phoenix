@@ -1,4 +1,4 @@
-use crate::{DevicePixels, Pixels, Result, SharedString, Size, size};
+use crate::{DevicePixels, Encoded, Pixels, Player, Result, SharedString, Size, StreamFrame, size};
 use smallvec::SmallVec;
 
 use image::{Delay, Frame};
@@ -62,9 +62,16 @@ pub struct RenderImage {
     resident: Mutex<Resident>,
     pinned: OnceLock<Arc<SmallVec<[Frame; 1]>>>,
     redecode: Option<Redecode>,
+    redecode_first: Option<RedecodeFirst>,
+    player: Option<Player>,
 }
 
+pub(crate) const STILL_FRAME: usize = usize::MAX;
+
+pub(crate) const STREAMED_FRAMES_HELD: u64 = 4;
+
 type Redecode = Box<dyn Fn() -> Option<SmallVec<[Frame; 1]>> + Send + Sync>;
+type RedecodeFirst = Box<dyn Fn() -> Option<Frame> + Send + Sync>;
 
 #[derive(Clone, Copy)]
 struct FrameInfo {
@@ -124,7 +131,65 @@ impl RenderImage {
             }),
             pinned: OnceLock::new(),
             redecode: None,
+            redecode_first: None,
+            player: None,
         }
+    }
+
+    // PHOENIX PATCH: holds the first frame only; `with_redecode` still serves
+    // whoever asks for every frame.
+    pub(crate) fn streamed(
+        first: Frame,
+        timing: Vec<StreamFrame>,
+        bytes: Encoded,
+        format: image::ImageFormat,
+    ) -> Self {
+        let (width, height) = first.buffer().dimensions();
+        let frame_size = size(width.into(), height.into());
+        let mut image = Self::new(SmallVec::new());
+        image.frames = timing
+            .iter()
+            .map(|frame| FrameInfo {
+                size: frame_size,
+                delay: frame.delay,
+            })
+            .collect();
+        image.byte_len = first.buffer().as_raw().len() as u64 * timing.len() as u64;
+        image.resident = Mutex::default();
+        image.player = Some(Player::new(image.id, first, timing, bytes, format));
+        image
+    }
+
+    pub(crate) fn is_streamed(&self) -> bool {
+        self.player.is_some()
+    }
+
+    pub(crate) fn player(&self) -> Option<&Player> {
+        self.player.as_ref()
+    }
+
+    pub(crate) fn streamed_frame(&self, frame_index: usize) -> Option<(usize, Arc<Frame>)> {
+        let player = self.player.as_ref()?;
+        Some(if frame_index == STILL_FRAME {
+            (STILL_FRAME, player.first())
+        } else {
+            player.shown()
+        })
+    }
+
+    /// Decoded bytes this image can hold while it is painted: every frame, or
+    /// the few a streamed animation keeps.
+    pub fn memory_len(&self) -> u64 {
+        if self.player.is_none() {
+            return self.byte_len;
+        }
+        let frame = self.byte_len / self.frames.len().max(1) as u64;
+        let pinned = if self.pinned.get().is_some() {
+            self.byte_len
+        } else {
+            0
+        };
+        frame * STREAMED_FRAMES_HELD + pinned
     }
 
     /// Lets the decoded pixels go once every frame is in the sprite atlas.
@@ -138,9 +203,59 @@ impl RenderImage {
         self
     }
 
+    /// Lets [`Self::first_frame`] decode frame 0 alone once the pixels are
+    /// freed. `redecode_first` must give back the exact same first frame.
+    pub fn with_first_frame_redecode(
+        mut self,
+        redecode_first: impl Fn() -> Option<Frame> + Send + Sync + 'static,
+    ) -> Self {
+        self.redecode_first = Some(Box::new(redecode_first));
+        self
+    }
+
+    /// A copy of the first frame, in BGRA. Freed pixels are not brought back:
+    /// only this frame is decoded when the image knows how to.
+    pub fn first_frame(&self) -> Option<Frame> {
+        let info = self.frames.first()?;
+        if let Some(player) = &self.player {
+            return Some(player.first().as_ref().clone());
+        }
+        let resident = self
+            .pinned
+            .get()
+            .cloned()
+            .or_else(|| self.resident.lock().pixels.clone());
+        if let Some(pixels) = resident {
+            return pixels.first().cloned();
+        }
+        self.redecode_first
+            .as_ref()
+            .and_then(|redecode_first| redecode_first())
+            .filter(|frame| {
+                let (width, height) = frame.buffer().dimensions();
+                size(DevicePixels::from(width), height.into()) == info.size
+            })
+            .or_else(|| self.decode().into_iter().next())
+    }
+
+    /// Frees the decoded pixels as painting every frame would.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn release_pixels_as_if_uploaded(&self) {
+        for frame_index in 0..self.frames.len() {
+            self.note_uploaded(frame_index);
+        }
+    }
+
+    #[expect(missing_docs)]
+    pub fn resident_bytes(&self) -> u64 {
+        let held = self.pinned.get().cloned().or_else(|| self.resident.lock().pixels.clone());
+        let played = self.player.as_ref().map_or(0, Player::resident_bytes);
+        played + held.map_or(0, |frames| frames.iter().map(|frame| frame.buffer().as_raw().len() as u64).sum::<u64>())
+    }
+
     // PHOENIX PATCH: decoded size, used by the bounded image asset cache.
     pub(crate) fn byte_len(&self) -> u64 {
-        self.byte_len
+        self.memory_len()
     }
 
     /// Marks this image as one frame of a video stream, so the atlas can reuse the previous frame's tile.
@@ -362,6 +477,48 @@ mod tests {
             image.note_uploaded(i);
         }
         assert_eq!(image.resident_byte_len(), 0);
+    }
+
+    #[test]
+    fn first_frame_of_freed_pixels_decodes_only_that_frame() {
+        let (image, decodes) = redecodable(3);
+        let firsts = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = firsts.clone();
+        let image = image.with_first_frame_redecode(move || {
+            counter.fetch_add(1, SeqCst);
+            frames(1).into_iter().next()
+        });
+        assert_eq!(raw(&[image.first_frame().unwrap()]), raw(&frames(1)));
+        assert_eq!(firsts.load(SeqCst), 0);
+        image.release_pixels_as_if_uploaded();
+        assert_eq!(raw(&[image.first_frame().unwrap()]), raw(&frames(1)));
+        assert_eq!(firsts.load(SeqCst), 1);
+        assert_eq!(decodes.load(SeqCst), 0);
+        assert_eq!(image.resident_byte_len(), 0);
+    }
+
+    #[test]
+    fn the_first_frame_of_a_gif_matches_the_full_decode() {
+        let mut bytes = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut bytes)
+            .encode_frames(frames(3))
+            .unwrap();
+        let format = image::ImageFormat::Gif;
+        let all = crate::decode_raster_image(&bytes, format).unwrap();
+        let first = crate::decode_first_raster_frame(&bytes, format).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(raw(&[first]), raw(&all[..1]));
+    }
+
+    #[test]
+    fn first_frame_falls_back_to_a_full_decode() {
+        let (image, decodes) = redecodable(2);
+        let image = image.with_first_frame_redecode(|| None);
+        image.release_pixels_as_if_uploaded();
+        assert_eq!(raw(&[image.first_frame().unwrap()]), raw(&frames(1)));
+        assert_eq!(decodes.load(SeqCst), 1);
+        assert_eq!(image.resident_byte_len(), 0);
+        assert!(RenderImage::new(SmallVec::new()).first_frame().is_none());
     }
 
     #[test]

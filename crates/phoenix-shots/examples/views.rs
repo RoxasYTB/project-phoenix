@@ -719,7 +719,10 @@ fn main() -> anyhow::Result<()> {
             | "login-suspended-appeal-sent" | "login-suspended-appeal-note" | "login-suspended-appeal-confirm-note" | "login-suspended-too-late" => {
                 "suspended@phoenix.demo"
             }
-            "login-suspended-coppa" | "login-suspended-coppa-appeal" => "coppa@phoenix.demo",
+            "login-suspended-age-detail" | "login-suspended-age-methods" | "login-suspended-age-waiting" => "age-ok@phoenix.demo",
+            "login-suspended-age-under" => "age-under@phoenix.demo",
+            "login-suspended-age-fallback" | "login-suspended-age-pending" | "login-suspended-age-teen" => "age-manual@phoenix.demo",
+            "login-suspended-coppa" | "login-suspended-coppa-appeal" | "login-suspended-age-empty" => "coppa@phoenix.demo",
             "login-suspended-underage" => "underage@phoenix.demo",
             "login-suspended-expired" => "suspended-expired@phoenix.demo",
             _ => "mfa@phoenix.demo",
@@ -763,6 +766,14 @@ fn main() -> anyhow::Result<()> {
                         auth::gate::toggle(app, 0, cx);
                         auth::gate::toggle(app, 1, cx);
                     }
+                    "login-suspended-age-methods" | "login-suspended-age-waiting" | "login-suspended-age-empty" | "login-suspended-age-fallback" | "login-suspended-age-pending" => {
+                        auth::gate::open_age(app, cx)
+                    }
+                    "login-suspended-age-teen" => {
+                        let step = auth::gate::AgeStep::ReviewTeen { range: "13-15".into(), passed: true };
+                        app.login_ui.suspended.age_modal = Some(auth::gate::AgeModal::new(step));
+                    }
+                    "login-suspended-age-under" => auth::gate::start_age_check(app, cx),
                     sc if sc.starts_with("login-suspended-") && sc != "login-suspended-expired" => {
                         auth::gate::toggle(app, 0, cx);
                         let active = match &app.login_ui.suspended.hub {
@@ -798,6 +809,18 @@ fn main() -> anyhow::Result<()> {
             });
         })?;
         pump(&mut cx, 10);
+        if scene == "login-suspended-age-waiting" || scene == "login-suspended-age-pending" {
+            cx.update_window(win.into(), |_, _, cx| {
+                v.update(cx, |app, cx| {
+                    if scene == "login-suspended-age-waiting" {
+                        phoenix_app::auth::gate::choose_age_method(app, 0, cx);
+                    } else {
+                        phoenix_app::auth::gate::request_manual_review(app, cx);
+                    }
+                });
+            })?;
+            pump(&mut cx, 10);
+        }
     }
     if std::env::var_os("PHX_UPDATE_MOCK").is_some() {
         phoenix_app::updater::set_mock_available(phoenix_app::updater::ReleaseInfo {

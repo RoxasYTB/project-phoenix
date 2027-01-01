@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::{Cell, RefCell};
 
 use chrono::{DateTime, Utc};
@@ -7,6 +8,7 @@ use serde_json::Value;
 use phoenix_backend::backend::Backend as _;
 use phoenix_theme::{c, generated::idx, tok, z};
 
+use crate::confetti;
 use crate::host::QuestHost;
 use crate::quests::{self as quests_page, Quest, Task};
 pub use phoenix_backend::rest::quests::{DECISION_PATH};
@@ -22,6 +24,7 @@ pub const HEIGHT: f32 = RING + 2. * PAD_Y;
 pub const COMPLETED_EXTRA: f32 = 78.;
 pub const EXPANDED_PAD: f32 = 12.;
 pub const HERO_DETAILS_TOP: f32 = 74.;
+const CONFETTI_AREA: (f32, f32, f32) = (EXPANDED_PAD, EXPANDED_PAD + 24. + 21. - 35., RING);
 
 thread_local! {
     static EXPANDED: Cell<bool> = const { Cell::new(false) };
@@ -43,6 +46,18 @@ pub fn eligible(q: &Quest, now: DateTime<Utc>) -> bool {
 
 pub fn pick(list: &[Quest], now: DateTime<Utc>) -> Option<Quest> {
     list.iter().filter(|q| q.enrolled && eligible(q, now)).max_by_key(|q| q.enrolled_at).cloned()
+}
+
+pub fn set_status(us: &serde_json::Value) -> bool {
+    DECISION.with(|d| d.borrow_mut().as_mut().and_then(Option::as_mut).is_some_and(|q| quests_page::update_from_status(q, us)))
+}
+
+pub fn mark_claimed(id: u64) {
+    DECISION.with(|d| {
+        if let Some(q) = d.borrow_mut().as_mut().and_then(Option::as_mut).filter(|q| q.id == id) {
+            q.claimed = true;
+        }
+    });
 }
 
 pub fn parse_decision(v: &Value, now: DateTime<Utc>) -> Option<Quest> {
@@ -181,7 +196,7 @@ pub fn current<H: QuestHost>(app: &H, cx: &mut Context<H>) -> Option<Quest> {
     eligible(&q, Utc::now()).then_some(q)
 }
 
-fn ring(q: &Quest) -> AnyElement {
+pub(crate) fn ring(q: &Quest, size: f32) -> AnyElement {
     let pct = if q.completed { 1. } else { q.progress };
     let arc = gpui::canvas(
         |_, _, _| {},
@@ -222,7 +237,7 @@ fn ring(q: &Quest) -> AnyElement {
     div()
         .relative()
         .flex_none()
-        .size(z(RING))
+        .size(z(size))
         .p(z(STROKE + 2.))
         .flex()
         .items_center()
@@ -249,7 +264,7 @@ fn progress_row(q: &Quest, expanded: bool) -> AnyElement {
         .flex()
         .items_center()
         .gap(z(8.))
-        .child(ring(q))
+        .child(ring(q, RING))
         .child(
             div()
                 .flex_1()
@@ -267,6 +282,7 @@ fn completed_glow() -> AnyElement {
     div()
         .absolute()
         .inset_0()
+        .opacity(confetti::glow())
         .rounded_t(z(8.))
         .bg(linear_gradient(180., linear_color_stop(rgba(0x2dc7711a), 1.), linear_color_stop(rgba(0x2dc7710d), 0.)))
         .child(div().absolute().inset_0().rounded_t(z(8.)).border_t(z(2.)).border_l(z(2.)).border_color(green.opacity(0.25)))
@@ -283,6 +299,7 @@ fn more_button<H: QuestHost>(q: &Quest) -> AnyElement {
         .opacity(0.9)
         .hover(|s| s.opacity(1.))
         .active(|s| s.opacity(0.7))
+        .a11y_button(|| phoenix_i18n::t!("a11y.quest_options"))
         .on_click(move |ev, w, cx| {
             cx.stop_propagation();
             H::open_quest_bar_menu(target.clone(), ev.position(), w)
@@ -387,6 +404,7 @@ fn hover_bar<H: QuestHost>(on: bool, cx: &mut Context<H>) {
 }
 
 fn collapsed<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement {
+    confetti::celebrate(q.id, q.completed, CONFETTI_AREA);
     let body = if q.completed {
         div().flex().flex_col().child(accepted_content::<H>(q)).child(claim_footer(q, cx)).into_any_element()
     } else if q.enrolled {
@@ -438,8 +456,17 @@ fn collapsed<H: QuestHost>(q: &Quest, cx: &mut Context<H>) -> AnyElement {
         .flex_col()
         .when(!q.completed, |d| d.justify_center())
         .when(can_expand(q), |d| d.on_hover(cx.listener(|_, h: &bool, _, cx| hover_bar(*h, cx))))
+        .when(q.completed, |d| {
+            d.on_hover(cx.listener(|_, h: &bool, _, cx| {
+                if *h {
+                    confetti::burst(CONFETTI_AREA);
+                    cx.notify();
+                }
+            }))
+        })
         .child(probe(&BAR_BOTTOM))
         .child(div().relative().child(body))
+        .when(q.completed, |d| d.child(confetti::layer()))
         .into_any_element()
 }
 

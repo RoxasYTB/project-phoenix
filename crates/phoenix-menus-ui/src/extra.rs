@@ -49,10 +49,19 @@ pub fn mod_view_role_items<H: MenusHost>(host: &H, e: &Entity<H>, user: Id, guil
         .collect()
 }
 
+pub fn view_switch_key(showing_main: Option<bool>) -> Option<&'static str> {
+    showing_main.map(|main| if main { "menu.view_server_profile" } else { "menu.view_main_profile" })
+}
+
 pub fn profile_items<H: MenusHost>(host: &H, e: &Entity<H>, user: Id, guild: Option<Id>) -> Vec<MenuItem> {
     let me = user == host.me().id;
     let mut items = Vec::new();
     items.push(act(e, phoenix_i18n::t!("profile.view_full"), move |a, _, cx| a.open_full_profile(user, cx)));
+    let view = host.profile_view_switch(user);
+    if let Some(label) = view_switch_key(view) {
+        items.push(act(e, phoenix_i18n::t!(label), |a, _, cx| a.toggle_main_profile(cx)));
+    }
+    items.push(act(e, phoenix_i18n::t!("fwd.profile_title"), move |a, _, cx| a.share_profile(user, cx)));
     let bot = host.cached_user(user).is_some_and(|u| u.bot);
     if !me && !bot {
         let invites: Vec<MenuItem> = host
@@ -93,7 +102,11 @@ pub fn profile_items<H: MenusHost>(host: &H, e: &Entity<H>, user: Id, guild: Opt
         if let Some(ImageRef::Url(u)) = host.cached_user(user).map(|u| &u.avatar) {
             copies.push(copy(phoenix_i18n::t!("profile.copy_avatar_link"), sized(u, 1024)));
         }
-        if let Some(b) = host.profile(user).and_then(|p| p.banner.clone()) {
+        let banner = host.profile(user).and_then(|p| match p.main.as_deref().filter(|_| view == Some(true)) {
+            Some(m) => m.banner.clone(),
+            None => p.banner.clone(),
+        });
+        if let Some(b) = banner {
             copies.push(copy(phoenix_i18n::t!("profile.copy_banner_link"), sized(&b, 1024)));
         }
         items.push(MenuItem::submenu(phoenix_i18n::t!("profile.copy_user_info"), copies));
@@ -142,4 +155,16 @@ pub fn boost_bar_items<H: MenusHost>(host: &H, e: &Entity<H>, guild: Id) -> Vec<
         }
         e.update(cx, |a, cx| a.set_boost_bar(guild, !on, cx))
     })]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_switch_entry_needs_a_server_profile_and_names_the_other_view() {
+        assert_eq!(view_switch_key(None), None);
+        assert_eq!(view_switch_key(Some(false)), Some("menu.view_main_profile"));
+        assert_eq!(view_switch_key(Some(true)), Some("menu.view_server_profile"));
+    }
 }

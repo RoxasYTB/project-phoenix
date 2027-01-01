@@ -107,12 +107,12 @@ pub fn promo<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
                     }),
                 ),
         );
-    div().mt(z(11.)).rounded(z(16.)).bg(c(tok(idx::BACKGROUND_SURFACE_HIGH))).child(card).into_any_element()
+    div().mt(z(phoenix_theme::space::xs() + 1.)).rounded(z(16.)).bg(c(tok(idx::BACKGROUND_SURFACE_HIGH))).child(card).into_any_element()
 }
 
 pub fn redeem<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
     div()
-        .py(z(10.))
+        .py(z(phoenix_theme::space::xs()))
         .flex()
         .items_end()
         .gap(z(8.))
@@ -158,41 +158,41 @@ const BADGES: &[(&str, u32)] = &[
 
 pub fn badges<H: SettingsHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
     let grid = div()
-        .mx_auto()
         .w_full()
-        .max_w(z(520.))
         .flex()
         .flex_wrap()
         .justify_center()
+        .gap_x(z(8.))
         .gap_y(z(28.))
         .children(BADGES.iter().map(|&(key, count)| {
             div()
-                .w(z(104.))
+                .w(z(96.))
                 .max_w_full()
                 .flex_none()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(z(12.))
-                .child(gpui::svg().path(phoenix_theme::icons::path("gift")).size(z(36.)).text_color(c(tok(idx::ICON_MUTED))))
+                .gap(z(8.))
+                .child(div().size(z(44.)).flex().items_center().justify_center().child(gpui::svg().path(phoenix_theme::icons::path("gift")).size(z(36.)).text_color(c(tok(idx::ICON_MUTED)))))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .items_center()
+                        .gap(z(2.))
                         .text_center()
                         .child(text(14., 18., FontWeight::BOLD, idx::TEXT_MUTED, tr(key)))
                         .child(text(12., 16., FontWeight::NORMAL, idx::TEXT_SUBTLE, phoenix_i18n::t!("sp.gi.gifted", n = count))),
                 )
         }));
     div()
-        .pt(z(3.))
+        .pt(z(phoenix_theme::space::xs()))
         .flex()
         .flex_col()
         .child(
             div()
                 .px(z(32.))
-                .pt(z(44.))
+                .pt(z(40.))
                 .pb(z(32.))
                 .rounded_t(z(12.))
                 .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
@@ -246,7 +246,7 @@ pub fn subscriptions<H: SettingsHost>(_: &H, _: &mut Context<H>) -> AnyElement {
     let mut head = div()
         .flex()
         .flex_col()
-        .pt(z(11.))
+        .pt(z(phoenix_theme::space::xs() + 1.))
         .child(text(20., 24., FontWeight::SEMIBOLD, idx::TEXT_STRONG, tr("sp.su.title")).mb(z(16.)))
         .child(text(16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT, tr("sp.su.desc")));
     if !personal.is_empty() {

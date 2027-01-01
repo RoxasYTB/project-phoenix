@@ -13,7 +13,6 @@ process start> <event> [<duration>ms]` on stderr:
 |---|---|
 | `main_window_opened`, `first_frame` | app start → window built / first frame (app binary only) |
 | `connect_start` | token loaded from the keyring, connect begins |
-| `rest_get_me` | token check (GET /users/@me), from `connect_start` |
 | `gateway_ready` | `connect_start` → READY parsed |
 | `ready_built` | `connect_start` → READY converted to UI data |
 | `snapshot_loaded` / `snapshot_applied` | READY snapshot read from disk / drawn |
@@ -249,6 +248,17 @@ is a dev build (phoenix crates at `opt-level` 0), headless, with the example
 polling every 50 ms. The release run receives no gateway traffic. So the
 real figure in a release build is somewhere between 0.45 % and 4 %, against
 8–11 % for Discord.
+
+### Real account, release, 25/12/2026
+
+Build `55c2dbb0` without LTO, Xvfb, software rendering, shared host (load 2.2 to 4.1).
+
+| | runs |
+|---|---|
+| process start → window visible, empty profile | 1,214 / 978 / 1,043 ms |
+| login click → gateway ready | 1,168 ms |
+| CPU at rest, 8 × 60 s, % of one core | 2.23 / 3.55 / 2.15 / 2.23 / 1.93 / 2.05 / 1.83 / 1.95 |
+| RSS | 530 to 555 MiB, 49 threads |
 
 ### Start-up
 

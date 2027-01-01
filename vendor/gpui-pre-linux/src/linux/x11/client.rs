@@ -151,6 +151,11 @@ impl From<xim::ClientError> for EventHandlerError {
     }
 }
 
+// PHOENIX PATCH (xim decode error): a text the decoder rejects says nothing about the server.
+fn keeps_xim_after(error: &xim::ClientError) -> bool {
+    matches!(error, xim::ClientError::DecodeText(_))
+}
+
 #[derive(Debug, Default)]
 pub struct Xdnd {
     other_window: xproto::Window,
@@ -779,6 +784,10 @@ impl X11Client {
                         } else {
                             self.handle_event(event);
                         }
+                    }
+                    // PHOENIX PATCH (xim decode error): drop this text, keep the input method.
+                    Err(err) if keeps_xim_after(&err) => {
+                        log::error!("XIMClientError: {}", err);
                     }
                     Err(err) => {
                         // this might happen when xim server crashes on one of the events
@@ -3212,5 +3221,20 @@ mod tests {
 
         // Assert pressing space while on the Czech layout still types a space.
         assert_eq!(key_event_state.key_get_utf8(space), " ");
+    }
+
+    #[test]
+    fn xim_compound_text_is_decoded_or_rejected_without_panic() {
+        for bytes in [b"\xe9".as_slice(), b"\x1b%G\xc3\xa9\x1b%@".as_slice()] {
+            assert_eq!(xim_ctext::compound_text_to_utf8(bytes).unwrap(), "é");
+        }
+        assert!(xim_ctext::compound_text_to_utf8(b"\x1b%G\xe9\x1b%@").is_err());
+    }
+
+    #[test]
+    fn xim_is_kept_only_after_a_decode_error() {
+        let error = xim_ctext::compound_text_to_utf8(b"\x1b%G\xe9\x1b%@").unwrap_err();
+        assert!(keeps_xim_after(&xim::ClientError::DecodeText(error)));
+        assert!(!keeps_xim_after(&xim::ClientError::InvalidReply));
     }
 }

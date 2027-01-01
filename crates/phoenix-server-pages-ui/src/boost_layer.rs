@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::Cell;
 
 use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div, img, prelude::*, rgb, rgba};
@@ -87,6 +88,7 @@ thread_local! {
 
 pub fn open(guild: Id) {
     OPEN.with(|o| o.set(Some(guild)));
+    crate::boost_powerups::reset();
     SCROLL.with(|s| s.set_offset(gpui::point(gpui::px(0.), gpui::px(0.))));
 }
 
@@ -96,6 +98,18 @@ pub fn close() {
 
 pub fn is_open() -> bool {
     OPEN.with(|o| o.get()).is_some()
+}
+
+pub fn dismiss(cx: &mut gpui::App) {
+    if crate::boost_powerups::video_open() {
+        crate::boost_powerups::close_video(cx);
+    } else if crate::boost_perk_modal::opened().is_some() {
+        crate::boost_perk_modal::close();
+        cx.refresh_windows();
+    } else {
+        close();
+        cx.refresh_windows();
+    }
 }
 
 fn tk(i: usize) -> Hsla {
@@ -374,6 +388,7 @@ fn faq() -> AnyElement {
                 .gap(z(4.))
                 .when(on, |d| d.bg(tk(idx::BACKGROUND_SURFACE_HIGHEST)).border_color(tk(idx::BORDER_STRONG)))
                 .when(!on, |d| d.bg(tk(idx::BACKGROUND_BASE_LOW)).border_color(tk(idx::BORDER_SUBTLE)))
+                .a11y_button(|| phoenix_i18n::t!("a11y.faq", n = i + 1))
                 .on_click(move |_, w, _| {
                     FAQ_OPEN.with(|f| f.set(if f.get() == Some(i) { None } else { Some(i) }));
                     w.refresh();
@@ -387,6 +402,7 @@ fn faq() -> AnyElement {
                         .child(
                             text(16., 20., FontWeight::SEMIBOLD, if on { tk(idx::TEXT_DEFAULT) } else { tk(idx::TEXT_MUTED) }, phoenix_i18n::t!(q))
                                 .flex_1()
+                                .id("boost-faq-question")
                                 .group_hover(group, |s| s.text_color(tk(idx::TEXT_DEFAULT))),
                         )
                         .child(
@@ -489,7 +505,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
                 .child(phoenix_i18n::t!("boost.heading").to_uppercase()),
         )
         .children(group_member.then(unavailable_notice))
-        .child(div().flex().justify_center().gap(z(12.)).child(boost_btn).child(nitro_btn));
+        .child(div().relative().flex().justify_center().gap(z(12.)).child(boost_btn).child(nitro_btn).child(crate::boost_powerups::cta_probe(SCROLL.with(|s| s.clone()))));
     let top = div().flex().flex_col().items_center().gap(z(24.)).mb(z(40.)).child(server).child(hero);
     let mut cards = div().w_full().flex().gap(z(24.));
     if vw <= STACK_BELOW {
@@ -520,6 +536,11 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .mb(z(40.))
         .child(
             div()
+                .id("boost-video-thumb")
+                .cursor_pointer()
+                .tag(|| "boost-video-thumb".into())
+                .a11y_button(|| phoenix_i18n::t!("boost.video.play"))
+                .on_click(cx.listener(|_, _, _, cx| crate::boost_powerups::open_video(cx)))
                 .relative()
                 .w(z(772.))
                 .h(z(435.))
@@ -530,6 +551,8 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
                 .child(img(VIDEO_THUMB).size_full().object_fit(gpui::ObjectFit::Cover))
                 .child(div().absolute().inset_0().flex().items_center().justify_center().child(div().size(z(76.)).rounded_full().bg(gpui::white()).flex().items_center().justify_center().child(gpui::svg().path(phoenix_theme::icons::path("play")).size(z(36.)).text_color(gpui::black())))),
         );
+    let content_w = vw.min(CONTENT_MAX_W) - 64.;
+    let powerups = crate::boost_powerups::section(app, gid, content_w, vw <= STACK_BELOW, window, cx);
     let content = div()
         .relative()
         .w_full()
@@ -543,6 +566,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .child(top)
         .child(video)
         .child(cards)
+        .children(powerups)
         .child(div().h(z(96.)))
         .child(perks_table(g.boost_tier))
         .child(community())
@@ -571,6 +595,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         .justify_center()
         .cursor_pointer()
         .tooltip(phoenix_ui_kit::tooltip::tip(phoenix_i18n::t!("common.close")))
+        .a11y_button(|| phoenix_i18n::t!("common.close"))
         .on_click(cx.listener(|_, _, _, cx| {
             close();
             cx.notify();
@@ -581,7 +606,7 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
         |_, _, w, _| {
             w.on_key_event(|ev: &gpui::KeyDownEvent, phase, w, cx| {
                 if phase == gpui::DispatchPhase::Capture && ev.keystroke.key == "escape" && is_open() {
-                    close();
+                    dismiss(cx);
                     w.refresh();
                     cx.stop_propagation();
                 }
@@ -590,8 +615,12 @@ pub fn render<H: BoostHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
     )
     .absolute()
     .size_0();
+    let bar_icon = phoenix_ui_kit::guild_icon::guild_icon(Some(&g.icon), &g.name, f32::from(z(32.)));
+    let bar = crate::boost_powerups::sticky_bar(bar_icon, g.name.clone(), crate::boost_powerups::bar_cta(group_member, cx), window);
+    let video_modal = crate::boost_powerups::video_modal(group_member, window, cx);
+    let perk_modal = crate::boost_perk_modal::render(app, gid, window, cx);
     Some(
-        phoenix_media::lru::deferred_full(div().id("boost-layer").absolute().inset_0().occlude().tag(|| "boost-layer".into()).child(scroller).child(close_btn).child(keys))
+        phoenix_media::lru::deferred_full(div().id("boost-layer").absolute().inset_0().occlude().tag(|| "boost-layer".into()).child(scroller).children(bar).child(close_btn).children(video_modal).children(perk_modal).child(keys))
             .with_priority(5)
             .into_any_element(),
     )

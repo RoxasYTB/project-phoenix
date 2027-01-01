@@ -46,12 +46,13 @@ pub fn update_quality<H: AppHost>(app: &H, q: Quality) {
     }
 }
 
+fn perks_guild<G>(voice: Option<Option<G>>, selected: Option<G>) -> Option<G> {
+    voice.unwrap_or(selected)
+}
+
 pub fn perks<H: AppHost>(app: &H) -> Perks {
-    let guild_tier = app
-        .voice_channel()
-        .and_then(|c| app.channel(c))
-        .and_then(|c| c.guild)
-        .or(app.selected_guild())
+    let voice = app.voice_channel().map(|c| app.channel(c).and_then(|c| c.guild));
+    let guild_tier = perks_guild(voice, app.selected_guild())
         .and_then(|g| app.guild(g))
         .map_or(0, |g| g.boost_tier);
     Perks { nitro: app.backend().premium_tier2(), guild_tier }
@@ -79,4 +80,17 @@ pub fn stop<H: AppHost>(app: &H) {
 
 pub fn label<H: AppHost>(app: &H) -> SharedString {
     if live(app) { phoenix_i18n::t!("voice.stop_share") } else { phoenix_i18n::t!("voice.share_screen") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::perks_guild;
+
+    #[test]
+    fn a_private_call_gets_no_server_perks() {
+        assert_eq!(perks_guild(Some(None), Some(1)), None);
+        assert_eq!(perks_guild(Some(Some(2)), Some(1)), Some(2));
+        assert_eq!(perks_guild(None, Some(1)), Some(1));
+        assert_eq!(perks_guild::<u64>(None, None), None);
+    }
 }

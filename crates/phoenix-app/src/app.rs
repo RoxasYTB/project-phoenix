@@ -95,6 +95,7 @@ pub struct PhoenixApp {
 
     pub presence: Presence,
     pub vc: phoenix_backend::state::voice::VoiceSlice,
+    pub activity: crate::activity::Activities,
     pub clips: crate::clips::Clips,
     pub voice: crate::voice::VoiceUi,
     pub people: crate::presence::People,
@@ -105,6 +106,7 @@ pub struct PhoenixApp {
     pub login_ui: crate::auth::LoginUi,
     pub chat: crate::ui::chat::ChatState,
     pub parity: crate::commands::ParityUi,
+    pub pending_nicks: Vec<crate::ui::modals::accept_invite::PendingNick>,
     pub view: phoenix_backend::state::view::ViewSlice,
     pub(crate) regions: Option<ui::region::Regions>,
     _subs: Vec<Subscription>,
@@ -173,9 +175,11 @@ impl PhoenixApp {
             clips: Default::default(),
             voice: Default::default(),
             people: Default::default(),
+            activity: Default::default(),
             switcher: None,
             chat: Default::default(),
             parity: Default::default(),
+            pending_nicks: Vec::new(),
             view: phoenix_backend::state::view::ViewSlice::new(utc_offset),
             settings: None,
             prefs: ui::settings::load_prefs(),
@@ -211,6 +215,27 @@ impl PhoenixApp {
         self.presences.extend(r.presences);
         for (u, a) in known_activities {
             self.people.activities.entry(u).or_insert(a);
+        }
+        let account_changed = self.me.id.0 != 0 && self.me.id != r.me.id;
+        if account_changed {
+            phoenix_settings_ui::drop_account_data();
+            phoenix_pickers_ui::control::drop_account_data(cx);
+            crate::ui::app_profile::drop_account_data();
+            self.settings = None;
+            let old = std::mem::take(&mut self.prefs.synced);
+            self.prefs.synced = crate::ui::settings::SyncedSettings {
+                theme: old.theme,
+                compact: old.compact,
+                density: old.density,
+                responsive_density: old.responsive_density,
+                locale: old.locale,
+                custom_theme: old.custom_theme,
+                ..Default::default()
+            };
+        }
+        if self.me.id != r.me.id {
+            self.presence = Presence::Online;
+            self.prefs.synced.loaded = false;
         }
         self.me = r.me;
         if let Some(p) = mine_status {
@@ -262,14 +287,16 @@ impl PhoenixApp {
         let first = self.guilds.first().map(|g| g.id);
         self.select_guild(first, cx);
         ui::settings::on_ready(self, cx);
+        if account_changed {
+            ui::pickers::reload_frecency(self, cx);
+        }
         let experiments = self.backend.user_experiments();
-        cx.spawn(async move |_, _| {
-            if let Ok(list) = experiments.await {
+        phoenix_host::for_account(self, experiments, cx, |_, res, _| {
+            if let Ok(list) = res {
                 let menu = phoenix_ui_kit::context_menu::MANA_EXPERIMENT;
                 phoenix_ui_kit::context_menu::set_mana(phoenix_api::rest::experiments::bucket(&list, menu) == 1);
             }
-        })
-        .detach();
+        });
     }
 
     pub fn select_guild(&mut self, guild: Option<Id>, cx: &mut Context<Self>) {
@@ -292,6 +319,7 @@ impl PhoenixApp {
             self.lists.message_list.reset(0);
             self.save_nav_prefs();
         }
+        ui::join_flow::offer_onboarding(self, cx);
         cx.notify();
     }
 
@@ -392,6 +420,7 @@ impl PhoenixApp {
             self.sel.guild = guild;
             self.rebuild_sidebar();
             self.rebuild_members();
+            ui::join_flow::offer_onboarding(self, cx);
         }
         if self.sel.channel != Some(id) {
             self.chat.create_thread = None;
@@ -443,6 +472,7 @@ impl PhoenixApp {
                 self.backend.prefetch_messages(id);
             }
         }
+        crate::ui::modals::birthday::offer(self, id);
         cx.notify();
     }
 
@@ -627,6 +657,149 @@ mod trap_tests {
                 assert_ne!(app.guild_target(Some(g)), Some(text[0]));
                 app.select_guild(Some(g), cx);
                 assert!(app.sel.channel.is_none_or(|c| !app.is_trap_channel(c)));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn my_status_and_custom_status_survive_a_presence_reset_before_ready(cx: &mut gpui::TestAppContext) {
+        use crate::{backend::AppEvent, presence::ActivityKind};
+        use phoenix_model::Presence;
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                let me = ready.me.id;
+                assert_ne!(app.me.id, me);
+                let custom = phoenix_backend::types::presence::Activity { kind: ActivityKind::Custom, state: Some("busy".into()), ..Default::default() };
+                app.handle_event(AppEvent::Activities { user: me, activities: vec![custom] }, cx);
+                app.handle_event(AppEvent::PresenceUpdate { user: me, presence: Presence::Offline }, cx);
+                app.handle_event(AppEvent::PresenceReset(me), cx);
+                app.apply_ready(ready, cx);
+                assert_eq!(app.presence, Presence::Offline);
+                assert_eq!(app.people.custom_status.as_deref(), Some("busy"));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn my_status_never_passes_to_another_account(cx: &mut gpui::TestAppContext) {
+        use crate::backend::AppEvent;
+        use phoenix_model::{Id, Presence};
+        let backend = Arc::new(MockBackend::synchronous());
+        let login = || futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        let (first, again, mut other) = (login(), login(), login());
+        other.me.id = Id(u64::MAX - 1);
+        other.presences.clear();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                let me = first.me.id;
+                app.apply_ready(first, cx);
+                app.handle_event(AppEvent::PresenceUpdate { user: me, presence: Presence::Offline }, cx);
+                app.apply_ready(again, cx);
+                assert_eq!(app.presence, Presence::Offline);
+                phoenix_settings_ui::sessions::set(Vec::new());
+                app.apply_ready(other, cx);
+                assert!(phoenix_settings_ui::sessions::list().is_none());
+                assert_eq!(app.presence, Presence::Online);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn settings_loaded_for_another_account_are_ignored(cx: &mut gpui::TestAppContext) {
+        use phoenix_model::Id;
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                app.me.id = Id(u64::MAX - 1);
+                app.prefs.synced.loaded = false;
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window.update(cx, |app, _, _| assert!(!app.prefs.synced.loaded)).unwrap();
+    }
+
+    #[gpui::test]
+    fn nothing_of_the_previous_account_survives_a_switch(cx: &mut gpui::TestAppContext) {
+        use crate::ui::{pickers::Pickers, settings::SettingsPatch};
+        use phoenix_model::Id;
+        let backend = Arc::new(MockBackend::synchronous());
+        let login = || futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        let (first, mut other) = (login(), login());
+        other.me.id = Id(u64::MAX - 1);
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window.update(cx, |app, _, cx| app.apply_ready(first, cx)).unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, _, cx| {
+                app.prefs.synced.favorites.add(&[(7, Some(0))], None, false).unwrap();
+                app.prefs.synced.proto.insert("act-where", 3);
+                app.settings = Some(Default::default());
+                cx.global_mut::<Pickers>().frecency = Some(futures::executor::block_on(crate::backend::Backend::expression_frecency(&*app.backend)).unwrap());
+                app.apply_ready(other, cx);
+                assert!(app.prefs.synced.favorites.favorite_channels.is_empty());
+                assert!(app.prefs.synced.proto.is_empty());
+                assert!(!app.prefs.synced.loaded);
+                assert!(app.settings.is_none());
+                assert!(cx.global::<Pickers>().frecency.is_none() && cx.global::<Pickers>().frecency_loading);
+                let mut favorites = app.prefs.synced.favorites.clone();
+                favorites.add(&[(8, Some(0))], None, false).unwrap();
+                crate::ui::settings::save(app, SettingsPatch::Favorites(Box::new(favorites)), cx);
+                assert!(app.prefs.synced.favorites.favorite_channels.is_empty());
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window.update(cx, |_, _, cx| assert!(cx.global::<Pickers>().frecency.is_some())).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_invite_accepted_on_another_account_writes_nothing_on_the_new_one(cx: &mut gpui::TestAppContext) {
+        use crate::ui::{home::data::InvitePreview, modals::accept_invite};
+        use phoenix_model::Id;
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        let code = crate::mock::writes_mock::JOIN_INVITE;
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                accept_invite::open_loading(code);
+                accept_invite::show(code, Ok(InvitePreview { code: code.into(), guild: Some(Id(999)), nickname_changeable: true, ..Default::default() }));
+                accept_invite::set_nickname("Al".into());
+                accept_invite::AcceptInviteHost::accept_invite(app, cx);
+                app.me.id = Id(u64::MAX - 1);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window.update(cx, |app, _, _| assert!(app.pending_nicks.is_empty())).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_refused_session_goes_back_to_login_with_its_reason(cx: &mut gpui::TestAppContext) {
+        use super::Screen;
+        use crate::backend::AppEvent;
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                assert!(app.screen == Screen::Main);
+                app.handle_event(AppEvent::Disconnected("refused".into()), cx);
+                assert!(app.screen == Screen::Login);
+                assert_eq!(app.login.error.clone(), Some("refused".into()));
             })
             .unwrap();
     }

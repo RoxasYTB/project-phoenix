@@ -39,6 +39,18 @@ pub fn modal_tab() -> u8 {
     MODAL_TAB.with(|c| c.get())
 }
 
+thread_local! {
+    static MAIN_VIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn set_main_view(on: bool) {
+    MAIN_VIEW.with(|c| c.set(on));
+}
+
+pub fn main_view() -> bool {
+    MAIN_VIEW.with(|c| c.get())
+}
+
 pub fn open_profile_click<H: CardHost>(e: Entity<H>, uid: Id) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     move |_, _, cx| e.update(cx, |a, cx| a.open_profile_modal(uid, cx))
 }
@@ -338,8 +350,7 @@ pub fn tabs_column(bar: Div, scroller: Div) -> Stateful<Div> {
 pub fn close_button<H: CardHost>(mb: &ModalBox, e: Entity<H>) -> Stateful<Div> {
     let hair = phoenix_ui_kit::viewport::hairline_css();
     let side = if mb.border_inline { 1. } else { 0. };
-    div()
-        .id("profile-modal-close")
+    phoenix_ui_kit::a11y::named(div().id("profile-modal-close"), gpui::Role::Button, || phoenix_i18n::t!("common.close"))
         .absolute()
         .top(z(8. + mb.system_bar))
         .right(z(8. - side))

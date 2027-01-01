@@ -4,6 +4,8 @@ use super::synced_map;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SyncedSettings {
+    pub loaded: bool,
+    pub partial: bool,
     pub theme: AppTheme,
     pub compact: bool,
     pub developer_mode: bool,
@@ -22,6 +24,8 @@ pub struct SyncedSettings {
 impl Default for SyncedSettings {
     fn default() -> Self {
         Self {
+            loaded: false,
+            partial: false,
             theme: AppTheme::Dark,
             compact: false,
             developer_mode: false,
@@ -53,6 +57,8 @@ pub enum SettingsPatch {
     Favorites(Box<phoenix_api::rest::favorites::Favorites>),
     RaidAlerts(u64, phoenix_api::rest::settings::RaidAlerts),
     JoinSound(u64, Option<phoenix_api::rest::settings::JoinSound>),
+    GuildPrivacy { guild: u64, dms: Option<bool>, activity: Option<bool> },
+    ActivityRestricted(Vec<u64>),
 }
 
 impl SyncedSettings {
@@ -98,7 +104,12 @@ impl SyncedSettings {
                     self.join_sounds.remove(guild);
                 }
             }
+            SettingsPatch::GuildPrivacy { guild, dms, activity } => super::account::restrict_guild(*guild, *dms, *activity),
+            SettingsPatch::ActivityRestricted(ids) => super::account::set_activity_restricted(ids.clone()),
         }
+    }
+    pub fn favorites_writable(&self) -> bool {
+        self.loaded && !self.partial
     }
     pub fn flag(&self, id: &str) -> bool {
         if let Some((_, d)) = synced_map::rest(id) {

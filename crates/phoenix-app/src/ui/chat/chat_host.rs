@@ -13,6 +13,10 @@ use crate::richtext::{RBlock, RichText};
 use crate::theme::{Palette, c};
 
 impl ChatHost for PhoenixApp {
+    fn links_covered() -> bool {
+        crate::actions::with_modal(|m| m.is_some())
+    }
+
     fn mono_font() -> &'static str {
         crate::theme::FONT_MONO()
     }
@@ -306,8 +310,8 @@ impl phoenix_chat_ui::message_view::ChatViewHost for PhoenixApp {
     fn mv_deco_src(deco: &SharedString, key: u64) -> SharedString {
         crate::ui::avatar_deco::src_for(deco, key)
     }
-    fn mv_focused() -> Option<Id> {
-        crate::shortcuts::message::focused().map(|f| f.1)
+    fn mv_focused() -> Option<(Id, Id)> {
+        crate::shortcuts::message::focused()
     }
     fn mv_notify_pane(entity: &Entity<Self>, cx: &mut App) {
         crate::ui::region::notify_pane(entity, cx)

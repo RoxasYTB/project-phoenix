@@ -105,11 +105,42 @@ pub struct Profile {
     pub theme: Option<(u32, u32)>,
     pub effect_sku: Option<u64>,
     pub frame_sku: Option<u64>,
+    pub applied: crate::types::collectibles::Applied,
     pub look_skus: Vec<u64>,
     pub discriminator: Option<SharedString>,
     pub connections: Vec<Connection>,
     pub private: bool,
     pub popular_commands: Vec<Id>,
+    pub guild: Option<Id>,
+    pub main: Option<Box<MainProfile>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MainProfile {
+    pub banner: Option<SharedString>,
+    pub accent: Option<u32>,
+    pub pronouns: SharedString,
+    pub bio: SharedString,
+    pub theme: Option<(u32, u32)>,
+    pub effect_sku: Option<u64>,
+    pub frame_sku: Option<u64>,
+}
+
+impl Profile {
+    pub fn main_view(&self) -> Option<Profile> {
+        let m = self.main.as_deref()?.clone();
+        Some(Profile {
+            nick: None,
+            banner: m.banner,
+            accent: m.accent,
+            pronouns: m.pronouns,
+            bio: m.bio,
+            theme: m.theme,
+            effect_sku: m.effect_sku,
+            frame_sku: m.frame_sku,
+            ..self.clone()
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

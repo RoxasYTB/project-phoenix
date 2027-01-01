@@ -95,13 +95,16 @@ pub fn description(s: &Session, current: bool, now: i64) -> String {
 
 pub fn fetch<H: AppHost>(app: &H, cx: &mut gpui::Context<H>) {
     let fut = app.backend().auth_sessions();
-    cx.spawn(async move |this, cx| {
-        if let Ok(Some(l)) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(Some(l)) = res {
             set(l);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *LIST.write() = None;
 }
 
 pub fn logout<H: AppHost>(app: &H, hashes: Vec<String>, cx: &mut gpui::Context<H>) {

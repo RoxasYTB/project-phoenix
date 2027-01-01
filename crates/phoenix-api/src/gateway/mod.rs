@@ -21,6 +21,7 @@ pub use events::*;
 
 use crate::models::{ChannelId, GuildId, MessageId};
 use crate::props::ClientProperties;
+use crate::rest::agent_scope::{self, TestChannels};
 use zlib::ZlibStream;
 use zstd::ZstdStream;
 
@@ -298,10 +299,20 @@ pub struct GatewayHandle {
 }
 
 pub fn voice_allowed(automation: bool, channel: Option<ChannelId>) -> bool {
-    !automation || channel.is_none_or(|c| c.0 == crate::rest::agent_scope::VOICE)
+    let channels = if automation && channel.is_some() { agent_scope::channels() } else { None };
+    voice_allowed_in(channels.as_ref(), automation, channel)
+}
+
+fn voice_allowed_in(channels: Option<&TestChannels>, automation: bool, channel: Option<ChannelId>) -> bool {
+    !automation || channel.is_none_or(|channel| channels.is_some_and(|c| channel.0 == c.voice || c.voice2 == Some(channel.0)))
 }
 
 impl GatewayHandle {
+    pub fn detached() -> (Self, mpsc::UnboundedReceiver<GatewayCommand>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (Self { tx }, rx)
+    }
+
     pub fn send(&self, cmd: GatewayCommand) -> crate::Result<()> {
         self.tx.send(cmd).map_err(|_| crate::Error::Closed)
     }
@@ -405,10 +416,15 @@ impl GatewayHandle {
         self.send(GatewayCommand::Raw { op: op::REQUEST_CHANNEL_INFO, d: json!({ "guild_id": guild, "fields": fields }) })
     }
 
-    pub fn stream_create(&self, guild: GuildId, channel: ChannelId, region: Option<&str>) -> crate::Result<()> {
+    pub fn stream_create(&self, guild: Option<GuildId>, channel: ChannelId, region: Option<&str>) -> crate::Result<()> {
+        if !voice_allowed(crate::rest::guard::automation_session(), Some(channel)) {
+            tracing::warn!(channel = ?channel, "automation session: stream create refused");
+            return Err(crate::rest::guard::blocked(&reqwest::Method::POST, "gateway stream create (outside the test voice channel)"));
+        }
+        let kind = if guild.is_some() { "guild" } else { "call" };
         self.send(GatewayCommand::Raw {
             op: 18,
-            d: json!({ "type": "guild", "guild_id": guild.0.to_string(), "channel_id": channel.0.to_string(), "preferred_region": region }),
+            d: json!({ "type": kind, "guild_id": guild.map(|g| g.0.to_string()), "channel_id": channel.0.to_string(), "preferred_region": region }),
         })
     }
 
@@ -568,6 +584,7 @@ async fn run(
         let delay = match r.connection(&url).await {
             Outcome::Shutdown => return,
             Outcome::Fatal { code, reason } => {
+                tracing::warn!(code, %reason, "gateway closed for good");
                 let _ = r.ev_tx.send(GatewayEvent::Fatal { code, reason });
                 return;
             }
@@ -696,6 +713,31 @@ impl Runner {
         ws.send(WsMessage::Text(v.to_string().into())).await.map_err(|e| e.to_string())
     }
 
+    async fn send_handshake(ws: &mut Ws, v: &Value) -> Result<(), String> {
+        let kind = if v["op"] == op::RESUME { "RESUME" } else { "IDENTIFY" };
+        Self::send_json(ws, v).await?;
+        tracing::info!(kind, "gateway authentication sent");
+        Ok(())
+    }
+
+    fn stop_requested(&mut self) -> Option<(u16, &'static str)> {
+        loop {
+            match self.cmd_rx.try_recv() {
+                Ok(GatewayCommand::Shutdown) | Err(mpsc::error::TryRecvError::Disconnected) => {
+                    self.session.clear();
+                    return Some((1000, "shutdown"));
+                }
+                Ok(GatewayCommand::Suspend) => return Some((4000, "suspend")),
+                Ok(GatewayCommand::Activity { foregrounded, rtc_connected }) => {
+                    self.qos.update(QosPayload::new(foregrounded, rtc_connected));
+                }
+                Ok(GatewayCommand::ExpeditedHeartbeat { .. }) => {}
+                Ok(c) => self.queue(c),
+                Err(mpsc::error::TryRecvError::Empty) => return None,
+            }
+        }
+    }
+
     fn identify(&self) -> Value {
         let mut properties = self.config.properties.to_value(crate::props::client_app_state());
         if let Some(m) = properties.as_object_mut() {
@@ -780,12 +822,18 @@ impl Runner {
         let deflate = WS_DEFLATE.load(std::sync::atomic::Ordering::Relaxed);
         let connect = crate::rest::net::ws_connect(client, url, self.config.properties.user_agent(), &lang, deflate);
         let mut ws = match timeout_at(deadline, connect).await {
-            Some(Ok(ws)) => ws,
+            Some(Ok(ws)) => {
+                tracing::info!("gateway websocket connected");
+                ws
+            }
             Some(Err(crate::rest::net::WsConnectError::Deflate)) => {
                 WS_DEFLATE.store(false, std::sync::atomic::Ordering::Relaxed);
                 return self.errored("gateway accepted permessage-deflate, reconnecting without it".into());
             }
-            Some(Err(e)) => return self.errored(e.to_string()),
+            Some(Err(e)) => {
+                tracing::warn!(error = %e, "gateway websocket connection failed");
+                return self.errored(e.to_string());
+            }
             None => return self.errored("connect timed out before HELLO".into()),
         };
         let mut z = if self.zlib_only { Inflater::Zlib(ZlibStream::new()) } else { Inflater::Zstd(ZstdStream::new()) };
@@ -822,10 +870,16 @@ impl Runner {
                 }
             }
         };
+        tracing::info!(heartbeat_interval = ?interval, "gateway HELLO received");
+        if let Some((code, reason)) = self.stop_requested() {
+            tracing::info!(code, reason, "gateway stopped before authenticating");
+            Self::close(&mut ws, code, reason).await;
+            return Outcome::Shutdown;
+        }
         self.emit(GatewayEvent::Connected { heartbeat_interval: interval });
 
         let first = self.resume_or_identify();
-        if let Err(e) = Self::send_json(&mut ws, &first).await {
+        if let Err(e) = Self::send_handshake(&mut ws, &first).await {
             return self.errored(e);
         }
 
@@ -841,11 +895,14 @@ impl Runner {
         loop {
             if self.healthy {
                 while let Some(cmd) = self.pending.pop_front() {
-                    if let Some(p) = Self::command_payload(&cmd)
-                        && let Err(e) = Self::send_json(&mut ws, &p).await
-                    {
-                        self.pending.push_front(cmd);
-                        return self.errored(e);
+                    if let Some(p) = Self::command_payload(&cmd) {
+                        if let Err(e) = Self::send_json(&mut ws, &p).await {
+                            self.pending.push_front(cmd);
+                            return self.errored(e);
+                        }
+                        if matches!(cmd, GatewayCommand::UpdatePresence(_)) {
+                            tracing::info!("op 3 sent");
+                        }
                     }
                 }
             }
@@ -880,11 +937,13 @@ impl Runner {
                 }
                 cmd = self.cmd_rx.recv() => match cmd {
                     None | Some(GatewayCommand::Shutdown) => {
+                        tracing::info!(code = 1000, "gateway shutdown requested, closing");
                         Self::close(&mut ws, 1000, "shutdown").await;
                         self.session.clear();
                         return Outcome::Shutdown;
                     }
                     Some(GatewayCommand::Suspend) => {
+                        tracing::info!(code = 4000, "gateway suspended, closing");
                         Self::close(&mut ws, 4000, "suspend").await;
                         return Outcome::Shutdown;
                     }
@@ -939,6 +998,7 @@ impl Runner {
                             }
                             match &ev {
                                 GatewayEvent::Ready(r) => {
+                                    tracing::info!("gateway ready");
                                     self.session.session_id = Some(r.session_id.clone());
                                     self.session.resume_url = r.resume_gateway_url.clone();
                                     self.derived_qos = r.qos_token.clone();
@@ -971,6 +1031,7 @@ impl Runner {
                             }
                         }
                         op::RECONNECT => {
+                            tracing::info!("gateway server requested reconnect");
                             Self::close(&mut ws, 4000, "reconnect requested").await;
                             self.emit(GatewayEvent::Disconnected { code: None, reason: "server requested reconnect".into() });
                             return Outcome::Reconnect { immediate: true, closed: false };
@@ -986,7 +1047,7 @@ impl Runner {
                                 self.session.seq = None;
                                 self.identify()
                             };
-                            if let Err(e) = Self::send_json(&mut ws, &next).await {
+                            if let Err(e) = Self::send_handshake(&mut ws, &next).await {
                                 return self.errored(e);
                             }
                         }
@@ -1048,11 +1109,24 @@ mod tests {
 
     #[test]
     fn automation_sessions_only_join_the_test_voice_channel() {
-        let voice = Some(crate::models::Snowflake(crate::rest::agent_scope::VOICE));
+        let c = &agent_scope::FIXTURE;
+        let voice = Some(crate::models::Snowflake(c.voice));
+        let general = Some(crate::models::Snowflake(c.general));
         assert!(voice_allowed(true, voice));
-        assert!(voice_allowed(true, None));
-        assert!(!voice_allowed(true, Some(crate::models::Snowflake(1403447573389381652))));
-        assert!(voice_allowed(false, Some(crate::models::Snowflake(1403447573389381652))));
+        assert!(voice_allowed_in(Some(c), true, None));
+        assert!(!voice_allowed_in(Some(c), true, general));
+        assert!(voice_allowed_in(Some(c), false, general));
+        assert!(!voice_allowed_in(None, true, voice));
+        assert!(voice_allowed_in(None, true, None));
+        let voice2 = c.voice2.map(crate::models::Snowflake);
+        assert!(voice_allowed(true, voice2));
+        assert!(!voice_allowed_in(None, true, voice2));
+        for id in [c.text, 1] {
+            assert!(!voice_allowed_in(Some(c), true, Some(crate::models::Snowflake(id))));
+        }
+        let single = TestChannels { voice2: None, ..*c };
+        assert!(voice_allowed_in(Some(&single), true, voice));
+        assert!(!voice_allowed_in(Some(&single), true, voice2));
     }
 
     #[test]
@@ -1086,6 +1160,25 @@ mod tests {
         let c = GatewayConfig::new("t");
         assert_eq!(c.connect_url("wss://gateway.discord.gg/", false), "wss://gateway.discord.gg/?encoding=json&v=9&compress=zstd-stream");
         assert_eq!(c.connect_url("wss://gateway.discord.gg/", true), "wss://gateway.discord.gg/?encoding=json&v=9&compress=zlib-stream");
+    }
+
+    #[test]
+    fn identify_and_rest_header_carry_the_same_identity() {
+        use base64::Engine;
+        for os in [crate::props::DesktopOs::Linux, crate::props::DesktopOs::Windows, crate::props::DesktopOs::MacOs] {
+            let (_tx, rx) = mpsc::unbounded_channel();
+            let (etx, _erx) = mpsc::unbounded_channel();
+            let mut config = GatewayConfig::new("tok");
+            config.properties = ClientProperties::from_parts(os, &crate::BuildInfo::default_for(os), &crate::props::Host::current());
+            let props = config.properties.clone();
+            let mut sent = Runner::new(config, rx, etx).identify()["d"]["properties"].take();
+            let map = sent.as_object_mut().unwrap();
+            map.remove("is_fast_connect");
+            map.remove("gateway_connect_reasons");
+            let state = map["client_app_state"].as_str().unwrap().to_owned();
+            let raw = base64::engine::general_purpose::STANDARD.decode(props.to_header_with(&state)).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&raw).unwrap(), sent);
+        }
     }
 
     #[test]

@@ -29,18 +29,29 @@ impl EscapeHost for PhoenixApp {
                     true
                 }) || ui::safety_detail::escape(app, cx)
             }
+            Step::JoinScreen => ui::join_flow::escape_screen(cx),
             Step::Fullscreen => ui::chat::video_player::exit_fullscreen(window, cx),
+            Step::CallFullscreen => ui::call_view::immersive(app, window) && {
+                window.toggle_fullscreen();
+                true
+            },
             Step::Viewer => crate::media::close_viewer(cx),
             Step::VoiceMessage => ui::chat::voice_message::close_modal(cx),
             Step::ConfirmPrompt => app.chat.confirm_delete.take().is_some() || app.chat.confirm_pin.take().is_some() || app.chat.confirm_suppress.take().is_some(),
             Step::ServerDelete => ui::server_pages::with(|s| matches!(s.modal, Some((_, "delete")))) && ui::server_pages::escape(),
             Step::ServerModal => ui::server_pages::with(|s| s.modal.is_some()) && ui::server_pages::escape(),
             Step::UnsavedGuard => crate::actions::with_modal(|m| m.is_some()) && ui::unsaved::block(),
-            Step::ActionModal => crate::actions::with_modal(|m| m.take().is_some()) && {
+            Step::ActionModal => ui::modals::birthday::escape(app, cx) || ui::modals::invite_age::escape(app, cx) || crate::actions::with_modal(|m| m.take().is_some()) && {
                 ui::unsaved::clear();
                 true
             },
-            Step::ServerPages => ui::server_pages::escape(),
+            Step::ServerPages => {
+                ui::server_pages::escape()
+                    || app.settings.is_none() && !ui::states::full_layer_open() && phoenix_modals_ui::server_settings::members_page::close_prune(app) && {
+                        cx.notify();
+                        true
+                    }
+            }
             Step::ParityModal => app.parity.comp.modal.take().is_some() || app.parity.moderation.take().is_some() || app.parity.group_dm.take().is_some(),
             Step::Events => ui::events::is_open(cx) && {
                 ui::events::close(cx);
@@ -48,12 +59,15 @@ impl EscapeHost for PhoenixApp {
             },
             Step::ForumGuidelines => app.sel.channel.and_then(|c| app.parity.forums.get_mut(&c)).is_some_and(|f| std::mem::take(&mut f.guidelines_modal)),
             Step::Overlay => app.nav.overlay.take().is_some(),
-            Step::ShortcutHelp => crate::shortcuts::on_escape(),
+            Step::ShortcutHelp => ui::easter::close_lofi() || crate::shortcuts::on_escape(),
             Step::Boost => ui::boost_layer::is_open() && {
-                ui::boost_layer::close();
+                ui::boost_layer::dismiss(cx);
                 true
             },
-            Step::EmojiPopout => ui::chat::emoji_popout::close(),
+            Step::EmojiPopout => ui::chat::emoji_popout::close() || phoenix_shop_ui::balance::close() && {
+                cx.notify();
+                true
+            },
             Step::TagPopout => app.people.tag_popout.take().is_some(),
             Step::PeopleOverlays => app.people.any_overlay() && {
                 app.people.close_overlays();
@@ -150,10 +164,15 @@ impl QuitHost for PhoenixApp {
     }
 
     fn leave_voice(&mut self) -> Option<phoenix_backend::backend::BoxFuture<()>> {
-        self.vc.voice_channel.take().map(|_| {
+        let activity = self.activity_take();
+        let voice = self.vc.voice_channel.take().map(|_| {
             crate::voice::soundboard::stop_all();
             self.backend.join_voice(None)
-        })
+        });
+        match (activity, voice) {
+            (Some(activity), Some(voice)) => Some(Box::pin(async move { futures::future::join(activity, voice).await.1 })),
+            (activity, voice) => activity.or(voice),
+        }
     }
 
     fn shutdown_backend(&self) {

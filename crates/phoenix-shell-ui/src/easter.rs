@@ -1,9 +1,13 @@
 use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, img, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, img, prelude::*, px};
 use phoenix_desktop::sound_assets::asset_file;
 use phoenix_desktop::sounds;
+use phoenix_theme::{c, generated::idx, tok, z};
+use phoenix_ui_kit::controls::{BtnKind, button, button_icon};
 use phoenix_voice::audio::effects::Handle;
 
 pub trait EasterHost: Sized + 'static {
@@ -12,6 +16,7 @@ pub trait EasterHost: Sized + 'static {
 }
 
 const D: f32 = 0.15;
+const WUMPUS: &str = "vibing_wumpus.lottiejson";
 
 const RAYS: [(f32, bool); 14] = [
     (90., true),
@@ -80,8 +85,50 @@ struct State {
     keys: Vec<String>,
     demon: Option<(Instant, u64)>,
     arrows: [Option<Instant>; 4],
-    lofi: Option<Handle>,
+    lofi: Option<Lofi>,
 }
+
+#[derive(Default)]
+struct Lofi {
+    sound: Option<Handle>,
+    playing: bool,
+    turn: Arc<AtomicU64>,
+    art: Option<Arc<Vec<u8>>>,
+}
+
+impl Lofi {
+    fn open(still: bool, make: impl FnOnce() -> Option<Handle>) -> Self {
+        let mut lofi = Self::default();
+        if !still {
+            lofi.set_playing(true, make);
+        }
+        lofi
+    }
+
+    fn set_playing(&mut self, on: bool, make: impl FnOnce() -> Option<Handle>) {
+        self.playing = on;
+        self.turn.fetch_add(1, Ordering::Relaxed);
+        if on && self.sound.is_none() {
+            self.sound = make();
+        }
+        if let Some(h) = &self.sound {
+            if on {
+                h.set_paused(false);
+                fade(h.clone(), 0.5, |_| {}, self.turn.clone());
+            } else {
+                fade(h.clone(), 0., |h| h.set_paused(true), self.turn.clone());
+            }
+        }
+    }
+
+    fn close(self) {
+        self.turn.fetch_add(1, Ordering::Relaxed);
+        if let Some(h) = self.sound {
+            fade(h, 0., Handle::stop, self.turn);
+        }
+    }
+}
+
 
 thread_local! {
     static S: RefCell<State> = RefCell::default();
@@ -118,6 +165,10 @@ pub fn on_key<H: EasterHost>(ks: &gpui::Keystroke, cx: &mut Context<H>) -> bool 
     let m = ks.modifiers;
     if m.control && m.alt && m.shift && ks.key == "w" {
         toggle_lofi();
+        if lofi_open() && asset_file(WUMPUS).is_none() {
+            await_art(cx);
+        }
+        cx.notify();
         return true;
     }
     if !H::help_open() || demon_active() {
@@ -159,34 +210,140 @@ pub fn on_key<H: EasterHost>(ks: &gpui::Keystroke, cx: &mut Context<H>) -> bool 
     false
 }
 
+fn music() -> Option<Handle> {
+    sounds::play_loop("vibing_wumpus", 0.)
+}
+
+pub fn lofi_open() -> bool {
+    with(|s| s.lofi.is_some())
+}
+
+pub fn close_lofi() -> bool {
+    with(|s| s.lofi.take()).map(Lofi::close).is_some()
+}
+
 pub fn toggle_lofi() {
-    match with(|s| s.lofi.take()) {
-        Some(h) => fade(h, 0.5, 0., true),
-        None => {
-            if let Some(h) = sounds::play_loop("vibing_wumpus", 0.) {
-                with(|s| s.lofi = Some(h.clone()));
-                fade(h, 0., 0.5, false);
-            }
-        }
+    if !close_lofi() {
+        let lofi = Lofi::open(phoenix_base::prefs::reduced_motion(), music);
+        with(|s| s.lofi = Some(lofi));
     }
 }
 
-fn fade(h: Handle, from: f32, to: f32, stop: bool) {
+fn play_pause() {
+    with(|s| {
+        if let Some(l) = &mut s.lofi {
+            l.set_playing(!l.playing, music);
+        }
+    });
+}
+
+fn await_art<H: EasterHost>(cx: &mut Context<H>) {
+    cx.spawn(async move |this, cx| {
+        for _ in 0..100 {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            if !lofi_open() {
+                return;
+            }
+            if asset_file(WUMPUS).is_some() {
+                let _ = this.update(cx, |_, cx| cx.notify());
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
+fn fade(h: Handle, to: f32, then: fn(&Handle), turn: Arc<AtomicU64>) {
+    let mine = turn.load(Ordering::Relaxed);
     let _ = std::thread::Builder::new().name("lofi-fade".into()).spawn(move || {
-        let step = 0.2 * (to - from);
-        let mut v = from;
+        let mut v = h.volume();
+        let step = 0.2 * (to - v);
         loop {
             std::thread::sleep(Duration::from_millis(100));
+            if turn.load(Ordering::Relaxed) != mine {
+                return;
+            }
             v = (v + step).clamp(0., 0.5);
             h.set_volume(v);
-            if (step >= 0. && v >= to) || (step < 0. && v <= to) {
+            if step == 0. || (step > 0. && v >= to - 1e-3) || (step < 0. && v <= to + 1e-3) {
                 break;
             }
         }
-        if stop {
-            h.stop();
-        }
+        h.set_volume(to);
+        then(&h);
     });
+}
+
+pub fn render_lofi() -> Option<AnyElement> {
+    let (playing, art) = with(|s| {
+        let l = s.lofi.as_mut()?;
+        if l.art.is_none() {
+            l.art = asset_file(WUMPUS).and_then(|p| std::fs::read(p).ok()).map(Arc::new);
+        }
+        Some((l.playing, l.art.clone()))
+    })?;
+    let close: phoenix_ui_kit::modal::Action = std::rc::Rc::new(|w, _| {
+        close_lofi();
+        w.refresh();
+    });
+    let still = !playing || phoenix_base::prefs::reduced_motion();
+    let (label, icon): (SharedString, _) = if playing { (phoenix_i18n::t!("video.pause"), "pause") } else { (phoenix_i18n::t!("video.play"), "play") };
+    let (back, cross) = (close.clone(), close.clone());
+    let text = |t: SharedString| div().w_full().px(z(24.)).text_center().child(t);
+    let card = div()
+        .relative()
+        .w(z(440.))
+        .rounded(z(12.))
+        .bg(c(tok(idx::BACKGROUND_SURFACE_HIGH)))
+        .border_1()
+        .border_color(c(tok(idx::BORDER_SUBTLE)))
+        .pb(z(24.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(z(8.))
+        .when_some(art, |d, bytes| {
+            let lottie = phoenix_media::lottie::image_bytes(WUMPUS.into(), bytes, 520, still);
+            d.child(div().pt(z(24.)).child(lottie.id("lofi-wumpus-art").w(z(245.)).h(z(260.)).object_fit(gpui::ObjectFit::Contain)))
+        })
+        .child(
+            text(phoenix_i18n::t!("lofi.title"))
+                .pt(z(48.))
+                .text_size(z(24.))
+                .line_height(z(30.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(c(tok(idx::TEXT_STRONG))),
+        )
+        .child(text(phoenix_i18n::t!("lofi.subtitle")).text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_SUBTLE))))
+        .child(
+            div()
+                .w_full()
+                .px(z(24.))
+                .pt(z(16.))
+                .flex()
+                .gap(z(8.))
+                .child(button("lofi-back", phoenix_i18n::t!("lofi.back"), BtnKind::Secondary).flex_1().on_click(move |_, w, cx| back(w, cx)))
+                .child(button_icon("lofi-toggle", icon, label, BtnKind::Primary).flex_1().on_click(|_, w, _| {
+                    play_pause();
+                    w.refresh();
+                })),
+        )
+        .child(
+            phoenix_ui_kit::a11y::named(div().id("lofi-close"), gpui::Role::Button, || phoenix_i18n::t!("common.close"))
+                .absolute()
+                .top(z(8.))
+                .right(z(8.))
+                .size(z(40.))
+                .rounded(z(8.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(c(tok(idx::CONTROL_ICON_ONLY_BACKGROUND_HOVER))))
+                .on_click(move |_, w, cx| cross(w, cx))
+                .child(gpui::svg().path(phoenix_theme::icons::path("close")).size(z(20.)).text_color(c(tok(idx::CONTROL_ICON_ONLY_ICON_DEFAULT)))),
+        );
+    Some(phoenix_ui_kit::modal::frame("lofi-modal", close, card))
 }
 
 fn rng(seed: &mut u64) -> f32 {
@@ -371,6 +528,33 @@ pub fn arrows_animating() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wait(done: impl Fn() -> bool) {
+        for _ in 0..100 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("fade never finished");
+    }
+
+    #[test]
+    fn pause_resume_and_close_act_on_the_music() {
+        let h = Handle::new(0.);
+        let made = h.clone();
+        let mut lofi = Lofi::open(false, move || Some(made));
+        wait(|| h.volume() == 0.5);
+        lofi.set_playing(false, || panic!("the loop is kept"));
+        wait(|| h.is_paused());
+        assert_eq!(h.volume(), 0.);
+        lofi.set_playing(true, || panic!("the loop is kept"));
+        assert!(!h.is_paused());
+        wait(|| h.volume() == 0.5);
+        lofi.close();
+        wait(|| h.is_stopped());
+        assert!(Lofi::open(true, || panic!("reduced motion starts paused")).sound.is_none());
+    }
 
     #[test]
     fn combo_and_keyframes() {

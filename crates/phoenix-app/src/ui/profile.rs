@@ -107,9 +107,10 @@ impl PhoenixApp {
             return;
         }
         set_modal_tab(tab);
+        phoenix_profile_ui::card::set_main_view(false);
         crate::ui::profile_bot::set_tab(if tab == TAB_SERVERS { crate::ui::profile_bot::TAB_SERVERS } else { crate::ui::profile_bot::TAB_BIO });
         self.people.modal = Some(user);
-        crate::ui::dm_profile_panel::ensure_profile(self, user, cx);
+        crate::ui::dm_profile_panel::ensure_profile_in(self, user, self.sel.guild, cx);
         cx.notify();
     }
 
@@ -191,7 +192,7 @@ pub fn overlays(app: &PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixA
                 .child(crate::ui::profile_bot::card(app, u, app.sel.guild, vp, cx)),
         ));
     } else if let Some(u) = app.people.modal {
-        crate::ui::dm_profile_panel::ensure_profile(app, u, cx);
+        crate::ui::dm_profile_panel::ensure_profile_in(app, u, app.sel.guild, cx);
         let b = modal_box(f32::from(vp.width), f32::from(vp.height), false);
         let (w, h) = (px(b.w), px(b.h));
         out.push(crate::ui::popout_motion::modal_card(
@@ -284,6 +285,22 @@ impl ProfileViewHost for PhoenixApp {
     fn open_mutual_profile(&mut self, user: Id, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.people.modal = None;
         self.open_profile(user, None, at, window, cx);
+    }
+
+    fn popout_commands(&self, user: Id, cx: &mut Context<Self>) -> Vec<(SharedString, SharedString)> {
+        phoenix_profile_ui::dm_view::DmProfileHost::popular_commands(self, user, cx).into_iter().map(|(id, name, _)| (id, name)).collect()
+    }
+
+    fn popout_pick_command(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.people.close_overlays();
+        phoenix_profile_ui::dm_view::DmProfileHost::pick_popular_command(self, id, window, cx);
+        cx.notify();
+    }
+
+    fn popout_add_app(&mut self, app_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.people.close_overlays();
+        phoenix_profile_ui::bot::BotHost::bot_add_app(self, app_id, window, cx);
+        cx.notify();
     }
 }
 

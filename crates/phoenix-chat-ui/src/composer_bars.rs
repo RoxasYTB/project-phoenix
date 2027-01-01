@@ -37,8 +37,7 @@ pub fn reply_bar<H: 'static>(name: SharedString, own: bool, mention: bool, cance
         )
         .when(!own, |d| {
             d.child(
-                div()
-                    .id("reply-mention")
+                phoenix_ui_kit::a11y::switch(div().id("reply-mention"), phoenix_i18n::t!("a11y.reply_mention"), mention)
                     .px(z(12.))
                     .h(z(32.))
                     .flex()
@@ -76,9 +75,8 @@ pub fn upload_tray<'a, H: 'static>(which: Tray, files: impl Iterator<Item = (usi
     tray
 }
 
-fn tray_button(id: (&'static str, usize), glyph: ChatIcon, color: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+fn tray_button(id: (&'static str, usize), glyph: ChatIcon, color: gpui::Hsla, label: SharedString) -> gpui::Stateful<gpui::Div> {
+    phoenix_ui_kit::a11y::named(div().id(id), gpui::Role::Button, || label)
         .size(z(28.))
         .flex()
         .items_center()
@@ -103,11 +101,11 @@ fn upload_card<H: 'static>(which: Tray, ix: usize, f: &PendingFile, ev: &TrayEve
         .border_color(tk(idx::BORDER_MUTED))
         .shadow(phoenix_ui_kit::shadow::low_shadow())
         .child(
-            tray_button(("up-spoiler", ix), ChatIcon::Eye, tk(if f.spoiler { idx::TEXT_BRAND } else { idx::INTERACTIVE_TEXT_DEFAULT }))
+            tray_button(("up-spoiler", ix), ChatIcon::Eye, tk(if f.spoiler { idx::TEXT_BRAND } else { idx::INTERACTIVE_TEXT_DEFAULT }), phoenix_i18n::t!("upload.mark_spoiler"))
                 .on_click(cx.listener(move |a, _, _, cx| spoiler(a, which, ix, cx))),
         )
-        .child(tray_button(("up-edit", ix), ChatIcon::Edit, tk(idx::INTERACTIVE_TEXT_DEFAULT)).on_click(cx.listener(move |a, _, _, cx| edit(a, which, ix, cx))))
-        .child(tray_button(("up-remove", ix), ChatIcon::Trash, tk(idx::TEXT_FEEDBACK_CRITICAL)).on_click(cx.listener(move |a, _, _, cx| remove(a, which, ix, cx))));
+        .child(tray_button(("up-edit", ix), ChatIcon::Edit, tk(idx::INTERACTIVE_TEXT_DEFAULT), phoenix_i18n::t!("upload.modify")).on_click(cx.listener(move |a, _, _, cx| edit(a, which, ix, cx))))
+        .child(tray_button(("up-remove", ix), ChatIcon::Trash, tk(idx::TEXT_FEEDBACK_CRITICAL), phoenix_i18n::t!("cs.remove")).on_click(cx.listener(move |a, _, _, cx| remove(a, which, ix, cx))));
     div()
         .relative()
         .flex_none()
@@ -265,8 +263,11 @@ pub fn char_counter(remaining: i64) -> gpui::Div {
 }
 
 pub fn send_button<H: 'static>(can_send: bool, on_send: fn(&mut H, &mut gpui::Window, &mut Context<H>), cx: &mut Context<H>) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id("send")
+    send_face(can_send).when(can_send, |b| b.on_click(cx.listener(move |a, _, w, cx| on_send(a, w, cx))))
+}
+
+fn send_face(can_send: bool) -> gpui::Stateful<gpui::Div> {
+    phoenix_ui_kit::a11y::named(div().id("send"), gpui::Role::Button, || phoenix_i18n::t!("pe.send_message"))
         .size(z(32.))
         .rounded(z(8.))
         .flex()
@@ -277,7 +278,21 @@ pub fn send_button<H: 'static>(can_send: bool, on_send: fn(&mut H, &mut gpui::Wi
             b.cursor_pointer()
                 .hover(|s| s.bg(c(phoenix_theme::tok(idx::INTERACTIVE_BACKGROUND_SELECTED))))
                 .tooltip(phoenix_ui_kit::tooltip::tip(phoenix_i18n::t!("menu.send_message")))
-                .on_click(cx.listener(move |a, _, w, cx| on_send(a, w, cx)))
         })
-        .when(!can_send, |b| b.cursor(gpui::CursorStyle::OperationNotAllowed))
+        .when(!can_send, |b| b.opacity(0.5).cursor(gpui::CursorStyle::OperationNotAllowed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_disabled_send_button_is_faded_and_not_allowed() {
+        let mut off = send_face(false);
+        assert_eq!(off.style().opacity, Some(0.5));
+        assert_eq!(off.style().mouse_cursor, Some(gpui::CursorStyle::OperationNotAllowed));
+        let mut on = send_face(true);
+        assert_eq!(on.style().opacity, None);
+        assert_eq!(on.style().mouse_cursor, Some(gpui::CursorStyle::PointingHand));
+    }
 }

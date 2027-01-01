@@ -21,14 +21,19 @@ pub trait HeaderHost: CardHost {
 }
 
 pub fn info<H: HeaderHost>(app: &H, uid: Id, guild: Option<Id>) -> Info<'_> {
-    let user_cow = app.member_user(guild, uid);
+    info_with(app, uid, guild, None)
+}
+
+pub fn info_with<'a, H: HeaderHost>(app: &'a H, uid: Id, guild: Option<Id>, main: Option<&'a Profile>) -> Info<'a> {
+    let server = guild.filter(|_| main.is_none());
+    let user_cow = app.member_user(server, uid);
     let user = user_cow.as_deref();
-    let prof: Option<&Profile> = app.profile(uid);
+    let prof: Option<&Profile> = main.or_else(|| app.profile(uid));
     let presence = app.presence_of(uid);
     let acts = app.activities(uid).unwrap_or_default();
     let custom = if uid == app.me().id { app.custom_status().cloned() } else { None }
         .or_else(|| acts.iter().find(|a| a.kind == ActivityKind::Custom).map(Activity::headline));
-    let nick = prof.and_then(|p| p.nick.clone()).or_else(|| guild.and_then(|g| app.list_nick(g, uid)));
+    let nick = prof.and_then(|p| p.nick.clone()).or_else(|| server.and_then(|g| app.list_nick(g, uid)));
     let display = nick.or_else(|| user.map(|u| u.display_name.clone())).unwrap_or_else(|| phoenix_i18n::t!("common.unknown_user"));
     let username = user.map(|u| u.name.clone()).unwrap_or_default();
     let fallback_accent = match user.map(|u| &u.avatar) {
@@ -138,8 +143,7 @@ pub fn avatar_block<H: HeaderHost>(i: &Info, size: f32, ring: f32, ring_color: u
 fn copy_username(i: &Info) -> impl IntoElement {
     let name = i.username.clone();
     let uid = i.user.as_deref().map_or(0, |u| u.id.0);
-    div()
-        .id(("profile-username-copy", uid))
+    phoenix_ui_kit::a11y::named(div().id(("profile-username-copy", uid)), gpui::Role::Button, || phoenix_i18n::t!("profile.copy_username"))
         .flex()
         .items_center()
         .cursor_pointer()
@@ -260,6 +264,10 @@ fn guild_tag_pill<H: HeaderHost>(t: SharedString, badge: Option<SharedString>, g
         .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
         .hover(|s| s.bg(c(tok(idx::BACKGROUND_MOD_STRONG))))
         .cursor_pointer()
+        .map(|d| match guild_id.zip(entity.as_ref()) {
+            Some(_) => phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || tip.clone()),
+            None => d,
+        })
         .tooltip(phoenix_ui_kit::tooltip::tip(tip))
         .when_some(guild_id.zip(entity), |d, (gid, ent)| {
             d.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(move |ev, w, cx| {
@@ -347,10 +355,9 @@ pub fn mutuals_row<H: HeaderHost>(p: &Profile, uid: Id, app: &H, e: &Entity<H>) 
     let both = friends > 0 && servers > 0;
     let (fs, lh) = if both { (12., 16.) } else { (14., 18.) };
     let text = move |t: SharedString| div().text_size(z(fs)).line_height(z(lh)).text_color(c(tok(idx::INTERACTIVE_TEXT_DEFAULT))).child(t);
-    let section = |tab: u8| {
+    let section = |tab: u8, label: SharedString| {
         let e = e.clone();
-        div()
-            .id(("profile-mutuals", uid.0.wrapping_mul(8).wrapping_add(tab as u64)))
+        phoenix_ui_kit::a11y::named(div().id(("profile-mutuals", uid.0.wrapping_mul(8).wrapping_add(tab as u64))), gpui::Role::Button, || label)
             .flex()
             .items_center()
             .gap(z(4.))
@@ -374,19 +381,21 @@ pub fn mutuals_row<H: HeaderHost>(p: &Profile, uid: Id, app: &H, e: &Entity<H>) 
             .gap_x(z(6.))
             .gap_y(z(2.))
             .when(friends > 0, |d| {
-                d.child(section(TAB_FRIENDS).when(!p.mutual_friends.is_empty(), |s| s.child(stack)).child(text(if friends == 1 {
+                let label: SharedString = if friends == 1 {
                     phoenix_i18n::t!("profile.mutual_friends_one", n = friends)
                 } else {
                     phoenix_i18n::t!("profile.mutual_friends", n = friends)
-                })))
+                };
+                d.child(section(TAB_FRIENDS, label.clone()).when(!p.mutual_friends.is_empty(), |s| s.child(stack)).child(text(label)))
             })
             .when(both, |d| d.child(div().size(z(4.)).rounded_full().bg(c(tok(idx::INTERACTIVE_TEXT_DEFAULT)))))
             .when(servers > 0, |d| {
-                d.child(section(TAB_SERVERS).when(friends == 0, |s| s.children(mutual_guild_stack(&guilds))).child(text(if servers == 1 {
+                let label: SharedString = if servers == 1 {
                     phoenix_i18n::t!("profile.mutual_servers_one", n = servers)
                 } else {
                     phoenix_i18n::t!("profile.mutual_servers", n = servers)
-                })))
+                };
+                d.child(section(TAB_SERVERS, label.clone()).when(friends == 0, |s| s.children(mutual_guild_stack(&guilds))).child(text(label)))
             }),
     )
 }

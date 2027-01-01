@@ -86,7 +86,7 @@ impl HttpClient for CdnHttpClient {
             for (k, v) in headers {
                 b = b.header(k, v);
             }
-            Ok(b.body(AsyncBody::from(body.to_vec()))?)
+            Ok(b.body(AsyncBody::from(body))?)
         }
         .boxed()
     }

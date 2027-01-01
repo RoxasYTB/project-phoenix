@@ -145,7 +145,7 @@ impl Estimate {
         }
         if self.avg.is_none() {
             let (sum, k) = self.heights.iter().flatten().fold((0f32, 0usize), |(s, k), h| (s + h, k + 1));
-            self.avg = (k > 0).then(|| sum / k as f32);
+            self.avg = (k > 0).then_some(sum / k as f32);
         }
     }
 

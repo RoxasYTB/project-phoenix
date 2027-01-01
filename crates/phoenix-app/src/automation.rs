@@ -3,7 +3,7 @@ use gpui::{App, Bounds, Context, Entity, Focusable, Pixels, Window};
 use serde_json::{Value, json};
 
 use crate::app::{MemberRow, PhoenixApp, SidebarRow};
-use phoenix_api::rest::agent_scope::{SANDBOX, VOICE};
+use phoenix_api::rest::agent_scope::{is_sandbox, is_test_voice};
 pub use phoenix_automation::*;
 
 impl AutomationHost for PhoenixApp {
@@ -82,7 +82,7 @@ impl AutomationHost for PhoenixApp {
     }
 
     fn channel_allows_writes(&self) -> bool {
-        self.sel.channel.is_some_and(|c| c.0 == SANDBOX || c.0 == VOICE)
+        self.sel.channel.is_some_and(|c| is_sandbox(c.0) || is_test_voice(c.0))
     }
 
     fn enter_is_read_only(_this: &Entity<Self>, window: &Window, cx: &App) -> bool {
@@ -182,7 +182,24 @@ impl AutomationHost for PhoenixApp {
             (_, Some(g), None) => format!("/channels/{}", g.0),
             _ => "/channels/@me".to_string(),
         };
+        let atlas = window.atlas_stats();
+        let (assets, assets_resident) = cx.image_asset_bytes();
+        let (lru_shown, lru_left, lru_packed, lru_resident) = crate::media::lru::chat().map_or((0, 0, 0, 0), |cache| {
+            let cache = cache.read(cx);
+            let (shown, left, packed) = cache.footprint();
+            (shown, left, packed, cache.resident_bytes())
+        });
         json!({
+            "memory": {
+                "atlas": {
+                    "allocated": { "monochrome": atlas.allocated[0], "subpixel": atlas.allocated[1], "polychrome": atlas.allocated[2] },
+                    "used": { "monochrome": atlas.used[0], "subpixel": atlas.used[1], "polychrome": atlas.used[2] },
+                    "pending_uploads": atlas.pending_uploads,
+                    "pending_bytes": atlas.pending_bytes,
+                },
+                "image_assets": { "decoded": assets, "resident": assets_resident },
+                "image_lru": { "shown": lru_shown, "left": lru_left, "packed": lru_packed, "resident": lru_resident },
+            },
             "route": route,
             "screen": if a.screen == crate::app::Screen::Main { "main" } else { "login" },
             "account": if crate::demo_account::active() { "demo" } else { "real" },

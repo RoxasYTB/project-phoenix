@@ -23,7 +23,7 @@ use crate::invite_kit::*;
 
 pub trait InviteHost: crate::host::ChatHost {
     fn refresh_invite(&self, needle: &str);
-    fn invite_accept(&mut self, code: String, guild: Option<Id>, channel: Option<Id>, cx: &mut Context<Self>);
+    fn invite_accept(&mut self, code: String, nsfw_level: u8, guild: Option<Id>, channel: Option<Id>, cx: &mut Context<Self>);
     fn invite_goto(&mut self, guild: Id, channel: Option<Id>, cx: &mut Context<Self>);
     fn invite_open_dm(&mut self, user: Id, cx: &mut Context<Self>);
     fn invite_is_friend(&self, user: Id) -> bool;
@@ -170,14 +170,15 @@ fn card<H: InviteHost>(
 
 pub fn accept_click<H: InviteHost>(
     entity: &Entity<H>,
-    code: SharedString,
+    p: &InvitePreview,
     guild: Option<Id>,
     channel: Option<Id>,
 ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
     let entity = entity.clone();
+    let (code, nsfw_level) = (p.code.clone(), p.nsfw_level);
     move |_, _, cx| {
         let code = code.to_string();
-        entity.update(cx, |a, cx| a.invite_accept(code, guild, channel, cx));
+        entity.update(cx, |a, cx| a.invite_accept(code, nsfw_level, guild, channel, cx));
     }
 }
 
@@ -390,7 +391,7 @@ fn profile_card<H: InviteHost>(
         };
         button_sm(("invite-join", gid.0), label, BtnKind::Active).on_click(accept_click(
             entity,
-            p.code.clone(),
+            p,
             Some(gid),
             p.channel_id,
         ))
@@ -592,7 +593,8 @@ fn profile_card<H: InviteHost>(
             .child(footer)
             .into_any_element()
     } else {
-        card.h(z(COLLAPSE_AT))
+        phoenix_ui_kit::a11y::named(card, gpui::Role::Button, || p.guild_name.clone())
+            .h(z(COLLAPSE_AT))
             .cursor_pointer()
             .on_click(move |_, _, cx| {
                 EXPANDED.with(|e| e.borrow_mut().insert(toggle_key.clone()));
@@ -703,7 +705,7 @@ fn legacy_guild_card<H: InviteHost>(
         } else {
             b.on_click(accept_click(
                 entity,
-                p.code.clone(),
+                p,
                 Some(gid),
                 p.channel_id,
             ))
@@ -779,7 +781,7 @@ fn group_card<H: InviteHost>(
             phoenix_i18n::t!("invite.card.join_group"),
             BtnKind::Active,
         )
-        .on_click(accept_click(entity, p.code.clone(), None, p.channel_id))
+        .on_click(accept_click(entity, p, None, p.channel_id))
     };
     let people: Vec<(Option<Id>, ImageRef, SharedString)> = match p
         .channel_id
@@ -817,6 +819,7 @@ fn group_card<H: InviteHost>(
         .gap(z(8.))
         .child(
             text(14., 18., FontWeight::MEDIUM, idx::TEXT_MUTED)
+                .id(("invite-members", p.channel_id.map_or(0, |c| c.0)))
                 .when(!people.is_empty(), |d| d.cursor_pointer().hover(|s| s.underline()))
                 .child(members_label(count as u64)),
         )
@@ -938,7 +941,7 @@ fn friend_card<H: InviteHost>(
             phoenix_i18n::t!("invite.card.add_friend"),
             BtnKind::Active,
         )
-        .on_click(accept_click(entity, p.code.clone(), None, None))
+        .on_click(accept_click(entity, p, None, None))
     };
     let avatar = Some(phoenix_ui_kit::avatar::avatar_ref(
         p.inviter_avatar

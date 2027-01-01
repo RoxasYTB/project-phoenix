@@ -2,7 +2,8 @@ use crate::{
     AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, DefiniteLength, Element, ElementId,
     Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId, InteractiveElement,
     Interactivity, IntoElement, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
-    SharedString, SharedUri, StyleRefinement, Styled, Task, Window, decode_raster_image, px,
+    Encoded, SharedString, SharedUri, STILL_FRAME, StyleRefinement, Styled, Task, Window, px,
+    releasable_image,
 };
 use anyhow::Result;
 
@@ -342,7 +343,7 @@ impl Element for Img {
 
                             if let Some(state) = &mut state {
                                 state.frame_index = state.frame_index.min(max_frame_index);
-                                if frame_count > 1 && !cx.reduce_motion() {
+                                if frame_count > 1 && !data.is_streamed() && !cx.reduce_motion() {
                                     if window.is_window_active() {
                                         let current_time = Instant::now();
                                         if let Some(last_frame_time) = state.last_frame_time {
@@ -408,6 +409,7 @@ impl Element for Img {
 
                             if global_id.is_some()
                                 && data.frame_count() > 1
+                                && !data.is_streamed()
                                 && window.is_window_active()
                                 && !cx.reduce_motion()
                             {
@@ -521,13 +523,21 @@ impl Element for Img {
                         .style
                         .object_fit
                         .get_bounds(bounds, data.size(layout_state.frame_index));
+                    let mut frame_index = layout_state.frame_index;
+                    if data.is_streamed() {
+                        if global_id.is_none() {
+                            frame_index = STILL_FRAME;
+                        } else {
+                            window.play_image(&data, bounds, cx);
+                        }
+                    }
                     if let Some(filter) = self.style.filter {
                         window
                             .paint_image_filtered(
                                 bounds,
                                 new_bounds,
                                 data,
-                                layout_state.frame_index,
+                                frame_index,
                                 self.style.grayscale,
                                 filter,
                                 &self.style.mask_x,
@@ -542,7 +552,7 @@ impl Element for Img {
                             new_bounds,
                             corner_radii,
                             data,
-                            layout_state.frame_index,
+                            frame_index,
                             self.style.grayscale,
                         )
                         .log_err();
@@ -735,11 +745,11 @@ impl Asset for ImageAssetLoader {
             };
 
             if let Ok(format) = image::guess_format(&bytes) {
-                let data = decode_raster_image(&bytes, format)?;
-                let bytes = bytes.into_boxed_slice();
-                Ok(Arc::new(RenderImage::new(data).with_redecode(move || {
-                    decode_raster_image(&bytes, format).ok()
-                })))
+                Ok(Arc::new(releasable_image(Encoded(Arc::new(bytes)), format)?))
+            // PHOENIX PATCH: media that is neither a raster image nor an SVG
+            // (an mp4) is reported as such rather than as a broken SVG.
+            } else if std::str::from_utf8(&bytes).is_err() && !bytes.starts_with(&[0x1f, 0x8b]) {
+                Err(ImageCacheError::Asset("unrecognized image format".into()))
             } else {
                 svg_renderer
                     .render_single_frame(&bytes, 1.0)
@@ -1018,6 +1028,23 @@ mod tests {
             )
         });
         assert_eq!(corner_radius, Some(expected_corner_radius));
+    }
+
+    #[gpui::test]
+    async fn media_that_is_no_image_reports_it_instead_of_an_svg_error(cx: &mut TestAppContext) {
+        let path = std::env::temp_dir().join(format!("phx-not-an-image-{}", std::process::id()));
+        fs::write(&path, b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom\xff\xfe").unwrap();
+        let load = cx.update(|cx| {
+            let load = ImageAssetLoader::load(Resource::Path(Arc::from(path.as_path())), cx);
+            cx.background_executor().spawn(load)
+        });
+        let result = load.await;
+        fs::remove_file(&path).unwrap();
+        assert!(
+            matches!(result, Err(ImageCacheError::Asset(_))),
+            "{:?}",
+            result.err()
+        );
     }
 
     #[gpui::test]

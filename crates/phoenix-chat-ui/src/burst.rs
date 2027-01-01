@@ -317,9 +317,9 @@ pub fn http_get(url: &str) -> Option<Vec<u8>> {
     phoenix_base::net::get(url, Some(Duration::from_secs(15)))
 }
 
-fn web_map() -> Option<&'static str> {
-    static WEB: OnceLock<Option<String>> = OnceLock::new();
-    WEB.get_or_init(|| {
+fn effect_hashes() -> Option<&'static [Option<String>]> {
+    static HASHES: OnceLock<Option<Vec<Option<String>>>> = OnceLock::new();
+    HASHES.get_or_init(|| {
         for cache in phoenix_base::discord_cache::discord_caches() {
             for (_, entry) in phoenix_base::discord_cache::js_entries(&cache)
                 .into_iter()
@@ -329,7 +329,7 @@ fn web_map() -> Option<&'static str> {
                 if let Some(js) = phoenix_base::discord_cache::read_body(&entry)
                     && chunk_hash(&js, EFFECT_CHUNKS[0]).is_some()
                 {
-                    return Some(js);
+                    return Some(EFFECT_CHUNKS.iter().map(|c| chunk_hash(&js, *c)).collect());
                 }
             }
         }
@@ -344,7 +344,7 @@ fn effect_source(index: usize) -> Option<Arc<String>> {
     if let Some(v) = store.lock().ok()?.get(&index) {
         return v.clone();
     }
-    let hash = chunk_hash(web_map()?, *EFFECT_CHUNKS.get(index)?)?;
+    let hash = effect_hashes()?.get(index)?.as_ref()?;
     let name = format!("{hash}.js");
     let cached = phoenix_base::discord_cache::discord_caches()
         .into_iter()

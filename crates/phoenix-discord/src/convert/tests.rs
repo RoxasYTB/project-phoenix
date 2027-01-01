@@ -416,3 +416,19 @@ fn guild_unread_matches_the_full_guild_build() {
     prefs.mutes.guilds.insert(g0.0);
     check(&prefs);
 }
+
+#[test]
+fn membership_reads_pending_flags_and_join_date() {
+    let m: api::Member = serde_json::from_str(r#"{"roles":[],"pending":true,"flags":8,"joined_at":"2021-01-01T00:00:00+00:00"}"#).unwrap();
+    let got = membership(api::Snowflake(7), &m);
+    assert_eq!((got.user, got.pending, got.flags, got.joined_at), (Id(7), true, 8, Some(1_609_459_200)));
+    assert!(!membership(api::Snowflake(7), &api::Member::default()).pending);
+}
+
+#[test]
+fn a_quest_user_status_update_reaches_the_app() {
+    let mut a = Adapter::new(api::Snowflake(8), Prefs::from_ready(&Ready::default()));
+    let data = serde_json::json!({"user_status": {"quest_id": "3", "enrolled_at": "2026-01-01T00:00:00+00:00"}});
+    let out = a.map(&Cache::default(), &GatewayEvent::Unknown { name: "QUESTS_USER_STATUS_UPDATE".into(), data });
+    assert!(matches!(out.as_slice(), [AppEvent::QuestStatus(v)] if v["quest_id"] == "3"));
+}

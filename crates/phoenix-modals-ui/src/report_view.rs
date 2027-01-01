@@ -1,8 +1,9 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, FontWeight, ParentElement, SharedString, Size, Styled, div, prelude::*, px};
 use phoenix_api::rest::reporting::{ReportNode, ReportTarget};
 use phoenix_backend::{backend::Backend as _, types::synced::SettingsPatch};
 use phoenix_i18n::t;
-use phoenix_model::{Id, Message, User};
+use phoenix_model::{Channel, Id, Message, User};
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{BtnKind, button};
 
@@ -11,6 +12,7 @@ use crate::{card::close_action, host::ModalsHost, report::*};
 pub trait ReportHost: ModalsHost {
     fn with_report<R>(f: impl FnOnce(&mut Report) -> R) -> Option<R>;
     fn reported_message(&self, channel: Id, message: Id) -> Option<&Message>;
+    fn report_group_dm(&self, channel: Id) -> bool;
     fn report_name(&self, name: SharedString, user: Option<&User>, size: f32, in_guild: bool, gradient: Option<[u32; 3]>) -> AnyElement;
     fn is_blocked(&self, user: Id) -> bool;
     fn is_ignored(&self, user: Id) -> bool;
@@ -150,7 +152,11 @@ fn user_name<H: ReportHost>(app: &H, user: Id, channel: Option<Id>) -> String {
 }
 
 fn dm_with<H: ReportHost>(app: &H, user: Id) -> Option<Id> {
-    app.dm_ids().iter().copied().find(|d| app.channel(*d).is_some_and(|c| c.guild.is_none() && c.voice_users.len() == 1 && c.voice_users[0] == user))
+    app.dm_ids().iter().copied().find(|d| app.channel(*d).is_some_and(|c| is_dm_with(c, app.report_group_dm(*d), user)))
+}
+
+fn is_dm_with(c: &Channel, group: bool, user: Id) -> bool {
+    !group && c.guild.is_none() && c.voice_users.len() == 1 && c.voice_users[0] == user
 }
 
 fn mark_done<H: ReportHost>(key: &'static str) {
@@ -293,6 +299,7 @@ fn recommended_settings<H: ReportHost>(app: &H, r: &Report, n: &ReportNode, cx: 
         .text_color(c(tok(idx::TEXT_BRAND)))
         .hover(|s| s.underline())
         .child(t!("report.upsell_settings"))
+        .a11y_named(gpui::Role::Link, || t!("report.upsell_settings"))
         .on_click(cx.listener(|a, _, _, cx| {
             a.close_modal(cx);
             a.open_privacy_settings(cx);
@@ -515,6 +522,7 @@ pub fn render<H: ReportHost>(app: &H, r: &Report, cx: &mut Context<H>) -> AnyEle
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(c(tok(idx::CONTROL_ICON_ONLY_BACKGROUND_HOVER))))
+                .a11y_button(|| t!("common.close"))
                 .on_click({
                     let close = close.clone();
                     move |_, w, cx| close(w, cx)
@@ -522,4 +530,28 @@ pub fn render<H: ReportHost>(app: &H, r: &Report, cx: &mut Context<H>) -> AnyEle
                 .child(gpui::svg().path(phoenix_theme::icons::path("close")).size(z(20.)).text_color(c(tok(idx::CONTROL_ICON_ONLY_ICON_DEFAULT)))),
         );
     phoenix_ui_kit::modal::frame("report-backdrop", close, el)
+}
+
+#[cfg(test)]
+mod dm_tests {
+    use super::*;
+
+    #[test]
+    fn a_group_dm_is_not_the_dm_with_its_only_other_member() {
+        let c = Channel {
+            id: Id(1),
+            guild: None,
+            parent: None,
+            name: "dm".into(),
+            topic: None,
+            kind: phoenix_model::ChannelKind::Text,
+            position: 0,
+            unread: false,
+            muted: false,
+            mentions: 0,
+            voice_users: vec![Id(2)],
+        };
+        assert!(is_dm_with(&c, false, Id(2)));
+        assert!(!is_dm_with(&c, true, Id(2)));
+    }
 }

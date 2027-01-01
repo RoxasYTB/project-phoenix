@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
@@ -10,7 +11,6 @@ use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{BtnKind, button, checkbox_option};
 
 use crate::{
-    card::input_box,
     channel_settings::{AUTO_ARCHIVE, REGIONS, REQUIRE_TAG, SLOWMODE, State, TAG_MAX, TagDraft, slowmode_label, tag_json, with_state},
     host::{Field, ModalsHost},
     settings_form::{OnPick, description, dropdown, field, format_toolbar, helper, info_notice, radio_group, switch_field, text, value_slider, wrap_selection},
@@ -60,9 +60,10 @@ pub fn max_bitrate<H: ModalsHost>(app: &H, s: &State) -> u32 {
     tier.max(feat)
 }
 
-fn slow_select<H: ModalsHost>(id: &'static str, which: u8, value: u32, open: bool, e: &gpui::Entity<H>, set: fn(&mut State, u32), cx: &mut Context<H>) -> AnyElement {
+#[allow(clippy::too_many_arguments)]
+fn slow_select<H: ModalsHost>(id: &'static str, title: SharedString, which: u8, value: u32, open: bool, e: &gpui::Entity<H>, set: fn(&mut State, u32), cx: &mut Context<H>) -> AnyElement {
     let sel = SLOWMODE.iter().position(|x| *x == value).unwrap_or(0);
-    dropdown(id, SLOWMODE.iter().map(|x| slowmode_label(*x)).collect(), sel, open, toggle(which), picker(e, move |s, k| set(s, SLOWMODE[k.min(SLOWMODE.len() - 1)])), cx)
+    dropdown(id, title, SLOWMODE.iter().map(|x| slowmode_label(*x)).collect(), sel, open, toggle(which), picker(e, move |s, k| set(s, SLOWMODE[k.min(SLOWMODE.len() - 1)])), cx)
 }
 
 fn topic_block<H: ModalsHost>(s: &State, forum: bool, cx: &mut Context<H>) -> Option<AnyElement> {
@@ -96,7 +97,7 @@ fn topic_block<H: ModalsHost>(s: &State, forum: bool, cx: &mut Context<H>) -> Op
                     .py(z(4.))
                     .text_size(z(16.))
                     .line_height(z(22.))
-                    .child(Textarea::new(&area).appearance(false).bordered(false))
+                    .child(Textarea::new(&area).appearance(false).bordered(false).aria_label(phoenix_i18n::t!("a11y.channel_topic")))
                     .child(div().absolute().right(z(13.)).bottom(z(10.)).child(text(left.to_string(), 14., 18., if left < 0 { idx::TEXT_FEEDBACK_CRITICAL } else { idx::TEXT_DEFAULT }).font_weight(FontWeight::SEMIBOLD))),
             )
             .into_any_element(),
@@ -120,7 +121,7 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
     let mut d = div().flex().flex_col().gap(z(24.));
     if let Some(i) = &s.name {
         let key = if kind == ChannelKind::Category { "admin.category_name" } else { "admin.channel_name" };
-        d = d.child(field(phoenix_i18n::t!(key), None, input_box(i).pl(z(10.)).pr(z(4.)).gap(z(4.)).child(div().flex_none().w(z(32.)).h(z(30.)).flex().items_center().child(emoji_button("cs-name-emoji", Field::ChannelName, 30., 18., 12., cx))), None));
+        d = d.child(field(phoenix_i18n::t!(key), None, crate::card::input_box_named(i, Some(phoenix_i18n::t!(key))).pl(z(10.)).pr(z(4.)).gap(z(4.)).child(div().flex_none().w(z(32.)).h(z(30.)).flex().items_center().child(emoji_button("cs-name-emoji", Field::ChannelName, 30., 18., 12., cx))), None));
     }
     if kind == ChannelKind::Category {
         return d.child(illustration()).into_any_element();
@@ -136,7 +137,7 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
             let mut row = div().flex().flex_wrap().items_center().gap(z(8.)).mb(z(16.));
             for (n, t) in s.tags.iter().enumerate() {
                 let tag = t.clone();
-                row = row.child(tag_pill(n, t).on_click(cx.listener(move |_, _, _, cx| {
+                row = row.child(tag_pill(n, t).a11y_button(|| crate::server_settings::kit::s(&tag, "name").into()).on_click(cx.listener(move |_, _, _, cx| {
                     let d = TagDraft::edit(n, &tag);
                     with_state(|s| s.tag_edit = Some(d));
                     cx.notify();
@@ -153,6 +154,7 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
                     .flex()
                     .items_center()
                     .justify_center()
+                    .a11y_button(|| phoenix_i18n::t!("a11y.new_tag"))
                     .on_click(cx.listener(|_, _, _, cx| {
                         with_state(|s| s.tag_edit = Some(TagDraft::new()));
                         cx.notify();
@@ -185,6 +187,7 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
                                 .id("cs-react-remove")
                                 .cursor_pointer()
                                 .hover(|d| d.underline())
+                                .a11y_button(|| phoenix_i18n::t!("cs.remove"))
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     with_state(|s| s.default_reaction = None);
                                     cx.notify();
@@ -201,11 +204,11 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
                 .flex_col()
                 .gap(z(16.))
                 .child(text(phoenix_i18n::t!("admin.slowmode"), 20., 24., idx::TEXT_STRONG).font_weight(FontWeight::MEDIUM))
-                .child(field(phoenix_i18n::t!("cs.posts"), None, slow_select("cs-slow", 1, v.slow, s.open_select == Some(1), &e, |s, x| s.v.slow = x, cx), Some(phoenix_i18n::t!("cs.slow_posts_help"))))
+                .child(field(phoenix_i18n::t!("cs.posts"), None, slow_select("cs-slow", phoenix_i18n::t!("admin.slowmode"), 1, v.slow, s.open_select == Some(1), &e, |s, x| s.v.slow = x, cx), Some(phoenix_i18n::t!("cs.slow_posts_help"))))
                 .child(field(
                     phoenix_i18n::t!("cs.messages"),
                     None,
-                    slow_select("cs-tslow", 2, v.thread_slow, s.open_select == Some(2), &e, |s, x| s.v.thread_slow = x, cx),
+                    slow_select("cs-tslow", phoenix_i18n::t!("cs.messages"), 2, v.thread_slow, s.open_select == Some(2), &e, |s, x| s.v.thread_slow = x, cx),
                     Some(phoenix_i18n::t!("cs.slow_messages_help")),
                 )),
         );
@@ -218,7 +221,7 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
                 .child(div().w(z(312.)).mr(z(16.)).child(field(
                     phoenix_i18n::t!("cs.default_layout"),
                     Some(phoenix_i18n::t!("cs.default_layout_desc")),
-                    dropdown("cs-layout", layouts, lsel, s.open_select == Some(3), toggle(3), picker(&e, |s, k| s.v.layout = if k == 1 { 2 } else { 1 }), cx),
+                    dropdown("cs-layout", phoenix_i18n::t!("cs.default_layout"), layouts, lsel, s.open_select == Some(3), toggle(3), picker(&e, |s, k| s.v.layout = if k == 1 { 2 } else { 1 }), cx),
                     None,
                 )))
                 .child(layout_preview(lsel == 1)),
@@ -227,7 +230,7 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
         d = d.child(field(
             phoenix_i18n::t!("cs.sort_order"),
             Some(phoenix_i18n::t!("cs.sort_order_desc")),
-            dropdown("cs-sort", sorts, v.sort.unwrap_or(0) as usize, s.open_select == Some(4), toggle(4), picker(&e, |s, k| s.v.sort = Some(k as u8)), cx),
+            dropdown("cs-sort", phoenix_i18n::t!("cs.sort_order"), sorts, v.sort.unwrap_or(0) as usize, s.open_select == Some(4), toggle(4), picker(&e, |s, k| s.v.sort = Some(k as u8)), cx),
             None,
         ));
         let matching = vec![phoenix_i18n::t!("cs.match_some"), phoenix_i18n::t!("cs.match_all")];
@@ -235,12 +238,12 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
         d = d.child(field(
             phoenix_i18n::t!("cs.tag_matching"),
             Some(phoenix_i18n::t!("cs.tag_matching_desc")),
-            dropdown("cs-match", matching, msel, s.open_select == Some(5), toggle(5), picker(&e, |s, k| s.v.tag_setting = Some(if k == 1 { "match_all" } else { "match_some" }.into())), cx),
+            dropdown("cs-match", phoenix_i18n::t!("cs.tag_matching"), matching, msel, s.open_select == Some(5), toggle(5), picker(&e, |s, k| s.v.tag_setting = Some(if k == 1 { "match_all" } else { "match_some" }.into())), cx),
             None,
         ));
     } else if kind != ChannelKind::Announcement {
         let help = if matches!(kind, ChannelKind::Text | ChannelKind::Voice | ChannelKind::Stage) { "cs.slow_text_help" } else { "cs.slow_plain_help" };
-        d = d.child(field(phoenix_i18n::t!("admin.slowmode"), None, slow_select("cs-slow", 1, v.slow, s.open_select == Some(1), &e, |s, x| s.v.slow = x, cx), Some(phoenix_i18n::t!(help))));
+        d = d.child(field(phoenix_i18n::t!("admin.slowmode"), None, slow_select("cs-slow", phoenix_i18n::t!("admin.slowmode"), 1, v.slow, s.open_select == Some(1), &e, |s, x| s.v.slow = x, cx), Some(phoenix_i18n::t!(help))));
     }
     let vis = vec![
         (phoenix_i18n::t!("cs.vis_default"), Some(phoenix_i18n::t!("cs.vis_default_desc"))),
@@ -264,7 +267,7 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
         d = d.child(div().mt(z(16.)).child(field(
             phoenix_i18n::t!("thread.hide_after"),
             None,
-            dropdown("cs-archive", AUTO_ARCHIVE.iter().map(|(_, k)| phoenix_i18n::t!(k)).collect(), sel, s.open_select == Some(6), toggle(6), picker(&e, |s, k| s.v.archive = AUTO_ARCHIVE[k.min(3)].0), cx),
+            dropdown("cs-archive", phoenix_i18n::t!("thread.hide_after"), AUTO_ARCHIVE.iter().map(|(_, k)| phoenix_i18n::t!(k)).collect(), sel, s.open_select == Some(6), toggle(6), picker(&e, |s, k| s.v.archive = AUTO_ARCHIVE[k.min(3)].0), cx),
             Some(phoenix_i18n::t!(help)),
         )));
     }
@@ -323,7 +326,7 @@ pub fn render<H: ModalsHost>(app: &H, s: &State, cx: &mut Context<H>) -> AnyElem
             d = d.child(field(
                 phoenix_i18n::t!("cs.region"),
                 Some(phoenix_i18n::t!("cs.region_desc")),
-                dropdown("cs-region", opts, sel, s.open_select == Some(7), toggle(7), picker(&e, |s, k| s.v.region = k.checked_sub(1).map(|i| REGIONS[i].0.to_owned())), cx),
+                dropdown("cs-region", phoenix_i18n::t!("cs.region"), opts, sel, s.open_select == Some(7), toggle(7), picker(&e, |s, k| s.v.region = k.checked_sub(1).map(|i| REGIONS[i].0.to_owned())), cx),
                 None,
             ));
         }
@@ -347,6 +350,7 @@ pub fn emoji_button<H: ModalsHost>(id: &'static str, f: Field, w: f32, h: f32, p
         .justify_center()
         .cursor_pointer()
         .group(id)
+        .a11y_button(|| phoenix_i18n::t!("a11y.choose_emoji"))
         .on_click(cx.listener(move |a, _, w, cx| a.open_emoji_field(f, w, cx)))
         .child(
             gpui::svg()
@@ -496,13 +500,14 @@ pub fn tag_modal<H: ModalsHost>(s: &State, t: &TagDraft, cx: &mut Context<H>) ->
                 Some(g) => div()
                     .id("cs-tag-emoji")
                     .cursor_pointer()
+                    .a11y_button(|| phoenix_i18n::t!("a11y.choose_emoji"))
                     .on_click(cx.listener(|a, _, w, cx| a.open_emoji_field(Field::TagEmoji, w, cx)))
                     .child(g)
                     .into_any_element(),
                 None => emoji_button("cs-tag-emoji", Field::TagEmoji, 18., 18., 0., cx).into_any_element(),
             }),
         )
-        .children(t.name.as_ref().map(|i| div().flex_1().min_w_0().child(gpui_component::input::Input::new(i).appearance(false).bordered(false))))
+        .children(t.name.as_ref().map(|i| div().flex_1().min_w_0().child(gpui_component::input::Input::new(i).appearance(false).bordered(false).aria_label(phoenix_i18n::t!("a11y.tag_name")))))
         .when(editing, |d| {
             d.child(
                 div()
@@ -515,6 +520,7 @@ pub fn tag_modal<H: ModalsHost>(s: &State, t: &TagDraft, cx: &mut Context<H>) ->
                     .justify_center()
                     .cursor_pointer()
                     .hover(|d| d.bg(c(tok(idx::BACKGROUND_MOD_SUBTLE))))
+                    .a11y_button(|| phoenix_i18n::t!("cs.remove"))
                     .on_click(cx.listener(|_, _, w, cx| {
                         let mut input = None;
                         with_state(|s| {
@@ -578,7 +584,7 @@ pub fn tag_modal<H: ModalsHost>(s: &State, t: &TagDraft, cx: &mut Context<H>) ->
             .w_full()
             .flex()
             .justify_between()
-            .child(crate::settings_form::critical_secondary("cs-tag-delete", phoenix_i18n::t!("cs.tag_delete")).h(z(40.)).px(z(16.)).text_size(z(16.)).line_height(z(20.)).on_click(move |_, w, cx| {
+            .child(crate::settings_form::critical_secondary("cs-tag-delete", phoenix_i18n::t!("cs.tag_delete")).h(z(40.)).px(z(16.)).text_size(z(16.)).line_height(z(20.)).a11y_button(|| phoenix_i18n::t!("cs.tag_delete")).on_click(move |_, w, cx| {
                 with_state(|s| {
                     if let Some(i) = index.filter(|i| *i < s.tags.len()) {
                         s.tags.remove(i);

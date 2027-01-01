@@ -27,6 +27,8 @@ const FIELDS: &str = "\u{2}fields\u{2}";
 const ACCOUNT: &str = "\u{3}account\u{3}";
 const OFFLINE: &str = "\u{4}offline\u{4}";
 const RATE_LIMITED: &str = "\u{5}rate-limited\u{5}";
+const TICKET_EXPIRED: &str = "\u{7}ticket-expired\u{7}";
+const SUPERSEDED: &str = "\u{6}superseded\u{6}";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountStatus {
@@ -95,8 +97,42 @@ pub struct SuspendedHub {
     pub appeal_eligible: bool,
     pub dsa_eligible: bool,
     pub age_verify: bool,
+    pub age_verify_global: bool,
     pub underage_decided: bool,
+    pub manual_fallback: bool,
     pub username: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgeCheck {
+    Pending,
+    Verified,
+    OtherViolations,
+    Underage,
+    ManualReview,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AgeMethod {
+    pub method: serde_json::Value,
+    pub vendor: serde_json::Value,
+    pub title: String,
+    pub description: String,
+    pub provided_by: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AgeMethods {
+    pub methods: Vec<AgeMethod>,
+    pub footer: String,
+    pub outage: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManualReviewReply {
+    Submitted,
+    DecidedTeen { range: String, passed: bool },
+    Page(String),
 }
 
 impl SuspendedHub {
@@ -141,6 +177,18 @@ impl BackendError {
     pub fn is_rate_limited(&self) -> bool {
         self.0.starts_with(RATE_LIMITED)
     }
+    pub fn expired_ticket(msg: impl std::fmt::Display) -> Self {
+        Self(format!("{TICKET_EXPIRED}{msg}"))
+    }
+    pub fn is_expired_ticket(&self) -> bool {
+        self.0.starts_with(TICKET_EXPIRED)
+    }
+    pub fn superseded() -> Self {
+        Self(SUPERSEDED.to_owned())
+    }
+    pub fn is_superseded(&self) -> bool {
+        self.0 == SUPERSEDED
+    }
     pub fn offline(msg: impl std::fmt::Display) -> Self {
         Self(format!("{OFFLINE}{msg}"))
     }
@@ -148,7 +196,7 @@ impl BackendError {
         self.0.starts_with(OFFLINE)
     }
     pub fn user_message(&self) -> &str {
-        self.0.strip_prefix(OFFLINE).unwrap_or(&self.0)
+        [OFFLINE, REJECTED, RATE_LIMITED, TICKET_EXPIRED].iter().find_map(|m| self.0.strip_prefix(m)).unwrap_or(&self.0)
     }
 }
 
@@ -200,6 +248,7 @@ pub enum AppEvent {
     VoiceFlags { user: Id, flags: phoenix_model::VoiceFlags },
     Voice(crate::types::voice::VoiceUiEvent),
     Users(Vec<User>),
+    MeUpdate(User),
     HistoryRefresh { channel: Id, messages: Vec<Message> },
     GuildChannels { guild: Id, channels: Vec<Channel> },
     GuildRoles { guild: Id, roles: Vec<Role> },
@@ -220,7 +269,9 @@ pub enum AppEvent {
     VoiceEffect(crate::types::soundboard::Effect),
     MemberListRows { guild: Id, rows: Vec<crate::types::presence::ListEntry> },
     Activities { user: Id, activities: Vec<crate::types::presence::Activity> },
-    PresenceReset,
+    PresenceReset(Id),
+    QuestStatus(serde_json::Value),
+    PartnerPerk(Option<crate::types::partner_perk::PartnerPerk>),
     RemoteAuth(crate::types::auth::RemoteAuthUpdate),
     Resync(crate::types::commands::Resync),
     Parity(crate::types::commands_state::ParityEvent),
@@ -305,6 +356,10 @@ pub trait Backend: Send + Sync + 'static {
     ) -> BoxFuture<Message> {
         let _ = (files, nonce, progress);
         self.send_message(channel, content, reply.map(|r| r.0))
+    }
+    fn upload_attachments(&self, channel: Id, files: Vec<Upload>) -> BoxFuture<Vec<serde_json::Value>> {
+        let _ = (channel, files);
+        Box::pin(async { Err(BackendError("attachments are not supported by this backend".into())) })
     }
     fn preupload(&self, channel: Id, key: u64, filename: String, bytes: Arc<Vec<u8>>) {
         let _ = (channel, key, filename, bytes);
@@ -410,18 +465,29 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("login_mfa.error_generic").to_string())) })
     }
     fn reset_mfa(&self) {}
+    fn webauthn_cancel(&self) {}
+    fn webauthn_assert(&self, _pin: Option<String>, _window: Option<isize>) -> Pin<Box<dyn Future<Output = Result<String, crate::types::auth::WebauthnFailure>> + Send + 'static>> {
+        Box::pin(async { Err(crate::types::auth::WebauthnFailure::Unsupported) })
+    }
     fn send_mfa_sms(&self) -> BoxFuture<String> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.sms_unavailable").to_string())) })
     }
     fn remote_auth(&self) -> Option<BoxFuture<ReadyData>> {
         None
     }
+    fn registration_available(&self) -> bool {
+        true
+    }
     fn location_metadata(&self) -> BoxFuture<crate::types::auth::LocationMetadata> {
         Box::pin(async { Ok(crate::types::auth::LocationMetadata::default()) })
+    }
+    fn submit_birthday(&self, _date: String) -> BoxFuture<Result<(), crate::types::auth::BirthdayFailure>> {
+        Box::pin(async { Err(BackendError("read-only backend".into())) })
     }
     fn register(&self, _req: crate::types::auth::RegisterRequest) -> BoxFuture<Result<ReadyData, crate::types::auth::RegisterFailure>> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.register_unavailable").to_string())) })
     }
+    fn cancel_register(&self) {}
     fn cancel_remote_auth(&self) {}
     fn authorize_ip(&self, _login: String, _code: String) -> BoxFuture<()> {
         Box::pin(async { Err(BackendError(String::new())) })
@@ -433,6 +499,18 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Err(BackendError(SUSPENDED_EXPIRED.into())) })
     }
     fn close_suspended(&self) {}
+    fn suspended_age_methods(&self) -> BoxFuture<AgeMethods> {
+        Box::pin(async { Err(BackendError(String::new())) })
+    }
+    fn suspended_age_request(&self, _method: AgeMethod) -> BoxFuture<String> {
+        Box::pin(async { Err(BackendError(String::new())) })
+    }
+    fn suspended_age_check(&self, _requested_at: i64) -> BoxFuture<AgeCheck> {
+        Box::pin(async { Err(BackendError(String::new())) })
+    }
+    fn suspended_manual_review(&self) -> BoxFuture<ManualReviewReply> {
+        Box::pin(async { Err(BackendError(String::new())) })
+    }
     fn safety_hub(&self) -> BoxFuture<SuspendedHub> {
         Box::pin(async { Err(BackendError(String::new())) })
     }
@@ -498,6 +576,9 @@ pub trait Backend: Send + Sync + 'static {
     }
     fn resume(&self) -> Option<BoxFuture<ReadyData>> {
         self.restore_session()
+    }
+    fn saved_accounts(&self) -> Vec<phoenix_model::saved_accounts::SavedAccount> {
+        phoenix_model::saved_accounts::load()
     }
     fn switch_account(&self, _id: u64) -> BoxFuture<ReadyData> {
         Box::pin(async { Err(BackendError(phoenix_i18n::t!("backend.offline").to_string())) })
@@ -584,13 +665,25 @@ pub trait Backend: Send + Sync + 'static {
     fn account_standing(&self) -> BoxFuture<Option<u64>> {
         Box::pin(async { Ok(None) })
     }
+    fn family_links(&self) -> BoxFuture<Option<Vec<crate::types::family::FamilyLink>>> {
+        Box::pin(async { Ok(None) })
+    }
     fn guild_affinities(&self) -> BoxFuture<Vec<Id>> {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn user_affinities(&self) -> BoxFuture<Vec<crate::types::friends::Affinity>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    fn partner_perk(&self) -> BoxFuture<Option<crate::types::partner_perk::PartnerPerk>> {
+        Box::pin(async { Ok(None) })
+    }
     fn guarded_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<()> {
+        Box::pin(async move { Err(BackendError(w.refusal().to_string())) })
+    }
+    fn guarded_json(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
+        Box::pin(async move { Err(BackendError(w.refusal().to_string())) })
+    }
+    fn quest_write(&self, w: phoenix_api::rest::guard::GuardedWrite) -> BoxFuture<serde_json::Value> {
         Box::pin(async move { Err(BackendError(w.refusal().to_string())) })
     }
     fn auth_sessions(&self) -> BoxFuture<Option<Vec<crate::types::sessions::Session>>> {
@@ -635,6 +728,21 @@ pub trait Backend: Send + Sync + 'static {
     fn activity_shelf(&self, _guild: Option<Id>) -> BoxFuture<serde_json::Value> {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
+    fn activity_launch(&self, _guild: Option<Id>, _channel: Id, _application: Id) -> BoxFuture<ActivityInstance> {
+        Box::pin(async { Err(BackendError("activities unavailable".into())) })
+    }
+    fn activity_leave(&self, _application: Id, _location: String, _instance: String) -> BoxFuture<()> {
+        Box::pin(async { Err(BackendError("activities unavailable".into())) })
+    }
+    fn activity_proxy_ticket(&self, _application: Id) -> BoxFuture<Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn activity_authorize(&self, _path: String, _body: serde_json::Value) -> BoxFuture<String> {
+        Box::pin(async { Err(BackendError("activities unavailable".into())) })
+    }
+    fn activity_authenticate(&self, _access_token: String) -> BoxFuture<serde_json::Value> {
+        Box::pin(async { Err(BackendError("activities unavailable".into())) })
+    }
     fn channel_summaries(&self, _channel: Id) -> BoxFuture<serde_json::Value> {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
@@ -648,6 +756,9 @@ pub trait Backend: Send + Sync + 'static {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
     fn sticker_json(&self, _sticker: Id, _guild: bool) -> BoxFuture<serde_json::Value> {
+        Box::pin(async { Ok(serde_json::Value::Null) })
+    }
+    fn sticker_pack_json(&self, _pack: Id) -> BoxFuture<serde_json::Value> {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
     fn webauthn_credentials(&self) -> BoxFuture<serde_json::Value> {
@@ -683,6 +794,7 @@ pub trait Backend: Send + Sync + 'static {
     fn shop_search(&self, _query: String) -> BoxFuture<serde_json::Value> {
         Box::pin(async { Ok(serde_json::Value::Null) })
     }
+    fn set_game(&self, _name: Option<String>) {}
     fn set_status(&self, _status: Presence, _custom: Option<String>) -> BoxFuture<()> {
         Box::pin(async { Ok(()) })
     }
@@ -719,9 +831,19 @@ pub trait Backend: Send + Sync + 'static {
     fn guild_features(&self, _guild: Id) -> Vec<String> {
         Vec::new()
     }
+    fn my_membership(&self, _guild: Id) -> Option<crate::types::home::Membership> {
+        None
+    }
+    fn my_role_ids(&self, _guild: Id) -> Option<Vec<Id>> {
+        None
+    }
     fn channel_opted_in(&self, _channel: Id) -> Option<bool> {
         None
     }
+    fn channel_is_new(&self, _channel: Id) -> bool {
+        false
+    }
+    fn dismiss_new_channel(&self, _channel: Id) {}
     fn inbox_unreads(&self, _guild_order: &[Id]) -> Vec<crate::types::inbox::Entry> {
         Vec::new()
     }
@@ -734,6 +856,9 @@ pub trait Backend: Send + Sync + 'static {
     }
     fn guild_boosts(&self, _guild: Id) -> Option<(u32, bool)> {
         None
+    }
+    fn guild_discovery(&self, _guild: Id) -> (String, Option<String>) {
+        Default::default()
     }
     fn guild_home_header(&self, _guild: Id) -> Option<String> {
         None
@@ -787,6 +912,13 @@ pub trait Backend: Send + Sync + 'static {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivityInstance {
+    pub location: String,
+    pub application: Id,
+    pub activity: phoenix_model::guild_live::Activity,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AttachmentPatch {
     pub id: Id,
@@ -824,5 +956,7 @@ mod error_tests {
         assert!(!e.is_rejected() && e.account_status().is_none());
         assert!(!BackendError("Invalid token.".into()).is_offline());
         assert!(!BackendError::rejected("nope").is_offline());
+        assert_eq!(BackendError::rejected("nope").user_message(), "nope");
+        assert_eq!(BackendError::rate_limited("slow down").user_message(), "slow down");
     }
 }

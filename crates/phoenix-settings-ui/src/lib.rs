@@ -1,4 +1,5 @@
 pub mod account_view;
+pub mod activity_guilds;
 pub mod appearance;
 pub mod art;
 pub mod billing;
@@ -23,9 +24,11 @@ pub mod platforms;
 pub mod privacy_notifications;
 pub mod profile_activity;
 pub mod rewards;
+pub mod rewards_claim;
 pub mod sessions;
 pub mod slider;
 pub mod state;
+mod sticky;
 pub mod subscriptions;
 pub mod system_view;
 pub mod test_mode;
@@ -35,3 +38,16 @@ pub mod view;
 pub mod voice_sounds;
 pub mod voice_video;
 pub mod widgets;
+
+pub fn drop_account_data() {
+    activity_guilds::UNSAVED.lock().clear();
+    authorized_apps::drop_account_data();
+    billing::drop_account_data();
+    blocks::drop_account_data();
+    boost::drop_account_data();
+    connections::drop_account_data();
+    nested::drop_account_data();
+    rewards_claim::drop_account_data();
+    sessions::drop_account_data();
+    subscriptions::drop_account_data();
+}

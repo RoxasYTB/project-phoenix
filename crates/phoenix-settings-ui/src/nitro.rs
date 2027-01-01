@@ -160,7 +160,7 @@ fn benefit_cell(id: (&'static str, usize), value: Benefit) -> Div {
         Benefit::Included | Benefit::Excluded => {
             let included = matches!(value, Benefit::Included);
             let label = if included { phoenix_i18n::t!("sp.ni.included") } else { phoenix_i18n::t!("sp.ni.excluded") };
-            cell.child(phoenix_ui_kit::a11y::named(div().id(id), gpui::Role::Label, move || label.clone())
+            cell.child(phoenix_ui_kit::a11y::static_text(div().id(id), move || label.clone())
                 .when(included, |d| d.child(gpui::svg().path(phoenix_theme::icons::path("check")).size(z(24.)).text_color(c(tok(idx::TEXT_STRONG)))))
                 .when(!included, |d| d.child(text("—".into(), 18., FontWeight::MEDIUM, idx::TEXT_MUTED))))
         }
@@ -366,7 +366,7 @@ pub fn page<H: AppHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
     let plan = Plan::for_account(app);
     let page = phoenix_text::fonts::ui_root(div().w_full().flex().flex_col().gap(z(40.)));
     if matches!(plan, Plan::Nitro | Plan::Basic) {
-        page.pt(z(10.)).child(gift_banner(cx)).child(member_banner(app, plan, cx)).child(member_comparison(plan))
+        page.pt(z(phoenix_theme::space::xs() + 1.)).child(gift_banner(cx)).child(member_banner(app, plan, cx)).child(member_comparison(plan))
     } else {
         page.child(div().flex().flex_col().gap(z(12.)).child(status_card(app)).child(plan_actions(cx)))
             .child(comparison(plan))

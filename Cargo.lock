@@ -1560,6 +1560,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-graphics"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "064badf302c3194842cf2c5d61f56cc88e54a759313879cdf03abdd27d0c3b97"
+dependencies = [
+ "bitflags 2.13.2",
+ "core-foundation 0.10.0",
+ "core-graphics-types 0.2.0",
+ "foreign-types",
+ "libc",
+]
+
+[[package]]
 name = "core-graphics-helmer-fork"
 version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2217,6 +2230,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab8ecd87370524b461f8557c119c405552c396ed91fc0a8eec68679eab26f94a"
 dependencies = [
  "libloading",
+]
+
+[[package]]
+name = "dlopen2"
+version = "0.8.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e2c5bd4158e66d1e215c49b837e11d62f3267b30c92f1d171c4d3105e3dc4d4"
+dependencies = [
+ "dlopen2_derive",
+ "libc",
+ "once_cell",
+ "winapi",
+]
+
+[[package]]
+name = "dlopen2_derive"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fbbb781877580993a8707ec48672673ec7b81eeba04cfd2310bd28c08e47c8f"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3121,6 +3157,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gdkwayland-sys"
+version = "0.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "140071d506d223f7572b9f09b5e155afbd77428cd5cc7af8f2694c41d98dfe69"
+dependencies = [
+ "gdk-sys",
+ "glib-sys",
+ "gobject-sys",
+ "libc",
+ "pkg-config",
+ "system-deps 6.2.2",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3521,7 +3571,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3706,7 +3755,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-linux"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3961,7 +4009,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-wgpu"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -3988,7 +4035,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-windows"
 version = "0.3.12"
-source = "git+https://github.com/RoxasYTB/project-phoenix?rev=5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c#5ca1e8fb8aa855d86c9828cbb6073ad9ab75bb0c"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -6534,6 +6580,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-core-location"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-core-media"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6721,9 +6777,16 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
  "objc2 0.6.5",
+ "objc2-cloud-kit",
+ "objc2-core-data 0.3.2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-image 0.3.2",
+ "objc2-core-location",
+ "objc2-core-text",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "objc2-user-notifications",
 ]
 
 [[package]]
@@ -7367,6 +7430,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "phoenix-activity"
+version = "0.1.0-beta.3.3"
+dependencies = [
+ "dirs 7.0.0",
+ "getrandom 0.3.4",
+ "gtk",
+ "javascriptcore-rs",
+ "serde",
+ "serde_json",
+ "tao",
+ "url",
+ "webkit2gtk",
+ "wry",
+]
+
+[[package]]
 name = "phoenix-api"
 version = "0.1.0-beta.3.3"
 dependencies = [
@@ -7374,6 +7453,7 @@ dependencies = [
  "bitflags 2.13.2",
  "flate2",
  "futures-util",
+ "iana-time-zone",
  "md-5",
  "parking_lot 0.13.0",
  "prost",
@@ -7383,12 +7463,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "sys-locale",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
  "tracing",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
  "wreq",
  "wreq-util",
  "zstd-safe 7.4.2",
@@ -7413,6 +7495,7 @@ dependencies = [
  "notify-rust",
  "parking_lot 0.13.0",
  "phoenix-actions",
+ "phoenix-activity",
  "phoenix-api",
  "phoenix-automation",
  "phoenix-backend",
@@ -7561,6 +7644,7 @@ dependencies = [
 name = "phoenix-desktop"
 version = "0.1.0-beta.3.3"
 dependencies = [
+ "async-io",
  "brotli-decompressor 6.4.1",
  "chrono",
  "futures",
@@ -7603,6 +7687,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "futures",
+ "futures-util",
  "gpui-pre",
  "keyring",
  "parking_lot 0.13.0",
@@ -7614,11 +7699,15 @@ dependencies = [
  "phoenix-model",
  "phoenix-theme",
  "phoenix-voice",
+ "phoenix-webauthn",
  "reqwest",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
+ "tracing-subscriber",
  "zbus 5.19.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -7660,6 +7749,7 @@ dependencies = [
  "phoenix-i18n",
  "phoenix-modals-ui",
  "phoenix-model",
+ "phoenix-search-ui",
  "phoenix-shell-ui",
  "phoenix-text",
  "phoenix-theme",
@@ -7986,6 +8076,7 @@ dependencies = [
  "image",
  "phoenix-api",
  "phoenix-backend",
+ "phoenix-base",
  "phoenix-chat-ui",
  "phoenix-home-ui",
  "phoenix-host",
@@ -8026,6 +8117,7 @@ dependencies = [
  "phoenix-voice",
  "phoenix-voice-session",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -8051,6 +8143,7 @@ dependencies = [
  "chrono",
  "gpui-component",
  "gpui-pre",
+ "image",
  "phoenix-api",
  "phoenix-backend",
  "phoenix-base",
@@ -8189,6 +8282,7 @@ dependencies = [
  "openmls",
  "openmls_basic_credential",
  "openmls_rust_crypto",
+ "png 0.18.1",
  "pulseaudio",
  "rand 0.10.4",
  "serde",
@@ -8199,6 +8293,9 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "tract-onnx",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-sys 0.61.2",
  "xcap",
 ]
@@ -8248,6 +8345,26 @@ dependencies = [
  "phoenix-voice",
  "phoenix-voice-session",
  "serde_json",
+]
+
+[[package]]
+name = "phoenix-webauthn"
+version = "0.1.0-beta.3.3"
+dependencies = [
+ "aes",
+ "base64 0.23.1",
+ "cbc",
+ "ciborium",
+ "core-foundation-sys",
+ "getrandom 0.3.4",
+ "hkdf 0.12.4",
+ "hmac 0.12.1",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -10823,6 +10940,43 @@ dependencies = [
  "serde",
  "slotmap",
  "smallvec",
+]
+
+[[package]]
+name = "tao"
+version = "0.37.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02ca9c0ce2a2fd70dc4ef4449ca5e8d30e6fa0db111cd8008594602a06a68371"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "core-foundation 0.10.0",
+ "core-graphics 0.25.0",
+ "crossbeam-channel",
+ "dispatch2",
+ "dlopen2",
+ "dpi",
+ "gdkwayland-sys",
+ "gtk",
+ "jni 0.21.1",
+ "libc",
+ "log",
+ "ndk",
+ "ndk-context",
+ "ndk-sys",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
+ "parking_lot 0.12.5",
+ "percent-encoding",
+ "raw-window-handle",
+ "tao-macros",
+ "unicode-segmentation",
+ "url",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-version",
 ]
 
 [[package]]
@@ -13573,17 +13727,14 @@ dependencies = [
 [[package]]
 name = "xim-ctext"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ac61a7062c40f3c37b6e82eeeef835d5cc7824b632a72784a89b3963c33284c"
 dependencies = [
  "encoding_rs",
 ]
 
 [[package]]
 name = "xim-parser"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dcee45f89572d5a65180af3a84e7ddb24f5ea690a6d3aa9de231281544dd7b7"
+version = "0.2.1"
+source = "git+https://github.com/clem-pnt/xim-rs?rev=e17370753ff60d5c7c73ee3b1ed8daf8fb931324#e17370753ff60d5c7c73ee3b1ed8daf8fb931324"
 dependencies = [
  "bitflags 2.13.2",
 ]
@@ -13952,8 +14103,7 @@ dependencies = [
 [[package]]
 name = "zed-xim"
 version = "0.4.0-zed"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c0b46ed118eba34d9ba53d94ddc0b665e0e06a2cf874cfa2dd5dec278148642"
+source = "git+https://github.com/clem-pnt/xim-rs?rev=e17370753ff60d5c7c73ee3b1ed8daf8fb931324#e17370753ff60d5c7c73ee3b1ed8daf8fb931324"
 dependencies = [
  "ahash",
  "hashbrown 0.14.5",

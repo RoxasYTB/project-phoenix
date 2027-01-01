@@ -69,7 +69,7 @@ fn probe(card: bool) -> impl IntoElement {
             let changed =
                 if card { CARD.with(|c| c.replace(Some(b.origin))) != Some(b.origin) } else { ANCHOR.with(|c| c.replace(Some(b))) != Some(b) };
             if changed {
-                window.refresh();
+                window.request_animation_frame();
             }
         },
         |_, _, _, _| {},
@@ -372,14 +372,33 @@ fn field<H: AppHost>(props: &FilterProps, i: usize, input: &Entity<InputState>, 
                         cx.stop_propagation();
                         cx.notify();
                     }))
+                    .map(|d| phoenix_ui_kit::a11y::pressed(phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("a11y.remove_item", name = pick_label(props, key, v)))))
                     .child(pick_label(props, key, v))
                     .child(div().text_size(z(12.)).text_color(c(tok(idx::TEXT_MUTED))).child("×")),
             );
         }
-        content = content.child(div().flex_1().min_w(z(40.)).child(Input::new(input).appearance(false).bordered(false).px(z(0.)).text_size(z(16.)).line_height(z(20.))));
+        content = content.child(div().flex_1().min_w(z(40.)).child(Input::new(input).aria_label(phoenix_i18n::t!(FIELDS[i].1)).appearance(false).bordered(false).px(z(0.)).text_size(z(16.)).line_height(z(20.))));
     }
+    let title = FIELDS[i].1;
+    let spoken: Option<SharedString> = phoenix_ui_kit::a11y::on()
+        .then(|| picks.iter().map(|v| pick_label(props, key, v).to_string()).collect::<Vec<_>>().join(", ").into());
     let wrap = div()
         .id(gpui::ElementId::Name(format!("search-field-{i}").into()))
+        .map(|d| match spoken {
+            Some(value) => {
+                let this = cx.entity().downgrade();
+                phoenix_ui_kit::a11y::pressed(phoenix_ui_kit::a11y::named(d, gpui::Role::ComboBox, || phoenix_i18n::t!(title)))
+                    .aria_value(value)
+                    .aria_expanded(open)
+                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                        let _ = this.update(cx, |_, cx| {
+                            with_modal(cx, |m| if select && m.list == Some(i) { m.list = None } else { open_list(m, i) });
+                            cx.notify();
+                        });
+                    })
+            }
+            None => d,
+        })
         .relative()
         .h(z(40.))
         .flex()
@@ -481,6 +500,10 @@ fn option_list<H: AppHost>(host: &H, props: &FilterProps, i: usize, width: gpui:
                     }
                     cx.notify();
                 }))
+                .map(|d| phoenix_ui_kit::a11y::option(d, on, || match &o.sub {
+                    Some(sub) => format!("{}, {sub}", o.label).into(),
+                    None => o.label.clone(),
+                }))
                 .children(lead)
                 .child(div().flex_1().min_w_0().text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_STRONG))).truncate().child(o.label))
                 .children(o.sub.map(|u| div().flex_none().text_size(z(14.)).line_height(z(18.)).text_color(c(tok(idx::TEXT_MUTED))).child(u)))
@@ -497,6 +520,7 @@ fn option_list<H: AppHost>(host: &H, props: &FilterProps, i: usize, width: gpui:
     Some(
         div()
             .id(gpui::ElementId::Name(format!("search-list-{i}").into()))
+            .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::ListBox, || phoenix_i18n::t!(FIELDS[i].1)))
             .w(width)
             .p(z(4.))
             .rounded(z(8.))
@@ -564,6 +588,8 @@ fn date_row<H: AppHost>(i: usize, row: DateRow, menu_open: bool, cal: bool, cx: 
             });
             cx.notify();
         }))
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::ComboBox, || phoenix_i18n::t!("a11y.date_filter_type")))
+        .when(phoenix_ui_kit::a11y::on(), |d| d.aria_value(row.op.label()).aria_expanded(menu_open))
         .child(
             div()
                 .flex_1()
@@ -609,11 +635,13 @@ fn date_row<H: AppHost>(i: usize, row: DateRow, menu_open: bool, cal: bool, cx: 
                 .truncate()
                 .child(phoenix_i18n::medium_date(row.day)),
         )
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || format!("{}: {}", phoenix_i18n::t!("search.m_date"), phoenix_i18n::medium_date(row.day)).into()))
         .child(gpui::svg().path(phoenix_theme::icons::path("calendar")).flex_none().size(z(18.)).text_color(c(tok(idx::TEXT_DEFAULT))));
     let field_wrap = div().relative().flex_1().min_w_0().child(field).when(cal, |d| d.child(probe(false)));
     div().mt(z(8.)).h(z(40.)).flex().gap(z(8.)).child(op_wrap).child(field_wrap).child(
         div()
             .id(gpui::ElementId::Name(format!("search-date-remove-{i}").into()))
+            .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("a11y.remove_item", name = phoenix_i18n::medium_date(row.day))))
             .size(z(40.))
             .flex_none()
             .flex()
@@ -666,6 +694,7 @@ fn op_list<H: AppHost>(i: usize, row: DateRow, cx: &mut Context<H>) -> gpui::Sta
                     });
                     cx.notify();
                 }))
+                .map(|d| phoenix_ui_kit::a11y::option(d, o == row.op, || o.label()))
                 .child(div().text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_STRONG))).truncate().child(o.label()))
         }))
 }
@@ -716,7 +745,7 @@ pub fn calendar_box<H: AppHost>(spec: CalSpec, on_month: OnMonth, on_day: OnDay<
     let rule = if light { c(tok(idx::PRIMARY_200)).opacity(0.2) } else { c(tok(idx::PRIMARY_800)).opacity(0.3) };
     let ink = c(tok(if light { idx::PRIMARY_500 } else { idx::PRIMARY_100 }));
     let now = today();
-    let sunday_first = phoenix_i18n::locale() == "en";
+    let sunday_first = phoenix_i18n::week_starts_sunday(phoenix_i18n::locale());
     let mut weeks = month_weeks(month, sunday_first);
     while six && weeks.len() < 6 {
         let Some(last) = weeks.last().map(|w| w[6]) else { break };
@@ -745,6 +774,11 @@ pub fn calendar_box<H: AppHost>(spec: CalSpec, on_month: OnMonth, on_day: OnDay<
                 on_month(to, cx);
                 cx.notify();
             }))
+            .map(|d| {
+                phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || {
+                    if next { phoenix_i18n::t!("a11y.next_month") } else { phoenix_i18n::t!("a11y.prev_month") }
+                })
+            })
             .child(if next { arrow } else { arrow.with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI))) })
     };
     let first_wd = weeks.first().map(|w| w[0]).unwrap_or(month);
@@ -811,6 +845,8 @@ pub fn calendar_box<H: AppHost>(spec: CalSpec, on_month: OnMonth, on_day: OnDay<
                     e.cursor_pointer()
                         .hover(|s| s.bg(c(tok(idx::BRAND_500))).text_color(c(tok(idx::WHITE))))
                         .on_click(cx.listener(move |a, _, w, cx| on_day(d, a, w, cx)))
+                        .map(|e| phoenix_ui_kit::a11y::named(e, gpui::Role::Button, || phoenix_i18n::medium_date(d).into()))
+                        .when(phoenix_ui_kit::a11y::on(), |e| e.aria_selected(d == selected))
                 });
             row = row.child(cell);
         }
@@ -869,7 +905,7 @@ pub fn calendar_box<H: AppHost>(spec: CalSpec, on_month: OnMonth, on_day: OnDay<
 }
 
 fn calendar_h(month: NaiveDate) -> f32 {
-    let weeks = month_weeks(month, phoenix_i18n::locale() == "en").len();
+    let weeks = month_weeks(month, phoenix_i18n::week_starts_sunday(phoenix_i18n::locale())).len();
     2. + 40. + 51. + 23. + 40. * weeks as f32
 }
 
@@ -996,6 +1032,7 @@ pub fn render<H: AppHost>(host: &H, props: &FilterProps, on_apply: OnApply<H>, w
                             });
                             cx.notify();
                         }))
+                        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("search.m_clear")))
                         .child(if set > 0 { format!("{} ({set})", phoenix_i18n::t!("search.m_clear")).into() } else { phoenix_i18n::t!("search.m_clear") }),
                 )
                 .child(button("search-filters-cancel", phoenix_i18n::t!("common.cancel"), BtnKind::Secondary).on_click(cx.listener(|_, _, _, cx| close(cx))))
@@ -1009,6 +1046,7 @@ pub fn render<H: AppHost>(host: &H, props: &FilterProps, on_apply: OnApply<H>, w
         .child(
             div()
                 .id("search-filters-close")
+                .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("common.close")))
                 .absolute()
                 .top(z(8.))
                 .right(z(8.))
@@ -1023,8 +1061,9 @@ pub fn render<H: AppHost>(host: &H, props: &FilterProps, on_apply: OnApply<H>, w
                 .child(gpui::svg().path(phoenix_theme::icons::path("close")).size(z(20.)).text_color(c(tok(idx::CONTROL_ICON_ONLY_ICON_DEFAULT)))),
         );
     let weak = cx.entity().downgrade();
-    Some(phoenix_ui_kit::modal::frame(
+    Some(phoenix_ui_kit::modal::frame_named(
         "search-filters-modal",
+        phoenix_ui_kit::a11y::on().then(|| phoenix_i18n::t!("search.filters")),
         std::rc::Rc::new(move |_, cx| {
             let _ = weak.update(cx, |_, cx| close(cx));
         }),

@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, img, prelude::*};
 use gpui_component::input::{Input, InputState};
 
@@ -241,8 +242,8 @@ fn helper(t: SharedString) -> gpui::Div {
     div().mt(z(8.)).text_size(z(12.)).line_height(z(16.)).text_color(c(tok(idx::TEXT_SUBTLE))).child(t)
 }
 
-fn input(i: &Entity<InputState>, password: bool, leading: Option<&'static str>) -> gpui::Div {
-    let field = Input::new(i).appearance(false).bordered(false).px(z(0.)).text_size(z(16.)).line_height(z(20.));
+fn input(i: &Entity<InputState>, name: SharedString, password: bool, leading: Option<&'static str>) -> gpui::Div {
+    let field = Input::new(i).aria_label(name).appearance(false).bordered(false).px(z(0.)).text_size(z(16.)).line_height(z(20.));
     let field = if password { field.mask_toggle() } else { field };
     div()
         .h(z(40.))
@@ -264,7 +265,7 @@ fn fields<H: ModalsHost>(s: &State, app: &H, cx: &gpui::App) -> gpui::Div {
     let mut col = div().flex().flex_col().gap(z(gap));
     for (n, (sp, i)) in specs(s.flow).iter().zip(&s.inputs).enumerate() {
         let leading = (s.flow == Flow::PhoneEntry).then(|| crate::countries::COUNTRIES.get(s.country).map(|c| c.code)).flatten();
-        let mut f = div().flex().flex_col().child(field_label(phoenix_i18n::t!(sp.label), sp.required)).child(input(i, sp.password, leading));
+        let mut f = div().flex().flex_col().child(field_label(phoenix_i18n::t!(sp.label), sp.required)).child(input(i, phoenix_i18n::t!(sp.label), sp.password, leading));
         if let Some(e) = s.errors.get(n).cloned().flatten() {
             f = f.child(error_row(e));
         } else if s.flow == Flow::Username && n == 0 {
@@ -354,6 +355,7 @@ fn country_picker<H: ModalsHost>(s: &State, cx: &mut Cx<H>) -> gpui::Div {
     let list = crate::countries::COUNTRIES;
     let cur = list.get(s.country);
     let label = cur.map(|c| c.name()).unwrap_or_default();
+    let spoken = label;
     let trigger = div()
         .id("acct-country")
         .h(z(40.))
@@ -368,6 +370,7 @@ fn country_picker<H: ModalsHost>(s: &State, cx: &mut Cx<H>) -> gpui::Div {
         .cursor_pointer()
         .child(div().flex_1().min_w_0().truncate().text_size(z(16.)).text_color(c(tok(idx::TEXT_DEFAULT))).child(label))
         .child(gpui::svg().path(phoenix_theme::icons::path("settings/chevron-down")).size(z(16.)).text_color(c(tok(idx::INPUT_ICON_DEFAULT))))
+        .a11y_combo(|| phoenix_i18n::t!("acct.country_code"), || spoken.to_string().into())
         .on_click(cx.listener(|_, _, _, cx| {
             slot::with(|s: &mut State| s.country_open = !s.country_open);
             cx.notify();
@@ -399,6 +402,7 @@ fn country_picker<H: ModalsHost>(s: &State, cx: &mut Cx<H>) -> gpui::Div {
                         .when(n == s.country, |d| d.bg(c(tok(idx::BACKGROUND_MOD_NORMAL))))
                         .child(div().flex_1().min_w_0().truncate().text_size(z(14.)).text_color(c(tok(idx::TEXT_DEFAULT))).child(ct.name()))
                         .child(div().flex_none().text_size(z(14.)).text_color(c(tok(idx::TEXT_SUBTLE))).child(ct.code))
+                        .a11y_selected(gpui::Role::ListBoxOption, n == s.country, || format!("{} {}", ct.name(), ct.code).into())
                         .on_click(cx.listener(move |_, _, _, cx| {
                             slot::with(|s: &mut State| {
                                 s.country = n;
@@ -643,8 +647,7 @@ fn bare_card<H: ModalsHost>(width: f32, body: AnyElement, footer: AnyElement, cx
         .child(body)
         .child(footer)
         .child(
-            div()
-                .id("amodal-close")
+            phoenix_ui_kit::a11y::named(div().id("amodal-close"), gpui::Role::Button, || phoenix_i18n::t!("common.close"))
                 .absolute()
                 .top(z(8.))
                 .right(z(8.))

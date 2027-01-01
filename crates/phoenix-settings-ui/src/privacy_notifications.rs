@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::marker::PhantomData;
 
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
@@ -129,12 +130,13 @@ fn content_filters<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement 
         .gap(z(4.))
         .child(title_text(tr("sp.cs.sensitive")))
         .child(crate::widgets::linked_desc(format!("{} [{}]", tr("sp.cs.sensitive_d"), tr("sp.learn_more")).into()));
-    let tabs = div().w(z(226.)).flex_none().pt(z(12.)).flex().flex_col().gap(z(20.)).children(TABS.iter().enumerate().map(|(i, (t, _))| {
+    let tabs = div().w(z(222.)).flex_none().pt(z(12.)).flex().flex_col().gap(z(20.)).children(TABS.iter().enumerate().map(|(i, (t, _))| {
         let on = i == tab;
         div()
             .id(eid(format!("cf-tab-{i}")))
-            .h(z(40.))
-            .px(z(10.))
+            .a11y_selected(gpui::Role::Tab, on, || tr(t))
+            .h(z(36.))
+            .px(z(8.))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -178,7 +180,7 @@ fn content_filters<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement 
                     .child(opts[cur].clone()),
             )
             .child(gpui::svg().path("icons/chevron.svg").size(z(18.)).text_color(c(tok(idx::TEXT_DEFAULT))));
-        let dd = dropdown_with(app, id, field, opts.clone(), cur, z(140.).into(), false, move |a, i, cx| set_pick(a, id, pk, i, cx), cx);
+        let dd = dropdown_with(app, id, tr(label), field, opts.clone(), cur, z(140.).into(), false, move |a, i, cx| set_pick(a, id, pk, i, cx), cx);
         div()
             .h(z(48. + hair))
             .py(z(4.))

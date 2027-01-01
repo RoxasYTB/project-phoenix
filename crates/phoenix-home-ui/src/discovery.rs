@@ -7,8 +7,10 @@ pub const HEADER_H: f32 = 49.;
 pub const HERO_H: f32 = 348.;
 pub const CARD_MIN_W: f32 = 280.;
 pub const CARD_H: f32 = 322.;
-pub const GRID_GAP: f32 = 20.;
-pub const GRID_PAD_X: f32 = 24.;
+pub const GRID_GAP: f32 = 16.;
+pub const GRID_PAD_X: f32 = 20.;
+pub const SCROLLBAR_W: f32 = 8.;
+pub const GRID_GAP_Y: f32 = 14.;
 pub const BANNER_H: f32 = 146.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +38,7 @@ pub struct DiscoverableGuild {
 pub enum Category {
     Home,
     Id(u32),
+    Apps(u32),
     Hubs,
 }
 
@@ -56,9 +59,97 @@ pub fn category_text(c: Category) -> CategoryText {
         Category::Id(3) => ("discovery.cat.entertainment", "discovery.cat.entertainment", "discovery.cat_desc.entertainment", Some("discovery.cat_popular.entertainment")),
         Category::Id(5) => ("discovery.cat.science", "discovery.cat.science", "discovery.cat_desc.science", Some("discovery.cat_popular.science")),
         Category::Id(6) => ("discovery.cat.education", "discovery.cat.education", "discovery.cat_desc.education", Some("discovery.cat_popular.education")),
-        _ => ("discovery.cat.hubs", "discovery.cat.hubs", "discovery.cat_desc.hubs", None),
+        _ => ("discovery.cat.hubs", "discovery.hub.title", "discovery.cat_desc.hubs", None),
     };
     CategoryText { tab, title, desc, section }
+}
+
+pub fn is_hub(features: &[String]) -> bool {
+    features.iter().any(|f| f == "HUB")
+}
+
+pub const HUB_SPLASH: &str = "https://discord.com/assets/c47298d5d6eac3b2.svg";
+
+pub fn hub_card(id: u64, name: SharedString, description: String, icon: Option<SharedString>, splash: Option<String>, features: &[String]) -> DiscoverableGuild {
+    DiscoverableGuild {
+        id,
+        name,
+        description: description.into(),
+        icon,
+        banner: Some(splash.map_or_else(|| SharedString::new_static(HUB_SPLASH), |h| cdn(format!("discovery-splashes/{id}/{h}.jpg?size=600")))),
+        online: 0,
+        members: 0,
+        verified: features.iter().any(|f| f == "VERIFIED"),
+        partnered: features.iter().any(|f| f == "PARTNERED"),
+    }
+}
+
+pub fn popout_origin(button: gpui::Point<gpui::Pixels>, popout_w: gpui::Pixels, spacing: gpui::Pixels) -> gpui::Point<gpui::Pixels> {
+    gpui::point(button.x - popout_w - spacing, button.y)
+}
+
+pub fn parse_app_categories(v: &Value) -> Vec<(u32, SharedString)> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| Some((u32::try_from(c.get("id")?.as_u64()?).ok()?, c.get("name")?.as_str()?.to_owned().into())))
+        .collect()
+}
+
+pub fn app_category_desc(id: u32) -> Option<&'static str> {
+    match id {
+        4 => Some("discovery.apps_cat_desc.4"),
+        6 => Some("discovery.apps_cat_desc.6"),
+        8 => Some("discovery.apps_cat_desc.8"),
+        9 => Some("discovery.apps_cat_desc.9"),
+        10 => Some("discovery.apps_cat_desc.10"),
+        _ => None,
+    }
+}
+
+pub enum Fetch<T> {
+    Pending,
+    Done(T),
+    Failed,
+}
+
+pub struct Fetches<K, T>(std::collections::HashMap<K, Fetch<T>>);
+
+impl<K, T> Default for Fetches<K, T> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<K: std::hash::Hash + Eq, T> Fetches<K, T> {
+    pub fn begin(&mut self, key: K) -> bool {
+        let fresh = !self.0.contains_key(&key);
+        if fresh {
+            self.0.insert(key, Fetch::Pending);
+        }
+        fresh
+    }
+
+    pub fn finish(&mut self, key: K, value: Option<T>) {
+        self.0.insert(key, value.map_or(Fetch::Failed, Fetch::Done));
+    }
+
+    pub fn retry(&mut self, key: &K) {
+        if matches!(self.0.get(key), Some(Fetch::Failed)) {
+            self.0.remove(key);
+        }
+    }
+
+    pub fn pending(&self, key: &K) -> bool {
+        matches!(self.0.get(key), Some(Fetch::Pending))
+    }
+
+    pub fn get(&self, key: &K) -> Option<&T> {
+        match self.0.get(key) {
+            Some(Fetch::Done(v)) => Some(v),
+            _ => None,
+        }
+    }
 }
 
 pub const SEARCH_LIMIT: u32 = 12;
@@ -94,10 +185,12 @@ pub fn language_name(code: &str) -> SharedString {
     phoenix_i18n::languages::LANGUAGES.iter().find(|l| l.code == code).map_or_else(|| SharedString::from(code.to_owned()), |l| l.native.into())
 }
 
-pub const APP_SEARCH_PAGE_SIZE: u32 = 24;
+pub const APP_SEARCH_PAGE_SIZE: u32 = 48;
+pub const APP_MAX_PAGES: u32 = 4800 / APP_SEARCH_PAGE_SIZE;
 
-pub fn app_search_path(query: &str, page: u32, locale: &str) -> String {
-    format!("/application-directory-static/search?query={}&page={}&page_size={}&locale={}&source=0", encode(query), page, APP_SEARCH_PAGE_SIZE, encode(locale))
+pub fn app_search_path(query: &str, category: u32, page: u32, locale: &str) -> String {
+    let category = if category == 0 { String::new() } else { format!("&category_id={category}") };
+    format!("/application-directory-static/search?query={}&page={page}&page_size={APP_SEARCH_PAGE_SIZE}{category}&locale={}&source=0", encode(query), encode(locale))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -173,7 +266,7 @@ pub fn group_digits(n: u64) -> String {
 }
 
 pub fn columns(width: f32) -> usize {
-    (((width - 2. * GRID_PAD_X + GRID_GAP) / (CARD_MIN_W + GRID_GAP)).floor() as usize).max(1)
+    fit_columns(width - SCROLLBAR_W - 2. * GRID_PAD_X, CARD_MIN_W)
 }
 
 pub const STATIC_SPLASH_DARK: &str = "https://discord.com/assets/b00e3f0a7090b61f.svg";
@@ -301,14 +394,23 @@ pub fn hero_pixel_light(x: f32, y: f32, under: [f32; 3]) -> [u8; 3] {
     [px(0), px(1), px(2)]
 }
 
+pub const SEARCH_WIDE: f32 = 1024.;
+
 pub fn search_columns(width: f32) -> usize {
-    let inner = width - 8. - SEARCH_SIDEBAR_W - 32. - 16.;
-    (((inner + 16.) / (SEARCH_CARD_MIN_W + 16.)).floor() as usize).max(1)
+    let mut left = width - if width > SEARCH_WIDE { 450. } else { 0. } - 280.;
+    let mut columns = 1;
+    while left > 0. {
+        left -= 264.;
+        columns += 1;
+    }
+    columns
+}
+
+fn fit_columns(inner: f32, min: f32) -> usize {
+    (((inner + GRID_GAP) / (min + GRID_GAP)).floor() as usize).max(1)
 }
 
 pub const SEARCH_SIDEBAR_W: f32 = 178.;
-
-pub const SEARCH_CARD_MIN_W: f32 = 260.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DirectoryApp {
@@ -369,11 +471,45 @@ fn s_of(v: &Value) -> SharedString {
 pub struct AppSearchResults {
     pub apps: Vec<DirectoryApp>,
     pub num_pages: u32,
+    pub total: u64,
+    pub counts: Vec<(u32, u64)>,
 }
 
 pub fn parse_app_search(v: &Value) -> AppSearchResults {
     let apps = v["results"].as_array().map(|a| a.iter().filter(|r| r["type"].as_u64().unwrap_or(1) == 1).filter_map(|r| parse_app(&r["data"])).collect()).unwrap_or_default();
-    AppSearchResults { apps, num_pages: v["num_pages"].as_u64().unwrap_or(0) as u32 }
+    let counts = v["counts_by_category"].as_object().map(|o| o.iter().filter_map(|(k, n)| Some((k.parse().ok()?, n.as_u64()?))).collect()).unwrap_or_default();
+    let num_pages = v["num_pages"].as_u64().unwrap_or(0).min(u64::from(APP_MAX_PAGES)) as u32;
+    AppSearchResults { apps, num_pages, total: v["result_count"].as_u64().unwrap_or(0), counts }
+}
+
+pub fn search_filter_rows(featured: SharedString, categories: &[(u32, SharedString)], total: u64, counts: &[(u32, u64)]) -> Vec<(u32, SharedString, u64)> {
+    let count = |id: u32| counts.iter().find(|c| c.0 == id).map_or(0, |c| c.1);
+    std::iter::once((0, featured, total)).chain(categories.iter().filter(|c| c.0 != 0 && count(c.0) != 0).map(|(id, name)| (*id, name.clone(), count(*id)))).collect()
+}
+
+pub const APP_SEARCH_WIDE: f32 = 1336.;
+pub const APP_FILTER_W: f32 = 170.;
+const APP_SEARCH_CARD_MIN_W: f32 = 254.;
+
+pub const APP_PAD_X: f32 = 32.;
+pub const APP_CARD_INFO_H: f32 = 136.;
+pub const APP_CATEGORY_CARD_INFO_H: f32 = 134.;
+
+pub fn app_search_right(wide: bool) -> f32 {
+    if wide { APP_FILTER_W + APP_PAD_X } else { APP_PAD_X + SCROLLBAR_W }
+}
+
+pub fn app_search_columns(width: f32, wide: bool) -> usize {
+    fit_columns(width - APP_PAD_X - app_search_right(wide), APP_SEARCH_CARD_MIN_W)
+}
+
+pub fn app_category_columns(width: f32) -> usize {
+    fit_columns(width - SCROLLBAR_W - 2. * APP_PAD_X, APP_SEARCH_CARD_MIN_W)
+}
+
+pub fn app_banner_h(inner: f32, columns: usize) -> f32 {
+    let card = (inner - GRID_GAP * (columns as f32 - 1.)) / columns as f32;
+    ((card.floor() - 2.).max(0.) * 9. / 16.).floor()
 }
 
 pub fn app_columns(window_w: f32) -> usize {
@@ -390,6 +526,30 @@ pub fn app_columns(window_w: f32) -> usize {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_hub_card_uses_the_discovery_splash_or_the_hub_art() {
+        let g = hub_card(5, "H".into(), "d".into(), None, Some("sp".into()), &["HUB".into(), "VERIFIED".into()]);
+        assert_eq!(g.banner.as_deref(), Some("https://cdn.discordapp.com/discovery-splashes/5/sp.jpg?size=600"));
+        assert!(g.verified && !g.partnered);
+        assert_eq!(hub_card(5, "H".into(), String::new(), None, None, &[]).banner.as_deref(), Some(HUB_SPLASH));
+    }
+
+    #[test]
+    fn app_categories_follow_the_client() {
+        let v = serde_json::json!([{"id": 6, "name": "Games"}, {"name": "broken"}]);
+        assert_eq!(parse_app_categories(&v), [(6, SharedString::from("Games"))]);
+        assert_eq!(app_search_path("", 6, 1, "fr"), "/application-directory-static/search?query=&page=1&page_size=48&category_id=6&locale=fr&source=0");
+        assert!(app_category_desc(10).is_some() && app_category_desc(5).is_none());
+    }
+
+    #[test]
+    fn hubs_and_popout_follow_the_client() {
+        assert!(is_hub(&["COMMUNITY".into(), "HUB".into()]));
+        assert!(!is_hub(&["LINKED_TO_HUB".into()]));
+        assert_eq!(popout_origin(gpui::point(gpui::px(600.), gpui::px(120.)), gpui::px(300.), gpui::px(8.)), gpui::point(gpui::px(292.), gpui::px(120.)));
+        assert_eq!(category_text(Category::Hubs).title, "discovery.hub.title");
+    }
 
     #[test]
     fn parses_discoverable_guilds() {
@@ -451,12 +611,35 @@ mod tests {
         assert!(directory_path_allowed("/application-directory-static/search?query=x&page=1&page_size=24&locale=fr"));
         assert!(directory_path_allowed("/application-directory-static/applications/123/similar?locale=fr"));
         assert!(directory_path_allowed("/quests/@me/claimed"));
+        assert!(directory_path_allowed(&phoenix_backend::rest::discovery::boost_catalog_path(5)));
+        assert!(directory_path_allowed(&phoenix_backend::rest::discovery::boost_unlocked_path(5)));
+        assert!(!directory_path_allowed("/guilds/abc/powerups"));
+        assert!(!directory_path_allowed("/guilds/5/skus/6"));
+        assert!(!directory_path_allowed("/store/published-listings/skus/6"));
+        assert!(directory_path_allowed("/applications/123/store-layout"));
+        assert!(directory_path_allowed("/users/@me/guilds/integration-application-ids"));
+        assert!(directory_path_allowed("/application-directory-static/categories?locale=fr"));
+        assert!(directory_path_allowed(&app_search_path("", 6, 3, "fr")));
+        assert!(directory_path_allowed("/oauth2/applications/123/assets"));
+        assert!(!directory_path_allowed("/applications/abc/store-layout"));
+        assert!(!directory_path_allowed("/applications/123/store-layout/x"));
+        assert!(!directory_path_allowed("/users/7/guilds/integration-application-ids"));
+        assert!(!directory_path_allowed("/users/@me/guilds"));
+        assert!(directory_path_allowed("/users/@me/billing/subscriptions"));
+        assert!(!directory_path_allowed("/users/@me/billing/subscriptions/5"));
+        assert!(!directory_path_allowed("/users/@me/billing/payment-sources"));
         assert!(!directory_path_allowed("/application-directory-static/applications/abc"));
         assert!(!directory_path_allowed("/users/@me/settings-proto/1"));
         assert!(!directory_path_allowed("/guilds/1/members/@me"));
         assert!(directory_path_allowed("/users/7/sessions/abc123/activities/0/metadata"));
         assert!(!directory_path_allowed("/users/@me/sessions/abc/activities/0/metadata"));
-        assert_eq!(app_search_path("word game", 2, "fr"), "/application-directory-static/search?query=word%20game&page=2&page_size=24&locale=fr&source=0");
+        assert_eq!(app_search_path("word game", 0, 2, "fr"), "/application-directory-static/search?query=word%20game&page=2&page_size=48&locale=fr&source=0");
+        let v = serde_json::json!({"results": [], "num_pages": 500, "result_count": 7, "counts_by_category": {"6": 4, "9": 0}});
+        let r = parse_app_search(&v);
+        assert_eq!((r.num_pages, r.total), (APP_MAX_PAGES, 7));
+        let cats = [(6, SharedString::from("Games")), (9, "Social".into()), (10, "Utilities".into())];
+        let rows = search_filter_rows("All".into(), &cats, r.total, &r.counts);
+        assert_eq!(rows.iter().map(|r| (r.0, r.2)).collect::<Vec<_>>(), [(0, 7), (6, 4)]);
         assert_eq!(CATEGORIES.len(), 7);
         assert_eq!(category_text(Category::Id(1)).section, Some("discovery.cat_popular.gaming"));
         assert!(category_text(Category::Hubs).section.is_none());
@@ -518,6 +701,15 @@ mod tests {
         assert_eq!(columns(1111.), 3);
         assert_eq!(columns(760.), 2);
         assert_eq!(columns(300.), 1);
+        assert_eq!((columns(905.), columns(1225.)), (2, 4));
+    }
+
+    #[test]
+    fn search_and_app_grids_follow_the_client() {
+        assert_eq!((search_columns(905.), search_columns(1225.), search_columns(280.)), (4, 3, 1));
+        assert_eq!((app_category_columns(905.), app_search_columns(905., false), app_search_columns(1225., true)), (3, 3, 3));
+        assert_eq!(app_banner_h(833., 4) + APP_CARD_INFO_H, 245.);
+        assert_eq!(app_banner_h(833., 3) + APP_CATEGORY_CARD_INFO_H, 283.);
     }
 
     #[test]

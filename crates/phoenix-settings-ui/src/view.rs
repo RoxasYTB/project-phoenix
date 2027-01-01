@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, IntoElement, ParentElement, SharedString, Stateful, Styled, Window, div, prelude::*,
 };
@@ -10,7 +11,7 @@ use phoenix_ui_kit::tag::Tag as _;
 
 use crate::blocks::query;
 use crate::nested::{self, NestedHost};
-use crate::state::{NAV, Nested, Page, SettingsState};
+use crate::state::{NAV, Nested, Page, SettingsState, listed};
 
 pub trait SettingsViewHost: NestedHost {
     fn settings_page(&self, page: Page, cx: &mut Context<Self>) -> Div;
@@ -192,6 +193,7 @@ fn theme_key(t: AppTheme) -> &'static str {
 pub fn theme_card(t: AppTheme, selected: bool) -> Stateful<Div> {
     div()
         .id(eid(format!("theme-{}", t.label())))
+        .a11y_selected(gpui::Role::RadioButton, selected, || t.label())
         .relative()
         .size(z(48.))
         .flex_none()
@@ -352,6 +354,7 @@ fn subnav<H: SettingsViewHost>(rows: Vec<SharedString>, active: usize, cx: &mut 
         .child(div().flex_1().min_w_0().flex().flex_col().gap(z(row_gap)).children(rows.into_iter().enumerate().map(|(i, t)| {
             phoenix_ui_kit::bidi::align(div(), &t)
                 .id(("settings-subnav", i))
+                .a11y_button(|| t.clone())
                 .cursor_pointer()
                 .text_size(z(16.))
                 .line_height(z(20.))
@@ -436,10 +439,11 @@ fn footer<H: SettingsViewHost>(cx: &mut Context<H>) -> Div {
                             idx::TEXT_LINK,
                         ),
                     )
+                    .a11y_named(gpui::Role::Link, || phoenix_i18n::t!("settings.footer.copy_debug"))
                     .on_click(cx.listener(|a, _, window, cx| copy_debug_info(a, window, cx))),
                 )
                 .child(bullet())
-                .child(link("settings-open-logs", note(phoenix_i18n::t!("settings.footer.open_logs"), idx::TEXT_LINK)).on_click(|_, _, cx| open_log_dir::<H>(cx))),
+                .child(link("settings-open-logs", note(phoenix_i18n::t!("settings.footer.open_logs"), idx::TEXT_LINK)).a11y_named(gpui::Role::Link, || phoenix_i18n::t!("settings.footer.open_logs")).on_click(|_, _, cx| open_log_dir::<H>(cx))),
         )
         .child(
             div()
@@ -447,13 +451,14 @@ fn footer<H: SettingsViewHost>(cx: &mut Context<H>) -> Div {
                 .flex_wrap()
                 .items_center()
                 .gap(z(4.))
-                .child(link("settings-privacy", note(phoenix_i18n::t!("settings.footer.privacy"), idx::TEXT_LINK)).on_click(|_, _, cx| cx.open_url("https://discord.com/privacy")))
+                .child(link("settings-privacy", note(phoenix_i18n::t!("settings.footer.privacy"), idx::TEXT_LINK)).a11y_named(gpui::Role::Link, || phoenix_i18n::t!("settings.footer.privacy")).on_click(|_, _, cx| cx.open_url("https://discord.com/privacy")))
                 .child(bullet())
-                .child(link("settings-terms", note(phoenix_i18n::t!("settings.footer.terms"), idx::TEXT_LINK)).on_click(|_, _, cx| cx.open_url("https://discord.com/terms")))
+                .child(link("settings-terms", note(phoenix_i18n::t!("settings.footer.terms"), idx::TEXT_LINK)).a11y_named(gpui::Role::Link, || phoenix_i18n::t!("settings.footer.terms")).on_click(|_, _, cx| cx.open_url("https://discord.com/terms")))
                 .child(bullet())
                 .child(
                     note(phoenix_i18n::t!("settings.footer.more"), idx::TEXT_MUTED)
                         .id("settings-more")
+                        .a11y_button(|| phoenix_i18n::t!("header.more"))
                         .cursor_pointer()
                         .when(H::more_menu_open(), |d| d.text_color(c(tok(idx::TEXT_DEFAULT))))
                         .hover(|s| s.underline().text_color(c(tok(idx::TEXT_DEFAULT))))
@@ -500,7 +505,8 @@ fn subnav_keys(p: Page) -> &'static [&'static str] {
 }
 
 fn list_is_empty<H: SettingsViewHost>(q: &str) -> bool {
-    !NAV.iter().any(|(_, pages)| pages.iter().any(|p| H::page_matches(*p, q)))
+    let overlay = phoenix_desktop::overlay::available();
+    !NAV.iter().any(|(_, pages)| pages.iter().any(|p| listed(*p, overlay) && H::page_matches(*p, q)))
 }
 
 thread_local! {
@@ -556,6 +562,7 @@ pub fn go_to_page<H: SettingsViewHost>(a: &mut H, p: Page, cx: &mut Context<H>) 
         s.active_section = 0;
         s.scroll.set_offset(gpui::Point::default());
         s.game_picker_open = false;
+        s.activity = Default::default();
     }
     a.page_opened(p, cx);
     cx.notify();
@@ -568,6 +575,7 @@ fn nav<H: SettingsViewHost>(app: &H, inner: Option<f32>, cx: &mut Context<H>) ->
     }
     let profile = div()
         .id("nav-profiles")
+        .a11y_named(gpui::Role::Link, || phoenix_i18n::t!("a11y.profiles"))
         .p(z(phoenix_theme::space::xs()))
         .rounded(z(8.))
         .flex()
@@ -651,6 +659,7 @@ fn nav<H: SettingsViewHost>(app: &H, inner: Option<f32>, cx: &mut Context<H>) ->
             d.child(
                 div()
                     .id("settings-search-clear")
+                    .a11y_button(|| phoenix_i18n::t!("settings.search_clear"))
                     .size(z(30.))
                     .flex()
                     .items_center()
@@ -673,10 +682,11 @@ fn nav<H: SettingsViewHost>(app: &H, inner: Option<f32>, cx: &mut Context<H>) ->
         .child(search);
 
     let searching = !query.is_empty();
+    let overlay = phoenix_desktop::overlay::available();
     let mut list = div().flex().flex_col().gap(z(phoenix_theme::space::xs()));
     let sections: Vec<(&str, Vec<Page>)> = NAV
         .iter()
-        .map(|(t, pages)| (*t, pages.iter().copied().filter(|p| H::page_matches(*p, &query)).collect::<Vec<_>>()))
+        .map(|(t, pages)| (*t, pages.iter().copied().filter(|p| listed(*p, overlay) && H::page_matches(*p, &query)).collect::<Vec<_>>()))
         .filter(|(_, v)| !v.is_empty() || !searching)
         .collect();
     let last = sections.len().saturating_sub(1);
@@ -802,22 +812,23 @@ fn content_header<H: SettingsViewHost>(label: SharedString, nested: Option<Neste
                     .child(gpui::svg().path(phoenix_theme::icons::path("settings/arrow-left")).size(z(16.)).text_color(c(tok(idx::CONTROL_ICON_ONLY_ICON_DEFAULT)))),
             )
             .child(
-                div()
+                phoenix_ui_kit::a11y::named(div().id("settings-crumbs"), gpui::Role::Navigation, || phoenix_i18n::t!("a11y.breadcrumb"))
                     .flex()
                     .items_center()
                     .gap(z(8.))
                     .child(
                         div()
                             .id("settings-crumb-parent")
+                            .a11y_named(gpui::Role::Link, || label.clone())
                             .flex()
                             .items_center()
                             .gap(z(10.))
                             .cursor_pointer()
                             .on_click(cx.listener(|a, _, _, cx| nested::close(a, cx)))
-                            .child(crumb(label, false))
+                            .child(crumb(label.clone(), false))
                             .child(crumb("/".into(), false)),
                     )
-                    .child(crumb(n.title(), true)),
+                    .child(phoenix_ui_kit::a11y::static_text(div().id("settings-crumb-current"), || n.title()).child(crumb(n.title(), true))),
             ),
     };
     let hair = phoenix_ui_kit::viewport::hairline_css();
@@ -979,6 +990,13 @@ fn changelog_body(entries: &[phoenix_desktop::updater::ChangelogEntry]) -> Vec<A
     out
 }
 
+fn changelog_note(state: &phoenix_desktop::updater::Changelog) -> &'static str {
+    match state {
+        phoenix_desktop::updater::Changelog::Loaded(_) => "settings.changelog.empty",
+        _ => "settings.changelog.unavailable",
+    }
+}
+
 fn changelog_modal<H: SettingsViewHost>(cx: &mut Context<H>) -> AnyElement {
     let e = cx.entity();
     let close: phoenix_ui_kit::modal::Action = std::rc::Rc::new(move |_, cx| {
@@ -999,7 +1017,7 @@ fn changelog_modal<H: SettingsViewHost>(cx: &mut Context<H>) -> AnyElement {
                 .text_size(z(16.))
                 .line_height(z(20.))
                 .text_color(c(tok(idx::TEXT_DEFAULT)))
-                .child(phoenix_i18n::t!("settings.changelog.unavailable"))
+                .child(phoenix_i18n::t(changelog_note(&state), &[]))
                 .into_any_element(),
         ],
     };
@@ -1040,6 +1058,7 @@ fn changelog_modal<H: SettingsViewHost>(cx: &mut Context<H>) -> AnyElement {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(c(tok(idx::CONTROL_ICON_ONLY_BACKGROUND_HOVER))))
+                .a11y_button(|| phoenix_i18n::t!("common.close"))
                 .on_click(move |_, w, cx| close_btn(w, cx))
                 .child(gpui::svg().path(phoenix_theme::icons::path("close")).size(z(20.)).text_color(c(tok(idx::CONTROL_ICON_ONLY_ICON_DEFAULT)))),
         )
@@ -1055,6 +1074,7 @@ fn changelog_modal<H: SettingsViewHost>(cx: &mut Context<H>) -> AnyElement {
                 .child(
                     div()
                         .id("changelog-releases")
+                        .a11y_named(gpui::Role::Link, || phoenix_i18n::t!("a11y.releases"))
                         .cursor_pointer()
                         .text_size(z(14.))
                         .line_height(z(18.))
@@ -1099,6 +1119,19 @@ pub fn render<H: SettingsViewHost>(app: &H, window: &mut Window, cx: &mut Contex
                 if let Some(s) = a.settings_mut() {
                     s.search = Some(input);
                     s.search_sub = Some(sub);
+                }
+                cx.notify();
+            }
+        });
+    }
+    if s.page == Page::ActivityPrivacy && s.activity.search.is_none() {
+        cx.defer_in(window, |a, window, cx| {
+            if a.settings().is_some_and(|s| s.page == Page::ActivityPrivacy && s.activity.search.is_none()) {
+                let input = cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(phoenix_i18n::t!("sp.at.guilds_search")));
+                let sub = cx.observe(&input, |_, _, cx| cx.notify());
+                if let Some(s) = a.settings_mut() {
+                    s.activity.search = Some(input);
+                    s.activity.sub = Some(sub);
                 }
                 cx.notify();
             }
@@ -1183,7 +1216,7 @@ pub fn render<H: SettingsViewHost>(app: &H, window: &mut Window, cx: &mut Contex
                     .inset(z(inset.unwrap_or(0.)))
                     .flex()
                     .justify_center()
-                    .child(card.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())),
+                    .child(phoenix_ui_kit::focus_ring::trap_modal(card, phoenix_ui_kit::hover::key("user-settings")).on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())),
             ))
             .when(confirm, |d| d.child(logout_modal(cx)))
             .when(changelog, |d| d.child(changelog_modal(cx)))
@@ -1195,7 +1228,14 @@ pub fn render<H: SettingsViewHost>(app: &H, window: &mut Window, cx: &mut Contex
 
 #[cfg(test)]
 mod tests {
-    use super::{inner_radius, modal_inset};
+    use super::{changelog_note, inner_radius, modal_inset};
+
+    #[test]
+    fn an_empty_changelog_is_not_a_load_failure() {
+        use phoenix_desktop::updater::Changelog;
+        assert_eq!(changelog_note(&Changelog::Failed), "settings.changelog.unavailable");
+        assert_eq!(changelog_note(&Changelog::Loaded(Vec::new())), "settings.changelog.empty");
+    }
 
     #[test]
     fn settings_modal_follows_the_client_container_queries() {

@@ -25,13 +25,16 @@ pub fn fetch<H: AppHost>(app: &H, cx: &mut gpui::Context<H>) {
         return;
     }
     let fut = app.backend().subscriptions();
-    cx.spawn(async move |this, cx| {
-        if let Ok(Some(s)) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(Some(s)) = res {
             set(s);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *DATA.write() = None;
 }
 
 pub fn months_label(n: u32) -> gpui::SharedString {

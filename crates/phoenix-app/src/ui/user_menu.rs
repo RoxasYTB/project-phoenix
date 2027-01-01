@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{Context, Entity, Pixels, Point, SharedString, Window};
+use gpui::{Context, Entity, Pixels, Point, Window};
 
 use crate::{
     app::PhoenixApp,
@@ -30,6 +30,24 @@ impl UserMenuHost for PhoenixApp {
             || self.parity.call_users.values().any(|users| users.contains(&user))
     }
 
+    fn call_ring_state(&self, tile: bool, user: Id) -> Option<(Id, &[Id], &[Id])> {
+        let channel = if tile { self.vc.voice_channel } else { self.sel.channel }?;
+        if self.channels.get(&channel)?.guild.is_some() || !crate::ui::inbox::dm_recipients(self, channel).contains(&user) {
+            return None;
+        }
+        let in_call = self.parity.call_users.get(&channel).map(Vec::as_slice).unwrap_or_default();
+        let ringing = self.parity.call_ringing.get(&channel).map(Vec::as_slice).unwrap_or_default();
+        Some((channel, in_call, ringing))
+    }
+
+    fn send_call_ring(&mut self, channel: Id, user: Id, action: CallRing, cx: &mut Context<Self>) {
+        let write = match action {
+            CallRing::Ring => crate::actions::guard::GuardedWrite::ring_call_user(channel.0, user.0),
+            CallRing::Stop => crate::actions::guard::GuardedWrite::stop_ringing_user(channel.0, user.0),
+        };
+        self.blocked_write(write, cx);
+    }
+
     fn note_label(&self, user: Id) -> &'static str {
         crate::actions::user::note_label(self, user)
     }
@@ -54,21 +72,14 @@ impl UserMenuHost for PhoenixApp {
     fn app_command_items(&self, e: &Entity<Self>, user: Id, guild: Id, dismiss: context_menu::Dismiss, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let Some(ch) = self.sel.channel.filter(|c| self.channels.get(c).is_some_and(|c| c.guild == Some(guild))) else { return Vec::new() };
         crate::ui::chat::slash::ensure_loaded(self, cx);
-        crate::ui::chat::slash::user_commands(self, cx)
-            .into_iter()
-            .map(|c| {
-                let ee = e.clone();
-                let dismiss = dismiss.clone();
-                let icon = crate::ui::chat::slash::app_icon(&c, 20.);
-                let label: SharedString = c.name.clone().into();
-                let run: context_menu::Handler = Rc::new(move |_, w, cx| {
-                    let c = c.clone();
-                    dismiss(w, cx);
-                    ee.update(cx, |a, cx| crate::ui::chat::slash::run_message_command(a, c, ch, user, cx))
-                });
-                MenuItem::leading(label, icon, None, Some(run))
-            })
-            .collect()
+        let commands = crate::ui::chat::slash::user_commands(self, cx);
+        let e = e.clone();
+        let run: phoenix_chat_ui::app_menu::RunCommand = Rc::new(move |c, w, cx| {
+            let c = c.clone();
+            dismiss(w, cx);
+            e.update(cx, |a, cx| crate::ui::chat::slash::run_message_command(a, c, ch, user, cx))
+        });
+        crate::ui::chat::slash::app_menu_items(self, &commands, run, cx)
     }
 
     fn moderation_items(&self, user: Id, guild: Option<Id>, e: &Entity<Self>) -> Vec<MenuItem> {
@@ -134,5 +145,33 @@ impl PhoenixApp {
     pub(crate) fn relationship_action(&mut self, user: Id, action: RelAction, cx: &mut Context<Self>) {
         self.nav_request(NavRequest::Relationship { user, action }, cx, |_, _, _| {});
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{backend::Backend, mock::MockBackend};
+    use phoenix_backend::types::commands_state::ParityEvent;
+
+    #[gpui::test]
+    fn call_ringing_follows_the_call_events(cx: &mut gpui::TestAppContext) {
+        let backend = Arc::new(MockBackend::synchronous());
+        let ready = futures::executor::block_on(backend.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let window = cx.add_window(|w, cx| PhoenixApp::new(backend.clone(), w, cx));
+        window
+            .update(cx, |app, _, cx| {
+                app.apply_ready(ready, cx);
+                let dm = Id(950);
+                let call = |ringing: Vec<Id>| ParityEvent::Call { channel: dm, message: None, ringing, voice: None, region: None };
+                crate::commands::state::on_event(app, call(vec![Id(2)]), cx);
+                assert_eq!(app.parity.call_ringing.get(&dm), Some(&vec![Id(2)]));
+                crate::commands::state::on_event(app, call(Vec::new()), cx);
+                assert!(!app.parity.call_ringing.contains_key(&dm));
+            })
+            .unwrap();
     }
 }

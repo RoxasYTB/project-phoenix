@@ -1,7 +1,7 @@
 use gpui::{AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
 use phoenix_backend::{
-    backend::{AccountStatus, SuspendedHub, Violation},
+    backend::{AccountStatus, AgeMethods, SuspendedHub, Violation},
     types::auth::{MfaMethod, MfaOptions, MfaSlide},
 };
 
@@ -26,6 +26,9 @@ pub struct MfaFlow {
     pub slide: MfaSlide,
     pub error: Option<SharedString>,
     pub submitting: bool,
+    pub key_failed: bool,
+    pub key_unsupported: bool,
+    pub pin_left: Option<u8>,
     pub sms_phone: Option<SharedString>,
     pub sms_sending: bool,
     pub backup_wait: u8,
@@ -45,13 +48,16 @@ impl MfaFlow {
     }
 
     pub fn enter(&mut self, slide: MfaSlide) {
+        self.pending_input = slide.has_input() || self.slide == MfaSlide::KeyPin;
         self.slide = slide;
         self.error = None;
         self.submitting = false;
+        self.key_failed = false;
+        self.key_unsupported = false;
+        self.pin_left = None;
         self.sms_phone = None;
         self.sms_sending = false;
         self.backup_wait = if slide == MfaSlide::Backup { BACKUP_WAIT } else { 0 };
-        self.pending_input = slide.has_input();
         self.generation += 1;
     }
 }
@@ -109,6 +115,7 @@ pub struct LoginUi {
     pub qr_backoff_ms: u64,
     pub qr_retry_gen: u64,
     pub reveal_password: bool,
+    pub passkey_note: bool,
     pub adding: bool,
     pub clear_fields: bool,
     pub logged_out: bool,
@@ -129,6 +136,8 @@ pub const APPEALS_LINK: &str = "https://support.discord.com/hc/requests/new?tick
 pub const TOS_LINK: &str = "https://discord.com/terms";
 pub const GUIDELINES_LINK: &str = "https://discord.com/guidelines";
 pub const AGE_VERIFICATION_LINK: &str = "https://support.discord.com/hc/requests/new?ticket_form_id=360000029731";
+pub const AGE_LEARN_LINK: &str = "https://support.discord.com/hc/articles/30326565624343";
+pub const TEEN_CONTENT_LINK: &str = "https://support.discord.com/hc/articles/42178056096663";
 pub const DSA_LINK: &str = "https://support.discord.com/hc/articles/17861767909527";
 pub const SOMETHING_ELSE: u8 = 3;
 pub const NOTE_MAX: usize = 1024;
@@ -159,6 +168,61 @@ pub struct SuspendedView {
     pub appeal: Option<Appeal>,
     pub generation: u64,
     pub signed_in: bool,
+    pub age: AgeFlow,
+    pub age_modal: Option<AgeModal>,
+    pub age_modal_run: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgeStatus {
+    Loading,
+    Error(String),
+    Verified,
+    OtherViolations,
+    Underage,
+    ManualReview(ManualMethods),
+    ReviewFailed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgeStep {
+    Loading,
+    Methods,
+    LoadFailed,
+    Fallback,
+    Waiting { manual: bool },
+    ReviewPending,
+    ReviewTeen { range: String, passed: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgeModal {
+    pub step: AgeStep,
+    pub list: AgeMethods,
+    pub busy: Option<usize>,
+    pub error: Option<SharedString>,
+}
+
+impl AgeModal {
+    pub fn new(step: AgeStep) -> Self {
+        Self { step, list: AgeMethods::default(), busy: None, error: None }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManualMethods {
+    Loading,
+    Available,
+    Missing,
+}
+
+#[derive(Default)]
+pub struct AgeFlow {
+    pub status: Option<AgeStatus>,
+    pub attempts: u8,
+    pub requested_at: i64,
+    pub run: u64,
+    pub asking: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,6 +288,10 @@ pub fn age_verify(ui: &LoginUi, v: &Violation) -> bool {
     v.coppa && matches!(&ui.suspended.hub, HubState::Ready(h) if h.age_verify)
 }
 
+pub fn age_verify_global(ui: &LoginUi, v: &Violation) -> bool {
+    v.coppa && !ui.suspended.signed_in && matches!(&ui.suspended.hub, HubState::Ready(h) if h.age_verify_global)
+}
+
 pub fn underage_decided(ui: &LoginUi, v: &Violation) -> bool {
     v.coppa && matches!(&ui.suspended.hub, HubState::Ready(h) if h.underage_decided)
 }
@@ -285,6 +353,10 @@ mod tests {
         assert_eq!(MfaSlide::Totp.payload("123456"), Some((MfaMethod::Totp, "123456".into())));
         assert_eq!(MfaSlide::Backup.payload("abcd1234"), None);
         assert_eq!(MfaSlide::Webauthn.payload("x"), None);
+        assert_eq!(MfaSlide::KeyPin.payload("1234"), None);
+        assert!(MfaSlide::KeyPin.can_submit("1234"));
+        assert!(!MfaSlide::KeyPin.can_submit("123"));
+        assert!(!MfaSlide::KeyPin.can_submit(&"1".repeat(64)));
         assert_eq!(clamp_code("123 456", 6).as_deref(), Some("123 45"));
         assert_eq!(clamp_code("123456", 6), None);
         assert_eq!(clamp_code("abcd-1234-x", 11), None);

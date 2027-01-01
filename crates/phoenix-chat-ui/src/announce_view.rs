@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, ClipboardItem, Context, Entity, FontWeight, IntoElement,
-    ParentElement, Pixels, Point, SharedString, Styled, Window, div, img, prelude::*,
+    Animation, AnimationExt, AnyElement, Bounds, ClipboardItem, Context, Entity, FontWeight, IntoElement,
+    ParentElement, Pixels, SharedString, Styled, Window, div, img, prelude::*,
 };
 use gpui_component::{
     Sizable as _,
@@ -39,10 +39,8 @@ pub trait AnnounceHost:
     fn create_thread_from(&mut self, channel: Id, message: Id, name: &str, cx: &mut Context<Self>);
     fn crosspost(&mut self, channel: Id, message: Id, cx: &mut Context<Self>);
     fn announce_flags(channel: Id) -> (bool, bool);
-    fn send_menu_open() -> bool;
     fn any_menu_open() -> bool;
-    fn open_send_menu(channel: Id, can_thread: bool, pos: Point<Pixels>, window: &mut Window);
-    fn close_menu();
+    fn open_send_menu(channel: Id, can_thread: bool, trigger: Bounds<Pixels>, window: &mut Window);
 }
 
 thread_local! {
@@ -51,7 +49,7 @@ thread_local! {
     static ACTIVE: RefCell<std::collections::HashSet<Id>> = RefCell::new(std::collections::HashSet::new());
     static HERO_HOVER: Cell<bool> = const { Cell::new(false) };
     static ORIGINAL: RefCell<Option<String>> = const { RefCell::new(None) };
-    static SEND_BOX: Cell<Option<gpui::Bounds<gpui::Pixels>>> = const { Cell::new(None) };
+    static SEND_BOX: Cell<Option<Bounds<Pixels>>> = const { Cell::new(None) };
 }
 
 fn ensure<H: AnnounceHost>(app: &H, cx: &mut Context<H>) {
@@ -295,6 +293,7 @@ fn hero_slot<H: AnnounceHost>(app: &H, channel: Id, cx: &mut Context<H>) -> AnyE
                     div().absolute().top(z(8.)).right(z(8.)).child(
                         div()
                             .id("announce-hero-remove")
+                            .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("announce.hero_remove")))
                             .size(z(24.))
                             .rounded(z(4.))
                             .flex()
@@ -321,6 +320,7 @@ fn hero_slot<H: AnnounceHost>(app: &H, channel: Id, cx: &mut Context<H>) -> AnyE
     }
     div()
         .id("announce-hero-add")
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("announce.hero_upload")))
         .group("announce-hero-add")
         .flex_none()
         .size(z(HERO))
@@ -359,6 +359,7 @@ fn send_button<H: AnnounceHost>(
     let label = phoenix_i18n::t!("announce.send");
     let button = div()
         .id("announce-send")
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || label.clone()))
         .group("announce-send")
         .h(z(32.))
         .px(z(8.))
@@ -440,20 +441,11 @@ fn send_button<H: AnnounceHost>(
                 .size_full(),
         )
         .on_hover(move |on, w, _| {
-            let mine = H::send_menu_open();
-            if *on && !H::any_menu_open() {
-                let b = SEND_BOX.with(Cell::get);
-                let pos = b.map_or(w.mouse_position(), |b| {
-                    gpui::point(b.origin.x + b.size.width, b.origin.y - z(8.))
-                });
-                H::open_send_menu(channel, can_thread, pos, w);
-            } else if !*on && mine {
-                let b = SEND_BOX.with(Cell::get);
-                let over_menu = b.is_some_and(|b| w.mouse_position().y < b.origin.y);
-                if !over_menu {
-                    H::close_menu();
-                    w.refresh();
-                }
+            if *on
+                && !H::any_menu_open()
+                && let Some(trigger) = SEND_BOX.with(Cell::get)
+            {
+                H::open_send_menu(channel, can_thread, trigger, w);
             }
         })
         .into_any_element()
@@ -497,6 +489,7 @@ pub fn render<H: AnnounceHost>(
                 .text_color(c(tok(idx::TEXT_STRONG)))
                 .child(
                     gpui_component::input::Input::new(&title_box)
+                        .aria_label(phoenix_i18n::t!("announce.title_placeholder"))
                         .appearance(false)
                         .bordered(false)
                         .text_size(z(20.))
@@ -528,6 +521,7 @@ pub fn render<H: AnnounceHost>(
         .child(
             div().mx(z(-4.)).child(
                 gpui_component::input::Textarea::new(app.composer())
+                    .aria_label(app.composer_placeholder())
                     .token(crate::rich_input::render_token)
                     .on_paste({
                         let this = cx.entity().downgrade();
@@ -574,6 +568,7 @@ pub fn render<H: AnnounceHost>(
     );
     let attach = div()
         .id("announce-attach")
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("attach.upload")))
         .p(z(6.))
         .rounded(z(8.))
         .flex()

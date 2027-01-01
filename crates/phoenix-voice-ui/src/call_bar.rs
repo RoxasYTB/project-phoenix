@@ -1,4 +1,5 @@
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*};
+use phoenix_ui_kit::a11y::A11yExt as _;
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*};
 use phoenix_host::AppHost;
 use phoenix_model::Id;
 use phoenix_theme::{generated::idx, z};
@@ -9,24 +10,69 @@ use phoenix_ui_kit::tooltip::Tipped as _;
 use crate::call::Collapse;
 use crate::call_controls::*;
 
+pub fn camera_button<H: AppHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
+    let video = app.call_self_video();
+    let look = if video { Look::Green } else { Look::Dark };
+    let color = t(if video { idx::GREEN_300 } else { idx::WHITE });
+    center_button_full(
+        "call-camera",
+        anim(
+            "call-camera",
+            phoenix_theme::icons::lottie_icons::Lottie::Camera,
+            video,
+            color,
+            glyph(if video { "icons/voice/camera.svg" } else { CAMERA_OFF }, 20., color),
+        ),
+        look,
+        true,
+        Some(std::rc::Rc::new(|a: &mut H, pos: gpui::Point<gpui::Pixels>, cx: &mut Context<H>| a.toggle_call_camera_menu(pos, cx))),
+        Some(phoenix_i18n::t!("call.camera_options")),
+        app.call_camera_menu_open(),
+        if video { phoenix_i18n::t!("voice.camera_off") } else { phoenix_i18n::t!("voice.camera_on") },
+        |a: &mut H, cx| {
+            let on = !a.call_self_video();
+            a.set_call_camera(on, cx);
+        },
+        cx,
+    )
+    .into_any_element()
+}
+
+pub fn screen_button<H: AppHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
+    let live = app.call_stream_live();
+    let look = if live { Look::Green } else { Look::Dark };
+    let color = t(if live { idx::GREEN_300 } else { idx::WHITE });
+    div()
+        .relative()
+        .child(center_button_full(
+            "call-screen",
+            anim("call-screen", phoenix_theme::icons::lottie_icons::Lottie::Stream, live, color, glyph("icons/voice/screen.svg", 20., color)),
+            look,
+            live,
+            Some(std::rc::Rc::new(|a: &mut H, _: gpui::Point<gpui::Pixels>, cx: &mut Context<H>| a.toggle_call_tray(false, cx))),
+            Some(phoenix_i18n::t!("call.screen_options")),
+            app.call_tray_open(false),
+            crate::go_live::label(app),
+            |a: &mut H, cx| a.toggle_go_live(cx),
+            cx,
+        ))
+        .child(app.call_tray_probe(false))
+        .into_any_element()
+}
+
 pub fn bottom_controls<H: AppHost>(app: &H, level: Collapse, fullscreen: bool, selected: Option<(Id, bool)>, cx: &mut Context<H>) -> impl IntoElement + use<H> {
     let white = t(idx::WHITE);
     let tray = t(idx::WHITE);
     let muted = app.call_mic_muted();
-    let video = app.call_self_video();
     let (mic_i, mic_look) = if muted { (Icon::MicOff, Look::Red) } else { (Icon::Mic, Look::Dark) };
     let icon_color = |l: Look| match l {
         Look::Red => t(idx::RED_400),
         Look::Green => t(idx::GREEN_300),
         Look::Dark => white,
     };
-    let live = app.call_stream_live();
-    let streams_open = app.call_tray_open(false);
     let more_open = app.call_tray_open(true);
     let (hangup_disconnects, hangup_icon, hangup_label) = (app.call_hangup_disconnects(), app.call_hangup_icon(), app.call_hangup_label());
     let hangup_fg = t(idx::CONTROL_CRITICAL_PRIMARY_TEXT_DEFAULT);
-    let screen_look = if live { Look::Green } else { Look::Dark };
-    let cam_look = if video { Look::Green } else { Look::Dark };
     div()
         .h(z(49.))
         .mt(z(19.))
@@ -66,47 +112,11 @@ pub fn bottom_controls<H: AppHost>(app: &H, level: Collapse, fullscreen: bool, s
                             |a: &mut H, cx| a.toggle_call_mic(cx),
                             cx,
                         ))
-                        .child(center_button_full(
-                            "call-camera",
-                            anim(
-                                "call-camera",
-                                phoenix_theme::icons::lottie_icons::Lottie::Camera,
-                                video,
-                                icon_color(cam_look),
-                                glyph(if video { "icons/voice/camera.svg" } else { CAMERA_OFF }, 20., icon_color(cam_look)),
-                            ),
-                            cam_look,
-                            true,
-                            Some(std::rc::Rc::new(|a: &mut H, pos: gpui::Point<gpui::Pixels>, cx: &mut Context<H>| a.toggle_call_camera_menu(pos, cx))),
-                            Some(phoenix_i18n::t!("call.camera_options")),
-                            app.call_camera_menu_open(),
-                            if video { phoenix_i18n::t!("voice.camera_off") } else { phoenix_i18n::t!("voice.camera_on") },
-                            |a: &mut H, cx| {
-                                let on = !a.call_self_video();
-                                a.set_call_camera(on, cx);
-                            },
-                            cx,
-                        )),
+                        .child(camera_button(app, cx)),
                 )
                 .when(level < Collapse::Minimal, |d| d.child(
                     section()
-                        .child(
-                            div()
-                                .relative()
-                                .child(center_button_full(
-                                    "call-screen",
-                                    anim("call-screen", phoenix_theme::icons::lottie_icons::Lottie::Stream, live, icon_color(screen_look), glyph("icons/voice/screen.svg", 20., icon_color(screen_look))),
-                                    screen_look,
-                                    live,
-                                    Some(std::rc::Rc::new(|a: &mut H, _: gpui::Point<gpui::Pixels>, cx: &mut Context<H>| a.toggle_call_tray(false, cx))),
-                                    Some(phoenix_i18n::t!("call.screen_options")),
-                                    streams_open,
-                                    crate::go_live::label(app),
-                                    |a: &mut H, cx| a.toggle_go_live(cx),
-                                    cx,
-                                ))
-                                .child(app.call_tray_probe(false)),
-                        )
+                        .child(screen_button(app, cx))
                         .child(center_button(
                             "call-activity",
                             anim("call-activity", phoenix_theme::icons::lottie_icons::Lottie::Activities, false, white, glyph("icons/voice/activity.svg", 20., white)),
@@ -160,6 +170,7 @@ pub fn bottom_controls<H: AppHost>(app: &H, level: Collapse, fullscreen: bool, s
                         } else {
                             glyph(hangup_icon, 20., hangup_fg).into_any_element()
                         })
+                        .a11y_button(|| phoenix_i18n::t!("voice.disconnect"))
                         .on_click(cx.listener(|a: &mut H, _, _, cx| a.run_call_hangup(cx))),
                 ),
         )

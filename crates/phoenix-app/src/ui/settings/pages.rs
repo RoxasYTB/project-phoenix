@@ -21,6 +21,10 @@ impl PagesHost for PhoenixApp {
         super::authorized_apps::render(self, cx)
     }
 
+    fn guild_order(&self) -> Vec<phoenix_model::Id> {
+        crate::ui::inbox::folder_sync(self).into_iter().flat_map(|f| f.guilds).collect()
+    }
+
     fn open_update(window: &mut Window) {
         crate::actions::open_modal(crate::ui::modals::Modal::Update, Some(window));
     }

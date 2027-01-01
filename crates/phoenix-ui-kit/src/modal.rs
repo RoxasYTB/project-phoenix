@@ -45,6 +45,7 @@ pub fn frame_named(id: &'static str, label: Option<SharedString>, on_cancel: Act
                         .when_some(label.filter(|_| crate::a11y::on()), |d, l| d.aria_label(l))
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                    crate::hover::key(("modal-layer", id)),
                 )
                 .child(card),
             )),
@@ -68,6 +69,7 @@ pub fn confirm_labeled(m: Confirm, cancel_label: SharedString, on_close: Action)
     let title = m.title.clone();
     let rest: Vec<AnyElement> = body.collect();
     let has_body = !rest.is_empty();
+    let depth = crate::focus_ring::depth();
     let card = div()
         .relative()
         .w(z(if has_body { 480. } else { 400. }))
@@ -129,8 +131,7 @@ pub fn confirm_labeled(m: Confirm, cancel_label: SharedString, on_close: Action)
         })
         .child(
             crate::focus_ring::ring(
-                div()
-                    .id("modal-close")
+                crate::a11y::named(div().id("modal-close"), gpui::Role::Button, || phoenix_i18n::t!("common.close"))
                     .absolute()
                     .top(z(8.))
                     .right(z(8.))
@@ -143,7 +144,7 @@ pub fn confirm_labeled(m: Confirm, cancel_label: SharedString, on_close: Action)
                     .hover(|s| s.bg(c(tok(idx::CONTROL_ICON_ONLY_BACKGROUND_HOVER))))
                     .on_click(move |_, w, cx| on_close(w, cx))
                     .child(gpui::svg().path(phoenix_theme::icons::path("close")).size(z(20.)).text_color(c(tok(idx::CONTROL_ICON_ONLY_ICON_DEFAULT)))),
-                crate::hover::key("modal-close"),
+                crate::hover::key(("modal-close", depth)),
                 8.,
             ),
         )
@@ -160,7 +161,7 @@ pub fn confirm_labeled(m: Confirm, cancel_label: SharedString, on_close: Action)
                             .relative()
                             .flex_1()
                             .on_click(move |_, w, cx| cancel2(w, cx)),
-                        crate::hover::key("modal-cancel"),
+                        crate::hover::key(("modal-cancel", depth)),
                         8.,
                     ),
                 )
@@ -170,7 +171,7 @@ pub fn confirm_labeled(m: Confirm, cancel_label: SharedString, on_close: Action)
                             .relative()
                             .flex_1()
                             .on_click(move |_, w, cx| ok(w, cx)),
-                        crate::hover::key("modal-confirm"),
+                        crate::hover::key(("modal-confirm", depth)),
                         8.,
                     ),
                 ),

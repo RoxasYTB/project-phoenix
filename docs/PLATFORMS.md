@@ -10,11 +10,11 @@ Status as of 2026-11-30. Legend: ✅ works, 🟡 partial or untested, ❌ missin
 |---|---|---|---|
 | Window frame and title bar | ✅ client decorations on Wayland, server decorations elsewhere | ✅ client-drawn, like the official client | `ui/title_bar.rs`: minimize, maximize and close are drawn by Phoenix and mapped to `WindowControlArea::{Min,Max,Close}` so Windows handles hit testing, Snap Layouts and the system menu. The drag region covers the bar outside the buttons. The maximize glyph does not switch to the "restore" glyph when maximized yet. |
 | Close button behaviour | ✅ saves the chat position, honours "minimize to tray" | 🟡 | On Windows the close button goes through the OS (`WM_CLOSE`) and ends in `on_window_should_close`; "minimize to tray" has no effect because there is no tray (below). |
-| UI font (gg sans) | ✅ | ✅ | gg sans is extracted at runtime from the local Discord install or cache, same code path on every OS. |
+| UI font (gg sans) | ✅ | ✅ | gg sans is extracted at runtime from the local Discord install or cache, same code path on every OS. Icons do not need an install: without one, Phoenix downloads the public web client files (`discord.com/app`, `web.*.js` and the icon chunks, no token and no cookie) into `cache_dir()/web-client/` and extracts them from there. |
 | Font fallback | ✅ fontconfig (`fc-match`) | ✅ DirectWrite native fallback | `fonts/fallback.rs`: `fc-match` is never called on Windows. The CSS stack `gg sans, Noto Sans, Helvetica Neue, Helvetica, Arial` ends in Arial on a stock Windows install, like the official client. Script fonts per locale include Yu Gothic, Malgun Gothic, Microsoft YaHei/JhengHei, Leelawadee UI, Nirmala UI and Segoe UI. |
 | Code block font | ✅ | ✅ (fixed 2026-11-30) | Without fontconfig the code font used to fall back to "DejaVu Sans Mono", which Windows does not ship. It now falls back to Consolas, the first font of Discord's code stack present on Windows. |
 | Config, cache and data paths | ✅ XDG | ✅ (fixed 2026-11-30) | Config: `%APPDATA%\discord-phoenix`. Cache: `%LOCALAPPDATA%\discord-phoenix`. Before the fix, config landed in `%USERPROFILE%\.config\discord-phoenix` when `HOME` was set (Git Bash, MSYS) and nowhere at all otherwise, because the home directory only came from `HOME`. `USERPROFILE` is now the home fallback. |
-| Local Discord install (build number, splash, sounds, icons) | ✅ | ✅ (fixed 2026-11-30) | Splash and resources scan `%LOCALAPPDATA%\Discord*\app-*\resources`. Icons and fonts scan `%APPDATA%\discord*\Cache\Cache_Data`. The build-info probe now also looks at `%LOCALAPPDATA%\Discord` (its `app-x.y.z` folders) and `%APPDATA%\discord`, so the client build number matches the installed client. |
+| Local Discord install (build number, splash, sounds, icons) | ✅ | ✅ (fixed 2026-11-30) | Splash and resources scan `%LOCALAPPDATA%\Discord*\app-*\resources`. Icons and fonts scan `%APPDATA%\discord*\Cache\Cache_Data`; without it, icons come from the downloaded web client files. The build-info probe now also looks at `%LOCALAPPDATA%\Discord` (its `app-x.y.z` folders) and `%APPDATA%\discord`, so the client build number matches the installed client. |
 | Token storage | ✅ Secret Service | 🟡 Windows Credential Manager | `keyring` with `windows-native`. Untested by the main developers. |
 | Notifications | ✅ D-Bus, actions, click to open, close by tag | 🟡 | `notify-rust` (WinRT toast) with title and body only. No click action, no "clear when read": both need a registered AppUserModelID (Start menu shortcut) and the `windows` crate `ToastNotification` API with an `Activated` handler, which cannot be tested without a Windows machine. |
 | System tray and taskbar badge | ✅ StatusNotifierItem, Unity launcher count | ❌ | `tray.rs` is D-Bus only and is skipped on other platforms. Needs a `Shell_NotifyIcon` backend, and `ITaskbarList3::SetOverlayIcon` for the unread badge (the count to show is already computed by `tray::unread_icon` and the launcher count). The tray icons should come from `%LOCALAPPDATA%\Discord\app-*\modules\discord_desktop_core-*\discord_desktop_core\app\images\systemtray`. |
@@ -23,7 +23,8 @@ Status as of 2026-11-30. Legend: ✅ works, 🟡 partial or untested, ❌ missin
 | Voice audio | ✅ cpal (PipeWire/ALSA) | 🟡 cpal (WASAPI) | Same code. Device names and default device switching are untested. |
 | Camera | ✅ V4L2 / PipeWire | 🟡 | `phoenix-voice/src/media/camera.rs` has a Windows path; untested. |
 | Screen share (Go Live) | ✅ XDG portal ScreenCast | 🟡 `xcap` | Window and screen pickers in `ui/modals/go_live.rs`, cursor capture fixed in PR #19. |
-| Local clips, game overlay | n/a | 🟡 | Windows only (PR #39). |
+| Local clips | n/a | 🟡 | Windows only (PR #39). |
+| Game overlay | 🟡 X11 only | 🟡 | Unavailable on native Wayland. On Linux the window cannot be dragged, and Ctrl+Shift+O is global only with the XDG portal `GlobalShortcuts`. |
 | Streamer mode auto-detect (OBS) | ✅ `/proc` scan | ❌ | `streamer.rs` skips the scan off Linux. |
 | Deep links (`discord://`) | ✅ `.desktop` + `xdg-mime` | 🟡 | Registered under `HKCU\Software\Classes\discord` with `reg add`. This overrides the official client's handler, like on Linux. |
 | Single instance | ✅ Unix socket | 🟡 loopback TCP port file | `deeplink/ipc.rs`. |
@@ -33,7 +34,7 @@ Status as of 2026-11-30. Legend: ✅ works, 🟡 partial or untested, ❌ missin
 | Memory trim, mmap of assets | ✅ glibc | n/a | Linux-only optimisations, no-ops elsewhere. |
 | Automation MCP (`phoenix-mcp`) | ✅ Unix socket | ❌ | `automation.rs` is compiled out off Unix. Agents and the parity tooling need Linux. |
 | Hardware acceleration probe | ✅ Vulkan ICD / EGL scan | n/a | GPUI uses DirectX 11 on Windows. |
-| Super properties (`os`, `os_version`) | ✅ | 🟡 | `phoenix-api/src/props.rs` reads `/proc/sys/kernel/osrelease`; on Windows the OS version is empty. |
+| Super properties (`os`, `os_version`) | ✅ | 🟡 | `phoenix-api/src/props.rs` presents the host system (User-Agent, `sec-ch-ua-platform`, super properties). Values come from the official packages and bundle (`parity/network.md`); never compared with an official Windows or macOS client on the wire. |
 
 ## Known Windows problems already fixed
 

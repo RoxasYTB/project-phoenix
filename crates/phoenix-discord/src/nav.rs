@@ -19,6 +19,7 @@ use phoenix_backend::types::home::ChannelExtra;
 use phoenix_backend::types::home::GuildFolder;
 use phoenix_backend::types::home::InviteKind;
 use phoenix_backend::types::home::InvitePreview;
+use phoenix_backend::types::home::InviteSettings;
 use phoenix_backend::types::home::NavEvent;
 use phoenix_backend::types::home::NavReply;
 use phoenix_backend::types::home::NavRequest;
@@ -487,7 +488,7 @@ pub fn on_gateway(cache: &Cache, ev: &GatewayEvent) -> Vec<AppEvent> {
             out.push(AppEvent::Nav(NavEvent::Activity { user: id(p.user.id), activity: convert::activity(&p.activities) }));
         }
         GatewayEvent::ReadySupplemental(r) => {
-            out.push(AppEvent::PresenceReset);
+            out.push(AppEvent::PresenceReset(cache.current_user().map_or(Id(0), |u| id(u.id))));
             let friends = r.merged_presences.as_ref().and_then(|m| m.get("friends")).and_then(Value::as_array);
             for f in friends.into_iter().flatten() {
                 let Some(u) = f.get("user_id").and_then(snowflake) else { continue };
@@ -508,6 +509,16 @@ pub fn on_gateway(cache: &Cache, ev: &GatewayEvent) -> Vec<AppEvent> {
 fn api_err(e: phoenix_api::Error) -> BackendError {
     let s = e.to_string();
     BackendError(if e.captcha().is_some() { phoenix_i18n::t!("login.captcha_failed").to_string() } else { s })
+}
+
+async fn submit_join(rest: &RestClient, method: Method, path: String, body: Value) -> Result<(), BackendError> {
+    if let Err(e) = rest.request_json(method, &path, Some(body)).await {
+        if let phoenix_api::Error::Api { body, .. } = &e {
+            tracing::warn!(path, error = %e, fields = ?body.errors, "join request refused");
+        }
+        return Err(api_err(e));
+    }
+    Ok(())
 }
 
 fn template_refused(e: &phoenix_api::Error) -> bool {
@@ -581,6 +592,9 @@ fn invite_preview(v: &Value) -> InvitePreview {
             .unwrap_or_default(),
         profile: v.get("profile").filter(|p| p.is_object()).map(phoenix_backend::types::guide::parse_profile),
         splash,
+        nsfw_level: g.and_then(|g| g.get("nsfw_level")).and_then(Value::as_u64).unwrap_or(0) as u8,
+        nickname_changeable: v.get("is_nickname_changeable").and_then(Value::as_bool).unwrap_or(false),
+        guest: v.get("flags").and_then(Value::as_u64).is_some_and(|f| f & 1 != 0),
         inviter_id: inviter_id.map(Id),
         inviter_username: s(u.and_then(|u| u.get("username"))).map(Into::into),
         inviter_avatar,
@@ -592,7 +606,37 @@ fn invite_preview(v: &Value) -> InvitePreview {
         event_creator: ev.and_then(|e| e.get("creator")).filter(|c| c.is_object()).map(invite_user),
         target_type: v.get("target_type").and_then(Value::as_u64).map(|t| t as u8),
         target_user: v.get("target_user").filter(|u| u.is_object()).map(invite_user),
+        target_application: v.get("target_application").filter(|a| a.is_object()).map(invite_app),
+        roles: invite_roles(v),
     }
+}
+
+fn invite_app(a: &Value) -> phoenix_backend::types::home::InviteApp {
+    let s = |k: &str| a.get(k).and_then(Value::as_str).filter(|x| !x.is_empty());
+    let id = a.get("id").and_then(snowflake);
+    let asset = |k: &str, size: u32| id.zip(s(k)).map(|(id, h)| format!("{}/app-icons/{id}/{h}.png?size={size}", api::CDN_BASE));
+    phoenix_backend::types::home::InviteApp {
+        name: s("name").unwrap_or_default().to_owned().into(),
+        icon: asset("icon", 256).map(|u| ImageRef::Url(u.into())),
+        cover: asset("cover_image", 1024).map(Into::into),
+    }
+}
+
+fn invite_roles(v: &Value) -> Vec<phoenix_backend::types::home::InviteRole> {
+    let mut roles: Vec<(i64, u64, phoenix_backend::types::home::InviteRole)> = v
+        .get("roles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let name = r.get("name").and_then(Value::as_str)?.to_owned().into();
+            let color = r.get("colors").and_then(|c| c.get("primary_color")).or_else(|| r.get("color")).and_then(Value::as_u64).filter(|c| *c != 0).map(|c| c as u32);
+            let position = r.get("position").and_then(Value::as_i64).unwrap_or(0);
+            Some((position, r.get("id").and_then(snowflake).unwrap_or(0), phoenix_backend::types::home::InviteRole { name, color }))
+        })
+        .collect();
+    roles.sort_by_key(|(position, id, _)| (std::cmp::Reverse(*position), *id));
+    roles.into_iter().map(|(_, _, r)| r).collect()
 }
 
 fn invite_user(u: &Value) -> phoenix_backend::types::home::InviteUser {
@@ -720,21 +764,17 @@ pub async fn request(rest: RestClient, req: NavRequest) -> Result<NavReply, Back
             NavReply::Json(call(Method::GET, format!("/applications/public?{}", q.join("&")), None).await?)
         }
         NavRequest::SubmitOnboarding { guild, options, prompts } => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let body = phoenix_backend::rest::join_flow::onboarding_response_body(&options, &prompts, now);
-            call(Method::POST, format!("/guilds/{}/onboarding-responses", sf(guild)), Some(body)).await?;
+            let body = phoenix_backend::rest::join_flow::onboarding_response_body(&options, &prompts, std::time::SystemTime::now());
+            submit_join(&rest, Method::POST, format!("/guilds/{}/onboarding-responses", sf(guild)), body).await?;
             NavReply::Done
         }
         NavRequest::FetchMemberVerification(g) => {
             let v = call(Method::GET, format!("/guilds/{}/member-verification?with_guild=false", sf(g)), None).await?;
             NavReply::Json(v)
         }
-        NavRequest::SubmitMemberVerification { guild, version, rules } => {
-            let body = phoenix_backend::rest::join_flow::member_verification_submit_body(&version, &rules);
-            call(Method::PUT, format!("/guilds/{}/requests/@me", sf(guild)), Some(body)).await?;
+        NavRequest::SubmitMemberVerification { guild, version, form_fields } => {
+            let body = phoenix_backend::rest::join_flow::member_verification_submit_body(&version, &form_fields);
+            submit_join(&rest, Method::PUT, format!("/guilds/{}/requests/@me", sf(guild)), body).await?;
             NavReply::Done
         }
         NavRequest::SubmitApplication { guild, body } => {
@@ -745,15 +785,9 @@ pub async fn request(rest: RestClient, req: NavRequest) -> Result<NavReply, Back
             call(Method::PUT, format!("/guilds/{}/members/@me", sf(g)), Some(json!({}))).await?;
             NavReply::Done
         }
-        NavRequest::CreateInvite(ch) => {
-            let v = call(
-                Method::POST,
-                format!("/channels/{}/invites", sf(ch)),
-                Some(json!({ "max_age": 604800, "max_uses": 0, "temporary": false })),
-            )
-            .await?;
-            let code = v.get("code").and_then(Value::as_str).unwrap_or_default();
-            NavReply::Text(format!("https://discord.gg/{code}").into())
+        NavRequest::CreateInvite(ch, settings) => {
+            let (path, body) = create_invite_request(ch, settings);
+            created_invite(&call(Method::POST, path, Some(body)).await?)
         }
         NavRequest::LeaveGuild { guild, lurking } => {
             call(Method::DELETE, format!("/users/@me/guilds/{}", sf(guild)), Some(json!({ "lurking": lurking }))).await?;
@@ -970,6 +1004,22 @@ fn add_friend_failure(e: &phoenix_api::Error) -> phoenix_backend::rest::add_frie
     }
 }
 
+fn create_invite_request(channel: Id, settings: InviteSettings) -> (String, Value) {
+    let role_ids: Vec<String> = settings.role_ids.iter().map(|r| r.0.to_string()).collect();
+    let body = json!({ "max_age": settings.max_age, "max_uses": settings.max_uses, "temporary": settings.temporary, "flags": settings.flags, "role_ids": role_ids });
+    (format!("/channels/{}/invites", sf(channel)), body)
+}
+
+fn created_invite(v: &Value) -> NavReply {
+    let code = v.get("code").and_then(Value::as_str).unwrap_or_default();
+    let features = v.pointer("/guild/features").and_then(Value::as_array);
+    let has = |name: &str| features.is_some_and(|f| f.iter().any(|x| x.as_str() == Some(name)));
+    NavReply::CreatedInvite {
+        link: format!("https://discord.gg/{code}").into(),
+        manual_approval: has("MEMBER_VERIFICATION_GATE_ENABLED") && has("MEMBER_VERIFICATION_MANUAL_APPROVAL"),
+    }
+}
+
 fn settings_request(guild: Option<Id>, body: Value) -> (String, Value) {
     match guild {
         Some(g) => ("/users/@me/guilds/settings".into(), json!({ "guilds": { sf(g).to_string(): body } })),
@@ -1003,6 +1053,38 @@ mod rel_tests {
         let (_, body, h) = accept_invite_request("zzz", "Desktop Invite Modal", "");
         assert_eq!(body, json!({}));
         assert_eq!(h[0].1, "eyJsb2NhdGlvbiI6IkRlc2t0b3AgSW52aXRlIE1vZGFsIn0=");
+    }
+
+    #[test]
+    fn create_invite_sends_every_choice_as_is() {
+        let check = |settings: InviteSettings| {
+            let (path, body) = create_invite_request(Id(7), settings.clone());
+            assert_eq!(path, "/channels/7/invites");
+            assert_eq!(body, json!({ "max_age": settings.max_age, "max_uses": settings.max_uses, "temporary": settings.temporary, "flags": 0, "role_ids": [] }));
+        };
+        assert_eq!(create_invite_request(Id(7), InviteSettings::default()).1, json!({ "max_age": 604800, "max_uses": 0, "temporary": false, "flags": 0, "role_ids": [] }));
+        assert_eq!(InviteSettings::MAX_AGES, [1800, 3600, 21600, 43200, 86400, 604800, 2592000, 0]);
+        assert_eq!(InviteSettings::MAX_USES, [0, 1, 5, 10, 25, 50, 100]);
+        for max_age in InviteSettings::MAX_AGES {
+            check(InviteSettings { max_age, ..Default::default() });
+        }
+        for max_uses in InviteSettings::MAX_USES {
+            check(InviteSettings { max_uses, ..Default::default() });
+        }
+        check(InviteSettings { temporary: true, ..Default::default() });
+        let guest = InviteSettings { flags: InviteSettings::GUEST_FLAG, role_ids: vec![Id(5), Id(1_100_000_000_000_000_001)], ..Default::default() };
+        assert_eq!(create_invite_request(Id(7), guest).1, json!({ "max_age": 604800, "max_uses": 0, "temporary": false, "flags": 1, "role_ids": ["5", "1100000000000000001"] }));
+    }
+
+    #[test]
+    fn created_invite_reports_manual_approval_servers() {
+        let reply = |v: Value| match created_invite(&v) {
+            NavReply::CreatedInvite { link, manual_approval } => (link.to_string(), manual_approval),
+            _ => panic!("unexpected reply"),
+        };
+        assert_eq!(reply(json!({ "code": "abc" })), ("https://discord.gg/abc".into(), false));
+        assert!(reply(json!({ "code": "abc", "guild": { "features": ["MEMBER_VERIFICATION_GATE_ENABLED", "MEMBER_VERIFICATION_MANUAL_APPROVAL"] } })).1);
+        assert!(!reply(json!({ "code": "abc", "guild": { "features": ["MEMBER_VERIFICATION_MANUAL_APPROVAL"] } })).1);
     }
 
     #[test]
@@ -1255,6 +1337,18 @@ mod tests {
         assert!(tu.avatar.is_some());
         assert_eq!(gdm.recipient_users.len(), 2);
         assert_eq!(gdm.recipient_users[0].id, None);
+    }
+
+    #[test]
+    fn invite_application_and_roles() {
+        let p = invite_preview(&json!({"code":"e","type":0,"target_type":2,"guild":{"id":"7","name":"G"},
+            "target_application":{"id":"9","name":"Poker","icon":"i","cover_image":"c"},
+            "roles":[{"id":"2","name":"low","position":1,"color":0},{"id":"3","name":"high","position":5,"color":5,"colors":{"primary_color":255}}]}));
+        let app = p.target_application.unwrap();
+        assert_eq!(app.name.as_ref(), "Poker");
+        assert!(matches!(app.icon, Some(ImageRef::Url(u)) if u.ends_with("/app-icons/9/i.png?size=256")));
+        assert!(app.cover.is_some_and(|u| u.ends_with("/app-icons/9/c.png?size=1024")));
+        assert_eq!(p.roles.iter().map(|r| (r.name.as_ref(), r.color)).collect::<Vec<_>>(), [("high", Some(255)), ("low", None)]);
     }
 
     #[test]

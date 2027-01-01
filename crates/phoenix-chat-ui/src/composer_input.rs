@@ -104,11 +104,11 @@ impl<H: 'static> AttachMenu<H> {
 }
 
 pub fn attach_button(button: gpui::Stateful<gpui::Div>, blocked: bool) -> gpui::Div {
-    div().pl(z(15.)).h(z(56.)).flex().items_center().when(blocked, |d| d.invisible()).child(div().px(z(14.)).child(
+    div().pl(z(13.)).h(z(56.)).flex().items_center().when(blocked, |d| d.invisible()).child(div().px(z(14.)).child(
         div()
             .relative()
             .ml(z(-16.))
-            .mr(z(10.))
+            .mr(z(6.))
             .child(button)
             .child(
                 gpui::canvas(|b, _, _| ATTACH_BTN.with(|c| c.set(Some(b))), |_, _, _, _| ())
@@ -187,7 +187,7 @@ pub fn apps_button<H: 'static>(probe: impl IntoElement, on_click: fn(&mut H, &mu
     let ic = c(Palette::INTERACTIVE);
     let k = key(("composer-btn", "apps"));
     phoenix_ui_kit::focus_ring::ring_inset(
-        track(div().id("apps"), k)
+        phoenix_ui_kit::a11y::named(track(div().id("apps"), k), gpui::Role::Button, || phoenix_i18n::t!("launcher.apps"))
             .relative()
             .size(z(32.))
             .rounded(z(8.))

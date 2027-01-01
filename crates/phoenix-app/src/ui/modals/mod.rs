@@ -1,8 +1,16 @@
 pub mod accept_invite;
+pub mod invite_age;
 pub mod add_account;
 pub mod account_edit;
+pub mod activity_consent;
 pub mod accounts;
 pub mod app_install;
+pub mod app_store;
+pub mod birthday;
+#[cfg(test)]
+mod birthday_tests;
+#[cfg(test)]
+mod app_install_tests;
 pub mod burst_upsell;
 pub mod active_threads;
 pub use phoenix_modals_ui::channel_overview;
@@ -23,6 +31,9 @@ pub mod go_live;
 pub mod ignore;
 pub mod guild_notify;
 pub mod guild_tag;
+pub mod hub_join;
+#[cfg(test)]
+mod hub_join_tests;
 pub mod leave_link;
 pub mod member;
 pub mod nickname;
@@ -127,6 +138,7 @@ pub enum Modal {
     GoLive(go_live::State),
     LeaveLink(leave_link::State),
     AcceptInvite(Box<accept_invite::State>),
+    GuildCap,
     Follow(follow::State),
     EditGroup(gdm::EditGroup),
     GroupInvites(gdm::Invites),
@@ -149,6 +161,9 @@ pub enum Modal {
 }
 
 fn visit_state(f: &mut dyn FnMut(&mut dyn std::any::Any) -> bool) {
+    if !with_modal(|m| matches!(m, Some(Modal::ServerSettings(_)))) {
+        server_settings::members_page::visit(f);
+    }
     with_modal(|m| match m {
         Some(Modal::View(v)) => {
             if let Some(s) = v.state() {
@@ -208,6 +223,8 @@ pub fn prepare(window: &mut Window, cx: &mut Context<PhoenixApp>) {
             channel_settings::prepare_area(s, window, cx);
         } else if let Some(Modal::CreatePoll(s)) = m {
             poll_create::prepare(s, window, cx);
+        } else if let Some(Modal::AcceptInvite(s)) = m {
+            phoenix_modals_ui::accept_invite::prepare(s, window, cx, accept_invite::set_nickname);
         } else if let Some(Modal::Nickname(s)) = m {
             nickname::prepare(s, window, cx);
         } else if let Some(Modal::CreateEvent(s)) = m {
@@ -290,6 +307,7 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> Option<AnyEleme
             Modal::GoLive(s) => go_live::render(app, s, cx),
             Modal::LeaveLink(s) => leave_link::render(s, cx),
             Modal::AcceptInvite(s) => accept_invite::render(app, s, cx),
+            Modal::GuildCap => accept_invite::render_guild_cap(cx),
             Modal::Follow(s) => follow::render(app, s, cx),
             Modal::EditGroup(g) => gdm::render_edit_group(g, cx),
             Modal::GroupInvites(s) => gdm::render_invites(s, cx),

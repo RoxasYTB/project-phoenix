@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 
@@ -7,7 +8,7 @@ use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{BtnKind, button};
 
 use crate::{
-    card::{card, close_action, input_box},
+    card::{card, close_action, input_box_named},
     fields::{clamp_insert, field_label},
     host::ModalsHost,
 };
@@ -101,6 +102,7 @@ fn text_button(id: &'static str, text: SharedString, weight: gpui::FontWeight) -
         .font_weight(weight)
         .text_color(c(tok(idx::TEXT_BRAND)))
         .hover(|s| s.underline())
+        .a11y_button(|| text.clone())
         .child(text)
 }
 
@@ -135,7 +137,7 @@ fn warning() -> AnyElement {
 }
 
 pub fn render<H: ModalsHost>(s: &Nickname, cx: &mut Context<H>) -> AnyElement {
-    let input = s.input.as_ref().map(|i| input_box(i).when(s.disabled, |d| d.opacity(0.5)));
+    let input = s.input.as_ref().map(|i| input_box_named(i, Some(s.title())).when(s.disabled, |d| d.opacity(0.5)));
     let body = match s.target {
         Target::Member { .. } => {
             let label = if s.disabled { phoenix_i18n::t!("nick.disabled_label") } else { phoenix_i18n::t!("nick.label") };

@@ -206,13 +206,14 @@ pub fn text(size: f32, line: f32, weight: FontWeight, color: usize, s: impl Into
     div().text_size(z(size)).line_height(z(line)).font_weight(weight).text_color(c(tok(color))).child(s.into())
 }
 
-pub fn container() -> gpui::Stateful<gpui::Div> {
+pub fn container(label: &str) -> gpui::Stateful<gpui::Div> {
     let mut bg = c(tok(idx::BACKGROUND_SURFACE_HIGHEST));
     bg.a *= 0.9;
     let mut shadow = phoenix_ui_kit::shadow::shadow_border();
     shadow.extend(phoenix_ui_kit::shadow::low_shadow());
     div()
         .id("emoji-popout")
+        .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Dialog, || phoenix_i18n::t(label, &[])))
         .occlude()
         .min_w(z(288.))
         .max_w(z(360.))
@@ -315,7 +316,7 @@ pub fn guild_row<H: PopoutHost>(entity: &Entity<H>, g: &SourceGuild, joined: boo
         .size(z(32.))
         .flex_none()
         .when(clickable, |d| {
-            d.cursor_pointer().on_click(move |_, _, cx: &mut App| {
+            phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || g.name.clone()).cursor_pointer().on_click(move |_, _, cx: &mut App| {
                 e1.update(cx, |a, cx| go_guild(a, gid, disc, joined, cx));
             })
         })
@@ -331,7 +332,7 @@ pub fn guild_row<H: PopoutHost>(entity: &Entity<H>, g: &SourceGuild, joined: boo
         .text_color(c(tok(idx::TEXT_STRONG)))
         .child(g.name.clone())
         .when(clickable, |d| {
-            d.cursor_pointer().hover(|s| s.underline()).on_click(move |_, _, cx: &mut App| {
+            phoenix_ui_kit::a11y::named(d, gpui::Role::Link, || g.name.clone()).cursor_pointer().hover(|s| s.underline()).on_click(move |_, _, cx: &mut App| {
                 e2.update(cx, |a, cx| go_guild(a, gid, disc, joined, cx));
             })
         });
@@ -343,6 +344,7 @@ pub fn guild_row<H: PopoutHost>(entity: &Entity<H>, g: &SourceGuild, joined: boo
                 let e3 = entity.clone();
                 div()
                     .id("emoji-pop-join-link")
+                    .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Link, || phoenix_i18n::t!("emoji.popout.join")))
                     .cursor_pointer()
                     .text_size(z(12.))
                     .line_height(z(16.))
@@ -373,6 +375,7 @@ pub fn cta_button<H: PopoutHost>(entity: &Entity<H>, kind: Cta, guild: Option<u6
         Cta::GetPremium => button_sm("emoji-pop-nitro", SharedString::default(), BtnKind::Expressive)
             .gap(z(4.))
             .child(gpui::svg().path(phoenix_theme::icons::path("nitro")).flex_none().size(z(16.)).text_color(c(tok(idx::CONTROL_EXPRESSIVE_TEXT_DEFAULT))))
+            .map(|d| phoenix_ui_kit::a11y::named(d, gpui::Role::Button, || phoenix_i18n::t!("emoji.popout.get_nitro")))
             .child(phoenix_i18n::t!("emoji.popout.get_nitro"))
             .on_click(move |_, _, cx: &mut App| {
                 e.update(cx, |a, cx| {
@@ -395,6 +398,36 @@ fn learn_more<H: PopoutHost>(entity: &Entity<H>, desc: SharedString) -> AnyEleme
     inline_link(entity, "emoji-pop-learn-more", format!("{desc} "), "")
 }
 
+const NITRO_PACKS_ARTICLE: &str = "43925773089175";
+
+pub fn pack_article_url(locale: &str) -> String {
+    format!("https://support.discord.com/hc/{}/articles/{NITRO_PACKS_ARTICLE}", locale.to_lowercase())
+}
+
+fn pack_note() -> AnyElement {
+    let pre = phoenix_i18n::t!("emoji.popout.desc_pack").to_string();
+    let link = phoenix_i18n::t!("emoji.popout.desc_pack_link");
+    let range = pre.len()..pre.len() + link.len();
+    let style = gpui::HighlightStyle { color: Some(c(tok(idx::TEXT_LINK))), ..Default::default() };
+    let styled = gpui::StyledText::new(format!("{pre}{link}")).with_highlights(vec![(range.clone(), style)]);
+    let open = |cx: &mut App| cx.open_url(&pack_article_url(phoenix_i18n::locale()));
+    let spoken = phoenix_ui_kit::a11y::on().then(|| link.clone());
+    div()
+        .when_some(spoken, |d, label| {
+            d.child(
+                phoenix_ui_kit::a11y::named(div().id("emoji-pop-pack-link"), gpui::Role::Link, || label)
+                    .absolute()
+                    .size(z(0.))
+                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| open(cx)),
+            )
+        })
+        .text_size(z(14.))
+        .line_height(z(18.))
+        .text_color(c(tok(idx::TEXT_DEFAULT)))
+        .child(gpui::InteractiveText::new("emoji-pop-pack-note", styled).on_click(vec![range], move |_, _, cx| open(cx)))
+        .into_any_element()
+}
+
 pub fn inline_link<H: PopoutHost>(entity: &Entity<H>, id: &'static str, pre: String, post: &str) -> AnyElement {
     let e = entity.clone();
     let link = phoenix_i18n::t!("emoji.popout.learn_more");
@@ -402,7 +435,21 @@ pub fn inline_link<H: PopoutHost>(entity: &Entity<H>, id: &'static str, pre: Str
     let range = start..start + link.len();
     let style = gpui::HighlightStyle { color: Some(c(tok(idx::TEXT_LINK))), ..Default::default() };
     let styled = gpui::StyledText::new(format!("{pre}{link}{post}")).with_highlights(vec![(range.clone(), style)]);
+    let spoken = phoenix_ui_kit::a11y::on().then(|| (entity.clone(), link.clone()));
     div()
+        .when_some(spoken, |d, (e, label)| {
+            d.child(
+                phoenix_ui_kit::a11y::named(div().id((id, 1usize)), gpui::Role::Link, || label)
+                    .absolute()
+                    .size(z(0.))
+                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
+                        e.update(cx, |a, cx| {
+                            close();
+                            a.open_nitro_upsell(cx);
+                        });
+                    }),
+            )
+        })
         .text_size(z(14.))
         .line_height(z(18.))
         .text_color(c(tok(idx::TEXT_DEFAULT)))
@@ -417,10 +464,10 @@ pub fn inline_link<H: PopoutHost>(entity: &Entity<H>, id: &'static str, pre: Str
 
 fn body<H: PopoutHost>(entity: &Entity<H>, o: &Open) -> AnyElement {
     if o.custom.is_none() {
-        return container().child(emoji_section(&o.token, o.name.clone(), Some(phoenix_i18n::t!("emoji.popout.default")), None, None)).into_any_element();
+        return container("picker.emoji").child(emoji_section(&o.token, o.name.clone(), Some(phoenix_i18n::t!("emoji.popout.default")), None, None)).into_any_element();
     }
     if o.loading {
-        return container().child(skeleton()).into_any_element();
+        return container("picker.emoji").child(skeleton()).into_any_element();
     }
     let guild = match &o.source {
         Some(Source::Guild(g)) => Some(g),
@@ -437,9 +484,10 @@ fn body<H: PopoutHost>(entity: &Entity<H>, o: &Open) -> AnyElement {
         Some(d) if inline => (None, Some(learn_more(entity, d))),
         d => (d, None),
     };
+    let link = link.or_else(|| matches!(o.source, Some(Source::Pack)).then(pack_note));
     let top = emoji_section(&o.token, o.name.clone(), desc, link, cta_button(entity, kind, guild.map(|g| g.id)));
     let show_guild = discoverable || (o.joined && !o.from_current) || guild.is_some();
-    let mut card = container().child(top);
+    let mut card = container("picker.emoji").child(top);
     if let Some(g) = guild.filter(|_| show_guild) {
         let more = !o.joined && discoverable && g.emojis.len() > 1;
         let title = if o.joined { phoenix_i18n::t!("emoji.popout.from") } else { phoenix_i18n::t!("emoji.popout.get_from") };
@@ -456,6 +504,7 @@ fn body<H: PopoutHost>(entity: &Entity<H>, o: &Open) -> AnyElement {
                     d.child(
                         div()
                             .id("emoji-pop-more")
+                            .map(|d| phoenix_ui_kit::a11y::expander(d, expanded, || phoenix_i18n::t!("emoji.popout.more")))
                             .mt(z(8.))
                             .flex()
                             .items_center()
@@ -556,5 +605,6 @@ mod tests {
         assert_eq!(g.icon.as_deref(), Some("https://cdn.discordapp.com/icons/42/ab.webp?size=64"));
         assert_eq!(g.emojis, vec![CustomEmoji { name: "wave".into(), id: 7, animated: true }]);
         assert_eq!(parse_source(&serde_json::json!({"type": "PACK", "pack": null})), Some(Source::Pack));
+        assert_eq!(pack_article_url("en-US"), "https://support.discord.com/hc/en-us/articles/43925773089175");
     }
 }

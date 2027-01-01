@@ -14,6 +14,7 @@ use std::sync::{Arc, OnceLock};
 
 use gpui::SharedString;
 use parking_lot::RwLock;
+use phoenix_base::web_client;
 
 pub use names::MAP as NAMES;
 
@@ -69,12 +70,31 @@ pub fn init() {
             if refresh(&dir) {
                 load_dir(&dir);
             }
+            let native = web_client::native_has_web();
+            if !native && !web_client::installed() {
+                update_from_web_client(&dir);
+            }
             art::init(&dir);
             lottie_icons::init(&dir);
             emoji_sprite::init(&dir);
             clan_badges::init(&dir);
+            if !native {
+                update_from_web_client(&dir);
+            }
         })
         .ok();
+}
+
+const EXTRA_CHUNKS: [u64; 1] = [213848];
+
+fn web_names() -> Vec<&'static str> {
+    NAMES.iter().flat_map(|(_, candidates)| candidates.iter().copied()).collect()
+}
+
+fn update_from_web_client(dir: &Path) {
+    if web_client::install(&web_names(), &EXTRA_CHUNKS, web_client::http) && refresh(dir) {
+        load_dir(dir);
+    }
 }
 
 pub fn refresh(dir: &Path) -> bool {
@@ -148,6 +168,26 @@ fn extract_all(entries: &[(String, PathBuf)]) -> HashMap<&'static str, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn icons_come_from_the_web_client_without_discord() {
+        let fetch = |url: &str, _: std::time::Duration, _: usize| -> Option<Vec<u8>> {
+            let body = match url.strip_prefix("https://discord.com/")? {
+                "app" => r#"<script defer src="/assets/web.0123.js"></script>"#,
+                "assets/web.0123.js" => r#"x={"./WebhookIcon.web.tsx":["1",[77]]};p.u=e=>{return""+({77:"abcd"})[e]+".js"}"#,
+                "assets/abcd.js" => r#"n.d(e,{},{WebhookIcon:function(t){return(0,i.jsx)("svg",{viewBox:"0 0 24 24",children:(0,i.jsx)("path",{d:"M1 1h2v2z"})})}})"#,
+                _ => return None,
+            };
+            Some(body.as_bytes().to_vec())
+        };
+        phoenix_base::paths::sandbox();
+        assert!(crate::icons::discord_caches().is_empty());
+        assert!(super::web_client::fill(&super::web_names(), &super::EXTRA_CHUNKS, fetch));
+        let dir = super::out_dir().unwrap();
+        assert!(super::refresh(&dir));
+        let svg = std::fs::read_to_string(dir.join("settings/webhook.svg")).unwrap();
+        assert!(svg.contains(r#"d="M1 1h2v2z""#), "{svg}");
+    }
+
     #[test]
     #[ignore]
     fn extract_local() {

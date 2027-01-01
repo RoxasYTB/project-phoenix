@@ -1,6 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
-use gpui::{AnyElement, App, ClipboardEntry, ClipboardItem, Context, Image, Pixels, Point, SharedString, Window};
+use gpui::{AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, Image, Pixels, Point, SharedString, Window};
 use phoenix_backend::{guard::GuardedWrite, types::home::RelAction};
 use phoenix_i18n::t;
 use phoenix_modals_ui::{
@@ -29,7 +29,7 @@ pub enum Target {
     Image(SharedString),
     WishlistAdd,
     WishlistMore(Option<String>),
-    AnnouncementSend { channel: Id, can_thread: bool },
+    AnnouncementSend { channel: Id, can_thread: bool, trigger: Bounds<Pixels> },
     ModViewRoles { user: Id, guild: Id },
     QuestMore(Box<Quest>),
     QuestBarMore(Box<Quest>),
@@ -92,6 +92,7 @@ pub fn place(target: &Target, pos: Point<Pixels>, items: Vec<MenuItem>) -> Optio
     };
     Some(match target {
         Target::Role { .. } => context_menu::render_anchored_at(pos, corner, items, dismiss, 24),
+        Target::AnnouncementSend { trigger, .. } => context_menu::render_hover_popout(*trigger, corner, items, dismiss),
         _ => context_menu::render_anchored(pos, corner, items, dismiss),
     })
 }
@@ -206,4 +207,131 @@ pub fn pip_items(streams: Vec<(Id, String)>, prefer: fn(Id)) -> Vec<MenuItem> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui::{Bounds, FocusHandle, IntoElement, Keystroke, Modifiers, Pixels, Point, VisualTestContext, Window, div, point, prelude::*, px, size};
+    use phoenix_model::Id;
+    use phoenix_ui_kit::{context_menu, tag};
+
+    use super::{Target, close, current, open, opened, place};
+
+    struct Composer {
+        focus: FocusHandle,
+        typed: Rc<Cell<usize>>,
+        sends: Rc<Cell<usize>>,
+    }
+
+    fn trigger() -> Bounds<Pixels> {
+        Bounds::new(point(px(300.), px(300.)), size(px(60.), px(30.)))
+    }
+
+    impl gpui::Render for Composer {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let (typed, sends) = (self.typed.clone(), self.sends.clone());
+            let field = div().id("field").track_focus(&self.focus).size(px(10.)).on_key_down(move |_, _, _| typed.set(typed.get() + 1));
+            let button = div()
+                .id("send")
+                .absolute()
+                .left(trigger().left())
+                .top(trigger().top())
+                .w(trigger().size.width)
+                .h(trigger().size.height)
+                .on_hover(move |on, w, _| {
+                    if *on && opened().is_none() {
+                        let target = Target::AnnouncementSend { channel: Id(1), can_thread: true, trigger: trigger() };
+                        open(target, context_menu::hover_popout_anchor(trigger()), w);
+                    }
+                })
+                .on_click(move |_, _, _| sends.set(sends.get() + 1));
+            let popout = current().and_then(|(t, pos)| place(&t, pos, crate::announce::announcement_items(Id(1), true)));
+            div().size_full().child(field).child(button).children(popout)
+        }
+    }
+
+    fn move_to(cx: &mut VisualTestContext, p: Point<Pixels>) {
+        cx.simulate_mouse_move(p, None, Modifiers::default());
+        cx.run_until_parked();
+    }
+
+    fn panel(cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        tag::clear();
+        cx.update(|w, _| w.refresh());
+        cx.run_until_parked();
+        tag::nodes().into_iter().rev().find(|n| n.id == "menu").expect("no menu").bounds
+    }
+
+    #[gpui::test]
+    fn the_send_options_follow_the_pointer_and_leave_the_keyboard_alone(cx: &mut gpui::TestAppContext) {
+        tag::set_enabled(|| true);
+        close();
+        context_menu::reset_state();
+        let (typed, sends) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (t, s) = (typed.clone(), sends.clone());
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            Composer { focus, typed: t, sends: s }
+        });
+        cx.update(|_, cx| {
+            cx.intercept_keystrokes(|ev, w, cx| {
+                if context_menu::on_key(&ev.keystroke, w, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        let on_button = point(px(330.), px(315.));
+        let in_gap = point(px(330.), px(296.));
+        let is_open = || matches!(opened(), Some(Target::AnnouncementSend { .. }));
+
+        move_to(cx, on_button);
+        move_to(cx, point(px(331.), px(315.)));
+        let menu = panel(cx);
+        assert!(is_open());
+        assert!(menu.bottom() <= trigger().top());
+
+        for key in ["space", "enter", "tab", "up", "down", "left", "right", "home", "end"] {
+            let taken = cx.update(|w, cx| context_menu::on_key(&Keystroke::parse(key).unwrap(), w, cx));
+            assert!(!taken, "{key}");
+        }
+        cx.simulate_keystrokes("space enter tab down");
+        assert_eq!(typed.get(), 4);
+        assert!(is_open());
+
+        move_to(cx, in_gap);
+        assert!(is_open());
+        move_to(cx, menu.center());
+        assert!(is_open());
+        move_to(cx, point(menu.center().x, menu.top() - px(20.)));
+        assert!(!is_open());
+
+        for away in [point(px(380.), px(315.)), point(px(280.), px(315.)), point(px(330.), px(360.))] {
+            move_to(cx, on_button);
+            panel(cx);
+            assert!(is_open());
+            move_to(cx, away);
+            assert!(!is_open(), "{away:?}");
+        }
+
+        move_to(cx, on_button);
+        panel(cx);
+        cx.simulate_click(on_button, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(sends.get(), 1);
+        assert!(!is_open());
+
+        move_to(cx, point(px(100.), px(100.)));
+        move_to(cx, on_button);
+        panel(cx);
+        cx.simulate_keystrokes("escape");
+        assert!(!is_open());
+        assert_eq!(typed.get(), 4);
+        close();
+        context_menu::reset_state();
+    }
 }

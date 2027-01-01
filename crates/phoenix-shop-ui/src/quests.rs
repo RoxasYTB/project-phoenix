@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::{Cell, RefCell};
 
 use chrono::{DateTime, Utc};
@@ -8,6 +9,7 @@ use phoenix_backend::backend::Backend as _;
 use phoenix_theme::{c, generated::idx, tok, z};
 
 use crate::host::QuestHost;
+use phoenix_media::lru::when_visible;
 use phoenix_ui_kit::tag::Tag as _;
 pub use phoenix_backend::rest::quests::{QUEST_HOME_BANNER_DESKTOP, QUEST_HOME_ENTRYPOINT_ONBOARDING, home_hero_path, dismissed};
 pub use phoenix_backend::rest::quests::{HERO_ART};
@@ -15,6 +17,7 @@ pub use phoenix_backend::rest::quests::{HERO_ART};
 pub const CDN: &str = "https://cdn.discordapp.com/";
 pub const TILE_MIN_W: f32 = 336.;
 pub const GAP: f32 = 24.;
+const TILE_ROW_H: f32 = 146. + 104. + 62. + GAP;
 pub const REWARD_ART_SMALL: &str = "https://cdn.discordapp.com/assets/content/d4fc1c99b3e3044530f08ede0156d1d43a13bf78f0f539e240b63f2d4dad3554.webm?format=webp";
 pub const REWARD_ART_LARGE: &str = "https://cdn.discordapp.com/assets/content/864e5841fd9af8da3c50ad6d6220bee54e8c2da2d36d3c85d0a5ae95cdbf095e.webm?format=webp";
 pub const APP_FEATURE: u64 = 26;
@@ -50,6 +53,8 @@ pub struct Quest {
     pub enrolled_at: Option<DateTime<Utc>>,
     pub reward_types: Vec<u64>,
     pub tasks: Vec<String>,
+    pub targets: Vec<(String, f64)>,
+    pub video_url: Option<SharedString>,
     pub video_thumb: Option<SharedString>,
     pub video_portrait: bool,
     pub dismissed_content: u64,
@@ -185,7 +190,10 @@ pub struct Claimed {
     pub id: u64,
     pub name: SharedString,
     pub art: Option<SharedString>,
+    pub art_video: bool,
+    pub decoration: Option<SharedString>,
     pub orbs: bool,
+    pub reward: SharedString,
     pub logotype: Option<SharedString>,
     pub claimed_at: Option<DateTime<Utc>>,
 }
@@ -198,11 +206,27 @@ pub fn parse_claimed(v: &Value) -> Vec<Claimed> {
         .flatten()
         .filter_map(|q| {
             let cfg = &q["config"];
-            let r = cfg["rewards"].get(0).or_else(|| cfg["rewards_config"]["rewards"].get(0)).cloned().unwrap_or(Value::Null);
+            let tier = q["user_status"]["claimed_tier"].as_u64().unwrap_or(0) as usize;
+            let r = cfg["rewards"].get(tier).or_else(|| cfg["rewards_config"]["rewards"].get(tier)).cloned().unwrap_or(Value::Null);
+            let item = &r["collectible_product"]["items"][0];
+            let decoration = (r["type"].as_u64() == Some(3) && item["type"].as_u64() == Some(0)).then(|| phoenix_model::deco::url(item)).flatten();
+            let asset_url = asset(&r["asset"]);
+            let video = asset_url.as_ref().is_some_and(|a| a.ends_with(".mp4") || a.ends_with(".webm"));
+            let art = match asset_url {
+                Some(a) if video => decoration.is_some().then(|| format!("{a}?format=webp").into()),
+                a => a,
+            };
+            let reward = match q["user_status"]["orb_quantity_claimed"].as_u64().filter(|_| r["type"].as_u64() == Some(4)) {
+                Some(n) => format!("{n} Orbs"),
+                None => r["messages"]["name"].as_str().or_else(|| r["name"].as_str()).unwrap_or_default().to_owned(),
+            };
             Some(Claimed {
+                reward: reward.into(),
                 id: q["id"].as_str()?.parse().ok()?,
                 name: cfg["messages"]["quest_name"].as_str().unwrap_or_default().to_owned().into(),
-                art: asset(&r["asset"]).filter(|a| !a.ends_with(".mp4") && !a.ends_with(".webm")),
+                art_video: video && art.is_some(),
+                art,
+                decoration,
                 orbs: r["type"].as_u64() == Some(4),
                 logotype: asset(&cfg["assets"]["logotype_dark"]).or_else(|| asset(&cfg["assets"]["logotype"])),
                 claimed_at: date(&q["user_status"]["claimed_at"]),
@@ -228,6 +252,7 @@ thread_local! {
     static POPOUT: Cell<Option<(Popout, gpui::Point<gpui::Pixels>)>> = const { Cell::new(None) };
     static BUTTONS: Cell<[Option<gpui::Bounds<gpui::Pixels>>; 2]> = const { Cell::new([None, None]) };
     static QUESTS: RefCell<Option<Vec<Quest>>> = const { RefCell::new(None) };
+    static CLAIMING: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     static BALANCE: Cell<Option<u64>> = const { Cell::new(None) };
     static REQUESTED: Cell<bool> = const { Cell::new(false) };
     static FAILED: Cell<bool> = const { Cell::new(false) };
@@ -426,6 +451,83 @@ fn task_of(tasks: &serde_json::Map<String, Value>) -> Task {
     Task::Other
 }
 
+fn apply_status(q: &mut Quest, us: &Value) {
+    q.enrolled = !us["enrolled_at"].is_null();
+    q.completed = !us["completed_at"].is_null();
+    q.claimed = !us["claimed_at"].is_null();
+    q.enrolled_at = date(&us["enrolled_at"]);
+    q.progress = q.targets.iter().map(|(k, target)| (us["progress"][k]["value"].as_f64().unwrap_or(0.) / target).clamp(0., 1.) as f32).fold(0f32, f32::max);
+    if let Some(d) = us["dismissed_quest_content"].as_u64() {
+        q.dismissed_content = d;
+    }
+}
+
+pub fn update_from_status(q: &mut Quest, us: &Value) -> bool {
+    if us["quest_id"].as_str().and_then(|s| s.parse::<u64>().ok()) != Some(q.id) {
+        return false;
+    }
+    let before = q.clone();
+    apply_status(q, us);
+    *q != before
+}
+
+pub fn set_status(us: &Value) -> bool {
+    let (listed, claimed) = QUESTS.with(|list| {
+        let mut list = list.borrow_mut();
+        let Some(list) = list.as_mut() else { return (false, false) };
+        let Some(at) = list.iter().position(|q| update_from_status(&mut q.clone(), us)) else { return (false, false) };
+        update_from_status(&mut list[at], us);
+        let claimed = list[at].claimed;
+        if claimed {
+            list.remove(at);
+        }
+        (true, claimed)
+    });
+    if claimed {
+        forget_claimed_tab();
+    }
+    let barred = crate::quest_bar::set_status(us);
+    listed || barred
+}
+
+fn forget_claimed_tab() {
+    CLAIMED.with(|c| *c.borrow_mut() = None);
+    CLAIMED_REQUESTED.with(|r| r.set(false));
+}
+
+pub fn begin_claim(id: u64) -> bool {
+    CLAIMING.with(|c| {
+        let mut c = c.borrow_mut();
+        let free = !c.contains(&id);
+        if free {
+            c.push(id);
+        }
+        free
+    })
+}
+
+pub fn end_claim(id: u64) {
+    CLAIMING.with(|c| c.borrow_mut().retain(|x| *x != id));
+}
+
+pub fn claim_reply(id: u64, reply: &Value) -> bool {
+    if reply["claimed_at"].as_str().is_none() {
+        return false;
+    }
+    QUESTS.with(|list| {
+        if let Some(list) = list.borrow_mut().as_mut() {
+            list.retain(|q| q.id != id);
+        }
+    });
+    forget_claimed_tab();
+    crate::quest_bar::mark_claimed(id);
+    true
+}
+
+fn video_url(tasks: &serde_json::Map<String, Value>) -> Option<SharedString> {
+    VIDEO_TASKS.iter().find_map(|k| asset(&tasks.get(*k)?["assets"]["video"]["url"]))
+}
+
 pub fn parse(v: &Value, now: DateTime<Utc>) -> Vec<Quest> {
     let list = v.get("quests").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut out = Vec::new();
@@ -439,16 +541,9 @@ pub fn parse(v: &Value, now: DateTime<Utc>) -> Vec<Quest> {
         let reward = &cfg["rewards_config"]["rewards"][0];
         let us = &q["user_status"];
         let tasks = cfg["task_config_v2"]["tasks"].as_object().cloned().unwrap_or_default();
-        let progress = tasks
-            .iter()
-            .filter_map(|(k, t)| {
-                let target = t["target"].as_f64().filter(|t| *t > 0.)?;
-                let value = us["progress"][k]["value"].as_f64().unwrap_or(0.);
-                Some((value / target).clamp(0., 1.) as f32)
-            })
-            .fold(0f32, f32::max);
+        let targets = tasks.iter().filter_map(|(k, t)| Some((k.clone(), t["target"].as_f64().filter(|t| *t > 0.)?))).collect();
         let features: Vec<u64> = cfg["features"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-        out.push(Quest {
+        let mut quest = Quest {
             id: q["id"].as_str().and_then(|s| s.parse().ok()).unwrap_or_default(),
             name: msgs["quest_name"].as_str().unwrap_or_default().to_owned().into(),
             game: msgs["game_title"].as_str().unwrap_or_default().to_owned().into(),
@@ -463,21 +558,25 @@ pub fn parse(v: &Value, now: DateTime<Utc>) -> Vec<Quest> {
             app_quest: features.contains(&APP_FEATURE),
             cta: cfg["cta_config"]["button_label"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_owned().into()),
             cta_link: cfg["cta_config"]["link"].as_str().filter(|s| !s.is_empty()).map(|s| s.to_owned().into()),
-            enrolled: !us["enrolled_at"].is_null(),
-            completed: !us["completed_at"].is_null(),
-            claimed: !us["claimed_at"].is_null(),
-            progress,
+            enrolled: false,
+            completed: false,
+            claimed: false,
+            progress: 0.,
             starts: date(&cfg["starts_at"]),
-            enrolled_at: date(&us["enrolled_at"]),
+            enrolled_at: None,
             reward_types: cfg["rewards_config"]["rewards"].as_array().map(|r| r.iter().filter_map(|x| x["type"].as_u64()).collect()).unwrap_or_default(),
             tasks: tasks.keys().cloned().collect(),
+            targets,
+            video_url: video_url(&tasks),
             video_thumb: asset(&tasks.get("WATCH_VIDEO").map_or(Value::Null, |t| t["assets"]["video"]["thumbnail"].clone())).or_else(|| asset(&cfg["assets"]["hero"])),
             video_portrait: tasks
                 .get("WATCH_VIDEO")
                 .is_some_and(|t| t["assets"]["video"]["height"].as_u64().unwrap_or(0) > t["assets"]["video"]["width"].as_u64().unwrap_or(u64::MAX)),
-            dismissed_content: us["dismissed_quest_content"].as_u64().unwrap_or(0),
+            dismissed_content: 0,
             rewards_expire: date(&cfg["rewards_config"]["rewards_expire_at"]),
-        });
+        };
+        apply_status(&mut quest, us);
+        out.push(quest);
     }
     out.retain(|q| !q.claimed);
     out
@@ -575,12 +674,34 @@ pub const PAID_TERMS_ORBS: &str = "https://discord.com/terms/paid-services-terms
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cta {
     Enroll(u64),
+    Claim(u64),
     Open(SharedString),
     Preview(SharedString),
     Video { quest: u64, enroll: bool },
 }
 
+pub fn primary_label(q: &Quest) -> SharedString {
+    if q.completed && !q.claimed {
+        return phoenix_i18n::t!("quests.bar_claim");
+    }
+    match q.task {
+        Task::Video { seconds } if !q.completed => {
+            let left = (seconds as f64 * f64::from(1. - q.progress.clamp(0., 1.))).round() as u64;
+            if q.enrolled && q.progress > 0. {
+                phoenix_i18n::t!("quests.resume_video", d = duration_short(left))
+            } else {
+                phoenix_i18n::t!("quests.watch", d = duration_short(left))
+            }
+        }
+        _ if !q.enrolled => phoenix_i18n::t!("quests.accept"),
+        _ => phoenix_i18n::t!("quests.view"),
+    }
+}
+
 pub fn primary_cta(q: &Quest, label: &SharedString) -> Cta {
+    if q.completed && !q.claimed {
+        return Cta::Claim(q.id);
+    }
     match (q.task, q.enrolled) {
         (Task::Video { .. }, enrolled) => Cta::Video { quest: q.id, enroll: !enrolled },
         (_, true) => Cta::Preview(label.clone()),
@@ -592,7 +713,7 @@ pub fn premium_multiplier() -> Option<f64> {
     QUESTS.with(|q| {
         q.borrow().as_ref()?.iter().find_map(|x| {
             let (base, boosted) = (x.orbs?, x.premium_orbs?);
-            (base > 0 && boosted > base).then(|| boosted as f64 / base as f64)
+            (base > 0 && boosted > base).then_some(boosted as f64 / base as f64)
         })
     })
 }
@@ -647,9 +768,10 @@ fn util_button(icon: &'static str) -> gpui::Div {
 fn tile<H: QuestHost>(q: &Quest, premium: bool, cx: &mut Context<H>) -> AnyElement {
     let surface = tk(idx::BACKGROUND_SURFACE_HIGH);
     let banner_h = 95.;
+    let row = z(TILE_ROW_H);
     let mut top = div().relative().w_full().h(z(146.)).flex_none().rounded_t(z(8.)).overflow_hidden().bg(surface);
     if let Some(h) = q.hero.clone() {
-        top = top.child(div().absolute().top_0().left_0().right_0().h(z(banner_h)).overflow_hidden().bg(tk(idx::BACKGROUND_BASE_LOW)).child(img(h).size_full().object_fit(gpui::ObjectFit::Cover)));
+        top = top.child(div().absolute().top_0().left_0().right_0().h(z(banner_h)).overflow_hidden().bg(tk(idx::BACKGROUND_BASE_LOW)).child(when_visible(row, img(h).size_full().object_fit(gpui::ObjectFit::Cover)).size_full()));
     }
     top = top
         .child(div().absolute().top_0().left_0().right_0().h(z(banner_h)).bg(gpui::linear_gradient(0., gpui::linear_color_stop(surface, 0.), gpui::linear_color_stop(surface.opacity(0.), 1.))))
@@ -667,17 +789,20 @@ fn tile<H: QuestHost>(q: &Quest, premium: bool, cx: &mut Context<H>) -> AnyEleme
                         .gap(z(16.))
                         .when(matches!(q.task, Task::Video { .. }), |d| {
                             let cta = Cta::Video { quest: q.id, enroll: !q.enrolled };
-                            d.child(util_button("play").id(("quest-play", q.id)).cursor_pointer().on_click(cx.listener(move |a, _, _, cx| run(a, &cta, cx))))
+                            d.child(util_button("play").id(("quest-play", q.id)).cursor_pointer().a11y_button(|| phoenix_i18n::t!("a11y.play")).on_click(cx.listener(move |a, _, _, cx| run(a, &cta, cx))))
                         })
                         .child({
                             let target = q.clone();
-                            util_button("more-horizontal").id(("quest-more", q.id)).cursor_pointer().on_click(move |ev, w, _| {
+                            util_button("more-horizontal").id(("quest-more", q.id)).cursor_pointer().a11y_button(|| phoenix_i18n::t!("a11y.quest_options")).on_click(move |ev, w, _| {
                                 H::open_quest_menu(target.clone(), ev.position(), w);
                             })
                         }),
                 )
                 .child(div().flex_1())
-                .children(q.logotype.clone().map(|l| div().mb(z(4.)).h(z(34.)).w(z(121.)).flex().items_end().child(img(l).max_h(z(34.)).max_w(z(121.)).object_fit(gpui::ObjectFit::Contain))))
+                .children(q.logotype.clone().map(|l| {
+                    let logo = div().size_full().flex().items_end().child(img(l).max_h(z(34.)).max_w(z(121.)).object_fit(gpui::ObjectFit::Contain));
+                    div().mb(z(4.)).h(z(34.)).w(z(121.)).child(when_visible(row, logo).size_full())
+                }))
                 .child(
                     div()
                         .flex()
@@ -761,11 +886,7 @@ fn tile<H: QuestHost>(q: &Quest, premium: bool, cx: &mut Context<H>) -> AnyEleme
                         .child(text(12., 16., FontWeight::MEDIUM, tk(idx::TEXT_MUTED), description(q, &reward_label))),
                 ),
         );
-    let primary: SharedString = match q.task {
-        Task::Video { seconds } if !q.enrolled => phoenix_i18n::t!("quests.watch", d = duration_short(seconds)),
-        _ if !q.enrolled => phoenix_i18n::t!("quests.accept"),
-        _ => phoenix_i18n::t!("quests.view"),
-    };
+    let primary = primary_label(q);
     let cta = div()
         .w_full()
         .min_h(z(62.))
@@ -807,11 +928,13 @@ fn header_bar<H: QuestHost>(cx: &mut Context<H>) -> AnyElement {
     let balance = BALANCE.with(|b| b.get());
     let claimed_tab = CLAIMED_TAB.with(|c| c.get());
     let tab = |id: &'static str, label: SharedString, on: bool, claimed: bool| {
+        let spoken = label.clone();
         div()
             .id(id)
             .border_b_2()
             .border_color(if on { tk(idx::ICON_STRONG) } else { gpui::transparent_black() })
             .when(!on, |d| d.hover(|s| s.border_color(tk(idx::BRAND_500))))
+            .a11y_selected(gpui::Role::Tab, on, || spoken.clone())
             .on_click(move |_, w, _| {
                 CLAIMED_TAB.with(|c| c.set(claimed));
                 POPOUT.with(|p| p.set(None));
@@ -842,6 +965,7 @@ fn header_bar<H: QuestHost>(cx: &mut Context<H>) -> AnyElement {
                 .id("quests-balance")
                 .pl(z(8.))
                 .cursor_pointer()
+                .a11y_button(|| phoenix_i18n::t!("a11y.orbs_balance"))
                 .on_click(cx.listener(|a, _, _, cx| open_orbs_shop(a, cx)))
                 .child(
                     div()
@@ -883,9 +1007,9 @@ fn sponsored_hero<H: QuestHost>(h: Sponsored, blurred: bool, cx: &mut Context<H>
     };
     let mut row = div().flex().items_center().gap(z(8.));
     if let Some((url, label)) = h.cta.clone() {
-        row = row.child(btn("quests-hero-cta", true).child(label).on_click(move |_, _, cx| cx.open_url(&url)));
+        row = row.child(btn("quests-hero-cta", true).child(label.clone()).a11y_button(|| label).on_click(move |_, _, cx| cx.open_url(&url)));
     }
-    row = row.child(btn("quests-hero-list", false).child(phoenix_i18n::t!("quests.see_quests")).on_click(cx.listener(|_, _, _, cx| {
+    row = row.child(btn("quests-hero-list", false).child(phoenix_i18n::t!("quests.see_quests")).a11y_button(|| phoenix_i18n::t!("quests.see_quests")).on_click(cx.listener(|_, _, _, cx| {
         phoenix_ui_kit::scrollbar::handle("quests-scroll").set_offset(gpui::point(gpui::px(0.), -z(HERO_H + 64.)));
         cx.notify();
     })));
@@ -1014,7 +1138,8 @@ fn hero<H: QuestHost>(width: f32, cx: &mut Context<H>) -> AnyElement {
             .text_size(z(16.))
             .line_height(z(20.))
             .font_weight(FontWeight::MEDIUM)
-            .child(label)
+            .child(label.clone())
+            .a11y_button(|| label)
             .on_click(cx.listener(move |a, _, _, cx| if light { open_orbs_shop(a, cx) } else { cx.open_url(PAID_TERMS_ORBS) }))
     };
     div()
@@ -1068,7 +1193,7 @@ pub fn render<H: QuestHost>(app: &H, window: &mut Window, cx: &mut Context<H>) -
             Some(list) => {
                 let mut grid = div().grid().grid_cols(cols as u16).gap(z(CLAIMED_GAP));
                 for q in &list {
-                    grid = grid.child(claimed_tile(q));
+                    grid = grid.child(claimed_tile(q, app.me()));
                 }
                 content = content.child(grid);
             }
@@ -1189,17 +1314,61 @@ fn ensure_claimed<H: QuestHost>(app: &H, cx: &mut Context<H>) {
     .detach();
 }
 
-fn claimed_tile(q: &Claimed) -> AnyElement {
+const CLAIMED_AVATAR: f32 = 120.;
+const CLAIMED_ART_BLUR: f32 = 30.;
+
+const CLAIMED_HOVER_BLUR: f32 = 8.;
+const CLAIMED_HOVER_SCALE: f32 = 0.53;
+
+fn claimed_decoration(d: SharedString, me: &phoenix_model::User, scale: f32) -> gpui::Div {
+    let avatar = CLAIMED_AVATAR * scale;
+    let side = avatar * phoenix_ui_kit::deco::RATIO;
+    let inset = (side - avatar) / 2.;
+    let art = when_visible(z(CLAIMED_TILE + CLAIMED_GAP), img(d).size_full()).absolute().left_0().top_0().size(z(side));
+    div().absolute().top(z(24.)).left_0().right_0().flex().justify_center().child(
+        div()
+            .relative()
+            .size(z(side))
+            .flex_none()
+            .child(div().absolute().left(z(inset)).top(z(inset)).child(phoenix_ui_kit::avatar::avatar(Some(me), f32::from(z(avatar)))))
+            .child(art),
+    )
+}
+
+fn claimed_tile(q: &Claimed, me: &phoenix_model::User) -> AnyElement {
     let art = q.art.clone().or_else(|| q.orbs.then(|| SharedString::from(REWARD_ART_SMALL)));
+    let group: SharedString = format!("quest-claimed-{}", q.id).into();
+    let row = z(CLAIMED_TILE + CLAIMED_GAP);
+    let logo = || {
+        q.logotype.clone().map(|l| {
+            let logo = div().size_full().flex().justify_center().items_end().child(img(l).w(z(140.)).max_h(z(36.)).object_fit(gpui::ObjectFit::Contain));
+            div().flex().justify_center().child(when_visible(row, logo).w(z(140.)).h(z(36.)))
+        })
+    };
+    let cover = |a: SharedString| img(a).size_full().object_fit(gpui::ObjectFit::Cover);
+    let framed = |image: gpui::Img| when_visible(row, image).absolute().inset_0();
+    let line = |size: f32, lh: f32, weight: FontWeight, col: Hsla, t: SharedString| text(size, lh, weight, col, t).w_full().text_center();
+    let date = q.claimed_at.map(date_dm).unwrap_or_default();
     div()
         .id(("quest-claimed", q.id))
+        .group(group.clone())
         .relative()
         .w_full()
         .aspect_ratio(1.)
         .rounded(z(16.))
         .overflow_hidden()
         .bg(gpui::linear_gradient(0., gpui::linear_color_stop(gpui::rgb(0x15193c), 0.), gpui::linear_color_stop(gpui::black(), 0.33)))
-        .children(art.map(|a| img(a).absolute().inset_0().size_full().object_fit(gpui::ObjectFit::Cover)))
+        .children(art.clone().map(|a| framed(if q.art_video { cover(a).css_filter(f32::from(z(CLAIMED_ART_BLUR)), 1., 1.) } else { cover(a) })))
+        .children(art.map(|a| {
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(0.)
+                .group_hover(group.clone(), |s| s.opacity(0.8))
+                .child(framed(cover(a).css_filter(f32::from(z(if q.art_video { CLAIMED_ART_BLUR } else { CLAIMED_HOVER_BLUR })), 1., 1.)))
+        }))
+        .children(q.decoration.clone().map(|d| div().absolute().inset_0().group_hover(group.clone(), |s| s.opacity(0.)).child(claimed_decoration(d, me, 1.))))
+        .children(q.decoration.clone().map(|d| div().absolute().inset_0().opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).child(claimed_decoration(d, me, CLAIMED_HOVER_SCALE))))
         .child(
             div()
                 .absolute()
@@ -1209,7 +1378,29 @@ fn claimed_tile(q: &Claimed) -> AnyElement {
                 .h_1_2()
                 .bg(gpui::linear_gradient(0., gpui::linear_color_stop(gpui::rgb(0x242429), 0.), gpui::linear_color_stop(gpui::Hsla::from(gpui::rgb(0x242429)).opacity(0.), 1.))),
         )
-        .children(q.logotype.clone().map(|l| div().absolute().left_0().right_0().bottom(z(20.)).flex().justify_center().child(img(l).w(z(140.)).max_h(z(36.)).object_fit(gpui::ObjectFit::Contain))))
+        .child(div().absolute().left_0().right_0().bottom(z(20.)).group_hover(group.clone(), |s| s.opacity(0.)).children(logo()))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(z(20.))
+                .px(z(16.))
+                .flex()
+                .flex_col()
+                .gap(z(8.))
+                .opacity(0.)
+                .group_hover(group.clone(), |s| s.opacity(1.))
+                .children(logo())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(z(4.))
+                        .child(line(14., 18., FontWeight::SEMIBOLD, gpui::white(), phoenix_i18n::t!("quests.claimed_name", name = q.name.clone())))
+                        .child(line(14., 18., FontWeight::MEDIUM, gpui::white().opacity(0.75), phoenix_i18n::t!("quests.claimed_reward", reward = q.reward.clone(), date = date))),
+                ),
+        )
         .into_any_element()
 }
 
@@ -1296,6 +1487,60 @@ mod tests {
         assert!(REQUESTED.with(|r| r.get()));
     }
 
+    #[test]
+    fn a_status_updates_the_listed_quest_and_its_button() {
+        let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap().with_timezone(&Utc);
+        QUESTS.with(|q| *q.borrow_mut() = Some(parse(&sample(), now)));
+        let before = quest(3).unwrap();
+        assert!(!before.enrolled);
+        assert_eq!(primary_label(&before), phoenix_i18n::t!("quests.watch", d = duration_short(35)));
+
+        assert!(!set_status(&serde_json::json!({"quest_id": "99", "enrolled_at": "2026-01-01T00:00:00+00:00"})));
+        assert_eq!(quest(3).unwrap(), before);
+
+        assert!(set_status(&serde_json::json!({"quest_id": "3", "enrolled_at": "2026-01-01T00:00:00+00:00", "progress": {}})));
+        assert!(quest(3).unwrap().enrolled);
+
+        assert!(set_status(&serde_json::json!({"quest_id": "3", "enrolled_at": "2026-01-01T00:00:00+00:00", "progress": {"WATCH_VIDEO": {"value": 17.5}}})));
+        let half = quest(3).unwrap();
+        assert_eq!(half.progress, 0.5);
+        assert_eq!(primary_label(&half), phoenix_i18n::t!("quests.resume_video", d = duration_short(18)));
+
+        assert!(set_status(&serde_json::json!({"quest_id": "3", "enrolled_at": "2026-01-01T00:00:00+00:00", "completed_at": "x", "claimed_at": "x"})));
+        assert!(quest(3).is_none());
+        QUESTS.with(|q| *q.borrow_mut() = None);
+    }
+
+    #[test]
+    fn a_completed_quest_offers_its_reward_until_claimed() {
+        let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z").unwrap().with_timezone(&Utc);
+        QUESTS.with(|q| *q.borrow_mut() = Some(parse(&sample(), now)));
+        for id in [2, 3] {
+            assert!(set_status(&serde_json::json!({"quest_id": id.to_string(), "enrolled_at": "x", "completed_at": "x", "claimed_at": null})));
+            let done = quest(id).unwrap();
+            let label = primary_label(&done);
+            assert_eq!(label, phoenix_i18n::t!("quests.bar_claim"));
+            assert_eq!(primary_cta(&done, &label), Cta::Claim(id));
+        }
+        assert!(begin_claim(3));
+        assert!(!begin_claim(3));
+        end_claim(3);
+        assert!(begin_claim(3));
+        end_claim(3);
+        assert!(!claim_reply(3, &serde_json::json!({"claimed_at": null, "errors": []})));
+        assert!(quest(3).is_some());
+        assert!(claim_reply(3, &serde_json::json!({"claimed_at": "2026-01-01T00:00:00+00:00"})));
+        assert!(quest(3).is_none());
+        assert!(quest(2).is_some());
+        QUESTS.with(|q| *q.borrow_mut() = None);
+    }
+
+    #[test]
+    fn the_video_url_is_read_from_the_watch_task() {
+        let v = serde_json::json!({"quests": [{"id": "5", "config": {"task_config_v2": {"tasks": {"WATCH_VIDEO_ON_MOBILE": {"target": 30, "assets": {"video": {"url": "quests/5/v.mp4"}}}}}}}]});
+        assert_eq!(parse(&v, Utc::now())[0].video_url.as_deref(), Some("https://cdn.discordapp.com/quests/5/v.mp4"));
+    }
+
     fn sample() -> Value {
         serde_json::json!({"quests": [
             {"id": "2", "config": {"expires_at": "2030-01-01T00:00:00+00:00", "features": [26, 15], "messages": {"quest_name": "A", "game_title": "G", "game_publisher": "P"},
@@ -1363,6 +1608,8 @@ mod tests {
             enrolled_at: None,
             reward_types: Vec::new(),
             tasks: Vec::new(),
+            targets: Vec::new(),
+            video_url: None,
             video_thumb: None,
             video_portrait: false,
             dismissed_content: 0,
@@ -1432,6 +1679,19 @@ mod tests {
         assert_eq!(c[1].logotype.as_deref(), Some("https://cdn.discordapp.com/quests/1/l.png"));
         assert_eq!(c[0].art.as_deref(), Some("https://cdn.discordapp.com/quests/2/a.png"));
         assert_eq!(claimed_columns(1071.), 4);
+    }
+
+    #[test]
+    fn claimed_decoration_reward_wears_the_tier_reward() {
+        let v = serde_json::json!({"quests": [{"id": "3", "config": {"rewards": [
+            {"type": 4},
+            {"type": 3, "asset": "quests/3/r.webm", "collectible_product": {"items": [{"type": 0, "asset": "a_12ab"}]}}
+        ]}, "user_status": {"claimed_at": "2026-11-20T10:00:00+00:00", "claimed_tier": 1}}]});
+        let c = parse_claimed(&v);
+        assert_eq!(c[0].decoration.as_deref(), Some("https://cdn.discordapp.com/avatar-decoration-presets/a_12ab.png?size=96&passthrough=false"));
+        assert_eq!(c[0].art.as_deref(), Some("https://cdn.discordapp.com/quests/3/r.webm?format=webp"));
+        assert!(c[0].art_video && !c[0].orbs);
+        assert_eq!(c[0].reward.as_ref(), "");
     }
 
     #[test]

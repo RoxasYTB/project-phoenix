@@ -74,3 +74,73 @@ pub fn requests(ch: &Channel) -> Vec<Id> {
 pub fn pending(ch: &Channel) -> usize {
     ch.voice_users.iter().filter(|u| rts(flags(**u)) == Rts::Requested).count()
 }
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Music {
+    pub muted: bool,
+    pub forced: bool,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Room {
+    pub connected: bool,
+    pub deaf: bool,
+    pub live: bool,
+    pub speaking: bool,
+}
+
+impl Room {
+    fn waiting(self) -> bool {
+        self.connected && !self.live && !self.speaking
+    }
+}
+
+pub fn music_plays(m: Music, r: Room) -> bool {
+    r.connected && !r.deaf && (m.forced || (!r.live && !m.muted && !r.speaking))
+}
+
+pub fn music_on(m: Music, r: Room) -> bool {
+    if r.waiting() { !m.muted } else { m.forced }
+}
+
+pub fn music_toggle(m: Music, r: Room) -> Music {
+    if r.waiting() { Music { muted: !m.muted, forced: false } } else { Music { forced: !m.forced, ..m } }
+}
+
+pub fn header_title(topic: Option<String>, name: String) -> String {
+    topic.unwrap_or(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_music_follows_the_client() {
+        let waiting = Room { connected: true, ..Default::default() };
+        let spoken = Room { speaking: true, ..waiting };
+        let live = Room { live: true, ..waiting };
+        let m = Music::default();
+        assert!(music_plays(m, waiting));
+        assert!(!music_plays(m, spoken));
+        assert!(!music_plays(m, live));
+        assert!(!music_plays(m, Room { deaf: true, ..waiting }));
+        assert!(!music_plays(m, Room { connected: false, ..waiting }));
+        assert!(music_on(m, waiting));
+        let muted = music_toggle(m, waiting);
+        assert_eq!(muted, Music { muted: true, forced: false });
+        assert!(!music_plays(muted, waiting));
+        assert!(!music_on(m, live));
+        let forced = music_toggle(muted, live);
+        assert_eq!(forced, Music { muted: true, forced: true });
+        assert!(music_plays(forced, live));
+        assert!(music_plays(forced, spoken));
+        assert!(!music_plays(music_toggle(forced, live), live));
+    }
+
+    #[test]
+    fn the_stage_header_title_is_the_topic_when_there_is_one() {
+        assert_eq!(header_title(Some("Sujet".into()), "Scène".into()), "Sujet");
+        assert_eq!(header_title(None, "Scène".into()), "Scène");
+    }
+}

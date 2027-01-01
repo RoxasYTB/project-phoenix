@@ -24,8 +24,7 @@ pub fn spoiler_overlay(key: SharedString) -> AnyElement {
 
 pub fn spoiler_cover(key: SharedString, veil: bool) -> gpui::Stateful<gpui::Div> {
     let group: SharedString = format!("{key}-cover").into();
-    div()
-        .id(gpui::ElementId::Name(key.clone()))
+    phoenix_ui_kit::a11y::named(div().id(gpui::ElementId::Name(key.clone())), gpui::Role::Button, || phoenix_i18n::t!("tts.spoiler"))
         .absolute()
         .cursor_pointer()
         .rounded(z(8.))
@@ -54,6 +53,7 @@ pub fn spoiler_cover(key: SharedString, veil: bool) -> gpui::Stateful<gpui::Div>
                 .line_height(z(15.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tk(idx::SPOILER_WARNING_TEXT_COLOR))
+                .id("spoiler-pill")
                 .group_hover(group, |s| s.bg(tk(idx::SPOILER_WARNING_BACKGROUND_COLOR_HOVER)).text_color(tk(idx::SPOILER_WARNING_TEXT_COLOR_HOVER)))
                 .child(phoenix_i18n::t!("chat.spoiler")),
         )

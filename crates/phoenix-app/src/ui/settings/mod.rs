@@ -57,6 +57,7 @@ pub fn set_proto_bool(app: &mut PhoenixApp, id: &'static str, v: bool, cx: &mut 
 pub fn open(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     if app.screen == crate::app::Screen::Main {
         app.settings = Some(SettingsState::default());
+        phoenix_settings_ui::rewards_claim::reset();
         nested::reset();
         view::reset_nav();
         account::fetch_sessions(app, cx);
@@ -86,7 +87,7 @@ pub fn on_escape(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) -> bool {
         cx.notify();
         return true;
     }
-    if authorized_apps::close_confirm() {
+    if authorized_apps::close_confirm() || phoenix_settings_ui::rewards_claim::close() {
         cx.notify();
         return true;
     }
@@ -107,27 +108,23 @@ pub fn on_escape(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) -> bool {
 
 pub fn on_ready(app: &mut PhoenixApp, cx: &mut Context<PhoenixApp>) {
     let fut = app.backend.load_settings();
-    cx.spawn(async move |this, cx| {
-        let res = fut.await;
-        let _ = this.update(cx, |this, cx| {
-            if let Ok(s) = res {
-                let before = crate::i18n::locale();
-                crate::i18n::set_locale(&s.locale);
-                if crate::i18n::locale() != before {
-                    this.people.relocalize();
-                    for m in this.members.values_mut().flatten() {
-                        if let Some(acts) = this.people.activities.get(&m.user) {
-                            m.activity = crate::presence::summary(acts);
-                        }
+    phoenix_host::for_account(app, fut, cx, |this, res, cx| {
+        if let Ok(s) = res {
+            let before = crate::i18n::locale();
+            crate::i18n::set_locale(&s.locale);
+            if crate::i18n::locale() != before {
+                this.people.relocalize();
+                for m in this.members.values_mut().flatten() {
+                    if let Some(acts) = this.people.activities.get(&m.user) {
+                        m.activity = crate::presence::summary(acts);
                     }
                 }
-                this.prefs.synced = s;
-                this.chat.style_gen = u32::MAX;
-                cx.notify();
             }
-        });
-    })
-    .detach();
+            this.prefs.synced = s;
+            this.chat.style_gen = u32::MAX;
+            cx.notify();
+        }
+    });
 }
 
 pub use phoenix_settings_ui::blocks::{save, update_local};

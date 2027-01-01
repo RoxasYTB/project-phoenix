@@ -4,7 +4,7 @@ use phoenix_model::{ChannelKind, Id};
 use phoenix_theme::{Palette, c, m, z};
 use phoenix_ui_kit::{a11y, scrollbar};
 
-use crate::{channel_dnd, channel_list::drop_empty_categories, sidebar_resize, sidebar_view::SidebarHost};
+use crate::{channel_dnd, channel_list::drop_empty_categories, sidebar_resize, sidebar_view::SidebarHost, voice_dnd};
 
 const SCROLL_GUTTER: f32 = 8.;
 
@@ -25,6 +25,7 @@ pub trait SidebarListHost: SidebarHost + phoenix_host::SharedHost + phoenix_back
     fn stage_audience(&self, channel: Id) -> AnyElement;
     fn collapsed_voice_list(&self, users: &[Id]) -> AnyElement;
     fn voice_user_row(&self, entity: &Entity<Self>, user: Id) -> AnyElement;
+    fn move_voice_user(&mut self, guild: Id, user: Id, target: Id, cx: &mut Context<Self>);
 }
 
 pub fn voice_user_name<H: SidebarListHost>(app: &H, user: Id) -> SharedString {
@@ -265,7 +266,10 @@ fn row<H: SidebarListHost>(entity: &Entity<H>, ix: usize, cx: &mut App) -> AnyEl
             id,
             div().w_full().pr(z(SCROLL_GUTTER)).child(crate::sidebar_rows::category_row(app, entity, id)).into_any_element(),
         ),
-        SidebarRow::Channel(id) => crate::sidebar_view::reorderable(app, entity, id, crate::channel_row::channel_row(app, entity, id)),
+        SidebarRow::Channel(id) => {
+            let row = crate::sidebar_view::reorderable(app, entity, id, crate::channel_row::channel_row(app, entity, id));
+            voice_dnd::target(app, entity, id, row)
+        }
         _ => other_row(app, entity, r, ix),
     }
 }
@@ -282,7 +286,7 @@ fn other_row<H: SidebarListHost>(app: &H, entity: &Entity<H>, r: SidebarRow, ix:
             }
             let last = !matches!(app.sidebar_lists().sidebar_rows.get(ix), Some(SidebarRow::VoiceUser { .. } | SidebarRow::StageAudience(_)));
             let row = app.voice_user_row(entity, user);
-            div().w_full().flex().flex_col().when(last, |d| d.pb(z(16.))).child(row).into_any_element()
+            voice_dnd::source(app, user, div().w_full().flex().flex_col().when(last, |d| d.pb(z(16.))).child(row))
         }
     }
 }

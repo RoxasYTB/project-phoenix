@@ -141,8 +141,7 @@ fn dm_intro_actions<H: IntroHost>(app: &H, entity: &Entity<H>, uid: Id) -> Div {
             .collect::<Vec<_>>();
         let e = entity.clone();
         row = row.child(
-            div()
-                .id("dm-intro-mutual")
+            phoenix_ui_kit::a11y::named(div().id("dm-intro-mutual"), gpui::Role::Button, || label.clone())
                 .group("dm-intro-mutual")
                 .flex()
                 .items_center()
@@ -155,6 +154,7 @@ fn dm_intro_actions<H: IntroHost>(app: &H, entity: &Entity<H>, uid: Id) -> Div {
                         .text_size(z(14.))
                         .line_height(z(18.))
                         .text_color(tk(idx::INTERACTIVE_TEXT_DEFAULT))
+                        .id("dm-intro-mutual-label")
                         .group_hover("dm-intro-mutual", |s| s.text_color(tk(idx::INTERACTIVE_TEXT_HOVER)))
                         .child(label),
                 )

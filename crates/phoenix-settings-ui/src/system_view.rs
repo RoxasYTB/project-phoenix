@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
 use phoenix_backend::types::synced::SettingsPatch;
 use phoenix_theme::{c, generated::idx, tok, z};
@@ -59,7 +60,7 @@ pub fn language_row<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement
     let field = div()
         .id(eid("sel-language"))
         .h(z(40.))
-        .pl(z(12.))
+        .pl(z(7.))
         .flex()
         .items_center()
         .rounded(z(8.))
@@ -68,8 +69,9 @@ pub fn language_row<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement
         .hover(|s| s.border_color(c(tok(idx::INPUT_BORDER_HOVER))))
         .bg(c(tok(idx::INPUT_BACKGROUND_DEFAULT)))
         .cursor_pointer()
+        .children(phoenix_text::emoji::twemoji_url(&flag(active.code)).map(|u| gpui::img(u).flex_none().size(z(27.)).mr(z(7.))))
         .child(div().flex_1().min_w_0().truncate().text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_STRONG))).child(active.native))
-        .child(div().text_size(z(16.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_DEFAULT))).whitespace_nowrap().child(active.english))
+        .child(div().text_size(z(14.)).line_height(z(20.)).text_color(c(tok(idx::TEXT_DEFAULT))).whitespace_nowrap().mr(z(3.)).child(active.english))
         .child(
             div().w(z(36.)).h_full().flex().items_center().justify_center().pr(z(4.))
                 .child(gpui::svg().path("icons/chevron.svg").size(z(20.)).text_color(c(tok(idx::TEXT_STRONG)))),
@@ -77,6 +79,7 @@ pub fn language_row<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement
     let dd = dropdown_with(
         app,
         "language",
+        phoenix_i18n::t!("settings.page.language"),
         field,
         opts,
         ix,
@@ -101,7 +104,7 @@ pub fn language_row<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement
         .flex()
         .flex_col()
         .pt(z(phoenix_theme::space::xs() + 1.))
-        .pb(z(phoenix_theme::space::xs() + 3.))
+        .pb(z(phoenix_theme::space::xs() - 4.))
         .gap(z(4.))
         .child(title_text(tr("sp.la.select")))
         .child(desc_text(tr("sp.la.select_d")))
@@ -109,11 +112,29 @@ pub fn language_row<H: SettingsHost>(app: &H, cx: &mut Context<H>) -> AnyElement
         .into_any_element()
 }
 
+fn flag(code: &str) -> String {
+    let country = match code {
+        "ar" => "SA",
+        "cs" => "CZ",
+        "da" => "DK",
+        "el" => "GR",
+        "es-419" => return "\u{1f30e}".into(),
+        "hi" => "IN",
+        "ja" => "JP",
+        "ko" => "KR",
+        "uk" => "UA",
+        "vi" => "VN",
+        c => c.rsplit('-').next().unwrap_or(c),
+    };
+    country.chars().filter_map(|c| char::from_u32(0x1F1E6 + u32::from(c.to_ascii_uppercase()).checked_sub(u32::from('A'))?)).collect()
+}
+
 pub fn connection_tiles<H: SettingsHost>(_: &H, cx: &mut Context<H>) -> AnyElement {
     let tile = |(name, url, app): (&'static str, String, bool)| {
         let logo = if app { 28. } else { 32. };
         div()
             .id(eid(format!("conn-{name}")))
+            .a11y_button(|| phoenix_i18n::t!("a11y.connect", name = name))
             .size(z(44.))
             .rounded(z(8.))
             .bg(c(tok(idx::BACKGROUND_MOD_SUBTLE)))
@@ -142,7 +163,7 @@ pub fn a11y_preview<H: SettingsHost>(app: &H, _: &mut Context<H>) -> AnyElement 
     let msg = |body: AnyElement, extra: Option<Div>| {
         div()
             .relative()
-            .pl(z(80.))
+            .pl(z(76.))
             .pr(z(30.))
             .py(z(2.))
             .child(div().absolute().left(z(20.)).top(z(4.)).child(phoenix_ui_kit::avatar::avatar(Some(me), 40.)))
@@ -163,15 +184,25 @@ pub fn a11y_preview<H: SettingsHost>(app: &H, _: &mut Context<H>) -> AnyElement 
             .items_center()
             .gap(z(6.))
             .px(z(6.))
-            .py(z(2.))
+            .py(z(4.))
             .rounded(z(8.))
             .border_1()
             .when(me_, |d| {
                 d.bg(c(tok(idx::REACTION_BACKGROUND_REACTED_DEFAULT))).border_color(c(tok(idx::REACTION_BORDER_REACTED_DEFAULT)))
             })
             .when(!me_, |d| d.bg(c(tok(idx::REACTION_BACKGROUND_DEFAULT))).border_color(gpui::transparent_black()))
-            .child(div().text_size(z(16.)).line_height(z(20.)).child(emoji))
-            .child(div().text_size(z(16.)).line_height(z(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(tok(idx::TEXT_DEFAULT))).child(n))
+            .children(phoenix_text::emoji::twemoji_url(emoji).map(|u| gpui::img(u).flex_none().size(z(20.))))
+            .child(
+                div()
+                    .w(z(12.))
+                    .flex()
+                    .justify_center()
+                    .text_size(z(16.))
+                    .line_height(z(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c(tok(if me_ { idx::REACTION_TEXT_REACTED_DEFAULT } else { idx::REACTION_TEXT_DEFAULT })))
+                    .child(n),
+            )
     };
     let link_body = div()
         .flex()
@@ -188,7 +219,7 @@ pub fn a11y_preview<H: SettingsHost>(app: &H, _: &mut Context<H>) -> AnyElement 
         .gap(z(16.))
         .child(msg(
             div().child(tr("sp.ac.sample1")).into_any_element(),
-            Some(div().flex().gap(z(4.)).py(z(4.)).child(reaction("👍", "3", true)).child(reaction("🎉", "1", false))),
+            Some(div().flex().gap(z(4.)).py(z(4.)).child(reaction("🥀", "3", true)).child(reaction("🪤", "1", false))),
         ))
         .child(msg(link_body, None));
     let ring = c(tok(idx::BACKGROUND_BASE_LOW));

@@ -16,6 +16,13 @@ pub const SHAKE: Duration = Duration::from_millis(300);
 pub const SHAKE_INTENSITY: f32 = 1.4;
 pub const SLIDE: Duration = Duration::from_millis(600);
 pub const SLIDE_PX: f32 = 80.;
+pub const NOTICE_IN: Duration = Duration::from_millis(700);
+pub const NOTICE_OUT: Duration = Duration::from_millis(950);
+pub const NOTICE_TRAVEL_PX: f32 = 111.;
+const NOTICE_STIFFNESS: f32 = 302.6;
+const NOTICE_DAMPING: f32 = 22.;
+const NOTICE_LIFT: f32 = 1.3;
+const NOTICE_STAGGER: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Kind {
@@ -37,6 +44,39 @@ pub fn spring(p: f32) -> f32 {
     let w = (170f32).sqrt();
     let f = |t: f32| 1. - (1. + w * t) * (-w * t).exp();
     f(p * SLIDE.as_secs_f32()) / f(SLIDE.as_secs_f32())
+}
+
+fn notice_spring(from: f32, velocity: f32, to: f32, t: f32) -> (f32, f32) {
+    let decay = NOTICE_DAMPING / 2.;
+    let w = (NOTICE_STIFFNESS - decay * decay).sqrt();
+    let a = from - to;
+    let b = (velocity + decay * a) / w;
+    let (sin, cos) = (w * t).sin_cos();
+    let e = (-decay * t).exp();
+    let x = e * (a * cos + b * sin);
+    let v = e * w * (b * cos - a * sin) - decay * x;
+    (to + x, v)
+}
+
+pub fn notice_enter(t: Duration) -> f32 {
+    notice_spring(0., 0., 1., t.as_secs_f32()).0
+}
+
+pub fn notice_leave(t: Duration, reduced: bool) -> f32 {
+    let t = t.as_secs_f32();
+    if reduced {
+        return notice_spring(1., 0., 0., t).0;
+    }
+    if t < NOTICE_STAGGER {
+        return notice_spring(1., 0., NOTICE_LIFT, t).0;
+    }
+    let (from, velocity) = notice_spring(1., 0., NOTICE_LIFT, NOTICE_STAGGER);
+    notice_spring(from, velocity, 0., t - NOTICE_STAGGER).0
+}
+
+fn notice_frame(value: f32, reduced: bool) -> (f32, f32) {
+    let top = if reduced { 0. } else { NOTICE_TRAVEL_PX * (1. - value) };
+    (top, value.clamp(0., 1.))
 }
 
 #[derive(Default)]
@@ -182,7 +222,11 @@ pub fn animate(paint: Paint, critical_text: bool) -> AnyElement {
     let now = Instant::now();
     let reduced = reduced();
     let hold = kind.emphasis();
-    let slide = shown.filter(|t| !reduced && now.duration_since(*t) < SLIDE);
+    let length = match kind {
+        Kind::Settings => NOTICE_IN,
+        Kind::Profile => SLIDE,
+    };
+    let slide = shown.filter(|t| (!reduced || kind == Kind::Settings) && now.duration_since(*t) < length);
     let emphasis = emphasis.filter(|t| now.duration_since(*t) < hold + COLOR_FADE);
     match (emphasis, slide) {
         (Some(start), _) => div()
@@ -195,8 +239,12 @@ pub fn animate(paint: Paint, critical_text: bool) -> AnyElement {
             .into_any_element(),
         (None, Some(_)) => div()
             .relative()
-            .with_animation(("unsaved-enter", serial), gpui::Animation::new(SLIDE).with_easing(spring), move |d, t| {
-                d.top(z(SLIDE_PX * (1. - t))).opacity(t).child(paint(palette(0., critical_text, kind)))
+            .with_animation(("unsaved-enter", serial), gpui::Animation::new(length), move |d, t| {
+                let (top, opacity) = match kind {
+                    Kind::Settings => notice_frame(notice_enter(NOTICE_IN.mul_f32(t)), reduced),
+                    Kind::Profile => (SLIDE_PX * (1. - spring(t)), spring(t)),
+                };
+                d.top(z(top)).opacity(opacity).child(paint(palette(0., critical_text, kind)))
             })
             .into_any_element(),
         (None, None) => paint(palette(0., critical_text, kind)),
@@ -205,16 +253,25 @@ pub fn animate(paint: Paint, critical_text: bool) -> AnyElement {
 
 pub fn ghost(paint_ghost: impl Fn(SharedString, Palette) -> AnyElement + 'static) -> Option<AnyElement> {
     let (serial, hidden, message, kind) = with(|g| (g.serial, g.hidden, g.message.clone(), g.kind));
-    hidden.filter(|t| t.elapsed() < SLIDE)?;
-    if reduced() {
+    let length = match kind {
+        Kind::Settings => NOTICE_OUT,
+        Kind::Profile => SLIDE,
+    };
+    hidden.filter(|t| t.elapsed() < length)?;
+    let reduced = reduced();
+    if reduced && kind == Kind::Profile {
         return None;
     }
     let message = message.unwrap_or_else(|| phoenix_i18n::t!("admin.unsaved"));
     Some(
         div()
             .relative()
-            .with_animation(("unsaved-leave", serial), gpui::Animation::new(SLIDE).with_easing(spring), move |d, t| {
-                d.top(z(SLIDE_PX * t)).opacity(1. - t).child(paint_ghost(message.clone(), palette(0., false, kind)))
+            .with_animation(("unsaved-leave", serial), gpui::Animation::new(length), move |d, t| {
+                let (top, opacity) = match kind {
+                    Kind::Settings => notice_frame(notice_leave(NOTICE_OUT.mul_f32(t), reduced), reduced),
+                    Kind::Profile => (SLIDE_PX * spring(t), 1. - spring(t)),
+                };
+                d.top(z(top)).opacity(opacity).child(paint_ghost(message.clone(), palette(0., false, kind)))
             })
             .into_any_element(),
     )
@@ -254,6 +311,21 @@ mod tests {
         assert_eq!(spring(0.), 0.);
         assert!((spring(1.) - 1.).abs() < 1e-6);
         assert!(spring(0.4) > 0.8);
+    }
+
+    #[test]
+    fn settings_notice_follows_the_client_spring() {
+        let ms = Duration::from_millis;
+        assert_eq!(notice_enter(Duration::ZERO), 0.);
+        assert!(notice_enter(ms(240)) > 1.05);
+        assert!((notice_enter(NOTICE_IN) - 1.).abs() < 0.005);
+        assert!((notice_leave(Duration::ZERO, false) - 1.).abs() < 1e-5);
+        assert!(notice_leave(ms(200), false) > 1.25);
+        assert!((notice_leave(ms(249), false) - notice_leave(ms(251), false)).abs() < 0.01);
+        assert!(notice_leave(NOTICE_OUT, false).abs() < 0.005);
+        assert!(notice_leave(ms(200), true) < 0.2);
+        assert!(notice_frame(notice_leave(ms(200), false), false).0 < -25.);
+        assert_eq!(notice_frame(0.5, true), (0., 0.5));
     }
 
     #[test]

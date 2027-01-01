@@ -99,7 +99,15 @@ Fixed after the first real call with friends (user log of 8fc6cda5, 27/11):
 
 Stats on the stream connection (`voice-trace: stream(own) Stats(…)`): `video_packets_sent`, `video_keyframes_sent`, `video_keyframe_requests_received`, `video_nacks_received`, `video_rtx_sent`. A working stream shows `video_keyframe_requests_received` that stops growing once viewers have a picture.
 
-Automated tests: `video_rx::tests` (order, NACK, RTX, loss, simulcast, H.264/AV1 frames), `connection::go_live_loop_tests` (generated H.264 → packetizer → DAVE → transport encryption → receiver with a lost packet recovered by NACK/RTX and a PLI → DAVE → ffmpeg), `tests/gateway_mock.rs` (Go Live op 2 / op 12 against a mock voice gateway), `sink_wants::tests` (ladder, focus, 1:1 size, Go Live), `media::ffmpeg::tests` (generated H.264 / VP8 / AV1 frames sent through RTP, the receiver and ffmpeg; ratio kept), `rtp::rtcp::tests` (NACK, FIR), `rtp::av1::tests`.
+Automated tests: `video_rx::tests` (order, NACK, RTX, loss, simulcast, H.264/AV1 frames), `connection::go_live_loop_tests` (generated H.264 → packetizer → DAVE → transport encryption → receiver with a lost packet recovered by NACK/RTX and a PLI → DAVE → ffmpeg), `tests/main/gateway_mock.rs` (Go Live op 2 / op 12 against a mock voice gateway), `sink_wants::tests` (ladder, focus, 1:1 size, Go Live), `media::ffmpeg::tests` (generated H.264 / VP8 / AV1 frames sent through RTP, the receiver and ffmpeg; ratio kept), `rtp::rtcp::tests` (NACK, FIR), `rtp::av1::tests`.
+
+### Stream sound on Linux
+
+Phoenix never records the whole output monitor: it opens one record stream per application (`direct_on_input_index` on the monitor of the default output, the `parec --monitor-stream` mechanism) and mixes them. Every 250 ms it reads the sink inputs and keeps those on the default output, leaving out its own process and its descendants, streams without a process id and loopbacks or filters (`node.link-group`). Audio is sent only once `pactl` shows the record stream bound to that application: the monitor as source on PulseAudio, no source and `target.object` on pipewire-pulse. `node.dont-reconnect` matters on PipeWire: without it, WirePlumber relinks the record stream to the default microphone when the application stops. Each record stream has its own connection, because two on one connection arrived in bursts on PipeWire. A server that refuses the per-application stream gives no sound and one warning. A session with forbidden capture devices captures nothing.
+
+Limits: a new sound starts up to about half a second late, sounds without a process id (some system sounds) are not shared, programs started by Phoenix are treated as Phoenix, and an application routed to another output than the default one (for example through EasyEffects) is not shared.
+
+`cargo test -p phoenix-voice --features audio --test soundshare_apps` runs on a private PulseAudio server. `PHX_SOUNDSHARE_LIVE=1` runs it on the current server instead, which needs null sinks `hp` (default), `autre` and `bouche`: it changes the default output, so only use it in a throwaway machine. Proven on 30/12/2026 with PulseAudio 16.1 and with PipeWire 0.3.65 / WirePlumber 0.4.13 in a virtual machine.
 
 ## Joining, switching and reconnecting
 

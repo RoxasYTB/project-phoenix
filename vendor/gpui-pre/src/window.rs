@@ -8,7 +8,7 @@ use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
+    AsyncWindowContext, AtlasKey, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
     Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
     DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
     EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
@@ -17,7 +17,7 @@ use crate::{
     MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
     PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
-    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
+    RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, STILL_FRAME, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
     SystemWindowTabController, TabStopMap, Task, TextInputConfiguration, TextInputStateChange,
@@ -60,7 +60,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Weak,
-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst},
     },
     thread::AccessError,
     time::Duration,
@@ -1273,6 +1273,52 @@ enum InputModality {
     Touch,
 }
 
+// PHOENIX PATCH (identical frames): counts the changes to the atlas, so that a scene equal to
+// the previous one is not taken for the same pixels when a tile was rewritten or reused.
+struct TrackedAtlas {
+    atlas: Arc<dyn PlatformAtlas>,
+    changes: Arc<AtomicU64>,
+}
+
+impl PlatformAtlas for TrackedAtlas {
+    fn get_or_insert_with<'a>(
+        &self,
+        key: AtlasKey,
+        build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+    ) -> Result<Option<AtlasTile>> {
+        self.atlas.get_or_insert_with(key, &mut || {
+            self.changes.fetch_add(1, SeqCst);
+            build()
+        })
+    }
+
+    fn remove(&self, key: &AtlasKey) {
+        self.changes.fetch_add(1, SeqCst);
+        self.atlas.remove(key);
+    }
+
+    fn stats(&self) -> crate::AtlasStats {
+        self.atlas.stats()
+    }
+
+    fn get_or_replace_stream<'a>(
+        &self,
+        stream: u64,
+        key: AtlasKey,
+        build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
+    ) -> Result<Option<AtlasTile>> {
+        self.atlas.get_or_replace_stream(stream, key, &mut || {
+            self.changes.fetch_add(1, SeqCst);
+            build()
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+    fn contains(&self, key: &AtlasKey) -> bool {
+        self.atlas.contains(key)
+    }
+}
+
 /// Holds the state for a specific window.
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,
@@ -1284,6 +1330,8 @@ pub struct Window {
     is_resizable: bool,
     is_minimizable: bool,
     sprite_atlas: Arc<dyn PlatformAtlas>,
+    atlas_changes: Arc<AtomicU64>,
+    drawn_atlas_changes: u64,
     text_system: Rc<WindowTextSystem>,
     text_rendering_mode: Rc<Cell<TextRenderingMode>>,
     text_gradient: Option<(crate::GlyphGradient, Hsla, crate::GlyphGradientScroll)>,
@@ -1346,6 +1394,8 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    // PHOENIX PATCH (hide window)
+    hidden: Rc<Cell<bool>>,
     pub(crate) smooth_scrolls: RefCell<Vec<crate::smooth_scroll::SmoothScroll>>,
     pub(crate) smooth_scroll_ticking: Cell<bool>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
@@ -1776,7 +1826,11 @@ impl Window {
         }
 
         let display_id = platform_window.display().map(|display| display.id());
-        let sprite_atlas = platform_window.sprite_atlas();
+        let atlas_changes = Arc::new(AtomicU64::new(0));
+        let sprite_atlas: Arc<dyn PlatformAtlas> = Arc::new(TrackedAtlas {
+            atlas: platform_window.sprite_atlas(),
+            changes: atlas_changes.clone(),
+        });
         let mouse_position = platform_window.mouse_position();
         let modifiers = platform_window.modifiers();
         let capslock = platform_window.capslock();
@@ -1791,6 +1845,8 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        // PHOENIX PATCH (hide window)
+        let hidden = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
 
@@ -1956,6 +2012,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            let hidden = hidden.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
@@ -1973,6 +2030,11 @@ impl Window {
                     });
                     (foreground_turn, window_id)
                 };
+                // PHOENIX PATCH (hide window)
+                if hidden.get() {
+                    deferred_force_render |= request_frame_options.force_render;
+                    return;
+                }
                 // This must be checked before accessing App: if this request
                 // arrived re-entrantly while a draw is on this thread's stack
                 // (e.g. via a nested message pump in the Windows window
@@ -2119,7 +2181,9 @@ impl Window {
                                     window.refresh();
                                 }
                                 let arena_clear_needed = window.draw(cx);
-                                window.present();
+                                if needs_present || force_render || window.needs_present.get() {
+                                    window.present();
+                                }
                                 arena_clear_needed.clear(cx);
                             })
                             .with_context(|| {
@@ -2437,6 +2501,8 @@ impl Window {
             is_resizable,
             is_minimizable,
             sprite_atlas,
+            atlas_changes,
+            drawn_atlas_changes: 0,
             text_system,
             text_rendering_mode: cx.text_rendering_mode.clone(),
             text_gradient: None,
@@ -2488,6 +2554,7 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
+            hidden,
             smooth_scrolls: RefCell::new(Vec::new()),
             smooth_scroll_ticking: Cell::new(false),
             input_rate_tracker,
@@ -2586,6 +2653,7 @@ impl Window {
         let visibility = self.platform_window.visibility();
         if self.visibility != visibility {
             self.visibility = visibility;
+            self.needs_present.set(true);
             #[cfg(feature = "profiler")]
             profiler::journal::record_window_visibility(self.handle.window_id(), visibility);
             self.visibility_observers
@@ -3148,6 +3216,7 @@ impl Window {
         let k = self.page_zoom;
         self.mouse_position = self.platform_window.mouse_position().map(|v| v * (1.0 / k));
 
+        self.needs_present.set(true);
         self.refresh();
 
         self.bounds_observers
@@ -3468,6 +3537,7 @@ impl Window {
     pub fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
         self.platform_window
             .set_background_appearance(background_appearance);
+        self.needs_present.set(true);
     }
 
     /// Mark the window as dirty at the platform level.
@@ -3653,13 +3723,17 @@ impl Window {
     ) -> Bounds<ScaledPixels> {
         let scale_factor = self.scale_factor();
         let thickness = self.snap_stroke(style.thickness);
-        let height = if style.wavy {
-            ScaledPixels(thickness.0 * 3.)
+        let (height, rise) = if !style.wavy {
+            (thickness, ScaledPixels(0.))
+        } else if cfg!(target_os = "macos") {
+            (ScaledPixels(thickness.0 * 3.), ScaledPixels(0.))
         } else {
-            thickness
+            (ScaledPixels(thickness.0 * 6.), thickness)
         };
+        let mut origin = origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor)));
+        origin.y -= rise;
         Bounds {
-            origin: origin.map(|c| ScaledPixels(round_to_device_pixel(c.0, scale_factor))),
+            origin,
             size: size(self.snap_stroke(width), height),
         }
     }
@@ -3972,6 +4046,12 @@ impl Window {
         let previous_focus_path = self.rendered_frame.focus_path();
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
+        let atlas_changes = self.atlas_changes.load(SeqCst);
+        if mem::replace(&mut self.drawn_atlas_changes, atlas_changes) != atlas_changes
+            || !self.rendered_frame.scene.renders_like(&self.next_frame.scene)
+        {
+            self.needs_present.set(true);
+        }
         self.next_frame.clear();
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
@@ -4022,7 +4102,6 @@ impl Window {
         if self.focus != focus_before_listeners {
             self.refresh();
         }
-        self.needs_present.set(true);
 
         #[cfg(feature = "profiler")]
         {
@@ -4076,7 +4155,9 @@ impl Window {
             !self.next_frame_callbacks.borrow().is_empty(),
         );
         self.needs_present.set(false);
-        if self.rendered_frame.scene.scrolls_gradients(gradient_time) {
+        if self.platform_window.presentation_failed()
+            || self.rendered_frame.scene.scrolls_gradients(gradient_time)
+        {
             self.needs_present.set(true);
             self.platform_window.schedule_frame();
             self.invalidator.wake_platform();
@@ -5804,14 +5885,23 @@ impl Window {
             return Ok(());
         }
 
+        let streamed = data.streamed_frame(frame_index);
+        let frame_index = streamed.as_ref().map_or(frame_index, |(index, _)| *index);
         let params = RenderImageParams {
             image_id: data.id,
             frame_index,
         };
 
         let pixels = std::cell::OnceCell::new();
-        let (pixels_ref, image) = (&pixels, &data);
+        let (pixels_ref, image, streamed_ref) = (&pixels, &data, &streamed);
         let mut build = move || {
+            if let Some((_, frame)) = streamed_ref {
+                let (width, height) = frame.buffer().dimensions();
+                return Ok(Some((
+                    size(width.into(), height.into()),
+                    Cow::Borrowed(frame.buffer().as_raw().as_slice()),
+                )));
+            }
             let frames = pixels_ref.get_or_init(|| image.upload_pixels());
             Ok(Some((
                 image.size(frame_index),
@@ -5825,7 +5915,10 @@ impl Window {
                 ),
             )))
         };
-        let tile = match data.stream {
+        let stream = data.stream.or_else(|| {
+            (data.is_streamed() && frame_index != STILL_FRAME).then(|| 1 << 63 | data.id.0 as u64)
+        });
+        let tile = match stream {
             Some(stream) => self.sprite_atlas.get_or_replace_stream(stream, params.into(), &mut build)?,
             None => self.sprite_atlas.get_or_insert_with(params.into(), &mut build)?,
         }
@@ -6103,6 +6196,37 @@ impl Window {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_atlas_frame(&self, data: &RenderImage, frame_index: usize) -> bool {
+        self.sprite_atlas.contains(
+            &RenderImageParams {
+                image_id: data.id,
+                frame_index,
+            }
+            .into(),
+        )
+    }
+
+    // PHOENIX PATCH: the clock of a streamed animation lives in the image and
+    // only runs while something paints it where it can be seen.
+    pub(crate) fn play_image(&mut self, data: &RenderImage, bounds: Bounds<Pixels>, cx: &mut App) {
+        let Some(player) = data.player() else {
+            return;
+        };
+        let window = self.handle.window_id().as_u64();
+        if !self.is_window_active() || cx.reduce_motion() {
+            player.pause(window);
+            return;
+        }
+        let visible = bounds.intersect(&self.content_mask().bounds);
+        if visible.size.width <= Pixels::ZERO || visible.size.height <= Pixels::ZERO {
+            return;
+        }
+        if let Some(at) = player.tick(Instant::now(), (window, self.draw_count)) {
+            self.request_animation_frame_at(at, cx);
+        }
+    }
+
     /// Removes an image from the sprite atlas.
     pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
         for frame_index in 0..data.frame_count() {
@@ -6113,6 +6237,16 @@ impl Window {
 
             self.sprite_atlas.remove(&params.clone().into());
         }
+        if let Some(player) = data.player() {
+            player.close();
+            self.sprite_atlas.remove(
+                &RenderImageParams {
+                    image_id: data.id,
+                    frame_index: STILL_FRAME,
+                }
+                .into(),
+            );
+        }
 
         Ok(())
     }
@@ -6120,16 +6254,19 @@ impl Window {
     /// Returns whether every frame of an image is present in the sprite atlas.
     #[cfg(any(test, feature = "test-support"))]
     pub fn has_image_atlas_entry(&self, data: &RenderImage) -> bool {
-        data.frame_count() > 0
-            && (0..data.frame_count()).all(|frame_index| {
-                self.sprite_atlas.contains(
-                    &RenderImageParams {
-                        image_id: data.id,
-                        frame_index,
-                    }
-                    .into(),
-                )
-            })
+        let contains = |frame_index| {
+            self.sprite_atlas.contains(
+                &RenderImageParams {
+                    image_id: data.id,
+                    frame_index,
+                }
+                .into(),
+            )
+        };
+        if data.is_streamed() {
+            return (0..data.frame_count()).chain([STILL_FRAME]).any(contains);
+        }
+        data.frame_count() > 0 && (0..data.frame_count()).all(contains)
     }
 
     /// Add a node to the layout tree for the current frame. Takes the `Style` of the element for which
@@ -7645,6 +7782,33 @@ impl Window {
         self.platform_window.minimize();
     }
 
+    // PHOENIX PATCH (hide window)
+    pub fn can_hide_window(&self) -> bool {
+        self.platform_window.can_hide()
+    }
+
+    pub fn hide_window(&self) {
+        if self.hidden.get() {
+            return;
+        }
+        self.hidden.set(self.platform_window.can_hide());
+        self.platform_window.hide();
+    }
+
+    pub fn show_window(&self) {
+        if !self.hidden.replace(false) {
+            return;
+        }
+        self.needs_present.set(true);
+        self.platform_window.show();
+        self.platform_window.schedule_frame();
+        self.invalidator.wake_platform();
+    }
+
+    pub fn is_window_hidden(&self) -> bool {
+        self.hidden.get()
+    }
+
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();
@@ -7928,6 +8092,11 @@ impl Window {
                 .dispatch_tree
                 .on_action(action_type, Rc::new(listener));
         }
+    }
+
+    #[expect(missing_docs)]
+    pub fn atlas_stats(&self) -> crate::AtlasStats {
+        self.sprite_atlas.stats()
     }
 
     /// Read information about the GPU backing this window.
@@ -9163,6 +9332,41 @@ mod tests {
                 .expect("inspect presented frame");
             assert_eq!(callback_ran.get(), schedule_callback);
         }
+    }
+
+    // PHOENIX PATCH (hide window)
+    #[gpui::test]
+    fn test_hidden_window_draws_nothing_and_presents_on_return(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, _| EmptyView);
+        let test_window = cx.test_window(window.into());
+        let ran = Rc::new(Cell::new(false));
+        let draws = window
+            .update(cx, {
+                let ran = ran.clone();
+                move |_, window, _| {
+                    window.hide_window();
+                    window.hide_window();
+                    assert!(window.is_window_hidden());
+                    window.on_next_frame(move |_, _| ran.set(true));
+                    window.draw_count
+                }
+            })
+            .unwrap();
+        assert!(test_window.simulate_scheduled_frame());
+        window
+            .update(cx, |_, window, _| {
+                assert_eq!(window.draw_count, draws);
+                assert!(!ran.get());
+                window.show_window();
+                assert!(!window.is_window_hidden());
+                assert!(window.needs_present.get());
+            })
+            .unwrap();
+        assert!(test_window.simulate_scheduled_frame());
+        assert!(ran.get());
+        window
+            .update(cx, |_, window, _| assert!(!window.needs_present.get()))
+            .unwrap();
     }
 
     /// Visibility transitions reach observers exactly once each, with the new
@@ -10593,12 +10797,16 @@ mod tests {
                                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                                 wavy,
                             };
+                            let tall = wavy && !cfg!(target_os = "macos");
+                            let rise = if tall { stroke(thickness) } else { ScaledPixels(0.) };
+                            let factor = match (wavy, tall) {
+                                (false, _) => 1.,
+                                (true, false) => 3.,
+                                (true, true) => 6.,
+                            };
                             let bounds = Bounds::new(
-                                point(snap(origin), snap(-origin)),
-                                size(
-                                    stroke(width),
-                                    stroke(thickness) * if wavy { 3. } else { 1. },
-                                ),
+                                point(snap(origin), snap(-origin) - rise),
+                                size(stroke(width), stroke(thickness) * factor),
                             );
                             let origin = point(px(origin as f32 / 4.), px(-origin as f32 / 4.));
                             let width = px(width as f32 / 4.);

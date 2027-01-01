@@ -30,7 +30,9 @@ pub fn end(a: &mut PhoenixApp) {
     a.backend.reset_mfa();
     a.login_ui.qr = crate::auth::QrState::Idle;
     a.login_ui.qr_retry_gen += 1;
-    a.login_ui.mfa = Default::default();
+    let generation = a.login_ui.mfa.generation + 1;
+    a.login_ui.mfa = crate::auth::MfaFlow { generation, ..Default::default() };
+    a.login_ui.passkey_note = false;
     a.login_ui.reveal_password = false;
     a.login.mfa_step = false;
     a.login.account = None;
@@ -154,6 +156,66 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_successful_mfa_login_closes_the_modal(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        let me = window.update(cx, |app, _, _| app.me.id).unwrap();
+        window
+            .update(cx, |app, window, cx| {
+                app.add_account(cx);
+                type_login(app, "totp@phoenix.demo", window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(is_open());
+                assert!(app.login_ui.adding);
+                assert!(app.login.mfa_step);
+                app.login.mfa.update(cx, |s, cx| s.set_value("000000", window, cx));
+                crate::auth::submit_mfa(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(is_open());
+                assert!(app.login_ui.adding);
+                assert!(app.login_ui.mfa.error.is_some());
+                app.login.mfa.update(cx, |s, cx| s.set_value("123456", window, cx));
+                crate::auth::submit_mfa(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(!is_open());
+                assert!(!app.login_ui.adding);
+                assert!(!app.login.mfa_step);
+                assert!(app.screen == Screen::Main);
+                assert_ne!(app.me.id, me);
+                sync(app, window, cx);
+                assert!(app.login.email.read(cx).value().is_empty());
+                assert!(app.login.password.read(cx).value().is_empty());
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_qr_login_closes_the_modal(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        window
+            .update(cx, |app, _, cx| {
+                app.add_account(cx);
+                let ready = futures::executor::block_on(app.backend.login(crate::backend::Credentials::Token("mock-token".into()))).unwrap();
+                phoenix_login_ui::host::LoginHost::finish_login(app, ready, cx);
+                assert!(!is_open());
+                assert!(!app.login_ui.adding);
+                assert!(app.screen == Screen::Main);
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn a_suspended_account_closes_the_modal_and_opens_the_safety_hub(cx: &mut gpui::TestAppContext) {
         let window = signed_in(cx);
         window
@@ -178,6 +240,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_suspended_account_found_at_the_mfa_step_closes_the_modal(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        let me = window.update(cx, |app, _, _| app.me.id).unwrap();
+        window
+            .update(cx, |app, window, cx| {
+                app.add_account(cx);
+                type_login(app, "suspended-mfa@phoenix.demo", window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(app.login.mfa_step);
+                app.login.mfa.update(cx, |s, cx| s.set_value("123456", window, cx));
+                crate::auth::submit_mfa(app, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |app, window, cx| {
+                assert!(!is_open());
+                assert!(!app.login_ui.adding);
+                assert!(app.screen == Screen::Main);
+                assert_eq!(app.me.id, me);
+                assert_eq!(app.login.account, Some(AccountStatus::Suspended));
+                assert!(matches!(app.login_ui.suspended.hub, crate::auth::gate::HubState::Ready(_)));
+                crate::auth::gate::close_suspended(app, window, cx);
+                assert_eq!(app.login.account, None);
+                assert!(app.screen == Screen::Main);
+            })
+            .unwrap();
+        crate::actions::close_modal();
+    }
+
+    #[gpui::test]
     fn five_saved_accounts_show_the_limit_instead_of_the_modal(cx: &mut gpui::TestAppContext) {
         use crate::ui::modals::accounts::{MAX_ACCOUNTS, limit_shown, request_add};
         let window = signed_in(cx);
@@ -198,5 +295,66 @@ mod tests {
             })
             .unwrap();
         crate::actions::close_modal();
+    }
+
+    fn add(window: &gpui::WindowHandle<PhoenixApp>, who: &str, cx: &mut gpui::TestAppContext) -> u64 {
+        window
+            .update(cx, |app, window, cx| {
+                app.add_account(cx);
+                type_login(app, who, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window.update(cx, |app, _, _| app.me.id.0).unwrap()
+    }
+
+    fn switch(window: &gpui::WindowHandle<PhoenixApp>, id: u64, cx: &mut gpui::TestAppContext) {
+        window.update(cx, |app, _, cx| app.switch_account(id, cx)).unwrap();
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn switching_goes_to_the_other_account_and_back(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        let first = window.update(cx, |app, _, _| app.me.id.0).unwrap();
+        let second = add(&window, "second@phoenix.demo", cx);
+        assert_ne!(first, second);
+        for id in [first, second] {
+            switch(&window, id, cx);
+            window.update(cx, |app, _, _| assert!(app.screen == Screen::Main && app.me.id.0 == id)).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_failed_switch_stays_on_the_current_account(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        for who in ["offline@phoenix.demo", "expired@phoenix.demo"] {
+            let other = add(&window, who, cx);
+            let current = add(&window, "current@phoenix.demo", cx);
+            switch(&window, other, cx);
+            window
+                .update(cx, |app, _, _| {
+                    assert!(app.screen == Screen::Main);
+                    assert_eq!(app.me.id.0, current);
+                    assert!(!app.login_ui.logged_out);
+                    assert!(!app.channels.is_empty());
+                    assert!(app.backend.saved_accounts().iter().any(|a| a.id == current));
+                })
+                .unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn logging_out_forgets_the_saved_account(cx: &mut gpui::TestAppContext) {
+        let window = signed_in(cx);
+        window
+            .update(cx, |app, _, cx| {
+                let me = app.me.id.0;
+                assert!(app.backend.saved_accounts().iter().any(|a| a.id == me));
+                app.logout(cx);
+                assert!(!app.backend.saved_accounts().iter().any(|a| a.id == me));
+            })
+            .unwrap();
+        cx.run_until_parked();
     }
 }

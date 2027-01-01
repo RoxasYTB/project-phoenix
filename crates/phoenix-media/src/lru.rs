@@ -9,8 +9,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Element, ElementId, Entity, Global, GlobalElementId, ImageCache, ImageCacheError, ImageCacheItem, InspectorElementId, IntoElement, LayoutId,
-    ParentElement, Pixels, RenderImage, Resource, SharedString, Styled, WeakEntity, Window, hash,
+    AnyElement, App, AppContext, AvailableSpace, Bounds, Element, ElementId, Entity, Global, GlobalElementId, ImageCache, ImageCacheError, ImageCacheItem, InspectorElementId, IntoElement, LayoutId,
+    ParentElement, Pixels, Refineable, RenderImage, Resource, SharedString, Style, StyleRefinement, Styled, WeakEntity, Window, hash,
 };
 
 pub const BUDGET_BYTES: u64 = 80 * 1024 * 1024;
@@ -19,10 +19,11 @@ const HOT_IDLE_BYTES: u64 = 32 * 1024 * 1024;
 const COLD_MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 const COLD_LEVEL: i32 = 1;
 const RECENT_CONTEXTS: usize = 14;
-const KEEP_FRAMES: u64 = 2;
+pub const KEEP_FRAMES: u64 = 2;
 const KEEP_FOR: Duration = Duration::from_secs(5);
 const MAX_FAILED_ITEMS: usize = 512;
 const SWEEP_EVERY: u64 = 64;
+const SWEEP_AFTER: Duration = Duration::from_secs(6);
 
 static FRAME: AtomicU64 = AtomicU64::new(1);
 
@@ -33,6 +34,9 @@ thread_local! {
     static REGION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LAID_OUT: RefCell<[u64; REGIONS]> = const { RefCell::new([0; REGIONS]) };
     static READY: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
+    static PLACED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static DRAWN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 const REGIONS: usize = 16;
@@ -41,10 +45,51 @@ fn laid_out(region: usize) -> u64 {
     LAID_OUT.with_borrow(|l| l.get(region).copied().unwrap_or(0))
 }
 
+fn regions_placed(mask: u32) {
+    let gone = PLACED.replace(mask) & !mask;
+    LAID_OUT.with_borrow_mut(|l| {
+        for (region, count) in l.iter_mut().enumerate() {
+            if gone & (1 << region) != 0 {
+                *count += 1;
+            }
+        }
+    });
+}
+
+pub fn arm_sweep(placed: impl Fn(&App) -> Option<u32> + 'static, cx: &mut App) {
+    let mut seen = DRAWN.get() + 1;
+    DRAWN.set(seen);
+    if ARMED.replace(true) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(SWEEP_AFTER).await;
+            let settled = DRAWN.get() == seen;
+            seen = DRAWN.get();
+            if settled {
+                ARMED.set(false);
+            }
+            cx.update(|cx| {
+                if let Some(mask) = placed(cx) {
+                    regions_placed(mask);
+                }
+                if chat().is_some_and(|cache| cache.update(cx, |c, cx| c.sweep(cx))) {
+                    phoenix_base::memory::release_soon();
+                }
+            });
+            if settled {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
-    region: usize,
-    layout: u64,
+    layouts: [u64; REGIONS],
+    pinned: bool,
     untracked: u64,
 }
 
@@ -58,18 +103,20 @@ impl Seen {
         self.off_screen(laid_out)
     }
 
-    fn load(self, region: usize, layout: u64, draw: u64) -> Self {
+    fn load(mut self, region: usize, layout: u64, draw: u64) -> Self {
         if region == 0 {
-            Seen { region: 0, layout: 0, untracked: draw }
-        } else if self.untracked == draw {
-            self
+            self.pinned = true;
+            self.untracked = draw;
         } else {
-            Seen { region, layout, untracked: self.untracked }
+            self.layouts[region] = layout;
+            self.pinned &= self.untracked == draw;
         }
+        self
     }
 
     fn off_screen(self, laid_out: impl Fn(usize) -> u64) -> bool {
-        self.region != 0 && laid_out(self.region) > self.layout
+        let mut seen = self.layouts.iter().enumerate().filter(|(_, layout)| **layout != 0).peekable();
+        !self.pinned && seen.peek().is_some() && seen.all(|(region, layout)| laid_out(region) > *layout)
     }
 }
 
@@ -112,6 +159,7 @@ impl Element for Tracked {
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
         let region = self.region;
         LAID_OUT.with_borrow_mut(|l| l[region] += 1);
+        PLACED.set(PLACED.get() | (1 << region));
         (within(region, || self.child.request_layout(window, cx)), ())
     }
 
@@ -123,6 +171,68 @@ impl Element for Tracked {
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
         within(self.region, || self.child.paint(window, cx));
+    }
+}
+
+pub struct WhenVisible {
+    margin: Pixels,
+    style: StyleRefinement,
+    child: AnyElement,
+}
+
+pub fn when_visible(margin: Pixels, child: impl IntoElement) -> WhenVisible {
+    WhenVisible { margin, style: StyleRefinement::default(), child: child.into_any_element() }
+}
+
+impl Styled for WhenVisible {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl IntoElement for WhenVisible {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for WhenVisible {
+    type RequestLayoutState = ();
+    type PrepaintState = bool;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.refine(&self.style);
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> bool {
+        let visible = bounds.intersects(&Bounds { origin: Default::default(), size: window.viewport_size() }.dilate(self.margin));
+        if visible {
+            let child = &mut self.child;
+            window.with_image_cache(chat().map(gpui::AnyImageCache::from), |window| {
+                child.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
+                child.prepaint_at(bounds.origin, window, cx);
+            });
+        }
+        visible
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), visible: &mut bool, window: &mut Window, cx: &mut App) {
+        if *visible {
+            let child = &mut self.child;
+            window.with_image_cache(chat().map(gpui::AnyImageCache::from), |window| child.paint(window, cx));
+        }
     }
 }
 
@@ -166,7 +276,7 @@ fn env_mb(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.parse::<u64>().ok()).map_or(default, |mb| mb * 1024 * 1024)
 }
 
-fn frame() -> u64 {
+pub fn frame() -> u64 {
     FRAME.load(Ordering::Relaxed)
 }
 
@@ -272,6 +382,7 @@ pub struct LruImageCache {
     budget: u64,
     recent_extra: u64,
     hot_idle: u64,
+    keep_for: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -293,18 +404,12 @@ fn still_of(img: &RenderImage) -> Option<Arc<RenderImage>> {
     if img.frame_count() < 2 {
         return None;
     }
-    let s = img.size(0);
-    let buf = image::RgbaImage::from_raw(u32::try_from(s.width.0).ok()?, u32::try_from(s.height.0).ok()?, img.as_bytes(0)?.to_vec())?;
+    let buf = img.first_frame()?.into_buffer();
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
 fn bytes_of(img: &RenderImage) -> u64 {
-    (0..img.frame_count())
-        .map(|i| {
-            let s = img.size(i);
-            s.width.0.max(0) as u64 * s.height.0.max(0) as u64 * 4
-        })
-        .sum()
+    img.memory_len()
 }
 
 impl LruImageCache {
@@ -312,7 +417,7 @@ impl LruImageCache {
         let budget = env_mb("PHX_IMAGE_BUDGET_MB", budget);
         let recent_extra = env_mb("PHX_IMAGE_RECENT_MB", RECENT_EXTRA_BYTES);
         let hot_idle = env_mb("PHX_IMAGE_HOT_MB", HOT_IDLE_BYTES);
-        let e = cx.new(|cx| Self { this: cx.weak_entity(), items: HashMap::new(), retired: Vec::new(), loads: 0, budget, recent_extra, hot_idle });
+        let e = cx.new(|cx| Self { this: cx.weak_entity(), items: HashMap::new(), retired: Vec::new(), loads: 0, budget, recent_extra, hot_idle, keep_for: KEEP_FOR });
         cx.observe_release(&e, |c, cx| {
             READY.with_borrow_mut(HashSet::clear);
             for (_, mut e) in c.items.drain() {
@@ -349,35 +454,49 @@ impl LruImageCache {
         (shown, left, packed)
     }
 
-    fn evict(&mut self, protected: u64, window: &mut Window, cx: &mut App) {
+    pub fn resident_bytes(&self) -> u64 {
+        let retired = self.retired.iter().map(|(img, _)| img.resident_bytes()).sum::<u64>();
+        retired + self.items.values().filter_map(Entry::held).map(|(img, _)| img.resident_bytes()).sum::<u64>()
+    }
+
+    fn sweep(&mut self, cx: &mut App) -> bool {
+        self.evict(None, None, cx)
+    }
+
+    fn evict(&mut self, protected: Option<u64>, mut window: Option<&mut Window>, cx: &mut App) -> bool {
+        let mut freed = false;
         let mut entries: Vec<Candidate> = Vec::with_capacity(self.items.len());
         let fresh = frame().saturating_sub(KEEP_FRAMES);
         self.retired.retain(|(img, at)| {
             let keep = *at >= fresh;
             if !keep {
-                cx.drop_image(img.clone(), Some(window));
+                freed = true;
+                cx.drop_image(img.clone(), window.as_deref_mut());
             }
             keep
         });
         let current = CONTEXT.get();
+        let keep_for = self.keep_for;
         for (k, e) in &mut self.items {
             let off = e.off_screen();
-            let idle = *k != protected && e.used.elapsed() >= KEEP_FOR && (off || e.frame < fresh);
+            let idle = Some(*k) != protected && e.used.elapsed() >= keep_for && (off || e.frame < fresh);
             let settle = idle && e.held().is_some_and(|(img, _)| settles(e.context, current, off, &img, 2));
             if settle
                 && e.still.is_some()
                 && let Some(Ok(img)) = e.item.take().as_ref().and_then(ImageCacheItem::get)
             {
-                cx.drop_image(img, Some(window));
+                cx.drop_image(img, window.as_deref_mut());
+                freed = true;
             } else if settle
                 && e.still.is_none()
                 && let Some(Ok(img)) = e.item.as_ref().and_then(ImageCacheItem::get)
                 && let Some(still) = still_of(&img)
             {
-                cx.drop_image(img, Some(window));
+                cx.drop_image(img, window.as_deref_mut());
                 e.item = None;
                 e.bytes = Some(bytes_of(&still));
                 e.still = Some(still);
+                freed = true;
             }
             if e.bytes.is_none() {
                 e.bytes = e.held().map(|(img, _)| bytes_of(&img)).or_else(|| e.cold.as_ref().map(Cold::raw_len));
@@ -391,13 +510,14 @@ impl LruImageCache {
         for k in victims {
             READY.with_borrow_mut(|r| r.remove(&k));
             if let Some(mut e) = self.items.remove(&k) {
-                e.release(Some(&mut *window), cx);
+                e.release(window.as_deref_mut(), cx);
+                freed = true;
             }
         }
-        self.cool(&mut entries, window, cx);
+        freed |= self.cool(&mut entries, window, cx);
         if self.items.len() > MAX_FAILED_ITEMS {
             self.items.retain(|k, e| {
-                *k == protected
+                Some(*k) == protected
                     || e.frame >= fresh
                     || e.still.is_some()
                     || e.warm.is_some()
@@ -405,9 +525,11 @@ impl LruImageCache {
                     || !matches!(e.item.as_ref().and_then(ImageCacheItem::get), Some(Err(_)))
             });
         }
+        freed
     }
 
-    fn cool(&mut self, entries: &mut [Candidate], window: &mut Window, cx: &mut App) {
+    fn cool(&mut self, entries: &mut [Candidate], mut window: Option<&mut Window>, cx: &mut App) -> bool {
+        let mut freed = false;
         entries.sort_unstable_by_key(|c| std::cmp::Reverse((c.frame, c.key)));
         let mut hot = 0u64;
         let current = CONTEXT.get();
@@ -426,7 +548,8 @@ impl LruImageCache {
                 continue;
             }
             if e.cold.is_some() {
-                e.release(Some(&mut *window), cx);
+                e.release(window.as_deref_mut(), cx);
+                freed = true;
             } else if e.coolable && !e.packing && img.frame_count() == 1 && c.bytes <= COLD_MAX_IMAGE_BYTES {
                 e.packing = true;
                 let (this, key) = (self.this.clone(), c.key);
@@ -438,6 +561,7 @@ impl LruImageCache {
                 .detach();
             }
         }
+        freed
     }
 
     fn packed(&mut self, key: u64, img: &Arc<RenderImage>, cold: Option<Cold>, cx: &mut App) {
@@ -455,8 +579,9 @@ impl LruImageCache {
         };
         e.cold = Some(cold);
         let off = e.off_screen();
-        if settles(e.context, CONTEXT.get(), off, img, 2) && (off || e.frame < fresh) && e.used.elapsed() >= KEEP_FOR {
+        if settles(e.context, CONTEXT.get(), off, img, 2) && (off || e.frame < fresh) && e.used.elapsed() >= self.keep_for {
             e.release(None, cx);
+            phoenix_base::memory::release_soon();
         }
     }
 }
@@ -542,7 +667,7 @@ impl ImageCache for LruImageCache {
             READY.with_borrow_mut(|r| r.insert(key));
         }
         if inserted || self.loads.is_multiple_of(SWEEP_EVERY) {
-            self.evict(key, window, cx);
+            self.evict(Some(key), Some(window), cx);
         }
         out
     }
@@ -653,6 +778,27 @@ mod tests {
     }
 
     #[test]
+    fn a_still_of_freed_pixels_decodes_one_frame() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let frame = |v: u8| image::Frame::new(image::RgbaImage::from_pixel(3, 2, image::Rgba([v, 1, 2, 255])));
+        let (all, one) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (all_count, one_count) = (all.clone(), one.clone());
+        let anim = RenderImage::new(vec![frame(10), frame(20)])
+            .with_redecode(move || {
+                all_count.fetch_add(1, SeqCst);
+                Some([frame(10), frame(20)].into_iter().collect())
+            })
+            .with_first_frame_redecode(move || {
+                one_count.fetch_add(1, SeqCst);
+                Some(frame(10))
+            });
+        anim.release_pixels_as_if_uploaded();
+        let still = still_of(&anim).expect("still");
+        assert_eq!((one.load(SeqCst), all.load(SeqCst)), (1, 0));
+        assert_eq!(still.as_bytes(0), Some(frame(10).buffer().as_raw().as_slice()));
+    }
+
+    #[test]
     fn a_cold_image_comes_back_with_the_same_pixels() {
         let mut buf = image::RgbaImage::new(37, 11);
         for (x, y, p) in buf.enumerate_pixels_mut() {
@@ -713,9 +859,166 @@ mod tests {
         assert!(root.load(3, 4, 11).off_screen(laid));
     }
 
+    struct Panel {
+        path: Arc<std::path::Path>,
+        open: bool,
+        second: bool,
+    }
+
+    impl gpui::Render for Panel {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            use gpui::Styled;
+            let image = |region| tracked(region, scope(gpui::img(self.path.clone()).size(gpui::px(10.))));
+            gpui::div().size_full().children(self.open.then(|| image(5))).children(self.second.then(|| image(6)))
+        }
+    }
+
+    fn close_panel(name: &str, mask: u32, second: bool, cx: &mut gpui::TestAppContext) -> (u64, u64, u64) {
+        let path = std::env::temp_dir().join(format!("phx-lru-{}-{name}.gif", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        let mut encoder = image::codecs::gif::GifEncoder::new(file);
+        encoder
+            .encode_frames([10u8, 120, 240].map(|v| image::Frame::new(image::RgbaImage::from_pixel(4, 4, image::Rgba([v, v, v, 255])))))
+            .unwrap();
+        drop(encoder);
+        cx.executor().allow_parking();
+        cx.update(init);
+        cx.update(|cx| chat().unwrap().update(cx, |c, _| c.keep_for = Duration::ZERO));
+        let shown = |cx: &mut gpui::TestAppContext| cx.update(|cx| chat().unwrap().read(cx).footprint().0);
+        let (panel, window) = cx.add_window_view(|_, _| Panel { path: path.clone().into(), open: true, second });
+        let started = Instant::now();
+        while shown(window) == 0 && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+            window.run_until_parked();
+            panel.update(window, |_, cx| cx.notify());
+        }
+        window.run_until_parked();
+        let before = shown(window);
+        panel.update(window, |p, cx| {
+            p.open = false;
+            p.second = false;
+            cx.notify();
+        });
+        window.run_until_parked();
+        window.update(|_, cx| arm_sweep(move |_| Some(mask), cx));
+        window.executor().advance_clock(SWEEP_AFTER);
+        window.run_until_parked();
+        let after = shown(window);
+        window.update(|_, cx| arm_sweep(|_| Some(0), cx));
+        window.executor().advance_clock(SWEEP_AFTER);
+        window.run_until_parked();
+        let last = shown(window);
+        std::fs::remove_file(path).ok();
+        (before, after, last)
+    }
+
+    #[gpui::test]
+    fn closing_a_region_releases_the_animation_of_its_images(cx: &mut gpui::TestAppContext) {
+        assert_eq!(close_panel("closed", 0, false, cx), (3 * 64, 64, 64));
+    }
+
+    #[gpui::test]
+    fn a_region_still_placed_keeps_its_images_without_laying_them_out(cx: &mut gpui::TestAppContext) {
+        assert_eq!(close_panel("cached", 1 << 5, false, cx), (3 * 64, 3 * 64, 64));
+    }
+
+    #[gpui::test]
+    fn an_image_shared_by_two_regions_is_released_only_once_both_dropped_it(cx: &mut gpui::TestAppContext) {
+        assert_eq!(close_panel("shared", 1 << 5, true, cx), (3 * 64, 3 * 64, 64));
+    }
+
+    struct Grid {
+        paths: Vec<Arc<std::path::Path>>,
+        scroll: gpui::ScrollHandle,
+        shown: bool,
+    }
+
+    impl gpui::Render for Grid {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            use gpui::{InteractiveElement, StatefulInteractiveElement};
+            let cell = |p: &Arc<std::path::Path>| {
+                let image = when_visible(gpui::px(50.), gpui::img(p.clone()).size_full()).size_full();
+                gpui::div().w(gpui::px(50.)).h(gpui::px(50.)).overflow_hidden().child(image)
+            };
+            let grid = gpui::div().w(gpui::px(200.)).flex().flex_wrap().children(self.paths.iter().filter(|_| self.shown).map(cell));
+            tracked(3, scope(gpui::div().id("grid").w(gpui::px(200.)).h(gpui::px(100.)).overflow_y_scroll().track_scroll(&self.scroll).child(grid)))
+        }
+    }
+
+    #[gpui::test]
+    fn only_images_near_the_visible_area_are_decoded(cx: &mut gpui::TestAppContext) {
+        let paths: Vec<Arc<std::path::Path>> = (0..40u8)
+            .map(|i| {
+                let path = std::env::temp_dir().join(format!("phx-lru-{}-grid-{i}.png", std::process::id()));
+                image::RgbaImage::from_pixel(4, 4, image::Rgba([i, i, i, 255])).save(&path).unwrap();
+                path.into()
+            })
+            .collect();
+        cx.executor().allow_parking();
+        cx.update(init);
+        cx.update(|cx| chat().unwrap().update(cx, |c, _| c.keep_for = Duration::ZERO));
+        let scroll = gpui::ScrollHandle::new();
+        let (grid, window) = cx.add_window_view(|_, _| Grid { paths: paths.clone(), scroll: scroll.clone(), shown: false });
+        window.simulate_resize(gpui::size(gpui::px(200.), gpui::px(100.)));
+        grid.update(window, |g, cx| {
+            g.shown = true;
+            cx.notify();
+        });
+        let decoded = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let cache = chat().unwrap();
+                let items = &cache.read(cx).items;
+                let held = |p: &Arc<std::path::Path>| items.get(&hash(&Resource::Path(p.clone()))).is_some_and(|e| e.held().is_some());
+                paths.iter().enumerate().filter(|(_, p)| held(p)).map(|(i, _)| i).collect::<Vec<_>>()
+            })
+        };
+        let settle = |cx: &mut gpui::VisualTestContext, last: usize| {
+            let started = Instant::now();
+            while !decoded(cx).contains(&last) && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(5));
+                cx.run_until_parked();
+                grid.update(cx, |_, cx| cx.notify());
+            }
+            cx.run_until_parked();
+        };
+        settle(window, 0);
+        assert!(window.update(|_, cx| chat().unwrap().read(cx).len()) <= 16);
+        assert!(decoded(window).contains(&0));
+        scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(-400.)));
+        grid.update(window, |_, cx| cx.notify());
+        settle(window, 39);
+        window.update(|_, cx| {
+            chat().unwrap().update(cx, |c, cx| {
+                c.items.values_mut().for_each(|e| e.coolable = true);
+                c.sweep(cx);
+            })
+        });
+        window.run_until_parked();
+        let held = decoded(window);
+        assert!(held.contains(&39));
+        assert!(held.iter().all(|i| *i >= 24), "still decoded: {held:?}");
+        for path in &paths {
+            std::fs::remove_file(path).ok();
+        }
+    }
+
     #[test]
     fn keeps_everything_under_budget() {
         let mut e = vec![c(Tier::Old, 1, 10, 40), c(Tier::Old, 2, 20, 40)];
         assert!(select_evictions(&mut e, 100, 0).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_large_gif_costs_the_cache_a_few_frames(cx: &mut gpui::TestAppContext) {
+        let path = std::env::temp_dir().join(format!("phoenix-lru-stream-{}.gif", std::process::id()));
+        let frames = (0..40u8).map(|i| image::Frame::new(image::RgbaImage::from_pixel(128, 128, image::Rgba([i * 6, 0, 0, 255]))));
+        image::codecs::gif::GifEncoder::new_with_speed(std::fs::File::create(&path).unwrap(), 30).encode_frames(frames).unwrap();
+        let source = Resource::Path(path.as_path().into());
+        cx.update(|cx| cx.fetch_asset::<gpui::ImageAssetLoader>(&source));
+        cx.run_until_parked();
+        let img = cx.update(|cx| cx.fetch_asset::<gpui::ImageAssetLoader>(&source)).expect("loaded").expect("decoded");
+        std::fs::remove_file(path).ok();
+        assert_eq!(img.frame_count(), 40);
+        assert!(bytes_of(&img) <= 4 * 128 * 128 * 4);
     }
 }

@@ -130,7 +130,7 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> Option<AnyEleme
         Target::Image(url) => image_items(&e, url.clone()),
         Target::WishlistAdd => wishlist_add_items(&e),
         Target::WishlistMore(w) => wishlist_more_items(&e, w.clone()),
-        Target::AnnouncementSend { channel, can_thread } => announcement_items(*channel, *can_thread),
+        Target::AnnouncementSend { channel, can_thread, .. } => announcement_items(*channel, *can_thread),
         Target::ModViewRoles { user, guild } => mod_view_role_items(app, &e, *user, *guild),
         Target::QuestMore(q) => phoenix_menus_ui::extra_view::quest_items(&e, q),
         Target::QuestBarMore(q) => phoenix_menus_ui::extra_view::quest_bar_items(&e, q),

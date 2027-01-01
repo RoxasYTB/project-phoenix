@@ -351,12 +351,46 @@ pub fn render<H: CaptchaHost>(window: &mut Window, cx: &mut Context<H>) -> Optio
         window.defer(cx, move |_, cx| e.update(cx, |h, cx| h.open_captcha_page(&u, cx)));
     }
     let vh = f32::from(window.viewport_size().height) / phoenix_theme::zoom();
-    Some(modal::<H>(vh, widget(url, cx), close_action()))
+    let body = div().flex().flex_col().items_center().gap(z(12.)).child(widget(url, cx)).child(browser_note());
+    Some(modal::<H>(vh, body.into_any_element(), close_action()))
+}
+
+fn browser_note() -> gpui::Div {
+    div()
+        .debug_selector(|| "captcha-browser-note".into())
+        .w(z(WIDGET.0))
+        .text_center()
+        .text_size(z(14.))
+        .line_height(z(18.))
+        .text_color(c(tok(idx::TEXT_SUBTLE)))
+        .child(t!("captcha.browser_note"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Host;
+
+    impl CaptchaHost for Host {}
+
+    impl gpui::Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().children(render(window, cx))
+        }
+    }
+
+    #[gpui::test]
+    fn the_browser_note_shows_in_the_native_modal_only(cx: &mut gpui::TestAppContext) {
+        preview();
+        let (_, cx) = cx.add_window_view(|_, _| Host);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("captcha-browser-note").is_some());
+        let page = page_text();
+        let note = t!("captcha.browser_note").to_string();
+        assert!(![page.title, page.subtitle, page.done].contains(&note));
+        SHOWN.with(|s| *s.borrow_mut() = None);
+    }
 
     #[test]
     fn art_is_capped_at_fifteen_percent_of_the_window() {

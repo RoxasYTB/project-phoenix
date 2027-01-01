@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Div, ElementId, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, relative};
 
 use phoenix_backend::backend::Backend as _;
@@ -53,7 +54,7 @@ pub fn page<H: AppHost>(app: &H, _: &mut Context<'_, H>) -> AnyElement {
         .flex()
         .flex_col()
         .w_full()
-        .pt(z(11.))
+        .pt(z(phoenix_theme::space::xs() + 1.))
         .child(header())
         .child(notice())
         .child(
@@ -142,13 +143,16 @@ pub fn fetch<H: AppHost>(app: &H, cx: &mut Context<H>) {
         return;
     }
     let fut = app.backend().guild_affinities();
-    cx.spawn(async move |this, cx| {
-        if let Ok(ids) = fut.await {
+    phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+        if let Ok(ids) = res {
             *AFFINITIES.write() = Some(ids);
-            let _ = this.update(cx, |_, cx| cx.notify());
+            cx.notify();
         }
-    })
-    .detach();
+    });
+}
+
+pub(crate) fn drop_account_data() {
+    *AFFINITIES.write() = None;
 }
 
 fn suggested(affinities: &[phoenix_model::Id], rail: &[phoenix_model::Id]) -> Vec<phoenix_model::Id> {
@@ -215,6 +219,7 @@ fn guild_cards<H: AppHost>(app: &H) -> Div {
                 )
                 .child(
                     controls::button_sm(eid(format!("boost-{}", g.id.0)), SharedString::default(), BtnKind::Secondary)
+                        .a11y_button(|| tr("sp.bo.boost_btn"))
                         .gap(z(4.))
                         .child(icon("chat/boost", 16., idx::CONTROL_SECONDARY_TEXT_DEFAULT))
                         .child(tr("sp.bo.boost_btn")),
@@ -297,6 +302,7 @@ fn faq() -> Div {
         };
         let mut row = div()
             .id(eid(format!("boost-faq-{i}")))
+            .a11y_button(|| phoenix_i18n::t!("a11y.faq", n = i + 1))
             .flex()
             .flex_col()
             .gap(z(4.))

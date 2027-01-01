@@ -65,7 +65,7 @@ Phoenix before: one `/attachments` request for all files with ids `0..n`, the fi
 
 ## Network fingerprint (decision 2026-12-02)
 
-The user decided that Phoenix requests must be as close as possible to the official client, TLS included. REST, uploads and the gateway WebSocket now go through `crates/phoenix-api/src/rest/net.rs`: `wreq` (BoringSSL) with the `wreq-util` Chrome 149 TLS and HTTP/2 profile, emulation headers off, every header set by Phoenix. The `chrome-tls` cargo feature (on by default) selects it; without the feature the old reqwest/rustls stack is used.
+The user decided that Phoenix requests must be as close as possible to the official client, TLS included. REST, uploads and the gateway WebSocket now go through `crates/phoenix-api/src/rest/net.rs`: `wreq` (BoringSSL) with the `wreq-util` Chrome 149 TLS and HTTP/2 profile, emulation headers off, every header set by Phoenix. The `chrome-tls` cargo feature selects it. It is off by default since 24/12/2026: Discord answers that emulated handshake with HTTP 403 code 40333 at login (reported on Windows and Linux, upstream issue 122), so the reqwest/rustls stack is used.
 
 ### How it was measured
 
@@ -124,3 +124,7 @@ Sources: `web.b63d846b329d6470.js` (build 679055), AuthenticationStore (`ee`/`Z`
 | Friend request / accept | `{location: "Add Friend"}` / `{location: "Friends"}` | Already done (`nav::rel_context`) |
 
 Tests: `rest::context::tests` (base64 of `JSON.stringify`, undefined fields dropped), `rest::experiments::tests::experiments_request_matches_the_client_template` (path, context, Referer, one request for two reads, local server), `logged_out_context_is_the_login_location`, `nav::rel_tests::accept_invite_matches_get_invite_context`, `app::render::referer_tests`.
+
+## Identity per system (2026-12-24)
+
+Until this date Phoenix presented every machine as a Linux client. It now presents the host system; values and sources are in `parity/network.md`, "Windows and macOS". A Windows user got `HTTP 403, code 40333` at login: the link with this identity is not confirmed, and no request to Discord was made to check it. The TLS and HTTP/2 profile is unchanged and was measured on Linux only.

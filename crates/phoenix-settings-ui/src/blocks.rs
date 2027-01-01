@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use gpui::{AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder};
 use phoenix_backend::types::{local_prefs::LocalPrefs, synced::{SettingsPatch, SyncedSettings}};
 use phoenix_theme::{c, generated::idx, tok, z};
@@ -20,36 +21,48 @@ pub fn update_local<H: SettingsHost>(app: &mut H, f: impl FnOnce(&mut LocalPrefs
 }
 
 pub fn save<H: SettingsHost>(app: &mut H, patch: SettingsPatch, cx: &mut Context<H>) {
+    if matches!(patch, SettingsPatch::Favorites(_)) && !app.prefs().synced.favorites_writable() {
+        return;
+    }
     let before = app.prefs().synced.clone();
+    let activity = matches!(patch, SettingsPatch::GuildPrivacy { activity: Some(_), .. } | SettingsPatch::ActivityRestricted(_))
+        .then(|| crate::activity_guilds::UNSAVED.lock().begin(phoenix_backend::types::account::activity_restricted(), patch.clone()));
+    if let Some(st) = app.settings_mut().filter(|_| activity.is_some()) {
+        st.activity.error = None;
+    }
     app.prefs_mut().synced.apply(&patch);
     let fut = phoenix_backend::backend::Backend::save_settings(&**app.backend(), patch);
     cx.notify();
-    cx.spawn(async move |this, cx| {
-        let res = fut.await;
-        let _ = this.update(cx, |this, cx| {
-            match res {
-                Ok(mut s) => {
-                    for (k, v) in &this.prefs().synced.proto {
-                        s.proto.entry(*k).or_insert(*v);
-                    }
-                    for (k, v) in &this.prefs().synced.rest {
-                        s.rest.entry(*k).or_insert(*v);
-                    }
-                    phoenix_i18n::set_locale(&s.locale);
-                    this.prefs_mut().synced = s
+    phoenix_host::for_account(app, fut, cx, move |this, res, cx| {
+        let list = activity.and_then(|seq| crate::activity_guilds::UNSAVED.lock().settle(seq, res.is_ok().then(phoenix_backend::types::account::activity_restricted)));
+        if let Some(list) = list {
+            phoenix_backend::types::account::set_activity_restricted(list);
+        }
+        match res {
+            Ok(mut s) => {
+                for (k, v) in &this.prefs().synced.proto {
+                    s.proto.entry(*k).or_insert(*v);
                 }
-                Err(e) => {
-                    phoenix_i18n::set_locale(&before.locale);
-                    this.prefs_mut().synced = before;
-                    if let Some(st) = this.settings_mut() {
-                        st.error = Some(e.0.into());
+                for (k, v) in &this.prefs().synced.rest {
+                    s.rest.entry(*k).or_insert(*v);
+                }
+                phoenix_i18n::set_locale(&s.locale);
+                this.prefs_mut().synced = s
+            }
+            Err(e) => {
+                phoenix_i18n::set_locale(&before.locale);
+                this.prefs_mut().synced = before;
+                let failed = activity.map(|_| phoenix_i18n::t!("sp.at.guilds_save_failed", e = e.0));
+                if let Some(st) = this.settings_mut() {
+                    match failed {
+                        Some(text) => st.activity.error = Some(text),
+                        None => st.error = Some(e.0.into()),
                     }
                 }
             }
-            cx.notify();
-        });
-    })
-    .detach();
+        }
+        cx.notify();
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -283,6 +296,7 @@ pub fn radio_group<H: SettingsHost>(app: &H, id: &'static str, opts: &'static [(
     div().flex().flex_col().pt(z(8.)).pb(z(4.)).gap(z(16.)).children(opts.iter().enumerate().map(|(i, (label, desc))| {
         div()
             .id(eid(format!("rg-{id}-{i}")))
+            .a11y_toggle(gpui::Role::RadioButton, i == cur, || tr(label))
             .flex()
             .gap(z(12.))
             .cursor_pointer()
@@ -387,7 +401,8 @@ pub fn related<H: SettingsHost>(app: &H, icon: &'static str, title: &'static str
                 .child(gpui::svg().path(phoenix_theme::icons::path(icon)).size(z(24.)).text_color(c(tok(idx::ICON_DEFAULT)))),
         );
     div()
-        .id(eid(format!("rel-{title}")))
+        .id(eid(format!("rel-{title}-{desc}")))
+        .a11y_button({ let t = title.to_string(); move || t.into() })
         .flex()
         .gap(z(12.))
         .mx(z(-12.))
@@ -407,7 +422,7 @@ pub fn related<H: SettingsHost>(app: &H, icon: &'static str, title: &'static str
             cx.notify();
         }))
         .child(lead)
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(z(4.)).child(title_text(tr(title))).child(related_desc(app, title, desc)))
+        .child(div().flex_1().min_w_0().flex().flex_col().justify_center().gap(z(4.)).child(title_text(tr(title))).child(related_desc(app, title, desc)))
         .child(
             div().flex_none().flex().items_center().child(
                 gpui::svg().path(phoenix_theme::icons::path("chevron-right")).size(z(24.)).text_color(c(tok(idx::ICON_DEFAULT))),
@@ -422,8 +437,8 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
         B::Lead(t) => out.push(div().mt(z(-21.)).pb(z(15.)).child(desc_text(tr(t))).into_any_element()),
         B::Legend(t) => out.push(
             div()
-                .pt(z(10.))
-                .pb(z(6.))
+                .pt(z(7.))
+                .pb(z(9.))
                 .text_size(z(16.))
                 .line_height(z(20.))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -442,6 +457,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
             let name = sound_for(id);
             let link = div()
                 .id(eid(format!("snd-preview-{id}")))
+                .a11y_button(|| tr("sp.sound_preview"))
                 .text_size(z(14.))
                 .line_height(z(18.))
                 .text_color(c(tok(idx::TEXT_LINK)))
@@ -479,6 +495,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
             }
             let id = *id;
             let label = if open { phoenix_i18n::t!("sp.snd.hide", n = rest) } else { phoenix_i18n::t!("sp.snd.show", n = rest) };
+            let spoken = label.clone();
             out.push(
                 item(
                     label,
@@ -494,6 +511,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
                     true,
                 )
                 .id(eid(format!("col-{id}")))
+                .a11y_button(|| spoken)
                 .cursor_pointer()
                 .on_click(cx.listener(move |a, _, _, cx| {
                     if let Some(s) = a.settings_mut()
@@ -521,7 +539,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
             let (id, p) = (*id, *p);
             let opts: Vec<SharedString> = opts.iter().map(|o| tr(o)).collect();
             let width = select_width(&opts, cx);
-            let dd = crate::dropdown::dropdown(app, id, opts, cur, width, move |a, i, cx| set_pick(a, id, p, i, cx), cx);
+            let dd = crate::dropdown::dropdown(app, id, tr(t), opts, cur, width, move |a, i, cx| set_pick(a, id, p, i, cx), cx);
             let desc = (!d.is_empty()).then(|| desc_text(tr(d)).into_any_element());
             out.push(item(tr(t), desc, Some(dd), false).gap(z(24.)).into_any_element());
         }
@@ -537,8 +555,8 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
             {
                 out.push(
                     div()
-                        .pt(z(12.))
-                        .pb(z(2.))
+                        .pt(z(8.))
+                        .pb(z(5.))
                         .text_size(z(16.))
                         .line_height(z(20.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -576,6 +594,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
                     false,
                 )
                 .id(eid(format!("exp-{id}")))
+                .a11y_button(|| phoenix_i18n::t!("a11y.expand"))
                 .cursor_pointer()
                 .hover(|s| s.bg(c(tok(idx::INTERACTIVE_BACKGROUND_HOVER))))
                 .on_click(cx.listener(move |a, _, _, cx| {
@@ -595,7 +614,7 @@ pub fn render_block<H: SettingsHost>(app: &H, b: &'static B<H>, out: &mut Vec<An
             }
         }
         B::KeyGroup(l, d, rows) => out.push(key_group(l, d, rows).into_any_element()),
-        B::Divider => out.push(div().mt(z(crate::view::divider_gap())).mb(z(crate::view::divider_gap() - phoenix_theme::space::xs())).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE))).into_any_element()),
+        B::Divider => out.push(div().mt(z(crate::view::divider_gap() - phoenix_theme::space::xs())).mb(z(crate::view::divider_gap() - phoenix_theme::space::xs())).h(z(1.)).bg(c(tok(idx::BORDER_SUBTLE))).into_any_element()),
         B::Custom(_, f) => out.push(f(app, cx)),
     }
 }
@@ -604,7 +623,7 @@ pub fn render<H: SettingsHost>(app: &H, blocks: &'static [B<H>], cx: &mut Contex
     let q = query(app, cx);
     let mut out = Vec::new();
     let kept: Vec<&'static B<H>> = filter(blocks, &q).into_iter().filter(|b| shown(app, b, cx)).collect();
-    let mut it = kept.into_iter().peekable();
+    let mut it = kept.into_iter().skip_while(|b| matches!(b, B::Divider)).peekable();
     while let Some(b) = it.next() {
         if let (B::Title(t), Some(B::Lead(l))) = (b, it.peek()) {
             let lead = desc_text(tr(l)).into_any_element();
@@ -617,7 +636,10 @@ pub fn render<H: SettingsHost>(app: &H, blocks: &'static [B<H>], cx: &mut Contex
     div().flex().flex_col().gap(z(phoenix_theme::space::xs())).children(out)
 }
 
-const GATED: &[(&str, &str)] = &[("act-status", phoenix_api::rest::experiments::NOTIFY_FRIENDS_ON_CUSTOM_STATUS)];
+const GATED: &[(&str, &str)] = &[
+    ("act-status", phoenix_api::rest::experiments::NOTIFY_FRIENDS_ON_CUSTOM_STATUS),
+    ("sp.gi.buy", phoenix_api::rest::experiments::GIFT_CARDS_MARKETING),
+];
 
 thread_local! {
     static EXPERIMENTS: std::cell::RefCell<Option<Vec<(u32, i64)>>> = const { std::cell::RefCell::new(None) };
@@ -625,19 +647,22 @@ thread_local! {
 }
 
 fn shown<H: SettingsHost>(app: &H, b: &B<H>, cx: &mut Context<H>) -> bool {
-    let B::Switch(id, ..) = b else { return true };
+    let (B::Switch(id, ..) | B::Custom(id, _)) = b else { return true };
     let Some(&(_, name)) = GATED.iter().find(|(g, _)| g == id) else { return true };
     let on = EXPERIMENTS.with(|e| e.borrow().as_ref().map(|l| phoenix_api::rest::experiments::bucket(l, name) == 1));
     if on.is_none() && !FETCHING.with(|f| f.replace(true)) {
         let fut = phoenix_backend::backend::Backend::user_experiments(app.backend().as_ref());
-        cx.spawn(async move |this, cx| {
-            let list = fut.await.unwrap_or_default();
-            EXPERIMENTS.with(|e| *e.borrow_mut() = Some(list));
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+        phoenix_host::for_account(app, fut, cx, |_, res, cx| {
+            EXPERIMENTS.with(|e| *e.borrow_mut() = Some(res.unwrap_or_default()));
+            cx.notify();
+        });
     }
     on.unwrap_or(false)
+}
+
+pub(crate) fn drop_account_data() {
+    EXPERIMENTS.with(|e| *e.borrow_mut() = None);
+    FETCHING.with(|f| f.set(false));
 }
 
 fn title_block(t: SharedString, lead: Option<AnyElement>) -> AnyElement {

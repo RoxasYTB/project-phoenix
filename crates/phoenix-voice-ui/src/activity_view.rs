@@ -1,3 +1,4 @@
+use phoenix_ui_kit::a11y::A11yExt as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -14,7 +15,7 @@ use crate::call_controls::t;
 use crate::stage_view::voice_user_name;
 
 pub trait ActivityHost: AppHost {
-    fn call_guild(&self, channel: Id) -> Option<Id>;
+    fn join_activity(&mut self, application: Id, cx: &mut Context<Self>);
 }
 
 thread_local! {
@@ -149,12 +150,11 @@ pub fn tile<H: ActivityHost>(app: &H, app_id: u64, w: f32, h: f32, cx: &mut Cont
                 d.min_w(z(60.)).min_h(z(30.)).px(z(11.)).py(z(3.)).text_size(z(14.)).line_height(z(18.))
             }
         })
-        .child(label)
+        .child(label.clone())
+        .a11y_button(|| label)
         .on_click(cx.listener(move |a, _, _, cx| {
             cx.stop_propagation();
-            if let Some(url) = a.voice_channel().map(|ch| join_url(a.call_guild(ch), ch)) {
-                cx.open_url(&url);
-            }
+            a.join_activity(Id(app_id), cx);
         }));
     let splash = div()
         .absolute()

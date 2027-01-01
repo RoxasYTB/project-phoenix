@@ -1,4 +1,3 @@
-use phoenix_chat_ui::history::HistoryHost as _;
 use super::*;
 
 impl PhoenixApp {
@@ -58,18 +57,7 @@ impl PhoenixApp {
                         crate::auth::start_mfa(this, cx)
                     }
                     Err(e) => match e.account_status() {
-                        Some(status) => {
-                            if status == crate::backend::AccountStatus::Suspended && this.login_ui.adding {
-                                crate::actions::close_modal();
-                                crate::ui::modals::add_account::end(this);
-                            }
-                            let entering = this.login.account != Some(status);
-                            this.login.account = Some(status);
-                            crate::auth::retry_qr(this, cx);
-                            if entering {
-                                crate::auth::gate::enter(this, status, cx)
-                            }
-                        }
+                        Some(status) => this.account_refused(status, cx),
                         None => {
                             this.login.account = None;
                             this.login.error = Some(e.user_message().to_owned().into())
@@ -82,7 +70,21 @@ impl PhoenixApp {
         .detach();
     }
 
+    pub(crate) fn account_refused(&mut self, status: crate::backend::AccountStatus, cx: &mut Context<Self>) {
+        if status == crate::backend::AccountStatus::Suspended && self.login_ui.adding {
+            crate::actions::close_modal();
+            crate::ui::modals::add_account::end(self);
+        }
+        let entering = self.login.account != Some(status);
+        self.login.account = Some(status);
+        crate::auth::retry_qr(self, cx);
+        if entering {
+            crate::auth::gate::enter(self, status, cx)
+        }
+    }
+
     pub(crate) fn clear_session(&mut self) {
+        phoenix_modals_ui::server_settings::members_page::close();
         self.clips.stop();
         self.users.clear();
         self.guilds.clear();
@@ -121,12 +123,20 @@ impl PhoenixApp {
         crate::ui::game_overlay::close(cx);
         crate::ui::search::forget_all(cx);
         self.persist_chat_position();
+        self.activity_stop(cx);
+        self.backend.set_game(None);
+        let forgotten = self.backend.forget_account(self.me.id.0);
+        cx.spawn(async move |_, _| {
+            let _ = forgotten.await;
+        })
+        .detach();
         let fut = self.backend.logout();
         cx.spawn(async move |_, _| {
             let _ = fut.await;
         })
         .detach();
         self.clear_session();
+        crate::ui::stage::sync_music(self);
         self.nav.relationships.clear();
         self.nav.pending_friend_actions.clear();
         self.nav.relationship_revision = self.nav.relationship_revision.wrapping_add(1);
@@ -142,37 +152,45 @@ impl PhoenixApp {
         if id == self.me.id.0 {
             return;
         }
-        if id == crate::demo_account::ID {
-            if crate::demo_account::enabled() {
-                self.enter_demo(cx);
+        if let Some(parked) = crate::demo_account::parked_id() {
+            if parked == id {
+                self.leave_demo(cx);
             }
             return;
         }
-        if crate::demo_account::active() {
-            if crate::demo_account::parked_id() == Some(id) {
-                self.leave_demo(cx);
+        if id == crate::demo_account::ID && !self.backend.saved_accounts().iter().any(|a| a.id == id) {
+            if crate::demo_account::enabled() {
+                self.enter_demo(cx);
             }
             return;
         }
         crate::ui::game_overlay::close(cx);
         crate::ui::search::forget_all(cx);
         self.persist_chat_position();
+        self.activity_stop(cx);
+        self.backend.set_game(None);
         let fut = self.backend.switch_account(id);
         cx.spawn(async move |this, cx| {
             let res = fut.await;
             let _ = this.update(cx, |this, cx| {
                 match res {
                     Ok(ready) => this.apply_ready(ready, cx),
-                    Err(e) if e.0 == crate::t!("accounts.switch_failed").as_ref() => {}
-                    Err(e) => {
-                        this.logout(cx);
-                        this.login.error = Some(e.0.into());
-                    }
+                    Err(e) if e.is_superseded() => {}
+                    Err(e) => this.switch_refused(&e, cx),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn switch_refused(&mut self, e: &crate::backend::BackendError, cx: &mut Context<Self>) {
+        let msg = crate::t!("accounts.switch_error", reason = e.user_message());
+        if self.screen == Screen::Main {
+            self.parity_toast(msg, cx);
+        } else {
+            self.login.error = Some(msg);
+        }
     }
 
     pub fn add_account(&mut self, cx: &mut Context<Self>) {

@@ -75,6 +75,7 @@ pub struct Guild {
     pub system_channel_flags: u64,
     pub rules_channel: Option<Id>,
     pub member_count: Option<u32>,
+    pub joined_at: Option<i64>,
     pub splash: Option<SharedString>,
     pub age_restricted: bool,
 }
@@ -472,6 +473,19 @@ pub enum StickerFormat {
     Gif,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoiceFlags {
+    pub self_mute: bool,
+    pub self_deaf: bool,
+    pub server_mute: bool,
+    pub server_deaf: bool,
+    pub stream: bool,
+    pub video: bool,
+    pub suppress: bool,
+    pub undiscoverable: bool,
+    pub hand: Option<i64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,17 +514,4 @@ mod tests {
         assert_eq!(out[1].title.as_deref(), Some("no url"));
         assert!(out[2].images.is_empty(), "a lone embed keeps its single image");
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct VoiceFlags {
-    pub self_mute: bool,
-    pub self_deaf: bool,
-    pub server_mute: bool,
-    pub server_deaf: bool,
-    pub stream: bool,
-    pub video: bool,
-    pub suppress: bool,
-    pub undiscoverable: bool,
-    pub hand: Option<i64>,
 }

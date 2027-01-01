@@ -1,9 +1,8 @@
 use gpui::{
     AnyElement, Context, Focusable, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
 };
-use gpui_component::input::Input;
 
-use phoenix_backend::types::auth::MfaSlide;
+use phoenix_backend::types::auth::{MfaMethod, MfaSlide};
 use phoenix_theme::{c, generated::idx, tok, z};
 use phoenix_ui_kit::controls::{BtnKind, button};
 
@@ -30,7 +29,10 @@ fn header(subtitle: Option<SharedString>) -> impl IntoElement {
         .flex_col()
         .items_start()
         .gap(z(8.))
-        .child(text(phoenix_i18n::t!("login_mfa.title"), 24., 30., FontWeight::SEMIBOLD, idx::TEXT_STRONG))
+        .child(
+            phoenix_ui_kit::a11y::named(div().id("mfa-title"), gpui::Role::Heading, || phoenix_i18n::t!("login_mfa.title"))
+                .child(text(phoenix_i18n::t!("login_mfa.title"), 24., 30., FontWeight::SEMIBOLD, idx::TEXT_STRONG)),
+        )
         .children(subtitle.map(|s| text(s, 20., 24., FontWeight::SEMIBOLD, idx::TEXT_STRONG)))
 }
 
@@ -54,8 +56,12 @@ fn close<H: LoginHost>(cx: &mut Cx<H>) -> impl IntoElement {
     )
 }
 
-fn error(flow: &MfaFlow) -> Option<gpui::Div> {
-    flow.error.clone().map(|e| text(e, 14., 18., FontWeight::NORMAL, idx::TEXT_FEEDBACK_CRITICAL).mt(z(8.)))
+fn error(flow: &MfaFlow) -> Option<gpui::Stateful<gpui::Div>> {
+    phoenix_ui_kit::a11y::announce_changed("mfa-error", flow.error.as_deref());
+    flow.error.clone().map(|e| {
+        let spoken = SharedString::from(e.to_string());
+        phoenix_ui_kit::a11y::named(text(e, 14., 18., FontWeight::NORMAL, idx::TEXT_FEEDBACK_CRITICAL).mt(z(8.)).id("mfa-error"), gpui::Role::Alert, || spoken)
+    })
 }
 
 fn code_field<H: LoginHost>(app: &H, slide: MfaSlide, window: &Window, cx: &Cx<H>) -> gpui::Div {
@@ -82,7 +88,7 @@ fn code_field<H: LoginHost>(app: &H, slide: MfaSlide, window: &Window, cx: &Cx<H
                 .when(disabled, |d| d.opacity(0.5))
                 .child(
                     div().flex_1().min_w_0().child(
-                        Input::new(&app.login().mfa)
+                        crate::login::access_input(&app.login().mfa, &crate::login::mfa_access(phoenix_i18n::t!(slide.label_key())))
                             .appearance(false)
                             .bordered(false)
                             .disabled(disabled)
@@ -97,6 +103,7 @@ fn code_field<H: LoginHost>(app: &H, slide: MfaSlide, window: &Window, cx: &Cx<H
 fn action<H: LoginHost>(id: &'static str, label: SharedString, kind: BtnKind, enabled: bool, loading: bool, run: LoginAction, cx: &mut Cx<H>) -> AnyElement {
     let b = if loading { button(id, SharedString::default(), kind).child(phoenix_ui_kit::spinner::low_motion()) } else { button(id, label, kind) };
     let b = b.w_full();
+    let b = if loading { phoenix_ui_kit::a11y::named(b, gpui::Role::Button, || phoenix_i18n::t!("common.loading")) } else { b };
     let b = if enabled && !loading { b.on_click(cx.listener(move |a, _, w, cx| a.login_action(run, w, cx))) } else { b.opacity(0.5).cursor_default() };
     phoenix_ui_kit::focus_ring::ring(b.relative(), phoenix_ui_kit::hover::key(id), 8.).into_any_element()
 }
@@ -109,6 +116,36 @@ fn footer<H: LoginHost>(flow: &MfaFlow, trailing: Option<AnyElement>, cx: &mut C
         .can_choose()
         .then(|| action("mfa-other", phoenix_i18n::t!("login_mfa.other"), BtnKind::Secondary, true, false, LoginAction::MfaSlide(MfaSlide::Select), cx));
     Some(div().px(z(24.)).pb(z(24.)).flex().flex_col().gap(z(8.)).children(other).children(trailing).into_any_element())
+}
+
+fn key_fallback<H: LoginHost>(flow: &MfaFlow, cx: &mut Cx<H>) -> AnyElement {
+    let note = |t: SharedString| text(t, 14., 18., FontWeight::NORMAL, idx::TEXT_DEFAULT).mt(z(8.)).into_any_element();
+    let mut parts = Vec::new();
+    if !flow.key_unsupported {
+        parts.push(action("mfa-webauthn", phoenix_i18n::t!("common.retry"), BtnKind::Primary, true, false, LoginAction::MfaWebauthn, cx));
+    }
+    let lead = if flow.key_unsupported { BtnKind::Primary } else { BtnKind::Secondary };
+    let others: Vec<_> = flow
+        .methods
+        .iter()
+        .filter_map(|&m| {
+            let id = match m {
+                MfaMethod::Webauthn => return None,
+                MfaMethod::Totp => "mfa-key-totp",
+                MfaMethod::Backup => "mfa-key-backup",
+                MfaMethod::Sms => "mfa-key-sms",
+            };
+            Some((id, m))
+        })
+        .collect();
+    if others.is_empty() {
+        parts.push(note(phoenix_i18n::t!("login_mfa.key_qr_hint")));
+        parts.push(action("mfa-key-qr", phoenix_i18n::t!("login_mfa.key_qr"), lead, true, false, LoginAction::MfaBack, cx));
+    } else {
+        parts.push(note(phoenix_i18n::t!("login_mfa.key_other_ways")));
+        parts.extend(others.into_iter().enumerate().map(|(n, (id, m))| action(id, phoenix_i18n::t!(m.choice_key()), if n == 0 { lead } else { BtnKind::Secondary }, true, false, LoginAction::MfaSlide(m.slide()), cx)));
+    }
+    div().px(z(24.)).pb(z(24.)).flex().flex_col().gap(z(8.)).children(parts).into_any_element()
 }
 
 fn confirm<H: LoginHost>(app: &H, cx: &mut Cx<H>) -> AnyElement {
@@ -177,10 +214,27 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Cx<H>) -> Any
     let slide = flow.slide;
     let (subtitle, body, foot): (Option<SharedString>, Option<AnyElement>, Option<AnyElement>) = match slide {
         MfaSlide::Select => (Some(phoenix_i18n::t!("login_mfa.select_subtitle")), Some(list(app, cx)), None),
-        MfaSlide::Webauthn => {
+        MfaSlide::Webauthn if flow.key_failed => {
             let body = error(flow).map(|e| content(vec![e.into_any_element()]));
-            let key = action("mfa-webauthn", phoenix_i18n::t!("login_mfa.webauthn"), BtnKind::Primary, true, false, LoginAction::MfaWebauthn, cx);
+            (None, body, Some(key_fallback(flow, cx)))
+        }
+        MfaSlide::Webauthn => {
+            let waiting = flow.submitting;
+            let body = waiting.then(|| content(vec![text(phoenix_i18n::t!("login_mfa.key_waiting"), 16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT).into_any_element()]));
+            let key = action("mfa-webauthn", phoenix_i18n::t!("login_mfa.webauthn"), BtnKind::Primary, true, waiting, LoginAction::MfaWebauthn, cx);
             (None, body, footer(&app.login_ui().mfa, Some(key), cx))
+        }
+        MfaSlide::KeyPin => {
+            let line = |t: SharedString| text(t, 16., 20., FontWeight::NORMAL, idx::TEXT_DEFAULT).mb(z(8.)).into_any_element();
+            let mut parts = vec![line(phoenix_i18n::t!("login_mfa.key_pin_required"))];
+            parts.extend(flow.pin_left.map(|n| line(phoenix_i18n::t!("login_mfa.key_pin_left", count = n))));
+            parts.push(code_field(app, slide, window, cx).into_any_element());
+            parts.extend(error(flow).map(IntoElement::into_any_element));
+            if flow.submitting {
+                parts.push(line(phoenix_i18n::t!("login_mfa.key_waiting")));
+            }
+            let ok = confirm(app, cx);
+            (None, Some(content(parts)), footer(&app.login_ui().mfa, Some(ok), cx))
         }
         MfaSlide::Totp | MfaSlide::BackupAck => {
             let mut parts = vec![code_field(app, slide, window, cx).into_any_element()];
@@ -195,7 +249,7 @@ pub fn render<H: LoginHost>(app: &H, window: &mut Window, cx: &mut Cx<H>) -> Any
             };
             let sending = flow.sms_sending;
             let resend = if sending {
-                button("mfa-resend", SharedString::default(), BtnKind::Secondary).child(phoenix_ui_kit::spinner::low_motion())
+                phoenix_ui_kit::a11y::named(button("mfa-resend", SharedString::default(), BtnKind::Secondary), gpui::Role::Button, || phoenix_i18n::t!("login_mfa.resend")).child(phoenix_ui_kit::spinner::low_motion())
             } else {
                 button("mfa-resend", phoenix_i18n::t!("login_mfa.resend"), BtnKind::Secondary)
                     .on_click(cx.listener(|a, _, w, cx| a.login_action(LoginAction::MfaResendSms, w, cx)))

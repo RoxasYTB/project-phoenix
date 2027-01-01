@@ -44,8 +44,15 @@ fn framed_top(page: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
+fn call_page(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp>) -> Option<AnyElement> {
+    if crate::ui::discovery::current().is_some() {
+        return None;
+    }
+    crate::ui::call_view::render(app, window, cx)
+}
+
 fn page_content(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<PhoenixApp>) -> AnyElement {
-    if let Some(call) = crate::ui::call_view::render(app, window, cx) {
+    if let Some(call) = call_page(app, window, cx) {
         return call;
     }
     if crate::ui::discovery::current().is_some() {
@@ -55,6 +62,11 @@ fn page_content(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Phoe
         return page;
     }
     if let Some(page) = crate::ui::community::render(app, window, cx) {
+        return page;
+    }
+    if !crate::ui::states::full_layer_open()
+        && let Some(page) = phoenix_modals_ui::server_settings::members_page::render(app, window, cx)
+    {
         return page;
     }
     if app.sel.channel.is_none() && app.sel.guild.is_some_and(crate::ui::join_flow::is_lurking) {
@@ -219,7 +231,7 @@ impl PhoenixApp {
             .dms
             .iter()
             .copied()
-            .find(|d| self.channels.get(d).is_some_and(|c| c.voice_users.first() == Some(&user) && self.nav.extras.get(d).is_none_or(|e| e.recipients <= 1)))
+            .find(|d| self.channels.get(d).is_some_and(|c| c.voice_users.first() == Some(&user) && self.nav.extras.get(d).is_none_or(|e| !e.is_group_dm())))
         {
             self.select_channel(existing, cx);
             return;
@@ -243,6 +255,28 @@ impl PhoenixApp {
     }
 
     pub fn close_dm(&mut self, id: Id, cx: &mut Context<Self>) {
+        if phoenix_modals_ui::forward::ForwardHost::is_group_dm(self, id) {
+            self.confirm_leave_group(id, cx);
+        } else {
+            self.remove_dm(id, cx);
+        }
+    }
+
+    fn confirm_leave_group(&mut self, id: Id, cx: &mut Context<Self>) {
+        use phoenix_modals_ui::form::FormHost as _;
+        let name = self.channels.get(&id).map(|c| c.name.to_string()).unwrap_or_default();
+        let form = crate::ui::modals::Form::confirm(
+            crate::t!("gdm.leave_title", name = name.clone()),
+            crate::t!("gdm.leave_body", name = name),
+            crate::t!("menu.leave_group"),
+            true,
+            std::rc::Rc::new(move |a: &mut Self, _, _, cx| a.remove_dm(id, cx)),
+        );
+        Self::open_form(form, None);
+        cx.notify();
+    }
+
+    fn remove_dm(&mut self, id: Id, cx: &mut Context<Self>) {
         self.dms.retain(|d| *d != id);
         if self.sel.channel == Some(id) {
             self.open_home_view(HomeView::Friends, cx);
@@ -263,5 +297,70 @@ impl PhoenixApp {
 
     pub fn stub(&mut self, what: &str, cx: &mut Context<Self>) {
         self.show_overlay(Overlay::Stub(SharedString::from(what.to_owned())), cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use phoenix_modals_ui::form::FormHost as _;
+
+    use crate::{app::PhoenixApp, backend::Backend as _};
+
+    #[gpui::test]
+    fn discover_covers_the_voice_view_it_was_opened_from(cx: &mut gpui::TestAppContext) {
+        let mock = crate::mock::MockBackend::synchronous();
+        let ready = futures::executor::block_on(mock.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let backend: std::sync::Arc<dyn crate::backend::Backend> = std::sync::Arc::new(mock);
+        let (app, vcx) = cx.add_window_view(move |w, cx| PhoenixApp::new(backend, w, cx));
+        app.update_in(vcx, |app, window, cx| {
+            app.apply_ready(ready, cx);
+            let (g, voice) = app
+                .guilds
+                .iter()
+                .find_map(|g| app.guild_channels.get(&g.id)?.iter().copied().find(|c| app.channels[c].kind == crate::model::ChannelKind::Voice).map(|c| (g.id, c)))
+                .unwrap();
+            app.select_guild(Some(g), cx);
+            app.enter_voice_channel(voice, cx);
+            assert!(super::call_page(app, window, cx).is_some());
+            crate::ui::discovery::open(crate::ui::discovery::Tab::Apps);
+            assert!(super::call_page(app, window, cx).is_none());
+            crate::ui::discovery::close();
+        });
+    }
+
+    #[gpui::test]
+    fn leaving_a_group_dm_asks_first(cx: &mut gpui::TestAppContext) {
+        let mock = crate::mock::MockBackend::synchronous();
+        let ready = futures::executor::block_on(mock.login(crate::backend::Credentials::Token("x".into()))).unwrap();
+        cx.update(gpui_component::init);
+        let backend: std::sync::Arc<dyn crate::backend::Backend> = std::sync::Arc::new(mock);
+        let (app, vcx) = cx.add_window_view(move |w, cx| PhoenixApp::new(backend, w, cx));
+        app.update(vcx, |app, cx| {
+            app.apply_ready(ready, cx);
+            let (group, direct) = (app.dms[0], app.dms[1]);
+            app.nav.extras.entry(group).or_default().recipients = 3;
+            app.nav.extras.entry(direct).or_default().recipients = 1;
+            app.nav.extras.entry(direct).or_default().group_icon = None;
+
+            app.close_dm(direct, cx);
+            assert!(!app.dms.contains(&direct));
+            assert!(PhoenixApp::take_form().is_none());
+
+            app.close_dm(group, cx);
+            assert!(app.dms.contains(&group), "the group is left only after the confirmation");
+            let form = PhoenixApp::take_form().expect("a confirmation");
+            assert!(form.danger);
+            (form.on_submit)(app, Vec::new(), None, cx);
+            assert!(!app.dms.contains(&group));
+
+            let alone = app.dms[1];
+            let extra = app.nav.extras.entry(alone).or_default();
+            (extra.recipients, extra.group_icon, extra.owner) = (1, None, Some(crate::model::Id(2)));
+            assert!(phoenix_profile_ui::dm_panel::DmPanelHost::group_dm(app, alone), "header and panel treat it as a group");
+            app.close_dm(alone, cx);
+            assert!(app.dms.contains(&alone), "a group reduced to one other member is left only after the confirmation");
+            assert!(PhoenixApp::take_form().is_some());
+        });
     }
 }

@@ -17,7 +17,7 @@ Endpoints the official client calls, listed from the route stubs of DiscordBotCl
 
 ## /auth
 - [ ] `/auth/location-metadata`
-- [ ] `/auth/logout`
+- [x] `/auth/logout` (local server only, never sent for real)
 - [ ] `/auth/sessions`
 
 ## /cdn-cgi

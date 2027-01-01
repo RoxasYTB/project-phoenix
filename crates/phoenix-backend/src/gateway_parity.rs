@@ -54,7 +54,10 @@ pub fn from_gateway(ev: &GatewayEvent) -> Option<ParityEvent> {
             ringing: if name == "CALL_DELETE" {
                 Vec::new()
             } else {
-                data.get("ringing").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| sf(Some(v))).collect()).unwrap_or_default()
+                match data.get("ringing").and_then(Value::as_array) {
+                    Some(a) => a.iter().filter_map(|v| sf(Some(v))).collect(),
+                    None => data.get("ongoing_rings").and_then(Value::as_object).map(|o| o.keys().filter_map(|k| k.parse().ok().map(Id)).collect()).unwrap_or_default(),
+                }
             },
             voice: if name == "CALL_DELETE" {
                 Some(Vec::new())
@@ -90,6 +93,8 @@ mod tests {
         assert!(matches!(create, Some(ParityEvent::Call { channel: Id(4), message: Some(Id(12)), ref ringing, voice: Some(ref v), .. }) if ringing == &[Id(9)] && v == &[Id(1)]));
         let update = ev("CALL_UPDATE", json!({"channel_id":"4","ringing":[]}));
         assert!(matches!(update, Some(ParityEvent::Call { voice: None, .. })));
+        let rings = ev("CALL_UPDATE", json!({"channel_id":"4","ongoing_rings":{"9":{"ringer_id":"1"}}}));
+        assert!(matches!(rings, Some(ParityEvent::Call { ref ringing, .. }) if ringing == &[Id(9)]));
         let delete = ev("CALL_DELETE", json!({"channel_id":"4"}));
         assert!(matches!(delete, Some(ParityEvent::Call { voice: Some(ref v), region: None, .. }) if v.is_empty()));
         let moved = ev("CALL_UPDATE", json!({"channel_id":"4","region":"rotterdam"}));

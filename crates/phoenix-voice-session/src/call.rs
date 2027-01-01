@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
-use phoenix_api::{Cache, GatewayEvent, GatewayHandle, models::Snowflake};
+use phoenix_api::{Cache, GatewayEvent, GatewayHandle, models::{Snowflake, VoiceState}};
 use phoenix_backend::backend::AppEvent;
 use phoenix_model::Id;
 use phoenix_voice::audio::AudioControl;
@@ -377,9 +377,21 @@ pub fn in_call() -> bool {
 }
 
 pub fn camera_preview() -> Option<phoenix_voice::media::VideoFrame> {
-    let st = manager().state.lock();
-    let cam = st.camera.as_ref()?;
-    cam.preview.lock().ok()?.clone()
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<phoenix_voice::media::VideoFrame>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with_borrow_mut(|last| preview_of(&manager().state, last))
+}
+
+fn preview_of(state: &Mutex<State>, last: &mut Option<phoenix_voice::media::VideoFrame>) -> Option<phoenix_voice::media::VideoFrame> {
+    let Some(st) = state.try_lock() else { return last.clone() };
+    let Some(cam) = st.camera.as_ref() else {
+        *last = None;
+        return None;
+    };
+    let Ok(frame) = cam.preview.try_lock() else { return last.clone() };
+    last.clone_from(&frame);
+    last.clone()
 }
 
 pub fn camera_active() -> bool {
@@ -413,7 +425,7 @@ fn video_test() -> &'static Mutex<VideoTest> {
     T.get_or_init(|| Mutex::new(VideoTest::Idle))
 }
 
-const VIDEO_TEST_IDLE: std::time::Duration = std::time::Duration::from_millis(1500);
+const VIDEO_TEST_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub fn start_video_test() {
     let mut t = video_test().lock();
@@ -435,7 +447,7 @@ pub fn start_video_test() {
     }
     let (width, height, fps) = CAMERA_SIZE;
     let params = phoenix_voice::media::camera::CaptureParams { width, height, fps, bitrate: 0 };
-    match phoenix_voice::media::camera::Camera::start_with_factory(input, params, false, |_| Ok(Box::new(PreviewOnly) as Box<dyn phoenix_voice::media::VideoEncoder>), |_| {}) {
+    match phoenix_voice::media::camera::Camera::start_composited_with_factory(input, params, super::background::compositor(), |_| Ok(Box::new(PreviewOnly) as Box<dyn phoenix_voice::media::VideoEncoder>), |_| {}) {
         Ok(camera) => {
             let now = std::time::Instant::now();
             *t = VideoTest::Running { camera, seen: now, started: now };
@@ -473,21 +485,22 @@ fn watch_video_test() {
     }
 }
 
-pub fn restart_video_test() {
-    let running = {
-        let mut t = video_test().lock();
-        match std::mem::replace(&mut *t, VideoTest::Idle) {
-            VideoTest::Running { camera, .. } => {
-                std::thread::spawn(move || camera.stop());
-                true
-            }
-            other => {
-                *t = other;
-                false
-            }
+pub fn stop_video_test() -> bool {
+    let mut t = video_test().lock();
+    match std::mem::replace(&mut *t, VideoTest::Idle) {
+        VideoTest::Running { camera, .. } => {
+            std::thread::spawn(move || camera.stop());
+            true
         }
-    };
-    if running {
+        other => {
+            *t = other;
+            false
+        }
+    }
+}
+
+pub fn restart_video_test() {
+    if stop_video_test() {
         start_video_test();
     }
 }
@@ -561,7 +574,7 @@ fn start_camera(st: &mut State) {
     let (w, h, fps) = CAMERA_SIZE;
     conn.video(phoenix_voice::connection::VideoOut::Start { width: w, height: h, fps, bitrate: phoenix_voice::connection::CAMERA_MAX_BITRATE });
     let sink = conn.clone();
-    match phoenix_voice::media::camera::Camera::start(input, w, h, fps, move |e| sink.video(phoenix_voice::connection::VideoOut::Frame(e))) {
+    match phoenix_voice::media::camera::Camera::start_composited(input, w, h, fps, super::background::compositor(), move |e| sink.video(phoenix_voice::connection::VideoOut::Frame(e))) {
         Ok(c) => {
             conn.forward_keyframe_requests(c.keyframe_flag());
             watch_first_frame(c.preview.clone());
@@ -658,8 +671,18 @@ impl VoiceManager {
             return Ok(());
         };
         let guild = cache.channel(Snowflake(ch)).and_then(|c| c.guild_id).map(|g| g.0);
+        let stale = guild.is_some()
+            && cache.current_user().is_some_and(|me| needs_leave(&cache.voice_states(guild.map(Snowflake)), me.id.0, ch, &phoenix_backend::session::session_id()));
+        if stale
+            && phoenix_api::gateway::voice_allowed(phoenix_api::rest::guard::automation_session(), Some(Snowflake(ch)))
+            && let Err(e) = gw.update_voice_state(guild.map(Snowflake), None, st.muted, st.deafened)
+        {
+            return Err(abandon_join(&mut st, emit, e.to_string()));
+        }
         begin_join(&mut st, Some(Target { guild, channel: ch }));
-        gw.update_voice_state(guild.map(Snowflake), Some(Snowflake(ch)), st.muted, st.deafened).map_err(|e| e.to_string())?;
+        if let Err(e) = gw.update_voice_state(guild.map(Snowflake), Some(Snowflake(ch)), st.muted, st.deafened) {
+            return Err(abandon_join(&mut st, emit, e.to_string()));
+        }
         ui(emit, VoiceUiEvent::Status(VoiceStatus::AwaitingEndpoint));
         Ok(())
     }
@@ -1045,12 +1068,8 @@ fn stream_ui(st: &State, e: super::StreamUiEvent) {
 
 fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32, fps: u32, sound: bool) {
     stop_own_stream(st, None);
-    let (Some(t), true) = (st.target, st.running.is_some()) else {
+    if st.target.is_none() || st.running.is_none() {
         stream_ui(st, super::StreamUiEvent::Failed("not connected to voice".into()));
-        return;
-    };
-    if t.guild.is_none() {
-        stream_ui(st, super::StreamUiEvent::Failed("Go Live needs a server voice channel".into()));
         return;
     }
     if !phoenix_voice::media::ffmpeg::available() {
@@ -1149,8 +1168,7 @@ fn start_own_stream(st: &mut State, source: super::StreamSource, resolution: u32
 
 fn send_stream_create(st: &State) {
     let (Some(t), Some(gw)) = (st.target, st.gw.as_ref()) else { return };
-    let Some(g) = t.guild else { return };
-    if let Err(e) = gw.stream_create(Snowflake(g), Snowflake(t.channel), st.region.as_deref()) {
+    if let Err(e) = gw.stream_create(t.guild.map(Snowflake), Snowflake(t.channel), st.region.as_deref()) {
         stream_ui(st, super::StreamUiEvent::Failed(e.to_string()));
     }
 }
@@ -1175,15 +1193,10 @@ fn update_own_stream(st: &mut State, resolution: u32, fps: u32, sound: bool) {
             source_resolution: resolution == 0,
         });
     }
-    if sound && o.sound.is_none() {
+    if sound {
         o.sound = Some(o.sound_source.clone());
-        if o.capture.is_some()
-            && let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone())
-        {
-            match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
-                Ok(s) => o.soundshare = Some(s),
-                Err(e) => tracing::warn!("stream audio unavailable: {e}"),
-            }
+        if o.capture.is_some() {
+            ensure_stream_audio(o);
         }
     } else if !sound && o.sound.is_some() {
         o.sound = None;
@@ -1348,8 +1361,21 @@ async fn own_stream_events(generation: u64, key: String, mut events: mpsc::Unbou
     }
 }
 
+fn ensure_stream_audio(o: &mut OwnStream) {
+    if o.soundshare.as_ref().is_some_and(|s| !s.finished()) {
+        return;
+    }
+    if let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone()) {
+        match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
+            Ok(s) => o.soundshare = Some(s),
+            Err(e) => tracing::warn!("stream audio unavailable: {e}"),
+        }
+    }
+}
+
 fn start_capture(st: &mut State) {
     let Some(o) = st.own.as_mut() else { return };
+    ensure_stream_audio(o);
     if o.capture.is_some() {
         return;
     }
@@ -1359,12 +1385,6 @@ fn start_capture(st: &mut State) {
     let bitrate = super::stream::bitrate(o.resolution, fps);
     conn.video(phoenix_voice::connection::VideoOut::Start { width: w, height: h, fps, bitrate });
     let sink = conn.clone();
-    if let (Some(src), Some(tx)) = (o.sound.clone(), o.audio_tx.clone()) {
-        match phoenix_voice::media::soundshare::Soundshare::start(src, tx) {
-            Ok(s) => o.soundshare = Some(s),
-            Err(e) => tracing::warn!("stream audio unavailable: {e}"),
-        }
-    }
     match phoenix_voice::media::camera::Camera::start_with(input, w, h, fps, bitrate, false, move |e| sink.video(phoenix_voice::connection::VideoOut::Frame(e))) {
         Ok(c) => {
             conn.forward_keyframe_requests(c.keyframe_flag());
@@ -1554,6 +1574,16 @@ fn begin_join(st: &mut State, next: Option<Target>) -> Option<Target> {
         Some(t) => st.target.replace(t),
         None => st.target.take(),
     }
+}
+
+fn abandon_join(st: &mut State, emit: &Emit, error: String) -> String {
+    begin_join(st, None);
+    ui(emit, VoiceUiEvent::Status(VoiceStatus::Idle));
+    error
+}
+
+fn needs_leave(states: &[Arc<VoiceState>], me: u64, channel: u64, session: &str) -> bool {
+    !session.is_empty() && states.iter().any(|v| v.user_id.0 == me && v.channel_id == Some(Snowflake(channel)) && v.session_id == session)
 }
 
 fn own_session(session: &str, gateway: &str) -> bool {
@@ -1831,6 +1861,75 @@ mod voice_state_tests {
 
     const A: Target = Target { guild: Some(10), channel: 100 };
     const B: Target = Target { guild: Some(20), channel: 200 };
+    static AUTOMATION: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn only_our_own_stale_session_is_left_before_joining() {
+        let state = |user: u64, channel: u64, session: &str| -> Arc<VoiceState> {
+            Arc::new(serde_json::from_value(serde_json::json!({ "user_id": user.to_string(), "channel_id": channel.to_string(), "session_id": session })).unwrap())
+        };
+        assert!(needs_leave(&[state(1, 100, "ours")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(2, 100, "ours")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(1, 101, "ours")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(1, 100, "theirs")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(1, 100, "")], 1, 100, "ours"));
+        assert!(!needs_leave(&[state(1, 100, "")], 1, 100, ""));
+        assert!(!needs_leave(&[state(1, 100, "ours")], 1, 100, ""));
+        assert!(!needs_leave(&[], 1, 100, "ours"));
+    }
+
+    #[test]
+    fn a_join_refused_by_the_guard_sends_nothing_and_keeps_no_target() {
+        use phoenix_api::rest::guard::{mark_automation_action, set_automation_opt_in};
+        let voice = VoiceManager { state: Mutex::new(State::default()), control: Arc::new(AudioControl::default()) };
+        let emit: Emit = Arc::new(|_| {});
+        let (gw, mut sent) = GatewayHandle::detached();
+        let _automation = AUTOMATION.lock();
+        set_automation_opt_in(true);
+        mark_automation_action();
+        let result = voice.join(&emit, &gw, &Cache::default(), Some(100));
+        set_automation_opt_in(false);
+        assert!(result.is_err());
+        assert!(sent.try_recv().is_err());
+        assert!(voice.state.lock().target.is_none());
+    }
+
+    #[test]
+    fn go_live_in_a_private_call_asks_for_a_call_stream() {
+        let _automation = AUTOMATION.lock();
+        let (gw, mut sent) = GatewayHandle::detached();
+        let mut st = State { target: Some(Target { guild: None, channel: 300 }), gw: Some(gw), ..Default::default() };
+        for (guild, kind, guild_id) in [(None, "call", serde_json::Value::Null), (Some(10), "guild", "10".into())] {
+            st.target = Some(Target { guild, channel: 300 });
+            send_stream_create(&st);
+            let Ok(phoenix_api::gateway::GatewayCommand::Raw { op, d }) = sent.try_recv() else { panic!("no stream create for {kind}") };
+            assert_eq!(op, 18);
+            assert_eq!(d, serde_json::json!({ "type": kind, "guild_id": guild_id, "channel_id": "300", "preferred_region": null }));
+        }
+    }
+
+    #[test]
+    fn an_automated_go_live_outside_the_test_channel_is_refused() {
+        use phoenix_api::rest::guard::{mark_automation_action, set_automation_opt_in};
+        let _automation = AUTOMATION.lock();
+        for guild in [None, Some(10)] {
+            let (gw, mut sent) = GatewayHandle::detached();
+            let failed = Arc::new(Mutex::new(false));
+            let seen = failed.clone();
+            let emit: Emit = Arc::new(move |e| {
+                if let AppEvent::Voice(VoiceUiEvent::Stream(super::super::StreamUiEvent::Failed(_))) = e {
+                    *seen.lock() = true;
+                }
+            });
+            let st = State { target: Some(Target { guild, channel: 300 }), gw: Some(gw), emit: Some(emit), ..Default::default() };
+            set_automation_opt_in(true);
+            mark_automation_action();
+            send_stream_create(&st);
+            set_automation_opt_in(false);
+            assert!(sent.try_recv().is_err(), "{guild:?}");
+            assert!(*failed.lock(), "{guild:?}");
+        }
+    }
 
     #[test]
     fn leaving_the_old_guild_keeps_the_new_target() {
@@ -2102,5 +2201,94 @@ mod voice_state_tests {
         assert!(own_session("abc", "abc"));
         assert!(!own_session("abc", "def"));
         assert!(own_session("", "def") && own_session("abc", ""));
+    }
+}
+
+#[cfg(test)]
+mod stream_audio_tests {
+    use super::{AudioOut, OwnStream, State, mpsc, start_capture};
+    use phoenix_voice::media::camera::{Camera, Input};
+    use phoenix_voice::media::soundshare::Source;
+    use std::time::{Duration, Instant};
+
+    fn streaming(audio_tx: mpsc::UnboundedSender<AudioOut>) -> State {
+        let capture = Camera::start_with(Input::TestPattern, 320, 180, 5, 500_000, false, |_| {}).expect("test pattern capture");
+        State {
+            own: Some(OwnStream {
+                generation: 1,
+                key: None,
+                resolution: 720,
+                fps: 30,
+                rtc_server_id: None,
+                conn: None,
+                capture: Some(capture),
+                input: None,
+                size: None,
+                #[cfg(target_os = "linux")]
+                portal: None,
+                preview_failed: None,
+                stats: Default::default(),
+                sound_source: Source::Tone,
+                sound: Some(Source::Tone),
+                audio_tx: Some(audio_tx),
+                soundshare: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn heard(rx: &mut mpsc::UnboundedReceiver<AudioOut>) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if matches!(rx.try_recv(), Ok(AudioOut::Frame(_))) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[test]
+    fn stream_sound_follows_a_replaced_stream_connection() {
+        if !phoenix_voice::media::ffmpeg::available() {
+            return;
+        }
+        let (first_tx, mut first) = mpsc::unbounded_channel();
+        let mut st = streaming(first_tx);
+        start_capture(&mut st);
+        assert!(heard(&mut first), "no stream sound beside a running video capture");
+
+        drop(first);
+        let (second_tx, mut second) = mpsc::unbounded_channel();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let own = st.own.as_mut().unwrap();
+        while !own.soundshare.as_ref().is_some_and(|s| s.finished()) {
+            assert!(Instant::now() < deadline, "the sound thread outlived its connection");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        own.audio_tx = Some(second_tx);
+        start_capture(&mut st);
+        assert!(heard(&mut second), "no stream sound on the new connection");
+
+        if let Some(c) = st.own.take().and_then(|o| o.capture) {
+            c.stop();
+        }
+    }
+}
+
+#[cfg(test)]
+mod camera_preview_tests {
+    use super::{Mutex, State, preview_of};
+    use phoenix_voice::media::VideoFrame;
+
+    #[test]
+    fn a_busy_lock_keeps_the_last_preview_and_a_stopped_camera_drops_it() {
+        let state = Mutex::new(State::default());
+        let mut last = Some(VideoFrame { width: 2, height: 1, pts_us: 7, data: vec![0; 8].into() });
+        let busy = state.lock();
+        assert_eq!(preview_of(&state, &mut last).map(|f| f.pts_us), Some(7));
+        drop(busy);
+        assert!(preview_of(&state, &mut last).is_none());
+        assert!(last.is_none());
     }
 }
