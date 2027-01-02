@@ -146,6 +146,7 @@ drawing in `ui/components.rs`.
 | feature | CSS / JS source | values | status |
 |---|---|---|---|
 | Root | `container_uEFz2z` / `.isComponentsV2_` | column, row-gap 6px (v1) / 8px + max-width min(600px, 100%) + width fit-content (v2) | ✅ (live: 600 / 469 / 276 wide) |
+| Root, place under the message | accessories `.container_YUQhib` | `padding-top:.125rem`, `grid-row-gap:.25rem`: 2px under the text, 4px under an embed, attachment or invite | components_view.rs `render_with` | ✅ (was 2px everywhere) |
 | Action row | `container_J1RNcC` > `children_J1RNcC` | flex wrap, gap 8 | ✅ (live) |
 | Button | `button_9OQtot sizeSmall_ grow_` | 32px, 1px border, radius 8, padding 3 11, min-width 60, 14/18 medium; disabled opacity .5 | ✅ (live) |
 | Button colours | `V` colour switch + `lookFilled_.color*_` | primary + premium → `--control-primary-*`, success → `--control-connected-*` (white text), danger → `--control-critical-primary-*`, secondary + link → `--control-secondary-*` with `--border-muted`; hover / active backgrounds | ✅ (live: rgb(88,101,242) / (0,133,69) / (210,45,57) / secondary) |

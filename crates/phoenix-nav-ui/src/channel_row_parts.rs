@@ -14,6 +14,16 @@ use crate::{
     sidebar_list::SidebarListHost,
 };
 
+pub(crate) fn unread_dot(shown: bool) -> gpui::Div {
+    div()
+        .absolute()
+        .left(z(1.))
+        .w(z(4.))
+        .h(z(8.))
+        .overflow_hidden()
+        .when(shown, |d| d.child(div().w(z(8.)).h(z(8.)).ml(z(-4.)).rounded(z(4.)).bg(t(idx::INTERACTIVE_TEXT_ACTIVE))))
+}
+
 pub trait ChannelRowHost: SidebarListHost + crate::rail_model::RailSource + phoenix_chat_ui::rich_text_view::RichTextHost {
     fn typing_cutout(&self, content: AnyElement, size: f32) -> AnyElement;
     fn group_dm_lead(&self, id: Id, size: f32, ring: gpui::Hsla, typing: bool) -> AnyElement;

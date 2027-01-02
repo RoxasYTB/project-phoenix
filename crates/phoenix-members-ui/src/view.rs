@@ -350,6 +350,10 @@ pub fn dim_member_row(offline: bool, selected: bool, user: Id, current_user: Id)
     offline && !selected && user != current_user
 }
 
+fn hide_status(offline: bool, user: Id, current_user: Id) -> bool {
+    offline && user != current_user
+}
+
 pub fn group_dm_presence(presence: Presence, friend: bool, user: Id, current_user: Id) -> Presence {
     if friend || user == current_user { presence } else { Presence::Offline }
 }
@@ -471,6 +475,8 @@ pub fn member_row_in<H: MembersHost>(app: &H, entity: &Entity<H>, g: Option<Id>,
                             } else if mem.presence == Presence::Online && phoenix_backend::mobile_status::is_mobile(uid.0) {
                                 mobile_avatar_at(deco_avatar(user, deco, play, uid), 32.)
                                     .node("avatar", move || format!("member-avatar-{}", uid.0))
+                            } else if hide_status(offline, uid, app.me().id) {
+                                deco_avatar(user, deco, play, uid).flex_none().node("avatar", move || format!("member-avatar-{}", uid.0))
                             } else {
                                 avatar::avatar_with_status_tagged(
                                     user,
@@ -612,6 +618,14 @@ pub fn self_sub_text<H: MembersHost>(app: &H) -> Option<gpui::Div> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_my_own_row_keeps_the_offline_status() {
+        let me = Id(1);
+        assert!(hide_status(true, Id(2), me));
+        assert!(!hide_status(false, Id(2), me));
+        assert!(!hide_status(true, me, me));
+    }
 
     #[test]
     fn only_other_offline_members_are_dimmed() {

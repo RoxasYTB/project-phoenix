@@ -36,13 +36,15 @@ pub fn media(app: &PhoenixApp, entity: &Entity<PhoenixApp>, m: &Message, cx: &Ap
 }
 
 pub fn body(app: &PhoenixApp, entity: &Entity<PhoenixApp>, m: &Message, text: Option<AnyElement>, cx: &App) -> Vec<AnyElement> {
-    let inner: Vec<AnyElement> = text.into_iter().chain(media(app, entity, m, cx)).collect();
+    let media = media(app, entity, m, cx);
+    let first = media.is_empty() && m.forward.is_none();
+    let inner: Vec<AnyElement> = text.into_iter().chain(media).collect();
     let head: Vec<AnyElement> = match &m.forward {
         Some(f) => vec![super::forward::wrap(app, f, div().flex().flex_col().min_w_0().children(inner))],
         None => inner,
     };
     head.into_iter()
-        .chain(crate::ui::components::render_static(app, entity, m, cx))
+        .chain(crate::ui::components::render_static(app, entity, m, first, cx))
         .chain(crate::ui::components::render_poll(app, entity, m))
         .collect()
 }

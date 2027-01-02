@@ -505,8 +505,8 @@ pub fn pill(key: u64, selected: bool, hover: bool, unread: bool) -> AnyElement {
     });
     let ms = phoenix_base::prefs::motion(PILL_MS);
     let t = (from != to && at.elapsed() < ms).then(|| gpui::Transition::ease(ms, EASE_OUT_QUINT).start(at).height(z(from), z(to)));
-    let bar = div().w(z(4.)).rounded_r(z(4.)).bg(c(Palette::TEXT_HEADER)).h(z(if t.is_some() { to.max(from) } else { to })).present_transition(ElementId::NamedInteger("pill".into(), key), t);
-    div().absolute().left_0().top_0().h_full().w(z(4.)).flex().items_center().child(bar).into_any_element()
+    let bar = div().flex_none().w(z(8.)).ml(z(-4.)).rounded(z(4.)).bg(c(Palette::TEXT_HEADER)).h(z(if t.is_some() { to.max(from) } else { to })).present_transition(ElementId::NamedInteger("pill".into(), key), t);
+    div().absolute().left_0().top_0().h_full().w(z(4.)).overflow_hidden().flex().items_center().child(bar).into_any_element()
 }
 
 pub fn count(n: u32) -> Option<u32> {

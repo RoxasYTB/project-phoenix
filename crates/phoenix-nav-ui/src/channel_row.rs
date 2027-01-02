@@ -154,14 +154,7 @@ pub fn channel_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyEleme
         .pr(z(8.))
         .py(z(1.))
         .child(
-            div()
-                .absolute()
-                .left(z(1.))
-                .top(z(if is_dm { dm_row_h() / 2. - 3. } else { 15. }))
-                .w(z(4.))
-                .h(z(8.))
-                .rounded_r(z(4.))
-                .when(unread && !selected, |d| d.bg(t(idx::INTERACTIVE_TEXT_ACTIVE))),
+            crate::channel_row_parts::unread_dot(unread && !selected).top(z(if is_dm { dm_row_h() / 2. - 3. } else { 15. })),
         )
         .child(
             a11y::named(div().id(("chrow", id.0)), if is_voice { gpui::Role::Button } else { gpui::Role::Link }, || label)

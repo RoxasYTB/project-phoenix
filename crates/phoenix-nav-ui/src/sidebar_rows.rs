@@ -108,14 +108,7 @@ pub fn thread_row<H: RailHost>(app: &H, entity: &Entity<H>, id: Id) -> AnyElemen
         .pr(z(8.))
         .py(z(1.))
         .child(
-            div()
-                .absolute()
-                .left(z(1.))
-                .top(z(15.))
-                .w(z(4.))
-                .h(z(8.))
-                .rounded_r(z(4.))
-                .when(unread && !selected, |d| d.bg(t(idx::INTERACTIVE_TEXT_ACTIVE))),
+            crate::channel_row_parts::unread_dot(unread && !selected).top(z(15.)),
         )
         .child(
             div()

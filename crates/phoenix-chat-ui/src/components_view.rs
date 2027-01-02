@@ -107,19 +107,19 @@ impl<H: 'static> Clone for CompCtx<H> {
     }
 }
 
-pub fn render<H: ComponentsHost>(app: &H, entity: &Entity<H>, msg: &Message, cx: &App) -> Option<AnyElement> {
-    render_with(app, entity, msg, true, cx)
+pub fn render<H: ComponentsHost>(app: &H, entity: &Entity<H>, msg: &Message, first: bool, cx: &App) -> Option<AnyElement> {
+    render_with(app, entity, msg, true, first, cx)
 }
 
-pub fn render_static<H: ComponentsHost>(app: &H, entity: &Entity<H>, msg: &Message, cx: &App) -> Option<AnyElement> {
-    render_with(app, entity, msg, false, cx)
+pub fn render_static<H: ComponentsHost>(app: &H, entity: &Entity<H>, msg: &Message, first: bool, cx: &App) -> Option<AnyElement> {
+    render_with(app, entity, msg, false, first, cx)
 }
 
 fn t(i: usize) -> gpui::Hsla {
     c(tok(i))
 }
 
-fn render_with<H: ComponentsHost>(app: &H, entity: &Entity<H>, msg: &Message, interactive: bool, cx: &App) -> Option<AnyElement> {
+fn render_with<H: ComponentsHost>(app: &H, entity: &Entity<H>, msg: &Message, interactive: bool, first: bool, cx: &App) -> Option<AnyElement> {
     H::with_components(msg.id, &mut |app_id, flags, components| {
         if components.is_empty() {
             return None;
@@ -135,14 +135,15 @@ fn render_with<H: ComponentsHost>(app: &H, entity: &Entity<H>, msg: &Message, in
             reduced: false,
             interactive,
         };
+        let top = if first { 2. } else { 4. };
         let mut col = div().flex().flex_col().min_w_0().gap(z(if v2 { 8. } else { 6. }));
         for (i, comp) in components.iter().enumerate() {
             col = col.child(comp_el(app, &k, comp, i, cx));
         }
         Some(if v2 {
-            div().mt(z(2.)).flex().child(col.max_w(z(600.))).into_any_element()
+            div().mt(z(top)).flex().child(col.max_w(z(600.))).into_any_element()
         } else {
-            col.mt(z(2.)).into_any_element()
+            col.mt(z(top)).into_any_element()
         })
     })
 }
