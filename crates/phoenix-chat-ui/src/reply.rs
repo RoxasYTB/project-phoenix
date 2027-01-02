@@ -77,6 +77,12 @@ pub fn preview_text(d: gpui::Stateful<gpui::Div>, text: SharedString, mentions: 
     row
 }
 
+const SPINE_GAP: f32 = 4.;
+
+fn spine_left(compact: bool, indent: f32) -> f32 {
+    if compact { -23. } else { -(indent / 2. + 1.) }
+}
+
 #[derive(IntoElement)]
 pub struct ReplyLine {
     pub msg: u64,
@@ -98,6 +104,7 @@ impl RenderOnce for ReplyLine {
         let compact = self.compact;
         let msg = self.msg;
         let on_jump = self.on_jump;
+        let left = spine_left(compact, crate::row::msg_left());
         div()
             .relative()
             .h(fz(if compact { 20. } else { 18. }))
@@ -113,9 +120,9 @@ impl RenderOnce for ReplyLine {
             .child(
                 div()
                     .absolute()
-                    .left(z(if compact { -23. } else { -41. }))
+                    .left(z(left))
                     .top(z(9.))
-                    .w(z(if compact { 29. } else { 37. }))
+                    .w(z(if compact { 29. } else { -left - SPINE_GAP }))
                     .h(z(if compact { 11. } else { 13. }))
                     .border_l_2()
                     .border_t_2()
@@ -139,8 +146,7 @@ impl RenderOnce for ReplyLine {
                     .on_click(move |_: &ClickEvent, w, cx| on_jump(w, cx))
                     .whitespace_nowrap()
                     .overflow_hidden()
-                    .text_ellipsis()
-                    .when(self.italic, |d| d.italic().pr(z(2.))),
+                    .map(|d| if self.italic { d.italic().pr(z(2.)) } else { d.text_ellipsis() }),
                 self.text,
                 &self.mentions,
             ))
@@ -175,6 +181,14 @@ mod tests {
                 PreviewPart::Emoji { range: fire, in_mention: true },
             ]
         );
+    }
+
+    #[test]
+    fn the_spine_starts_under_the_avatar_center_at_every_density() {
+        for (indent, left) in [(64., -33.), (72., -37.), (80., -41.)] {
+            assert_eq!(spine_left(false, indent), left);
+            assert_eq!(spine_left(true, indent), -23.);
+        }
     }
 
     #[test]

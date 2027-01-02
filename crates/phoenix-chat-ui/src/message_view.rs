@@ -226,7 +226,9 @@ pub fn message<H: ChatViewHost>(
             time: r.time_full.clone(),
         }));
     }
-    content = content.extend(crate::invite_embed::render(app, entity, msg.author, &msg.content, cx));
+    let invites = crate::invite_embed::render(app, entity, msg.author, &msg.content, cx);
+    let has_invites = !invites.is_empty();
+    content = content.extend(invites);
     let before_accessories = content;
     let mut content = div().flex().flex_col().min_w_0().tag(move || format!("message-accessories-{}", id.0));
     if !msg.attachments.is_empty() {
@@ -272,7 +274,7 @@ pub fn message<H: ChatViewHost>(
         content = Content::new().push(crate::forward::wrap(app, f, content.finish()));
     }
     phoenix_base::prefs::set_harm_context(app.mv_harm_context(msg));
-    content = content.extend(crate::components_view::render(app, entity, msg, cx));
+    content = content.extend(crate::components_view::render(app, entity, msg, !has_accessories && !has_invites && msg.forward.is_none(), cx));
     phoenix_base::prefs::set_harm_context(phoenix_base::prefs::HarmContext::Own);
     content = content.extend(crate::poll_view::render_poll(app, entity, msg));
     if edited_after_embeds {
