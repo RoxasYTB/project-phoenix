@@ -81,7 +81,6 @@ pub struct Section {
     pub kind: Kind,
     pub key: String,
     pub sounds: Vec<SoundboardSound>,
-    pub locked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

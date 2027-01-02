@@ -52,7 +52,7 @@ pub fn toggle<H: PickersHost>(app: &mut H, window: &mut Window, cx: &mut Context
         cx.notify();
         return;
     }
-    if !app.vc().voice_channel.is_some() || app.sb_disabled_reason().is_some() {
+    if app.vc().voice_channel.is_none() {
         return;
     }
     let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("soundboard.search")));
@@ -102,7 +102,7 @@ pub fn refresh<H: PickersHost>(app: &H, cx: &mut Context<H>) {
 }
 
 pub fn build_sections(guilds: &[Guild], vg: Option<Id>, i: &Inputs) -> Vec<Section> {
-    let Inputs { guild_sounds, defaults, top, favorites, played, nitro, query } = *i;
+    let Inputs { guild_sounds, defaults, top, favorites, played, query } = *i;
 
     let mut known: HashMap<Id, SoundboardSound> = HashMap::new();
     for g in guilds {
@@ -123,7 +123,7 @@ pub fn build_sections(guilds: &[Guild], vg: Option<Id>, i: &Inputs) -> Vec<Secti
                 hits.push(s.clone());
             }
         }
-        return vec![Section { kind: Kind::Search, key: "search".into(), sounds: hits, locked: false }];
+        return vec![Section { kind: Kind::Search, key: "search".into(), sounds: hits }];
     }
     let mut out = Vec::new();
     if let Some(g) = vg {
@@ -131,51 +131,40 @@ pub fn build_sections(guilds: &[Guild], vg: Option<Id>, i: &Inputs) -> Vec<Secti
         let picks: Vec<SoundboardSound> = top.iter().take(3).filter_map(|id| mine.iter().find(|s| s.id == *id).cloned()).collect();
         if !picks.is_empty() {
             let name = guilds.iter().find(|x| x.id == g).map(|x| x.name.clone()).unwrap_or_default();
-            out.push(Section { kind: Kind::Top(name), key: "top".into(), sounds: picks, locked: false });
+            out.push(Section { kind: Kind::Top(name), key: "top".into(), sounds: picks });
         }
     }
     let favs: Vec<SoundboardSound> = favorites.iter().filter_map(|id| known.get(&Id(*id)).cloned()).collect();
     if !favs.is_empty() {
-        out.push(Section { kind: Kind::Favorites, key: "favorites".into(), sounds: favs, locked: false });
+        out.push(Section { kind: Kind::Favorites, key: "favorites".into(), sounds: favs });
     }
     let fav_set: HashSet<u64> = favorites.iter().copied().collect();
     let freq: Vec<SoundboardSound> =
         played.iter().filter(|id| !fav_set.contains(id)).take(3).filter_map(|id| known.get(&Id(*id)).cloned()).collect();
     if !freq.is_empty() {
-        out.push(Section { kind: Kind::Frequent, key: "frequent".into(), sounds: freq, locked: false });
+        out.push(Section { kind: Kind::Frequent, key: "frequent".into(), sounds: freq });
     }
     if let Some(g) = vg
         && let Some(list) = guild_sounds.get(&g).filter(|l| !l.is_empty())
     {
-        out.push(Section { kind: Kind::Guild(g), key: g.0.to_string(), sounds: list.clone(), locked: false });
+        out.push(Section { kind: Kind::Guild(g), key: g.0.to_string(), sounds: list.clone() });
     }
-    let default_section = (!defaults.is_empty()).then(|| Section { kind: Kind::Defaults, key: "0".into(), sounds: defaults.to_vec(), locked: false });
-    if !nitro && let Some(d) = default_section.clone() {
-        out.push(d);
-    }
+    let default_section = (!defaults.is_empty()).then(|| Section { kind: Kind::Defaults, key: "0".into(), sounds: defaults.to_vec() });
     for g in guilds {
         if Some(g.id) == vg {
             continue;
         }
         if let Some(list) = guild_sounds.get(&g.id).filter(|l| !l.is_empty()) {
-            out.push(Section { kind: Kind::Guild(g.id), key: g.id.0.to_string(), sounds: list.clone(), locked: !nitro });
+            out.push(Section { kind: Kind::Guild(g.id), key: g.id.0.to_string(), sounds: list.clone() });
         }
     }
-    if nitro && let Some(d) = default_section {
+    if let Some(d) = default_section {
         out.push(d);
-    }
-    if !nitro {
-        for s in &mut out {
-            if matches!(s.kind, Kind::Favorites | Kind::Frequent) {
-                s.locked = s.sounds.iter().any(|x| x.guild.is_some_and(|g| g.0 != 0 && Some(g) != vg));
-            }
-        }
     }
     out
 }
 
 pub fn rebuild<H: PickersHost>(app: &H, cx: &mut Context<H>) {
-    let nitro = app.sb_nitro();
     let (favorites, played) = cx
         .global::<Pickers>()
         .frecency
@@ -189,7 +178,7 @@ pub fn rebuild<H: PickersHost>(app: &H, cx: &mut Context<H>) {
     let sections = build_sections(
         app.guilds(),
         app.sb_voice_guild(),
-        &Inputs { guild_sounds: &st.guild_sounds, defaults: &defaults, top: &top, favorites: &favorites, played: &played, nitro, query: &query },
+        &Inputs { guild_sounds: &st.guild_sounds, defaults: &defaults, top: &top, favorites: &favorites, played: &played, query: &query },
     );
     let rows = build_rows(&sections, &st.collapsed);
     let st = &mut cx.global_mut::<Pickers>().soundboard;
@@ -299,7 +288,7 @@ fn header_row<H: PickersHost>(app: &H, si: usize, s: &Section, collapsed: bool) 
 
 const OVERLAY_FADE_MS: u64 = 200;
 
-pub fn sound_button<H: PickersHost>(app: &H, s: &SoundboardSound, locked: bool, key: (usize, usize)) -> AnyElement {
+pub fn sound_button<H: PickersHost>(_app: &H, s: &SoundboardSound, key: (usize, usize)) -> AnyElement {
     let playing = H::sb_is_playing(s.id);
     let label = s.name.clone().unwrap_or_default();
     let emoji = emoji_of(s);
@@ -307,7 +296,6 @@ pub fn sound_button<H: PickersHost>(app: &H, s: &SoundboardSound, locked: bool, 
     let sound = s.clone();
     let (sid, sguild) = (s.id, s.guild);
     let preview = s.clone();
-    let can = !locked && app.sb_can_play(s);
     let info = div()
         .flex_1()
         .min_w_0()
@@ -375,13 +363,13 @@ pub fn sound_button<H: PickersHost>(app: &H, s: &SoundboardSound, locked: bool, 
         .items_center()
         .justify_between()
         .child(preview_btn)
-        .when(!locked, |d| d.child(div().flex_1().flex().justify_center().child(named("play", 20., tk(idx::INTERACTIVE_TEXT_ACTIVE)))))
+        .child(div().flex_1().flex().justify_center().child(named("play", 20., tk(idx::INTERACTIVE_TEXT_ACTIVE))))
         .child(fav_btn);
     let hk = states::key(("sb-sound", s.id.0, key));
     let hover_layer = div()
         .absolute()
         .inset_0()
-        .when(!locked, |d| d.child(overlay_bg()))
+        .child(overlay_bg())
         .child(actions);
     let hover_layer = match states::state(hk) {
         Some((true, at)) if at.elapsed() < std::time::Duration::from_millis(OVERLAY_FADE_MS) => {
@@ -415,13 +403,9 @@ pub fn sound_button<H: PickersHost>(app: &H, s: &SoundboardSound, locked: bool, 
             gpui::transparent_black()
         })
         .when(!playing, |d| d.hover(|d| d.border_color(tk(idx::BORDER_SUBTLE))))
-        .when(can, |d| d.cursor_pointer())
+        .cursor_pointer()
         .flex()
         .child(info)
-        .when(locked, |d| {
-            d.child(overlay_bg())
-                .child(div().absolute().inset_0().flex().items_center().justify_center().child(named("lock", 20., tk(idx::INTERACTIVE_TEXT_ACTIVE))))
-        })
         .child(hover_layer)
         .on_mouse_down(gpui::MouseButton::Right, move |ev, w, cx| {
             cx.stop_propagation();
@@ -480,7 +464,7 @@ fn render_row<H: PickersHost>(ix: usize, cx: &mut App) -> AnyElement {
                 .gap(px(8.))
                 .pl(px(8.))
                 .pb(px(8.))
-                .children(s.sounds[start..end].iter().enumerate().map(|(i, x)| sound_button(app, x, s.locked || !x.available, (section, start + i))))
+                .children(s.sounds[start..end].iter().enumerate().map(|(i, x)| sound_button(app, x, (section, start + i))))
                 .into_any_element()
         }
     }
@@ -616,7 +600,7 @@ pub fn render<H: PickersHost>(app: &H, window: &mut Window, cx: &mut Context<H>)
 }
 
 pub fn call_button<H: PickersHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
-    let off = app.sb_disabled_reason().is_some();
+    let off = app.vc().voice_channel.is_none();
     let open = is_open(cx);
     let hover = tk(idx::BACKGROUND_MOD_MUTED);
     let hk = states::key("call-soundboard");
@@ -631,7 +615,7 @@ pub fn call_button<H: PickersHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
         .when(open && !off, |d| d.bg(hover))
         .when(!off, |d| d.hover(move |s| s.bg(hover)).cursor_pointer())
         .when(off, |d| d.opacity(0.5).cursor_not_allowed())
-        .tip(app.sb_disabled_reason().unwrap_or_else(|| t!("voice.soundboard")))
+        .tip(t!("voice.soundboard"))
         .child(hover_icon::icon(hk, phoenix_theme::icons::lottie_icons::Lottie::Soundboard, false, 20. * phoenix_theme::zoom(), (tk(idx::WHITE), tk(idx::WHITE)), || {
             gpui::svg().path("icons/voice/soundboard.svg").size(z(20.)).flex_none().text_color(tk(idx::WHITE)).into_any_element()
         }))
@@ -646,7 +630,7 @@ pub fn call_button<H: PickersHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
 }
 
 pub fn panel_button<H: PickersHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
-    let off = app.sb_disabled_reason().is_some();
+    let off = app.vc().voice_channel.is_none();
     let hk = states::key("voice-soundboard");
     let fg = tk(idx::CONTROL_SECONDARY_TEXT_DEFAULT);
     let dot = !off && app.sb_has_new_sounds(cx);
@@ -666,7 +650,7 @@ pub fn panel_button<H: PickersHost>(app: &H, cx: &mut Context<H>) -> AnyElement 
         .flex()
         .items_center()
         .justify_center()
-        .tip(app.sb_disabled_reason().unwrap_or_else(|| t!("voice.soundboard")))
+        .tip(t!("voice.soundboard"))
         .child(
             div()
                 .relative()
@@ -713,8 +697,8 @@ mod tests {
     #[test]
     fn rows_group_by_three_and_collapse() {
         let sections = vec![
-            Section { kind: Kind::Favorites, key: "favorites".into(), sounds: vec![s(1, 1)], locked: false },
-            Section { kind: Kind::Defaults, key: "0".into(), sounds: (0..7).map(|i| s(10 + i, 0)).collect(), locked: false },
+            Section { kind: Kind::Favorites, key: "favorites".into(), sounds: vec![s(1, 1)] },
+            Section { kind: Kind::Defaults, key: "0".into(), sounds: (0..7).map(|i| s(10 + i, 0)).collect() },
         ];
         let rows = build_rows(&sections, &HashSet::new());
         assert_eq!(rows.len(), 1 + 1 + 1 + 3);

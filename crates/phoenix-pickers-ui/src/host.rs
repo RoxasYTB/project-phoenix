@@ -5,10 +5,7 @@ use crate::state::Pickers;
 
 pub trait PickersHost: phoenix_host::AppHost + phoenix_backend::state::Slices + Sized + 'static {
     fn sb_voice_guild(&self) -> Option<Id>;
-    fn sb_nitro(&self) -> bool;
-    fn sb_disabled_reason(&self) -> Option<SharedString>;
     fn sb_has_new_sounds(&self, cx: &mut Context<Self>) -> bool;
-    fn sb_can_play(&self, sound: &SoundboardSound) -> bool;
     fn sb_is_playing(sound: Id) -> bool;
     fn sb_preview(&self, sound: &SoundboardSound, cx: &mut Context<Self>);
     fn sb_play(&mut self, sound: SoundboardSound, cx: &mut Context<Self>);

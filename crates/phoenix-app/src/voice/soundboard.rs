@@ -25,6 +25,7 @@ fn decoded() -> &'static Mutex<HashMap<Id, Arc<Pcm>>> {
 pub fn stop_all() {
     crate::ui::voice_effects::clear();
     stop_playing();
+    super::call::manager().voice_clip(None, Vec::new());
 }
 
 pub fn decode(bytes: &[u8]) -> Option<Pcm> {
@@ -107,30 +108,43 @@ fn play_locally(app: &PhoenixApp, sound: Id, sound_volume: f32, user: Id, cx: &m
     .detach();
 }
 
-pub fn can_play(app: &PhoenixApp, sound: &SoundboardSound) -> bool {
-    let Some(ch) = app.vc.voice_channel else { return false };
-    let f = crate::ui::voice_panel::flags(app.me.id);
-    if app.vc.deafened || f.server_mute || f.server_deaf || f.suppress {
-        return false;
-    }
-    let voice_guild = app.channels.get(&ch).and_then(|c| c.guild);
-    let home = sound.guild.filter(|g| g.0 != 0);
-    sound.available && (home.is_none() || home == voice_guild || app.backend.has_premium())
-}
-
 pub fn play_own(app: &mut PhoenixApp, sound: SoundboardSound, cx: &mut Context<PhoenixApp>) {
     let Some(ch) = app.vc.voice_channel else { return };
-    if !can_play(app, &sound) {
-        return;
-    }
-    let fut = app.backend.send_soundboard_sound(ch, sound.clone());
-    std::thread::spawn(move || {
-        if let Err(e) = futures::executor::block_on(fut) {
-            tracing::warn!("soundboard send failed: {}", e.0);
-        }
-    });
     let me = app.me.id;
-    play(app, sound.id, sound.volume, me, cx);
+    let epoch = generation();
+    let fut = app.backend.send_soundboard_sound(ch, sound.clone());
+    cx.spawn(async move |this, cx| {
+        let result = fut.await;
+        let fallback = if result.as_ref().is_err_and(|e| e.0.starts_with("HTTP 403:")) {
+            let id = sound.id;
+            cx.background_executor().spawn(async move {
+                load(id).filter(|pcm| pcm.duration() <= Duration::from_secs(10))
+                    .map(|pcm| pcm.adapt(48000, 1)).filter(|v| !v.is_empty())
+            }).await
+        } else { None };
+        let _ = this.update(cx, |app, cx| {
+            if generation() != epoch || app.me.id != me || app.vc.voice_channel != Some(ch) {
+                return;
+            }
+            match result {
+                Ok(()) => play(app, sound.id, sound.volume, me, cx),
+                Err(e) => {
+                    if let Some(samples) = fallback {
+                        if !crate::ui::pickers::soundboard::disabled(app) && super::call::manager().voice_clip(Some(ch.0), samples) {
+                            app.parity_toast("Sending sound through voice", cx);
+                            play(app, sound.id, sound.volume, me, cx);
+                        } else {
+                            app.parity_toast("Voice unavailable. Check mute or push-to-talk.", cx);
+                        }
+                        return;
+                    }
+                    tracing::warn!("soundboard send failed: {}", e.0);
+                    app.parity_toast(format!("Could not play sound: {}", e.0), cx);
+                }
+            }
+        });
+    })
+    .detach();
 }
 
 pub fn on_effect(app: &mut PhoenixApp, e: Effect, cx: &mut Context<PhoenixApp>) {

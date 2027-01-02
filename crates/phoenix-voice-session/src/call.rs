@@ -635,6 +635,16 @@ fn start_engine(control: &Arc<AudioControl>, st: &State, out_tx: mpsc::Unbounded
 }
 
 impl VoiceManager {
+    pub fn voice_clip(&self, channel: Option<u64>, samples: Vec<f32>) -> bool {
+        let st = self.state.lock();
+        if !samples.is_empty() && (st.target.map(|t| t.channel) != channel || st.muted || st.deafened
+            || self.control.muted() || self.control.deafened()
+            || (self.control.push_to_talk() && !self.control.ptt_pressed())) {
+            return false;
+        }
+        st.running.as_ref().and_then(|r| r.engine.as_ref()).is_some_and(|engine| engine.voice_clip(samples))
+    }
+
     pub fn control(&self) -> &Arc<AudioControl> {
         &self.control
     }

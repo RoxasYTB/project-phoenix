@@ -49,7 +49,6 @@ pub struct Inputs<'a> {
     pub top: &'a [Id],
     pub favorites: &'a [u64],
     pub played: &'a [u64],
-    pub nitro: bool,
     pub query: &'a str,
 }
 

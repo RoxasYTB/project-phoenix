@@ -35,20 +35,8 @@ impl PickersHost for PhoenixApp {
         voice_guild(self)
     }
 
-    fn sb_nitro(&self) -> bool {
-        self.backend.premium_tier2()
-    }
-
-    fn sb_disabled_reason(&self) -> Option<SharedString> {
-        disabled_reason(self)
-    }
-
     fn sb_has_new_sounds(&self, cx: &mut Context<Self>) -> bool {
         has_new_sounds(self, cx)
-    }
-
-    fn sb_can_play(&self, sound: &SoundboardSound) -> bool {
-        crate::voice::soundboard::can_play(self, sound)
     }
 
     fn sb_is_playing(sound: Id) -> bool {
