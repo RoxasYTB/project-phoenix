@@ -248,7 +248,7 @@ fn embed_markdown<H: ChatHost>(app: &H, entity: &Entity<H>, src: &str, size: f32
                 let el = embed_text(entity, key, bi, t, emoji_px, block_sel);
                 match b {
                     RBlock::Heading(..) => el.font_weight(FontWeight::BOLD).text_size(z(size + 2.)),
-                    RBlock::Subtext(_) => el.text_size(z(12.)).text_color(c(Palette::TEXT_MUTED)),
+                    RBlock::Subtext(_) => el.text_size(fz(14.)).line_height(fz(19.25)).text_color(tk(idx::TEXT_SUBTLE)),
                     RBlock::ListItem { ordered, depth, .. } => {
                         let marker = ordered.map_or_else(|| "•".into(), |n| format!("{n}."));
                         div().flex().pl(z(16. * f32::from(*depth)))

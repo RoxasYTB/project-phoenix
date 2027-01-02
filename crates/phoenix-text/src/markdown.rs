@@ -37,6 +37,7 @@ pub enum Mention {
     Here,
     Link(Box<ChannelLink>),
     Game(u64),
+    Command(u64),
 }
 
 pub use phoenix_model::game_names::{get as game_name, remember as remember_game};
@@ -284,6 +285,12 @@ pub fn parse(src: &str, r: &dyn MentionResolver) -> Vec<Block> {
             break;
         }
         if let Some(b) = line_block(line, r, &mut spoilers) {
+            if matches!(b, Block::Subtext(_)) && para.ends_with("\n\n") && !para.trim().is_empty() {
+                para.pop();
+                let inline = parse_inline(&para, r, &mut spoilers);
+                blocks.push(Block::Paragraph(inline));
+                para.clear();
+            }
             flush(&mut para, false, &mut blocks, &mut spoilers);
             flush(&mut quote, true, &mut blocks, &mut spoilers);
             blocks.push(b);
@@ -357,6 +364,14 @@ pub fn parse_inline(src: &str, r: &dyn MentionResolver, spoiler_counter: &mut us
     };
     ctx.run(src, Style::PLAIN, None);
     out
+}
+
+fn command_mention(inner: &str) -> Option<(&str, u64)> {
+    let (name, id) = inner.strip_prefix('/')?.rsplit_once(':')?;
+    let script = |c: char| matches!(c, '\u{900}'..='\u{963}' | '\u{966}'..='\u{97F}' | '\u{E01}'..='\u{E3A}' | '\u{E40}'..='\u{E5B}');
+    let word = |w: &str| (1..=32).contains(&w.chars().count()) && w.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || script(c));
+    let named = name.split(' ').count() <= 3 && name.split(' ').all(word);
+    (named && id.bytes().all(|b| b.is_ascii_digit())).then(|| id.parse().ok().map(|id| (name, id)))?
 }
 
 struct Ctx<'a> {
@@ -491,6 +506,8 @@ impl Ctx<'_> {
                         let n = self.r.user(id).unwrap_or_else(|| phoenix_i18n::t!("common.unknown_user").to_string());
                         (Mention::User(id), format!("@{n}"))
                     })
+                } else if let Some((name, id)) = command_mention(inner).filter(|_| !vs) {
+                    Some((Mention::Command(id), format!("/{name}")))
                 } else if let Some(id) = inner.strip_prefix('#') {
                     id.parse().ok().map(|id| {
                         let n = self.r.channel(id).unwrap_or_else(|| phoenix_i18n::t!("common.unknown_lower").to_string());
@@ -1196,6 +1213,26 @@ mod tests {
     fn unicode_safe() {
         let i = inline("héllo **wörld** 🎉 _ok_");
         assert_eq!(i.text, "héllo wörld 🎉 ok");
+    }
+
+    #[test]
+    fn a_blank_line_stays_before_subtext() {
+        let text = |src: &str| parse(src, &NoResolve)[0].inline().map(|i| i.text.clone());
+        assert_eq!(text("a\n\n-# b").as_deref(), Some("a\n"));
+        assert_eq!(text("a\n-# b").as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn command_mentions_show_their_name() {
+        let out = parse_inline("run </help:901> or </config set:902>, not </:3> or </a:b>", &NoResolve, &mut 0);
+        assert_eq!(out.text, "run /help or /config set, not </:3> or </a:b>");
+        let found: Vec<_> = out.spans.iter().filter_map(|s| s.mention.clone()).collect();
+        assert_eq!(found, [Mention::Command(901), Mention::Command(902)]);
+        let text = |src: &str| parse_inline(src, &NoResolve, &mut 0).text;
+        assert_eq!(text("</a b c:1> </\u{915}\u{94D}\u{937}:2> </\u{E01}\u{E48}:3>"), "/a b c /\u{915}\u{94D}\u{937} /\u{E01}\u{E48}");
+        for raw in ["</a b c d:1>", "</a  b:1>", "</a:>", "</a!:1>", &format!("</{}:1>", "a".repeat(33))] {
+            assert_eq!(text(raw), raw);
+        }
     }
 
     #[test]

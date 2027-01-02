@@ -77,6 +77,20 @@ pub fn messages(channel: Id, guild: Id, other_channel: Id, next_id: &mut u64, ts
         &mut out,
     );
     push(
+        7,
+        Message {
+            embeds: vec![Embed {
+                color: Some(0xE0694A),
+                title: Some("Bot language".into()),
+                description: Some("This server is set to **English**. Run </help:901> to see every command, or change it with </config language:902>.\n\n-# You can always change the language later with the </config:902> command or from the [panel](https://example.com).".into()),
+                kind: Some("rich".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        &mut out,
+    );
+    push(
         6,
         Message {
             content: "https://example.com/watch?v=phoenix".into(),
