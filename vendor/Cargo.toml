@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["gpui-pre", "gpui-pre-wgpu", "gpui-pre-linux"]
-exclude = ["gpui-base", "cosmic-text"]
+exclude = ["gpui-base", "cosmic-text", "zed-xim"]
 
 [patch.crates-io]
 gpui-pre = { path = "gpui-pre" }
