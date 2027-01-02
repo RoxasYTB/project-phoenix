@@ -106,7 +106,7 @@ impl EventHost for PhoenixApp {
                     let can = phoenix_backend::perms::has_perm(a.backend.guild_permissions(guild), CREATE_INVITE);
                     let public = invite_channel.is_some_and(|ch| !is_locked(a, ch));
                     if let Some(ch) = invite_channel {
-                        a.nav_request(crate::ui::home::data::NavRequest::CreateInvite(ch), cx, move |_, res, cx| {
+                        a.nav_request(crate::ui::home::data::NavRequest::CreateInvite { channel: ch, max_age: 604800, max_uses: 0, temporary: false, unique: false }, cx, move |_, res, cx| {
                             if let Ok(crate::ui::home::data::NavReply::Text(url)) = res {
                                 let code = url.rsplit('/').next().unwrap_or_default().to_owned();
                                 set_state(|s| s.link = Some(event_link(&code, event).into()));
