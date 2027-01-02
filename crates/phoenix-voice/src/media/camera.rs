@@ -148,15 +148,45 @@ pub fn pick_mjpeg_size(listing: &str, width: u32, height: u32) -> Option<String>
 
 #[cfg(windows)]
 pub fn windows_cameras() -> Vec<String> {
-    let Ok(output) = super::ffmpeg::ffmpeg_command()
-        .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .output()
-    else {
-        return Vec::new();
-    };
-    parse_dshow_devices(&String::from_utf8_lossy(&output.stderr))
+    use std::sync::OnceLock;
+    use windows::Devices::Enumeration::{DeviceClass, DeviceInformation};
+    use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+
+    #[derive(Default)]
+    struct Snapshot { names: Vec<String>, last: Option<Instant>, busy: bool }
+    static CACHE: OnceLock<Mutex<Snapshot>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let mut state = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if !state.busy && state.last.is_none_or(|t| t.elapsed() >= Duration::from_secs(10)) {
+        state.busy = true;
+        let worker = std::thread::spawn(move || {
+            // SAFETY: this worker thread owns its apartment and initialises it once.
+            let names = if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok() {
+                let result = (|| -> windows::core::Result<Vec<String>> {
+                    let list = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)?.join()?;
+                    let mut names = Vec::new();
+                    for i in 0..list.Size()? {
+                        let name = list.GetAt(i)?.Name()?.to_string();
+                        if !name.is_empty() && !names.contains(&name) { names.push(name); }
+                    }
+                    Ok(names)
+                })();
+                // SAFETY: the matching RoInitialize succeeded and every WinRT object was dropped with the closure above.
+                unsafe { RoUninitialize() };
+                result.ok()
+            } else { None };
+            let mut state = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(names) = names { state.names = names; }
+            state.last = Some(Instant::now());
+            state.busy = false;
+        });
+        if state.last.is_none() {
+            drop(state);
+            let _ = worker.join();
+            return cache.lock().unwrap_or_else(|e| e.into_inner()).names.clone();
+        }
+    }
+    state.names.clone()
 }
 
 pub fn parse_dshow_devices(stderr: &str) -> Vec<String> {

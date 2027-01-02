@@ -97,25 +97,28 @@ pub fn join_sources(video: &str, audio: Option<&str>) -> PathBuf {
     }
 }
 
+fn probe_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Option<&'static str>>> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Option<&'static str>>>> = std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+
 pub fn probe(path: &Path) -> Option<Probe> {
     let (video, audio) = split_sources(path);
     let out = ffmpeg::ffmpeg_command().arg("-hide_banner").arg("-i").arg(&video).stdin(Stdio::null()).stdout(Stdio::null()).output().ok()?;
     let mut p = parse_probe(&String::from_utf8_lossy(&out.stderr))?;
     p.audio |= audio != video;
+    if let Ok(mut cache) = probe_cache().lock() {
+        if cache.len() >= 256 { cache.clear(); }
+        cache.insert(path.into(), p.alpha_decoder);
+    }
     Some(p)
 }
 
 fn alpha_decoder(path: &Path) -> Option<&'static str> {
-    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Option<&'static str>>>> = std::sync::OnceLock::new();
-    let seen = SEEN.get_or_init(Default::default);
-    if let Some(d) = seen.lock().ok()?.get(path) {
+    if let Some(d) = probe_cache().lock().ok()?.get(path) {
         return *d;
     }
-    let d = probe(path).and_then(|p| p.alpha_decoder);
-    if let Ok(mut m) = seen.lock() {
-        m.insert(path.to_path_buf(), d);
-    }
-    d
+    probe(path)?.alpha_decoder
 }
 
 pub fn available() -> bool {
