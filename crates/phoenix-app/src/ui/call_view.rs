@@ -17,7 +17,7 @@ pub fn members<'a>(app: &'a PhoenixApp, ch: &'a crate::model::Channel) -> &'a [I
 }
 
 fn lobby_join(a: &mut PhoenixApp, ch_id: Id, cx: &mut Context<PhoenixApp>) {
-    if !channel_full(a, ch_id) {
+    if a.channels.get(&ch_id).is_some_and(|ch| ch.voice_users.contains(&a.me.id)) || !channel_full(a, ch_id) {
         a.enter_voice_channel(ch_id, cx);
         return;
     }
@@ -59,6 +59,7 @@ fn render_lobby(app: &PhoenixApp, ch_id: Id, window: &mut Window, cx: &mut Conte
         names,
         tiles,
         can_connect: lobby_can_connect(app, ch_id),
+        reconnect: ch.voice_users.contains(&app.me.id),
         chat,
     };
     Some(phoenix_voice_ui::call_room::lobby(lobby, lobby_join, cx))

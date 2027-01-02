@@ -422,6 +422,7 @@ pub struct Lobby {
     pub names: Vec<String>,
     pub tiles: Vec<AnyElement>,
     pub can_connect: bool,
+    pub reconnect: bool,
     pub chat: Option<AnyElement>,
 }
 
@@ -503,7 +504,7 @@ pub fn lobby<H: 'static>(l: Lobby, on_join: fn(&mut H, Id, &mut Context<H>), cx:
                 .text_color(gpui::rgba(0x060607ff))
                 .when(!can_connect, |d| d.opacity(0.5))
                 .when(can_connect, |d| d.cursor_pointer().hover(|s| s.bg(gpui::rgba(0xe3e5e8ff))).on_click(cx.listener(move |a, _, _, cx| on_join(a, ch_id, cx))))
-                .child(if can_connect { t!("call.lobby_join") } else { t!("call.lobby_locked") }),
+                .child(if !can_connect { t!("call.lobby_locked") } else if l.reconnect { t!("voice.reconnect") } else { t!("call.lobby_join") }),
         );
 
     let lobby = div()

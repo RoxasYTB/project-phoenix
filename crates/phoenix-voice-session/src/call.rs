@@ -658,6 +658,13 @@ impl VoiceManager {
             return Ok(());
         };
         let guild = cache.channel(Snowflake(ch)).and_then(|c| c.guild_id).map(|g| g.0);
+        let listed = guild.is_some() && cache.current_user().is_some_and(|me| {
+            cache.voice_states(guild.map(Snowflake)).iter()
+                .any(|v| v.user_id == me.id && v.channel_id == Some(Snowflake(ch)))
+        });
+        if listed && phoenix_api::gateway::voice_allowed(phoenix_api::rest::guard::automation_session(), Some(Snowflake(ch))) {
+            gw.update_voice_state(guild.map(Snowflake), None, st.muted, st.deafened).map_err(|e| e.to_string())?;
+        }
         begin_join(&mut st, Some(Target { guild, channel: ch }));
         gw.update_voice_state(guild.map(Snowflake), Some(Snowflake(ch)), st.muted, st.deafened).map_err(|e| e.to_string())?;
         ui(emit, VoiceUiEvent::Status(VoiceStatus::AwaitingEndpoint));
@@ -2067,6 +2074,17 @@ mod voice_state_tests {
         s.drop_conn(true);
         s.retry_fires();
         assert_eq!(s.live, live(100, "me", "tok-a"));
+    }
+
+    #[test]
+    fn reconnect_after_restart_ignores_old_leave_and_accepts_fresh_endpoint() {
+        let mut s = Sim::default();
+        s.join(A);
+        s.state(true, "old", A.guild, None);
+        s.server(A.guild, "fresh");
+        assert!(s.live.is_none());
+        s.state(true, "new", A.guild, Some(A.channel));
+        assert_eq!(s.live, live(A.channel, "new", "fresh"));
     }
 
     #[test]

@@ -245,6 +245,11 @@ impl PhoenixApp {
             list.sort_by_key(|id| self.channels[id].position);
         }
         self.vc.voice_channel = self.vc.pending_own_voice.take().or(in_call);
+        if self.vc.voice_channel.is_none() {
+            self.vc.voice_taken_elsewhere = self.channels.values()
+                .find(|c| c.guild.is_some() && c.kind == ChannelKind::Voice && c.voice_users.contains(&self.me.id))
+                .map(|c| c.id);
+        }
         crate::voice::roster::reapply(self);
         if self.vc.voice_channel.is_some() {
             crate::ui::voice_effects::prewarm();

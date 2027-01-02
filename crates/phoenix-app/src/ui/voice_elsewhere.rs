@@ -73,7 +73,10 @@ pub fn notice(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> Option<AnyEleme
             .font_weight(FontWeight::MEDIUM)
             .text_color(text)
             .child(close)
-            .child(crate::t!("voice.taken_elsewhere"))
+            .child(match reconnect_target(app).and_then(|id| app.channels.get(&id)) {
+                Some(ch) if ch.voice_users.contains(&app.me.id) => format!("Reconnect to {}?", ch.name).into(),
+                _ => crate::t!("voice.taken_elsewhere"),
+            })
             .child(button)
             .into_any_element(),
     )
