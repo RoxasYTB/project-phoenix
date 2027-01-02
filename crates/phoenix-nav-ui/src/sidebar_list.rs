@@ -24,6 +24,7 @@ pub trait SidebarListHost: SidebarHost + phoenix_host::SharedHost + phoenix_back
     fn guild_menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement>;
     fn stage_audience(&self, channel: Id) -> AnyElement;
     fn collapsed_voice_list(&self, users: &[Id]) -> AnyElement;
+    fn move_voice_user(&mut self, guild: Id, user: Id, target: Id, cx: &mut Context<Self>);
     fn voice_user_row(&self, entity: &Entity<Self>, user: Id) -> AnyElement;
 }
 
@@ -241,6 +242,73 @@ pub fn render<H: SidebarListHost>(app: &H, cx: &mut Context<H>) -> AnyElement {
     .into_any_element()
 }
 
+#[derive(Clone)]
+struct VoiceDrag {
+    user: Id,
+    guild: Id,
+    source: Id,
+    name: SharedString,
+}
+
+fn can_move(own: bool, source: u64, destination: u64) -> bool {
+    use phoenix_backend::perms::{MOVE_MEMBERS, has_perm};
+    const CONNECT: u64 = 1 << 20;
+    has_perm(destination, CONNECT) && (own || has_perm(source, MOVE_MEMBERS))
+}
+
+fn permits_drop<H: SidebarListHost>(app: &H, drag: &VoiceDrag, target: Id) -> bool {
+    let (Some(from), Some(to)) = (app.channel(drag.source), app.channel(target)) else { return false };
+    if drag.source == target || app.selected_guild() != Some(drag.guild)
+        || from.guild != Some(drag.guild) || to.guild != from.guild
+        || !from.voice_users.contains(&drag.user)
+        || !matches!(to.kind, ChannelKind::Voice | ChannelKind::Stage)
+        || H::view_as_active(drag.guild)
+    {
+        return false;
+    }
+    let permissions = |id| app.backend().channel_permissions(id)
+        .unwrap_or_else(|| app.backend().guild_permissions(drag.guild));
+    can_move(drag.user == app.me().id, permissions(drag.source), permissions(target))
+}
+
+fn voice_target<H: SidebarListHost>(entity: &Entity<H>, target: Id, key: (&'static str, u64), row: AnyElement) -> AnyElement {
+    let check = entity.clone();
+    let drop_to = entity.clone();
+    div().id(key).w_full().rounded(z(6.))
+        .drag_over::<VoiceDrag>(move |style, drag, _, cx| {
+            if permits_drop(check.read(cx), drag, target) {
+                style.bg(c(Palette::BLURPLE))
+            } else {
+                style
+            }
+        })
+        .on_drop(move |drag: &VoiceDrag, _, cx| {
+            drop_to.update(cx, |app, cx| {
+                if permits_drop(app, drag, target) {
+                    app.move_voice_user(drag.guild, drag.user, target, cx);
+                }
+            });
+        })
+        .child(row).into_any_element()
+}
+
+#[cfg(test)]
+mod voice_drag_tests {
+    use super::can_move;
+    use phoenix_backend::perms::{ADMINISTRATOR, MANAGE_CHANNELS, MOVE_MEMBERS};
+
+    #[test]
+    fn moving_members_requires_voice_permissions_not_channel_reordering() {
+        let connect = 1 << 20;
+        assert!(can_move(false, MOVE_MEMBERS, connect));
+        assert!(!can_move(false, MANAGE_CHANNELS, connect));
+        assert!(!can_move(false, MOVE_MEMBERS, 0));
+        assert!(can_move(false, ADMINISTRATOR, ADMINISTRATOR));
+        assert!(can_move(true, 0, connect));
+        assert!(!can_move(true, 0, 0));
+    }
+}
+
 fn row<H: SidebarListHost>(entity: &Entity<H>, ix: usize, cx: &mut App) -> AnyElement {
     let app = entity.read(cx);
     if ix == 0 {
@@ -268,7 +336,14 @@ fn row<H: SidebarListHost>(entity: &Entity<H>, ix: usize, cx: &mut App) -> AnyEl
             id,
             div().w_full().pr(z(SCROLL_GUTTER)).child(crate::sidebar_rows::category_row(app, entity, id)).into_any_element(),
         ),
-        SidebarRow::Channel(id) => crate::sidebar_view::reorderable(app, entity, id, crate::channel_row::channel_row(app, entity, id)),
+        SidebarRow::Channel(id) => {
+            let row = crate::sidebar_view::reorderable(app, entity, id, crate::channel_row::channel_row(app, entity, id));
+            if app.channel(id).is_some_and(|ch| ch.guild.is_some() && matches!(ch.kind, ChannelKind::Voice | ChannelKind::Stage)) {
+                voice_target(entity, id, ("voice-drop", id.0), row)
+            } else {
+                row
+            }
+        }
         _ => other_row(app, entity, r, ix),
     }
 }
@@ -284,7 +359,26 @@ fn other_row<H: SidebarListHost>(app: &H, entity: &Entity<H>, r: SidebarRow, ix:
                 return app.collapsed_voice_list(&users);
             }
             let last = !matches!(app.sidebar_lists().sidebar_rows.get(ix), Some(SidebarRow::VoiceUser { .. } | SidebarRow::StageAudience(_)));
-            let row = app.voice_user_row(entity, user);
+            let mut row = app.voice_user_row(entity, user);
+            let source = app.sidebar_lists().sidebar_rows[..ix - 1].iter().rev().find_map(|r| match r {
+                SidebarRow::Channel(id) => Some(*id),
+                _ => None,
+            });
+            if let Some(source) = source
+                && let Some(ch) = app.channel(source)
+                && let Some(guild) = ch.guild
+                && app.selected_guild() == Some(guild)
+                && ch.voice_users.contains(&user)
+                && matches!(ch.kind, ChannelKind::Voice | ChannelKind::Stage)
+            {
+                let drag = VoiceDrag { user, guild, source, name: voice_user_name(app, user) };
+                let source_row = div().id(("voice-drag", user.0)).w_full()
+                    .on_drag(drag, |d: &VoiceDrag, _, _, cx| {
+                        cx.new(|_| crate::channel_list::DraggedChannel { id: d.user, name: d.name.clone() })
+                    })
+                    .child(row).into_any_element();
+                row = voice_target(entity, source, ("voice-drop-user", user.0), source_row);
+            }
             div().w_full().flex().flex_col().when(last, |d| d.pb(z(16.))).child(row).into_any_element()
         }
     }

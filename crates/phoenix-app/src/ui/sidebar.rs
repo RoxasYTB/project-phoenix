@@ -278,6 +278,15 @@ impl phoenix_nav_ui::sidebar_list::SidebarListHost for PhoenixApp {
         crate::ui::voice_row::collapsed_list(self, users)
     }
 
+    fn move_voice_user(&mut self, guild: Id, user: Id, target: Id, cx: &mut Context<Self>) {
+        if user == self.me.id {
+            self.join_voice(Some(target), cx);
+        } else {
+            let op = phoenix_api::rest::members::VoiceMod::Move(Some(crate::discord_backend::convert::sf(target)));
+            crate::actions::user::voice_moderate(self, guild, user, op, cx);
+        }
+    }
+
     fn voice_user_row(&self, entity: &Entity<Self>, user: Id) -> AnyElement {
         crate::ui::voice_panel::voice_user_row(self, entity, user)
     }
