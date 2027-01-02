@@ -86,7 +86,7 @@ indices in the dump JSON (`tools/tree.py <dump> <index>` in ~/discord-phoenix-re
 | message row | #1184 | padding 2 30 2 80 (--space-xl, left-content-cozy), radius 0 4 4 0 | message() | ✅ (was 2 16 2 72) |
 | avatar | #1200 | 40px, left 20 (--space-md), top 26 + margin 2 with reply | message() | ✅ measured 2026-12-08: measured against reference dump vanilla-guild-text.json (x, w, h of 1 elements, 1 dumps) |
 | reply line | #1185 | h 20, 14px/18px, mb 4 | message() reply | ✅ measured 2026-12-08: measured against reference dump vanilla-guild-text.json (x, w, h of 1 elements, 1 dumps); (was 18) |
-| reply spine | #1186 | left -41, top 9, 37×13, 2px --spine-default, r 6 top-left | message() reply | ✅ |
+| reply spine | #1186 (cozy); `.messageSpine_2i8Bfm:before` `inset-inline: calc((avatar/2 + gutter)*-1) 100%`, `margin-inline: -1px 4px`, gutter = `--custom-message-margin-horizontal` | left -33 / -37 / -41 by density, top 9, up to 4px before the text, 2px --spine-default, r 6 top-left | reply.rs `spine_left` | ✅ (was -41 at every density) |
 | server tag chip | #1190 (reply) / #1206 (header) | padding 0 4, r 4, --background-mod-strong, badge 12/14px, 12px semibold text | server_tag_chip() | ✅ (header badge was 12) |
 | cozy timestamp | #1215 | ml 4, 12px medium --chat-text-muted | message() | ✅ |
 | alt timestamp | #1252 | 56px wide, 11px medium --text-muted | message() | ✅ |
@@ -108,7 +108,7 @@ Dump `vanilla-guild-text` (guild text channel with embed, reactions, reply). No 
 |---|---|---|---|---|
 | reply order | #1280..#1291 | avatar 16 (mr 4), then APP tag (`botTagCompact_`, mr 4), then username 14/500, then preview | chat.rs `reply` | ✅ (tag was after the name) |
 | reply "@" | #1287 | no "@" when the reply didn't ping | chat.rs `reply` (`msg.reply_mentions_author`, set in convert.rs from `mentions` ∋ replied author) | ✅ |
-| reply placeholder | #1291 `repliedTextPlaceholder_` | "Clique pour voir le message", italic, when the replied message has no text | chat.rs `reply` | ✅ (new) |
+| reply placeholder | #1291 `repliedTextPlaceholder_` | "Clique pour voir le message", italic, when the replied message has no text; clipped without an ellipsis, since only `repliedTextContent_` has `-webkit-line-clamp` | reply.rs `ReplyLine` | ✅ |
 | edited marker | #1211 `edited_2i8Bfm` | 10px/10 400 `#73747d`, own line after an embed | chat.rs `edited_marker` | ✅ |
 | reactions | #1275 `reactionBtn_ forceShow_` | add button always visible: padding 5 7, r 8, 1px transparent, `--reaction-background-default`, 18px icon | message_ext.rs `reactions` | ✅ (was hover-only, 20px) |
 | reaction pill | `reaction_` | r 8, padding 2 6, emoji 20, count 14 semibold | message_ext.rs | ✅ |
