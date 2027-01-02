@@ -93,7 +93,7 @@ pub fn render<H: CallRoomHost>(app: &H, window: &mut Window, cx: &mut Context<H>
     if !app.call_view_active() {
         return app.call_lobby(window, cx);
     }
-    if app.call_private_split() {
+    if app.call_private_split() && !window.is_fullscreen() {
         return None;
     }
     let ch_id = app.voice_channel()?;
@@ -114,8 +114,16 @@ pub fn render<H: CallRoomHost>(app: &H, window: &mut Window, cx: &mut Context<H>
 
     let vp = window.viewport_size();
     let side = (if chat_open(ch_id) { CHAT_W } else { 0. }) + (if crate::stage_view::sidebar_open(ch_id) { crate::stage::SIDEBAR_W } else { 0. });
-    let gw = (f32::from(vp.width) / zoom - phoenix_theme::m::SERVER_BAR_W - H::call_sidebar_width() - side).max(100.);
-    let gh = (f32::from(vp.height) / zoom - 32. - if phoenix_theme::frame_borders() { 1. } else { 0. }).max(60.);
+    let (chrome_w, chrome_h) = if window.is_fullscreen() {
+        (0., 0.)
+    } else {
+        (
+            phoenix_theme::m::SERVER_BAR_W + H::call_sidebar_width(),
+            32. + if phoenix_theme::frame_borders() { 1. } else { 0. },
+        )
+    };
+    let gw = (f32::from(vp.width) / zoom - chrome_w - side).max(100.);
+    let gh = (f32::from(vp.height) / zoom - chrome_h).max(60.);
     let focus = match focus() {
         Focus::Grid => None,
         Focus::Tile(u, s) => tiles.iter().position(|t| t.user == u && t.stream == s),

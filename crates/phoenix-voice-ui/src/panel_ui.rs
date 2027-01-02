@@ -1016,20 +1016,35 @@ pub fn voice_panel<H: VoicePanelHost>(app: &H, cx: &mut Context<H>) -> impl Into
                             }),
                         )
                         .child(
-                            panel_button(
-                                "hangup",
-                                lottie_glyph(
-                                    panel_key("hangup", false),
-                                    Lottie::Disconnect,
+                            if crate::go_live::live(app) {
+                                let glyph = svg()
+                                    .path(icons::path("voice/screen-x"))
+                                    .size(z(20.))
+                                    .text_color(tk(idx::ICON_FEEDBACK_CRITICAL))
+                                    .into_any_element();
+                                panel_button("stop-stream", glyph, true)
+                                    .node("button", || "voice-stop-stream".into())
+                                    .tip(t!("call.stop_streaming"))
+                                    .on_click(cx.listener(|a, _, _, cx| {
+                                        crate::go_live::stop(a);
+                                        cx.notify();
+                                    }))
+                            } else {
+                                panel_button(
+                                    "hangup",
+                                    lottie_glyph(
+                                        panel_key("hangup", false),
+                                        Lottie::Disconnect,
+                                        false,
+                                        false,
+                                        || panel_glyph(Icon::PhoneHangup, false),
+                                    ),
                                     false,
-                                    false,
-                                    || panel_glyph(Icon::PhoneHangup, false),
-                                ),
-                                false,
-                            )
-                            .node("button", || "voice-disconnect".into())
-                            .tip(t!("voice.disconnect"))
-                            .on_click(cx.listener(|a, _, _, cx| a.leave_voice(cx))),
+                                )
+                                .node("button", || "voice-disconnect".into())
+                                .tip(t!("voice.disconnect"))
+                                .on_click(cx.listener(|a, _, _, cx| a.leave_voice(cx)))
+                            },
                         ),
                 ),
         )
