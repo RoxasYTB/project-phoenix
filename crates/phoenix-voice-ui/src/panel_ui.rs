@@ -39,6 +39,7 @@ thread_local! {
     static AUDIO_MENU: RefCell<Option<AudioMenu>> = const { RefCell::new(None) };
     static AUDIO_FULL: Cell<bool> = const { Cell::new(false) };
     static AUDIO_GROUP: Cell<[Option<gpui::Bounds<Pixels>>; 2]> = const { Cell::new([None; 2]) };
+    static STREAM_AT: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     static CAMERA_MENU: RefCell<Option<(Point<Pixels>, Vec<String>)>> = const { RefCell::new(None) };
 }
 
@@ -771,17 +772,21 @@ fn screen_button<H: VoicePanelHost>(app: &H, cx: &mut Context<H>) -> impl IntoEl
             (fg, fg),
             || asset_icon(SCREEN, 20. * phoenix_theme::zoom(), fg).into_any_element(),
         ))
-        .tip(crate::go_live::label(app))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |_, _, _, cx| {
-                if on {
-                    crate::call_menus::toggle(crate::call_menus::TrayMenu::Streams);
-                    cx.notify();
-                }
-            }),
-        )
-        .on_click(cx.listener(|a, _, _, cx| a.toggle_go_live(cx)))
+        .tip(if on { t!("call.stream_quality") } else { crate::go_live::label(app) })
+        .on_mouse_down(MouseButton::Right, cx.listener(move |_, ev: &gpui::MouseDownEvent, _, cx| {
+            if on {
+                STREAM_AT.with(|at| at.set(Some(ev.position)));
+                cx.notify();
+            }
+        }))
+        .on_click(cx.listener(move |a: &mut H, ev: &gpui::ClickEvent, _, cx| {
+            if on {
+                STREAM_AT.with(|at| at.set(Some(ev.position())));
+                cx.notify();
+            } else {
+                a.toggle_go_live(cx);
+            }
+        }))
 }
 
 pub fn self_speaking_ring<H: VoicePanelHost>(app: &H) -> Option<AnyElement> {
@@ -1667,12 +1672,23 @@ fn popout<H: VoicePanelHost>(app: &H, tab: Tab, cx: &mut Context<H>) -> AnyEleme
     .into_any_element()
 }
 
-pub fn overlays<H: VoicePanelHost>(
+pub fn overlays<H: VoicePanelHost + crate::call_menus_view::CallMenusHost>(
     app: &H,
     _window: &mut Window,
     cx: &mut Context<H>,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
+    if !crate::go_live::live(app) {
+        STREAM_AT.with(|at| at.set(None));
+    } else if let Some(pos) = STREAM_AT.with(Cell::get) {
+        let entity = cx.entity();
+        let dismiss: context_menu::Dismiss = Rc::new(move |_, cx| {
+            STREAM_AT.with(|at| at.set(None));
+            entity.update(cx, |_, cx| cx.notify());
+        });
+        let items = crate::call_menus_view::streams_items(app, cx);
+        out.push(context_menu::render_anchored(pos, gpui::Anchor::BottomLeft, items, dismiss));
+    }
     if let Some((kind, pos, devices)) = AUDIO_MENU.with(|m| m.borrow().clone()) {
         out.push(audio_menu(
             kind,
