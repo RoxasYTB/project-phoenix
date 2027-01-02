@@ -10,7 +10,7 @@ Values come from the live vanilla client (CDP computed styles, cached in
 | UI font | `--font-primary` | font-family | gg sans (from the local Discord cache) | fonts/mod.rs `ui_family` | ✅ |
 | Container text display | `root_ sizeReduced_` | font-size / line-height | .875rem / calc(--chat-markup-line-height * .875) = 14 / 19.25 | ui/components.rs `markdown_sized` | ✅ (messages 8.9 → 8.0) |
 | Container subtext `-#` | `sizeReduced_ small` | font-size / line-height | .75rem / 16.5px | ui/components.rs `markdown_sized` | ✅ |
-| Subtext outside containers | `markup_ small` | size / line-height / color | .875rem / 1.20313rem / --text-subtle | ui/components.rs, ui/chat.rs | ✅ |
+| Subtext outside containers | `markup_ small` | size / line-height / color | .875rem / 1.20313rem / --text-subtle | ui/components.rs, ui/chat.rs, embed.rs `embed_markdown` | ✅ (embeds used 12px, and dropped the blank line above it) |
 | Heading in container | `markup_ h2` (not reduced) | size / line-height / margin | 20 / 27.5 / 0 | ui/components.rs | ✅ |
 | Container width | `container_rc97-L` in a flex row | width | content width | ui/components.rs `Comp::Container` | ✅ |
 | Emoji in container text | `markup_ .emoji` | size | 1.375em (19.25 at 14px) | ui/chat/message_ext.rs `rich_with_emoji_scaled` | ✅ |
