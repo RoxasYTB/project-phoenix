@@ -214,7 +214,7 @@ impl InputChain {
         let mut vad: Option<f32> = None;
         for block in frame.as_chunks_mut::<BLOCK>().0 {
             if let Some(p) = self.process_block(block) {
-                vad = Some(vad.map_or(p, |v| v.max(p)));
+                vad = Some(vad.unwrap_or_default() + p);
             }
         }
         let took = start.elapsed();
@@ -224,7 +224,7 @@ impl InputChain {
         if blocks > 0 {
             self.stats.max_block = self.stats.max_block.max(took / blocks as u32);
         }
-        vad
+        vad.map(|sum| sum / blocks as f32)
     }
 
     fn pull_render(&mut self) {
@@ -282,29 +282,43 @@ impl InputChain {
 
 pub struct KrispGate {
     hang: u32,
+    gain: f32,
 }
 
 impl KrispGate {
-    pub const TRAILING_FRAMES: u32 = 12;
+    pub const TRAILING_FRAMES: u32 = 6;
 
     pub fn new() -> Self {
-        Self { hang: 0 }
+        Self { hang: 0, gain: 1.0 }
     }
 
     pub fn threshold(agc: bool) -> f32 {
-        if agc { 0.8 } else { 0.5 }
+        if agc { 0.85 } else { 0.75 }
     }
 
-    pub fn process(&mut self, prob: f32, threshold: f32) -> bool {
+    pub fn process(&mut self, prob: f32, threshold: f32, frame: &mut [f32]) -> bool {
         if prob >= threshold {
             self.hang = Self::TRAILING_FRAMES;
-            true
         } else if self.hang > 0 {
             self.hang -= 1;
-            true
         } else {
-            false
+            self.gain = 1.0;
+            return false;
         }
+        let target = if self.hang >= Self::TRAILING_FRAMES - 2 {
+            1.0
+        } else {
+            (prob / 0.55).clamp(0.0, 1.0).powi(2)
+        };
+        if target != self.gain || target != 1.0 {
+            let ramp = if target > self.gain { frame.len().min(RATE as usize / 500) } else { frame.len() };
+            for (i, sample) in frame.iter_mut().enumerate() {
+                let mix = (i + 1).min(ramp) as f32 / ramp as f32;
+                *sample *= self.gain + (target - self.gain) * mix;
+            }
+            self.gain = target;
+        }
+        true
     }
 }
 
@@ -728,14 +742,32 @@ mod tests {
     }
 
     #[test]
+    fn krisp_gate_reduces_low_confidence_tails_and_restores_quiet_speech() {
+        let mut gate = KrispGate::new();
+        let threshold = KrispGate::threshold(true);
+        let mut frame = [0.005; BLOCK * 2];
+        assert!(!gate.process(0.7, threshold, &mut frame));
+        assert!(gate.process(0.95, threshold, &mut frame));
+        assert_eq!(frame, [0.005; BLOCK * 2]);
+        for _ in 0..4 {
+            frame.fill(0.1);
+            assert!(gate.process(0.1, threshold, &mut frame));
+        }
+        assert!(frame.iter().all(|v| *v < 0.005));
+        frame.fill(0.005);
+        assert!(gate.process(0.95, threshold, &mut frame));
+        assert!((frame[96] - 0.005).abs() < 1e-6);
+    }
+
+    #[test]
     fn krisp_gate_holds_then_closes() {
         let mut g = KrispGate::new();
-        assert!(!g.process(0.1, 0.8));
-        assert!(g.process(0.9, 0.8));
+        assert!(!g.process(0.1, 0.8, &mut []));
+        assert!(g.process(0.9, 0.8, &mut []));
         for _ in 0..KrispGate::TRAILING_FRAMES {
-            assert!(g.process(0.1, 0.8));
+            assert!(g.process(0.1, 0.8, &mut []));
         }
-        assert!(!g.process(0.1, 0.8));
+        assert!(!g.process(0.1, 0.8, &mut []));
     }
 
     #[test]

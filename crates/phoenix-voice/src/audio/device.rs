@@ -487,7 +487,9 @@ impl Processor {
         self.gate.threshold_db = control.gate_threshold_db();
         let level_open = self.gate.process(db);
         let vad = match krisp_vad {
-            Some(p) if control.vad_use_krisp() && control.gate_automatic() => self.krisp_gate.process(p, KrispGate::threshold(settings.agc)),
+            Some(p) if control.vad_use_krisp() && control.gate_automatic() && !control.push_to_talk() => {
+                self.krisp_gate.process(p, KrispGate::threshold(settings.agc), frame)
+            }
             _ => level_open,
         };
         let open = if control.push_to_talk() {
@@ -656,6 +658,9 @@ impl MicTest {
                             l2.store(db.to_bits(), Ordering::Relaxed);
                             o2.store(gate_open, Ordering::Relaxed);
                             if let Some((rs, ch, cap)) = rs_out.as_mut() {
+                                if !gate_open && !control.push_to_talk() {
+                                    frame.fill(0.0);
+                                }
                                 let g = control.output_gain();
                                 let f: Vec<f32> = frame.iter().map(|s| s * g).collect();
                                 let f = convert_channels(&f, 1, *ch);
