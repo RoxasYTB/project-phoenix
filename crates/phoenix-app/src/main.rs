@@ -39,7 +39,7 @@ fn main() {
     }
     let link = phoenix_app::deeplink::Message { token: phoenix_app::deeplink::launch_token(), url: phoenix_app::deeplink::url_from_args(&args) };
     let single = !mock && !phoenix_app::deeplink::multi_instance(&args);
-    if single && !restarted && phoenix_app::deeplink::ipc::forward(&link) {
+    if single && !phoenix_app::deeplink::ipc::start_or_forward(&link, restarted) {
         return;
     }
     if !mock {

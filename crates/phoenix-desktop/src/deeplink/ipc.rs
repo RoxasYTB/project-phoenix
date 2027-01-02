@@ -8,6 +8,8 @@ use super::Message;
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_LINE: u64 = 8192;
+#[cfg(windows)]
+const HANDOVER: Duration = Duration::from_secs(10);
 
 const MAX_SOCKET_PATH: usize = 100;
 
@@ -37,6 +39,58 @@ fn read_message(stream: impl std::io::Read) -> Option<Message> {
     let mut line = String::new();
     BufReader::new(std::io::Read::take(stream, MAX_LINE)).read_line(&mut line).ok()?;
     Message::decode(&line)
+}
+
+#[cfg(not(windows))]
+pub fn start_or_forward(msg: &Message, restarted: bool) -> bool {
+    restarted || !forward(msg)
+}
+
+#[cfg(windows)]
+pub fn start_or_forward(msg: &Message, restarted: bool) -> bool {
+    let Some(path) = endpoint() else { return true };
+    let name = format!("Local\\discord-phoenix-{:016x}", fnv(path.as_os_str().to_string_lossy().to_lowercase().as_bytes()));
+    if claim(&name, if restarted { HANDOVER } else { Duration::ZERO }) {
+        let _ = std::fs::remove_file(&path);
+        return true;
+    }
+    if restarted {
+        return true;
+    }
+    let deadline = std::time::Instant::now() + HANDOVER;
+    while !forward(msg) {
+        if claim(&name, Duration::from_millis(100)) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            tracing::warn!("the running instance did not answer");
+            return false;
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn claim(name: &str, wait: Duration) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_ABANDONED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+    // SAFETY: the name is a valid wide string for the call, and the handle is either closed here or kept open until the process exits.
+    unsafe {
+        let Ok(mutex) = CreateMutexW(None, false, &windows::core::HSTRING::from(name)) else { return true };
+        let state = WaitForSingleObject(mutex, wait.as_millis() as u32);
+        if state == WAIT_OBJECT_0 || state == WAIT_ABANDONED {
+            return true;
+        }
+        let _ = CloseHandle(mutex);
+    }
+    false
+}
+
+#[cfg(windows)]
+fn allow_focus() {
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    // SAFETY: the call only takes an integer and passes no memory.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
 #[cfg(unix)]
@@ -91,6 +145,8 @@ pub fn forward(msg: &Message) -> bool {
     let Some(port) = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u16>().ok()) else { return false };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut s) = TcpStream::connect_timeout(&addr, TIMEOUT) else { return false };
+    #[cfg(windows)]
+    allow_focus();
     let _ = s.set_write_timeout(Some(TIMEOUT));
     s.write_all(msg.encode().as_bytes()).and_then(|_| s.flush()).is_ok()
 }
@@ -146,5 +202,44 @@ mod tests {
         let got = futures::executor::block_on(futures::StreamExt::into_future(rx)).0;
         assert_eq!(got, Some(msg));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn only_one_launch_starts_and_the_others_reach_it() {
+        let dir = std::env::temp_dir().join(format!("phoenix-ipc-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let port = dir.join("instance.port");
+        let use_endpoint = |p: PathBuf| TEST_ENDPOINT.with(|e| *e.borrow_mut() = Some(p));
+        use_endpoint(port.clone());
+        assert!(start_or_forward(&Message::default(), false));
+        let (tx, rx) = super::super::channel();
+        let msg = Message { token: None, url: Some("discord://-/channels/1/2".into()) };
+        let (path, sent) = (port.clone(), msg.clone());
+        let second = std::thread::spawn(move || {
+            TEST_ENDPOINT.with(|e| *e.borrow_mut() = Some(path));
+            start_or_forward(&sent, false)
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!second.is_finished());
+        assert!(listen(tx));
+        assert!(!second.join().unwrap());
+        let got = futures::executor::block_on(futures::StreamExt::into_future(rx)).0;
+        assert_eq!(got, Some(msg));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_closed_instance_releases_the_claim() {
+        let name = format!("Local\\phoenix-claim-test-{}", std::process::id());
+        let first = name.clone();
+        assert!(std::thread::spawn(move || claim(&first, Duration::ZERO)).join().unwrap());
+        assert!(claim(&name, Duration::ZERO));
+        let other = name.clone();
+        assert!(!std::thread::spawn(move || claim(&other, Duration::ZERO)).join().unwrap());
     }
 }
