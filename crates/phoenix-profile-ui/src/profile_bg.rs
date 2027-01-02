@@ -1,16 +1,18 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{App, RenderImage};
 
+use crate::image_lru::ImageLru;
+
 const BAKE_W: u32 = 128;
 const MASK_H: f32 = 280.;
+const CACHE_ENTRIES: usize = 64;
 
-type Cache = HashMap<(String, u32), Option<Arc<RenderImage>>>;
+type Key = (String, u32);
 
 thread_local! {
-    static CACHE: RefCell<Cache> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<ImageLru<Key, Option<Arc<RenderImage>>>> = RefCell::new(ImageLru::new(CACHE_ENTRIES));
 }
 
 fn still_url(banner: &str) -> String {
@@ -22,7 +24,7 @@ fn still_url(banner: &str) -> String {
 pub fn get(banner: &str, w: f32, cx: &mut App) -> Option<(Arc<RenderImage>, f32)> {
     let url = still_url(banner);
     let key = (url.clone(), w.round() as u32);
-    let hit = CACHE.with(|c| c.borrow().get(&key).cloned());
+    let hit = CACHE.with(|c| c.borrow_mut().get(&key).cloned());
     match hit {
         Some(Some(img)) => {
             let sz = img.size(0);
@@ -32,14 +34,20 @@ pub fn get(banner: &str, w: f32, cx: &mut App) -> Option<(Arc<RenderImage>, f32)
         Some(None) => return None,
         None => {}
     }
-    CACHE.with(|c| c.borrow_mut().insert(key.clone(), None));
+    let dropped = CACHE.with(|c| c.borrow_mut().insert(key.clone(), None));
+    for img in dropped.into_iter().flatten() {
+        cx.drop_image(img, None);
+    }
     let http = cx.http_client();
     cx.spawn(async move |cx| {
         let Some(bytes) = crate::fetch_bytes(http, &url).await else { return };
         let w = key.1 as f32;
         let Some(img) = cx.background_executor().spawn(async move { bake(&bytes, w) }).await else { return };
         cx.update(|cx| {
-            CACHE.with(|c| c.borrow_mut().insert(key, Some(Arc::new(img))));
+            let dropped = CACHE.with(|c| c.borrow_mut().insert(key, Some(Arc::new(img))));
+            for img in dropped.into_iter().flatten() {
+                cx.drop_image(img, None);
+            }
             cx.refresh_windows();
         });
     })

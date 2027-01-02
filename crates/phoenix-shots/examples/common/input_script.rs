@@ -413,7 +413,7 @@ impl Run<'_, '_> {
                         n - ids.len()
                     })
                     .to_string(),
-                "rows" => a.sel.channel.and_then(|c| a.messages.get(&c)).map_or_else(|| "-".into(), |e| format!("{}/{}", e.msgs.len(), e.rendered.len())),
+                "rows" => a.sel.channel.and_then(|c| a.messages.get(&c)).map_or_else(|| "-".into(), |e| e.msgs.len().to_string()),
                 "inbox" => b(a.parity.inbox.open),
                 "threads_panel" => b(a.parity.threads_open),
                 "thread" => a.chat.thread.as_ref().map_or_else(|| if a.thread_form_open() { "form".into() } else { "-".into() }, |t| t.thread.id.0.to_string()),

@@ -210,6 +210,9 @@ impl phoenix_chat_ui::message_view::ChatViewHost for PhoenixApp {
     fn mv_messages(&self, ch: Id) -> Option<&crate::app::ChannelMessages> {
         self.messages.get(&ch)
     }
+    fn mv_render_row(&self, m: &crate::model::Message, prev: Option<&crate::model::Message>) -> crate::richtext::RenderedMessage {
+        self.render_msg(m, prev)
+    }
     fn mv_blocked_row(&self, entity: &Entity<Self>, entry: &crate::app::ChannelMessages, i: usize) -> phoenix_chat_ui::message_view::BlockedRow {
         use phoenix_chat_ui::message_view::BlockedRow as R;
         match super::blocked::row(self, entity, entry, i) {

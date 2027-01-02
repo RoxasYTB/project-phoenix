@@ -4,16 +4,12 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{AsyncApp, Context, ListOffset, ListState, WeakEntity};
+use gpui::{Context, ListOffset, ListState};
 use phoenix_backend::backend::Backend;
 use phoenix_host::AppHost;
-use phoenix_i18n::stamps::{format_day, format_time_full, format_time_short};
 use phoenix_home_ui::state::ScrollPosition;
-use phoenix_model::{Channel, ChannelKind, Id, Message, grouping};
-use phoenix_text::{
-    markdown::{MentionResolver, SoundboardMention},
-    richtext::{self, RenderedMessage},
-};
+use phoenix_model::{Channel, ChannelKind, Id, Message};
+use phoenix_text::markdown::MentionResolver;
 
 const PRELOAD_CAP: usize = 24;
 
@@ -25,7 +21,6 @@ thread_local! {
 #[derive(Default)]
 pub struct ChannelMessages {
     pub msgs: Vec<Message>,
-    pub rendered: Vec<RenderedMessage>,
     pub loading: bool,
     pub loaded_once: bool,
     pub reached_start: bool,
@@ -60,6 +55,7 @@ pub trait HistoryHost: AppHost<Chat = crate::state::ChatState> + crate::composer
     }
     fn drop_history(&mut self, id: Id) {
         self.messages_mut().remove(&id);
+        crate::rendered::invalidate_channel(id);
     }
     fn load_first_page(&mut self, id: Id, cx: &mut Context<Self>);
     fn message_list(&self) -> &ListState {
@@ -88,9 +84,6 @@ pub trait HistoryHost: AppHost<Chat = crate::state::ChatState> + crate::composer
     fn prepend_rows(&self, id: Id, n: usize, len: usize) {
         crate::rows::prepend(&self.sidebar_lists().message_list, id, n, len);
     }
-    fn layout_inline(&self) -> bool {
-        false
-    }
     fn take_history(&mut self, id: Id) -> Option<ChannelMessages> {
         self.messages_mut().remove(&id)
     }
@@ -108,7 +101,6 @@ pub trait HistoryHost: AppHost<Chat = crate::state::ChatState> + crate::composer
     fn clear_new_messages(&mut self) {
         self.chat_mut().new_messages = None;
     }
-    fn render_row(&self, m: &Message, prev: Option<&Message>) -> RenderedMessage;
     fn insert_latest(&mut self, id: Id, page: Vec<Message>, cx: &mut Context<Self>);
     fn flash(&mut self, id: Id, cx: &mut Context<Self>);
     fn mark_selected_read(&mut self, cx: &mut Context<Self>);
@@ -175,64 +167,6 @@ pub fn press_target<H: HistoryHost>(app: &mut H, key: Id, cx: &mut Context<H>) {
     }
 }
 
-#[derive(Default)]
-pub struct PageResolver {
-    pub users: HashMap<u64, String>,
-    pub channels: HashMap<u64, String>,
-    pub mention_channels: HashMap<u64, phoenix_text::markdown::MentionChannel>,
-    pub roles: HashMap<u64, (String, Option<u32>, bool)>,
-    pub sounds: HashMap<(u64, u64), SoundboardMention>,
-    pub current_guild: Option<u64>,
-    pub link_channels: HashMap<u64, phoenix_text::markdown::LinkChannel>,
-    pub link_guilds: HashMap<u64, phoenix_text::markdown::LinkGuild>,
-}
-
-impl MentionResolver for PageResolver {
-    fn user(&self, id: u64) -> Option<String> {
-        self.users.get(&id).cloned()
-    }
-    fn channel(&self, id: u64) -> Option<String> {
-        self.channels.get(&id).cloned()
-    }
-    fn mention_channel(&self, id: u64) -> Option<phoenix_text::markdown::MentionChannel> {
-        self.mention_channels.get(&id).copied()
-    }
-    fn role(&self, id: u64) -> Option<String> {
-        self.roles.get(&id).map(|r| r.0.clone())
-    }
-    fn role_color(&self, id: u64) -> Option<u32> {
-        self.roles.get(&id).and_then(|r| r.1)
-    }
-    fn has_role(&self, id: u64) -> bool {
-        self.roles.get(&id).is_some_and(|r| r.2)
-    }
-    fn current_guild(&self) -> Option<u64> {
-        self.current_guild
-    }
-    fn link_channel(&self, id: u64) -> Option<phoenix_text::markdown::LinkChannel> {
-        self.link_channels.get(&id).cloned()
-    }
-    fn link_guild(&self, id: u64) -> Option<phoenix_text::markdown::LinkGuild> {
-        self.link_guilds.get(&id).cloned()
-    }
-    fn soundboard(&self, guild_id: u64, sound_id: u64) -> Option<SoundboardMention> {
-        self.sounds.get(&(guild_id, sound_id)).or_else(|| self.sounds.get(&(0, sound_id))).cloned()
-    }
-}
-
-pub fn link_ids(text: &str, guilds: &mut HashSet<u64>, channels: &mut HashSet<u64>) {
-    for (i, _) in text.match_indices("https://") {
-        if let Some(m) = phoenix_text::markdown::channel_link::match_url(&text[i..]) {
-            if let Some(g) = m.guild {
-                guilds.insert(g);
-            }
-            if let Some(c) = m.channel {
-                channels.insert(c);
-            }
-        }
-    }
-}
-
 pub fn mention_ids(text: &str, users: &mut HashSet<u64>, roles: &mut HashSet<u64>, channels: &mut HashSet<u64>) {
     for (i, _) in text.match_indices('<') {
         let rest = &text[i + 1..];
@@ -255,84 +189,6 @@ pub fn mention_ids(text: &str, users: &mut HashSet<u64>, roles: &mut HashSet<u64
         }
     }
 }
-
-struct MessagePageResolver<'a> {
-    base: &'a PageResolver,
-    sounds: &'a [phoenix_model::SoundboardSound],
-}
-
-impl MentionResolver for MessagePageResolver<'_> {
-    fn user(&self, id: u64) -> Option<String> {
-        self.base.user(id)
-    }
-    fn channel(&self, id: u64) -> Option<String> {
-        self.base.channel(id)
-    }
-    fn mention_channel(&self, id: u64) -> Option<phoenix_text::markdown::MentionChannel> {
-        self.base.mention_channel(id)
-    }
-    fn role(&self, id: u64) -> Option<String> {
-        self.base.role(id)
-    }
-    fn role_color(&self, id: u64) -> Option<u32> {
-        self.base.role_color(id)
-    }
-    fn has_role(&self, id: u64) -> bool {
-        self.base.has_role(id)
-    }
-    fn current_guild(&self) -> Option<u64> {
-        self.base.current_guild()
-    }
-    fn link_channel(&self, id: u64) -> Option<phoenix_text::markdown::LinkChannel> {
-        self.base.link_channel(id)
-    }
-    fn link_guild(&self, id: u64) -> Option<phoenix_text::markdown::LinkGuild> {
-        self.base.link_guild(id)
-    }
-    fn soundboard(&self, guild_id: u64, sound_id: u64) -> Option<SoundboardMention> {
-        self.sounds
-            .iter()
-            .find(|s| s.id.0 == sound_id && (guild_id == 0 || s.guild.is_none_or(|g| g.0 == guild_id)))
-            .map(|sound| SoundboardMention {
-                name: sound.name.as_ref().map(ToString::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| "Unknown".into()),
-                emoji_name: sound.emoji_name.as_ref().map(ToString::to_string),
-            })
-            .or_else(|| self.base.soundboard(guild_id, sound_id))
-    }
-}
-
-pub fn render_page(
-    msgs: &[Message],
-    resolver: &PageResolver,
-    me: Id,
-    utc_offset: i64,
-    revealed: &HashSet<(Id, usize)>,
-) -> Vec<RenderedMessage> {
-    (0..msgs.len())
-        .map(|i| {
-            let (m, prev) = (&msgs[i], i.checked_sub(1).map(|p| &msgs[p]));
-            let message_resolver = MessagePageResolver {
-                base: resolver,
-                sounds: &m.soundboard_sounds,
-            };
-            let rev = |s: usize| revealed.contains(&(m.id, s));
-            let (parsed, blocks, mentions_me, preview, preview_mentions) = richtext::build(&m.content, &message_resolver, me, &rev);
-            RenderedMessage {
-                group_start: grouping::starts_group(prev, m, utc_offset),
-                day_divider: (prev.is_none() || grouping::day_divider(prev, m, utc_offset))
-                    .then(|| format_day(m.timestamp)),
-                time_full: format_time_full(m.timestamp),
-                time_short: format_time_short(m.timestamp),
-                blocks,
-                mentions_me,
-                preview,
-                preview_mentions,
-                parsed,
-            }
-        })
-        .collect()
-}
-
 
 pub fn unknown_channel_mentions<H: HistoryHost>(app: &H, msgs: &[Message]) -> Vec<u64> {
     let (mut u, mut r, mut c) = (HashSet::new(), HashSet::new(), HashSet::new());
@@ -370,30 +226,17 @@ fn refresh_when_idle<H: HistoryHost>(app: &mut H, channel: Id, messages: Vec<Mes
         }
         return;
     }
-    e.loading = true;
-    cx.spawn(async move |this, cx| {
-        let laid = layout(&this, cx, messages).await;
-        let _ = this.update(cx, |a, cx| {
-            if !a.history(channel).is_some_and(|e| e.loading) {
-                return;
-            }
-            let small = a.history(channel).is_some_and(|e| e.msgs.len() <= 50);
-            match laid {
-                Some((msgs, rendered)) if small => replace_page(a, channel, msgs, rendered, cx),
-                _ => a.history_entry(channel).loading = false,
-            }
-        });
-    })
-    .detach();
+    app.history_entry(channel).loading = true;
+    replace_page(app, channel, messages, cx);
 }
 
-fn replace_page<H: HistoryHost>(app: &mut H, channel: Id, msgs: Vec<Message>, rendered: Vec<RenderedMessage>, cx: &mut Context<H>) {
+fn replace_page<H: HistoryHost>(app: &mut H, channel: Id, msgs: Vec<Message>, cx: &mut Context<H>) {
     let anchor = (app.selected_channel() == Some(channel) && !app.chat_at_bottom()).then(|| {
         let top = app.message_list().logical_scroll_top();
         let id = top.item_ix.checked_sub(1).and_then(|i| app.history(channel)?.msgs.get(i).map(|m| m.id));
         (id, top.offset_in_item)
     });
-    insert_first_page(app, channel, msgs, rendered, cx);
+    insert_first_page(app, channel, msgs, cx);
     if let Some((Some(id), offset_in_item)) = anchor
         && let Some(ix) = app.history(channel).and_then(|e| e.index_of(id))
     {
@@ -401,82 +244,11 @@ fn replace_page<H: HistoryHost>(app: &mut H, channel: Id, msgs: Vec<Message>, re
     }
 }
 
-fn layout_inputs<H: HistoryHost>(app: &H, msgs: &[Message]) -> (PageResolver, Id, i64, HashSet<(Id, usize)>) {
-    let rev: HashSet<(Id, usize)> = app.revealed().iter().filter(|(m, _)| msgs.iter().any(|x| x.id == *m)).copied().collect();
-    (page_resolver(app, msgs), app.my_id(), app.utc_offset(), rev)
-}
-
-async fn layout<H: HistoryHost>(this: &WeakEntity<H>, cx: &mut AsyncApp, msgs: Vec<Message>) -> Option<(Vec<Message>, Vec<RenderedMessage>)> {
-    let ((resolver, me, off, revealed), inline) = this.update(cx, |a, _| (layout_inputs(a, &msgs), a.layout_inline())).ok()?;
-    if inline {
-        let r = render_page(&msgs, &resolver, me, off, &revealed);
-        return Some((msgs, r));
-    }
-    let t0 = std::time::Instant::now();
-    let (tx, rx) = futures::channel::oneshot::channel();
-    let job = move || {
-        let r = render_page(&msgs, &resolver, me, off, &revealed);
-        let _ = tx.send((msgs, r));
-    };
-    std::thread::Builder::new().name("phoenix-layout".into()).spawn(job).ok()?;
-    let out = rx.await.ok()?;
-    phoenix_base::perf::span("page_layout_bg", t0);
-    Some(out)
-}
-
-pub fn page_resolver<H: HistoryHost>(app: &H, msgs: &[Message]) -> PageResolver {
-    let (mut u, mut r, mut c) = (HashSet::new(), HashSet::new(), HashSet::new());
-    let (mut link_g, mut link_c) = (HashSet::new(), HashSet::new());
-    for m in msgs {
-        mention_ids(&m.content, &mut u, &mut r, &mut c);
-        link_ids(&m.content, &mut link_g, &mut link_c);
-    }
-    let guild = msgs.first().and_then(|m| app.lookup_channel(m.channel)).and_then(|c| c.guild);
-    let resolver = app.mention_resolver();
-    let mut out = PageResolver {
-        current_guild: guild.map(|g| g.0).or_else(|| resolver.current_guild()),
-        ..PageResolver::default()
-    };
-    for id in u {
-        let nick = app.member_nick_in(guild, Id(id)).map(|n| n.to_string());
-        if let Some(name) = nick.or_else(|| app.user_name(Id(id))) {
-            out.users.insert(id, name);
-        }
-    }
-    for id in c {
-        if let Some(ch) = app.lookup_channel(Id(id)) {
-            out.channels.insert(id, ch.name.to_string());
-        }
-        if let Some(mc) = resolver.mention_channel(id) {
-            out.mention_channels.insert(id, mc);
-        }
-    }
-    for id in r {
-        if let Some(role) = app.role_mention(id) {
-            out.roles.insert(id, role);
-        }
-    }
-    for id in link_c {
-        if let Some(ch) = resolver.link_channel(id) {
-            if let Some(g) = ch.guild {
-                link_g.insert(g);
-            }
-            out.link_channels.insert(id, ch);
-        }
-    }
-    for id in link_g {
-        if let Some(g) = resolver.link_guild(id) {
-            out.link_guilds.insert(id, g);
-        }
-    }
-    out
-}
-
-fn finish_first_page<H: HistoryHost>(a: &mut H, id: Id, loaded: bool, msgs: Vec<Message>, rendered: Vec<RenderedMessage>, cx: &mut Context<H>) {
+fn finish_first_page<H: HistoryHost>(a: &mut H, id: Id, loaded: bool, msgs: Vec<Message>, cx: &mut Context<H>) {
     if loaded {
         a.observe_history(id, &msgs);
     }
-    insert_first_page(a, id, msgs, rendered, cx);
+    insert_first_page(a, id, msgs, cx);
     a.apply_read_mark(id);
     if loaded {
         a.restore_chat_position(id, cx);
@@ -485,10 +257,8 @@ fn finish_first_page<H: HistoryHost>(a: &mut H, id: Id, loaded: bool, msgs: Vec<
 
 pub fn fill_from_page<H: HistoryHost>(app: &mut H, id: Id, cx: &mut Context<H>) {
     let Some(msgs) = app.history_backend().fresh_page(id) else { return };
-    let (resolver, me, off, revealed) = layout_inputs(app, &msgs);
-    let rendered = render_page(&msgs, &resolver, me, off, &revealed);
     app.observe_history(id, &msgs);
-    insert_first_page(app, id, msgs, rendered, cx);
+    insert_first_page(app, id, msgs, cx);
 }
 
 pub fn load_first_page<H: HistoryHost>(app: &H, id: Id, cx: &mut Context<H>) {
@@ -512,20 +282,7 @@ pub fn load_first_page<H: HistoryHost>(app: &H, id: Id, cx: &mut Context<H>) {
             }
             Err(_) => Vec::new(),
         };
-        if on_screen {
-            let Ok((resolver, me, off, revealed)) = this.update(cx, |a, _| layout_inputs(a, &msgs)) else {
-                return;
-            };
-            let rendered = render_page(&msgs, &resolver, me, off, &revealed);
-            let _ = this.update(cx, |a, cx| finish_first_page(a, id, loaded, msgs, rendered, cx));
-            return;
-        }
-        let Some((msgs, rendered)) = layout(&this, cx, msgs).await else { return };
-        let _ = this.update(cx, |a, cx| {
-            if !a.history(id).is_some_and(|e| e.loaded_once) {
-                finish_first_page(a, id, loaded, msgs, rendered, cx);
-            }
-        });
+        let _ = this.update(cx, |a, cx| finish_first_page(a, id, loaded, msgs, cx));
     })
     .detach();
 }
@@ -540,11 +297,10 @@ pub fn load_older<H: HistoryHost>(app: &mut H, cx: &mut Context<H>) {
     app.history_entry(id).loading = true;
     let fut = app.history_backend().load_messages(id, before, 50);
     cx.spawn(async move |this, cx| {
-        let msgs = fut.await.unwrap_or_default();
-        let laid = if msgs.is_empty() { Some((msgs, Vec::new())) } else { layout(&this, cx, msgs).await };
-        let _ = this.update(cx, |a, cx| match laid {
-            Some((msgs, rendered)) => insert_older(a, id, msgs, rendered, cx),
-            None => {
+        let res = fut.await;
+        let _ = this.update(cx, |a, cx| match res {
+            Ok(msgs) => insert_older(a, id, msgs, cx),
+            Err(_) => {
                 if a.history(id).is_some() {
                     a.history_entry(id).loading = false;
                 }
@@ -554,11 +310,11 @@ pub fn load_older<H: HistoryHost>(app: &mut H, cx: &mut Context<H>) {
     .detach();
 }
 
-fn insert_older<H: HistoryHost>(app: &mut H, ch: Id, page: Vec<Message>, mut rendered: Vec<RenderedMessage>, cx: &mut Context<H>) {
+fn insert_older<H: HistoryHost>(app: &mut H, ch: Id, page: Vec<Message>, cx: &mut Context<H>) {
     if app.history(ch).is_none() {
         return;
     }
-    let off = app.utc_offset();
+    let boundary = app.history(ch).and_then(|e| e.msgs.first().map(|m| m.id));
     let entry = app.history_entry(ch);
     entry.loading = false;
     if page.len() < 50 {
@@ -567,33 +323,29 @@ fn insert_older<H: HistoryHost>(app: &mut H, ch: Id, page: Vec<Message>, mut ren
     let n = page.len();
     let mut all = page;
     all.extend(std::mem::take(&mut entry.msgs));
-    rendered.append(&mut entry.rendered);
-    if n > 0
-        && let (Some(prev), Some(m), Some(r)) = (all.get(n - 1), all.get(n), rendered.get_mut(n))
-    {
-        r.group_start = grouping::starts_group(Some(prev), m, off);
-        r.day_divider = grouping::day_divider(Some(prev), m, off).then(|| format_day(m.timestamp));
-    }
     entry.msgs = all;
-    entry.rendered = rendered;
+    if n > 0 && let Some(id) = boundary {
+        crate::rendered::invalidate(ch, id);
+    }
     let len = entry.msgs.len();
     if app.selected_channel() == Some(ch) {
         app.prepend_rows(ch, n, len);
     }
     app.resume_pending_jump(ch, cx);
     cx.notify();
+    phoenix_base::memory::release_soon();
 }
 
-fn insert_first_page<H: HistoryHost>(app: &mut H, ch: Id, page: Vec<Message>, rendered: Vec<RenderedMessage>, cx: &mut Context<H>) {
+fn insert_first_page<H: HistoryHost>(app: &mut H, ch: Id, page: Vec<Message>, cx: &mut Context<H>) {
     phoenix_base::perf::channel_messages_ready(ch.0, "load");
     let unknown = !unknown_channel_mentions(app, &page).is_empty();
     let msgs = if unknown { page.clone() } else { Vec::new() };
+    crate::rendered::invalidate_channel(ch);
     let entry = app.history_entry(ch);
     entry.loading = false;
     entry.loaded_once = true;
     entry.reached_start = page.len() < 50;
     entry.msgs = page;
-    entry.rendered = rendered;
     let len = entry.msgs.len();
     if app.selected_channel() == Some(ch) {
         app.message_list().reset(len + 1);

@@ -24,7 +24,7 @@ fn draw(cx: &mut HeadlessAppContext, win: AnyWindowHandle) {
 fn loaded(cx: &mut HeadlessAppContext, v: &Entity<PhoenixApp>) -> bool {
     cx.update(|cx| {
         let a = v.read(cx);
-        a.sel.channel.and_then(|c| a.messages.get(&c)).is_some_and(|e| e.loaded_once && !e.rendered.is_empty())
+        a.sel.channel.and_then(|c| a.messages.get(&c)).is_some_and(|e| e.loaded_once && !e.msgs.is_empty())
     })
 }
 

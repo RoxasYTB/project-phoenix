@@ -1,5 +1,26 @@
+# Build outputs
 /target
 /target-*
-*.token
+
+# Secrets & local config
 .env
+.env.*
+!.env.example
+*.token
+
+# Python
 __pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local notes / test scratch files
+tests.md

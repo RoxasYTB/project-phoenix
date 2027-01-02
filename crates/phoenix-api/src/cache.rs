@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::RwLock;
 use serde_json::Value;
@@ -9,7 +9,18 @@ use crate::gateway::GatewayEvent;
 use crate::models::*;
 
 pub const DEFAULT_MESSAGE_CAP: usize = 200;
-pub const MESSAGE_CHANNEL_CAP: usize = 96;
+pub const MESSAGE_CHANNEL_CAP: usize = 32;
+
+fn message_channel_cap() -> usize {
+    static CAP: OnceLock<usize> = OnceLock::new();
+    *CAP.get_or_init(|| {
+        std::env::var("PHX_MSG_CHANNELS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(MESSAGE_CHANNEL_CAP)
+    })
+}
 
 #[derive(Default)]
 struct State {
@@ -40,7 +51,12 @@ pub struct Cache {
 
 impl Default for Cache {
     fn default() -> Self {
-        Self::new(DEFAULT_MESSAGE_CAP)
+        let cap = std::env::var("PHX_MSG_CAP")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(DEFAULT_MESSAGE_CAP);
+        Self::new(cap)
     }
 }
 
@@ -51,7 +67,7 @@ impl std::fmt::Debug for Cache {
 }
 
 fn trim_message_channels(messages: &mut HashMap<ChannelId, VecDeque<Arc<Message>>>, keep: ChannelId) {
-    if messages.len() <= MESSAGE_CHANNEL_CAP {
+    if messages.len() <= message_channel_cap() {
         return;
     }
     let oldest = messages.iter().filter(|(c, _)| **c != keep).min_by_key(|(_, q)| q.back().map(|m| m.id)).map(|(c, _)| *c);

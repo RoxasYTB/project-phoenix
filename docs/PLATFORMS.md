@@ -108,5 +108,5 @@ Status: never built or run on macOS by the maintainers. Everything below comes f
 - Voice: audio goes through cpal (CoreAudio should work). Screen capture and camera (`phoenix-voice/src/media/*`, `streamer.rs`) are Linux backends (PipeWire / V4L2); macOS needs ScreenCaptureKit / AVFoundation, plus camera, microphone and screen recording permissions in `Info.plist`.
 - Config and cache dirs: since 2026-11-30, `~/Library/Application Support/discord-phoenix` and `~/Library/Caches/discord-phoenix` (`phoenix-api/src/paths.rs`). `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` still win when set. An existing `~/.config/discord-phoenix` or `~/.cache/discord-phoenix` is moved once to the new place (`migrate_dir`, unit tested), never over an existing folder. Untested on a Mac.
 - Packaging: no `.app` bundle, signing or notarization. Auto-update to a new `.app` is not wired.
-- `main.rs` allocator tuning is glibc only (no effect on macOS).
+- On Linux the default is the system allocator (glibc); Windows and macOS keep mimalloc. `--features mimalloc` builds Linux with the mimalloc 3 wrapper in `phoenix-base/src/alloc.rs`. The glibc arena tuning in `memory.rs` applies to the default Linux build.
 - Global voice keybinds (`keybinds.rs`) use Windows and Linux portal backends only.

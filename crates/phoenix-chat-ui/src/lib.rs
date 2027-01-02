@@ -52,6 +52,7 @@ pub mod panels;
 pub mod panels_view;
 pub mod pending;
 pub mod plaintext;
+pub mod rendered;
 pub mod components_state;
 pub mod components_view;
 pub mod interaction_modal;

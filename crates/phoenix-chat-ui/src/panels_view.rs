@@ -218,8 +218,9 @@ pub fn thread_panel<H: ChatPanelsHost>(app: &H, width: gpui::Pixels, cx: &mut Co
             if entry.reached_start && !dm && forum_post_bar_absent(app, id) {
                 body = body.child(thread_intro(app, id, tname, entry));
             }
-            for (m, r) in entry.msgs.iter().zip(entry.rendered.iter()) {
-                body = body.child(crate::message_view::message(app, &entity, m, r, entry, cx));
+            for (ix, m) in entry.msgs.iter().enumerate() {
+                let r = crate::message_view::rendered_message(app, id, entry, ix);
+                body = body.child(crate::message_view::message(app, &entity, m, &r, entry, cx));
             }
         }
         _ => {

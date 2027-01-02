@@ -306,7 +306,7 @@ pub fn render_blocks(
         .collect()
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct RenderedMessage {
     pub group_start: bool,
     pub day_divider: Option<SharedString>,
@@ -316,7 +316,6 @@ pub struct RenderedMessage {
     pub mentions_me: bool,
     pub preview: SharedString,
     pub preview_mentions: Vec<PreviewSpan>,
-    pub parsed: Vec<Block>,
 }
 
 pub fn build(
@@ -339,17 +338,17 @@ pub fn build(
     (parsed, blocks, mentions_me, preview.into(), preview_mentions)
 }
 
-pub fn plain_text(parsed: &[Block]) -> String {
+pub fn plain_text_blocks(blocks: &[RBlock]) -> String {
     let mut text = String::new();
-    for (n, b) in parsed.iter().enumerate() {
+    for (n, b) in blocks.iter().enumerate() {
         if n > 0 {
             text.push(' ');
         }
         match b {
-            Block::Code { code, .. } => text.push_str(code),
+            RBlock::Code { code, .. } => text.push_str(code),
             b => {
-                if let Some(i) = b.inline() {
-                    text.push_str(&i.text);
+                if let Some(t) = b.text() {
+                    text.push_str(&t.text);
                 }
             }
         }

@@ -23,7 +23,6 @@ impl PhoenixApp {
             mentions_me,
             preview,
             preview_mentions,
-            parsed,
         }
     }
 
@@ -44,25 +43,8 @@ impl PhoenixApp {
         } else {
             phoenix_chat_ui::history_cache::merge_live_tail(&mut all, std::mem::take(&mut entry.msgs), |m| m.id);
         }
-        let rendered: Vec<RenderedMessage> = if older {
-            let mut r: Vec<_> = (0..n.min(all.len()))
-                .map(|i| self.render_msg(&all[i], i.checked_sub(1).map(|p| &all[p])))
-                .collect();
-            let mut old = std::mem::take(&mut entry.rendered);
-            if let Some(first) = old.first_mut()
-                && n < all.len()
-            {
-                *first = self.render_msg(&all[n], n.checked_sub(1).map(|p| &all[p]));
-            }
-            r.extend(old);
-            r
-        } else {
-            (0..all.len())
-                .map(|i| self.render_msg(&all[i], i.checked_sub(1).map(|p| &all[p])))
-                .collect()
-        };
+        phoenix_chat_ui::rendered::invalidate_channel(ch);
         entry.msgs = all;
-        entry.rendered = rendered;
         let len = entry.msgs.len();
         self.messages.insert(ch, entry);
         if self.sel.channel == Some(ch) {
@@ -114,15 +96,15 @@ impl PhoenixApp {
             self.messages.insert(ch, entry);
             return;
         }
-        let r = self.render_msg(&m, entry.msgs.last());
         let (own, ts, msg_id, author) = (m.author == self.me.id, m.timestamp, m.id, m.author);
         entry.msgs.push(m);
-        entry.rendered.push(r);
-        if !selected && entry.msgs.len() > phoenix_chat_ui::history_cache::MAX_BG_CHANNEL_MSGS {
-            let drop_n = entry.msgs.len() - phoenix_chat_ui::history_cache::MAX_BG_CHANNEL_MSGS;
+        let bg_cap = phoenix_chat_ui::history_cache::max_bg_msgs();
+        if !selected && entry.msgs.len() > bg_cap {
+            let drop_n = entry.msgs.len() - bg_cap;
             entry.msgs.drain(..drop_n);
-            entry.rendered.drain(..drop_n);
+            entry.msgs.shrink_to_fit();
             entry.reached_start = false;
+            phoenix_chat_ui::rendered::invalidate_channel(ch);
         }
         let len = entry.msgs.len();
         self.messages.insert(ch, entry);
@@ -145,7 +127,7 @@ impl PhoenixApp {
         let ch = m.channel;
         let Some(mut entry) = self.messages.remove(&ch) else { return };
         if let Some(ix) = entry.index_of(m.id) {
-            entry.rendered[ix] = self.render_msg(&m, ix.checked_sub(1).map(|p| &entry.msgs[p]));
+            phoenix_chat_ui::rendered::invalidate(ch, entry.msgs[ix].id);
             entry.msgs[ix] = m;
             if self.sel.channel == Some(ch) {
                 ui::chat::rows::refresh(&self.lists.message_list, ix + 1);
@@ -240,16 +222,15 @@ impl PhoenixApp {
         ui::chat::clear_reply_previews();
         let chans: Vec<Id> = self.messages.keys().copied().collect();
         for ch in chans {
-            let Some(mut entry) = self.messages.remove(&ch) else { continue };
-            for ix in 0..entry.msgs.len().min(entry.rendered.len()) {
-                if pats.iter().any(|p| entry.msgs[ix].content.contains(p.as_str())) {
-                    entry.rendered[ix] = self.render_msg(&entry.msgs[ix], ix.checked_sub(1).map(|p| &entry.msgs[p]));
+            let Some(entry) = self.messages.get(&ch) else { continue };
+            for (ix, m) in entry.msgs.iter().enumerate() {
+                if pats.iter().any(|p| m.content.contains(p.as_str())) {
+                    phoenix_chat_ui::rendered::invalidate(ch, m.id);
                     if self.sel.channel == Some(ch) {
                         ui::chat::rows::refresh(&self.lists.message_list, ix + 1);
                     }
                 }
             }
-            self.messages.insert(ch, entry);
         }
     }
 

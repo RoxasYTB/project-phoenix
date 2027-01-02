@@ -415,7 +415,8 @@ impl PhoenixApp {
         entry.last_used = tick;
         self.lists.message_list.reset(entry.msgs.len() + 1);
         self.unload_left_channels(id);
-        phoenix_chat_ui::history_cache::trim(&mut self.messages, id);
+        let open_thread = self.chat.thread.as_ref().map(|t| t.thread.id);
+        phoenix_chat_ui::history_cache::trim(&mut self.messages, id, open_thread);
         crate::perf::channel_opened(id.0);
         if !self.messages.get(&id).is_some_and(|e| e.loaded_once) {
             phoenix_chat_ui::history::fill_from_page(self, id, cx);

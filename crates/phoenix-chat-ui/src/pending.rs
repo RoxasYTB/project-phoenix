@@ -4,7 +4,6 @@ use gpui::{AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentE
 use phoenix_backend::backend::{BackendError, Upload, UploadProgress};
 use phoenix_i18n::t;
 use phoenix_model::{FLAG_EPHEMERAL, Id, ImageRef, Message, SendState, User};
-use phoenix_text::richtext::RenderedMessage;
 use phoenix_theme::{generated::idx, z};
 
 pub use phoenix_backend::rest::messages::make_nonce;
@@ -15,7 +14,6 @@ use crate::{icons, tk};
 pub const SYSTEM_BOT: Id = Id(1);
 
 pub trait PendingHost: RowsHost + phoenix_backend::state::Slices {
-    fn render_message(&self, m: &Message, prev: Option<&Message>) -> RenderedMessage;
     fn push_message(&mut self, m: Message, cx: &mut Context<Self>);
     fn upload_progress_for(&mut self, key: u64, cx: &mut Context<Self>) -> Option<UploadProgress>;
     fn upload_finished(&mut self, key: u64);
@@ -172,8 +170,10 @@ pub fn take_echo<H: PendingHost>(app: &mut H, m: &Message, cx: &mut Context<H>) 
     };
     PAYLOADS.with(|p| p.borrow_mut().remove(&nonce));
     let Some(mut entry) = take_entry(app, ch) else { return false };
-    entry.rendered[ix] = app.render_message(m, ix.checked_sub(1).map(|p| &entry.msgs[p]));
+    let old = entry.msgs[ix].id;
     entry.msgs[ix] = m.clone();
+    crate::rendered::invalidate(ch, old);
+    crate::rendered::invalidate(ch, m.id);
     put_entry(app, ch, entry);
     app.record_sent(m);
     if app.selected_channel() == Some(ch) {
@@ -188,7 +188,7 @@ fn set_send_state<H: PendingHost>(app: &mut H, ch: Id, id: Id, state: SendState,
     let ix = entry.index_of(id);
     if let Some(ix) = ix {
         entry.msgs[ix].send_state = state;
-        entry.rendered[ix] = app.render_message(&entry.msgs[ix], ix.checked_sub(1).map(|p| &entry.msgs[p]));
+        crate::rendered::invalidate(ch, entry.msgs[ix].id);
         if app.selected_channel() == Some(ch) {
             rows::refresh(app.message_list(), ix + 1);
         }
@@ -231,9 +231,10 @@ fn insert_system_notice<H: PendingHost>(app: &mut H, ch: Id, at: usize, nonce: u
     };
     let Some(mut entry) = take_entry(app, ch) else { return };
     let at = at.min(entry.msgs.len());
-    let r = app.render_message(&notice, at.checked_sub(1).map(|p| &entry.msgs[p]));
     entry.msgs.insert(at, notice);
-    entry.rendered.insert(at, r);
+    if let Some(next) = entry.msgs.get(at + 1) {
+        crate::rendered::invalidate(ch, next.id);
+    }
     put_entry(app, ch, entry);
     if app.selected_channel() == Some(ch) {
         rows::insert(app.message_list(), at + 1, 1);
