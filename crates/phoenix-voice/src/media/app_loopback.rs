@@ -11,7 +11,7 @@ use windows::Win32::Media::Audio::{
     IAudioCaptureClient, IAudioClient, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVE_FORMAT_PCM, WAVEFORMATEX,
 };
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
-use windows::Win32::System::Com::{BLOB, COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::{BLOB, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{Error, HRESULT, IUnknown, Interface, Ref, Result, implement};
@@ -27,7 +27,7 @@ struct Com(bool);
 impl Com {
     fn new() -> Self {
         // SAFETY: COM is initialised on the current thread and released on the same thread by Drop.
-        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
     }
 }
 
@@ -143,4 +143,10 @@ fn pump(stop: &AtomicBool, event: &Event, packets: &IAudioCaptureClient, on_pcm:
         }
     }
     Ok(())
+}
+
+#[test]
+#[ignore = "requires Windows process loopback"]
+fn isolated_stream_activates() {
+    capture(&AtomicBool::new(true), &mut |_| panic!("unexpected packet")).unwrap();
 }

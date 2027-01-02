@@ -1,4 +1,6 @@
+#[cfg(not(windows))]
 use std::io::Read;
+#[cfg(not(windows))]
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,8 +27,10 @@ pub struct Soundshare {
     thread: Option<JoinHandle<()>>,
 }
 
+#[cfg(not(windows))]
 struct Parec(Child);
 
+#[cfg(not(windows))]
 impl Drop for Parec {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -45,9 +49,18 @@ pub fn tone_frame(n: u64) -> Vec<i16> {
 }
 
 impl Soundshare {
+    pub fn finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(|t| t.is_finished())
+    }
+
     pub fn start(source: Source, out: UnboundedSender<AudioOut>) -> Result<Self> {
         let mut enc = OpusEncoder::new(true, BITRATE)?;
         let feed = match source {
+            #[cfg(all(windows, feature = "audio"))]
+            Source::Monitor => Feed::Loopback,
+            #[cfg(all(windows, not(feature = "audio")))]
+            Source::Monitor => return Err(Error::Encoder("Windows stream audio unavailable".into())),
+            #[cfg(not(windows))]
             Source::Monitor => match Command::new("parec")
                 .args(["--device=@DEFAULT_MONITOR@", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=20"])
                 .stdin(Stdio::null())
@@ -77,6 +90,7 @@ impl Soundshare {
                     out.send(frame).is_ok()
                 };
                 match feed {
+                    #[cfg(not(windows))]
                     Feed::Parec(mut parec) => {
                         let Some(mut stdout) = parec.0.stdout.take() else { return };
                         let mut buf = vec![0u8; FRAME_SAMPLES * 4];
@@ -118,18 +132,19 @@ impl Soundshare {
 }
 
 enum Feed {
+    #[cfg(not(windows))]
     Parec(Parec),
     Tone,
     #[cfg(feature = "audio")]
     Loopback,
 }
 
-#[cfg(feature = "audio")]
+#[cfg(all(not(windows), feature = "audio"))]
 fn loopback_or(_: std::io::Error) -> Result<Feed> {
     Ok(Feed::Loopback)
 }
 
-#[cfg(not(feature = "audio"))]
+#[cfg(all(not(windows), not(feature = "audio")))]
 fn loopback_or(e: std::io::Error) -> Result<Feed> {
     Err(Error::Encoder(format!("parec: {e}")))
 }
@@ -143,17 +158,38 @@ fn send_frames(pending: &mut Vec<i16>, pcm: &[i16], send: &mut dyn FnMut(&[i16])
     go_on
 }
 
-#[cfg(feature = "audio")]
+#[cfg(all(windows, feature = "audio"))]
+fn loopback_loop(stop: &AtomicBool, send: &mut dyn FnMut(&[i16]) -> bool) {
+    let mut delay = 250;
+    while !stop.load(Ordering::Relaxed) {
+        let mut pending = Vec::new();
+        let mut received = false;
+        let mut audible = false;
+        let result = super::app_loopback::capture(stop, &mut |pcm| {
+            if !received {
+                tracing::info!("isolated stream audio packets started");
+                received = true;
+                delay = 250;
+            }
+            if !audible && pcm.iter().any(|s| s.unsigned_abs() >= 8) {
+                tracing::info!("isolated stream audio received non-silent samples");
+                audible = true;
+            }
+            send_frames(&mut pending, pcm, send)
+        });
+        let Err(e) = result else { return };
+        tracing::warn!(error = %e, delay, "retrying isolated stream audio");
+        for _ in 0..delay / 25 {
+            if stop.load(Ordering::Relaxed) { return; }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        delay = (delay * 2).min(4000);
+    }
+}
+
+#[cfg(all(not(windows), feature = "audio"))]
 fn loopback_loop(stop: &AtomicBool, send: &mut dyn FnMut(&[i16]) -> bool) {
     use crate::audio::dsp::{Resampler, to_i16};
-    #[cfg(windows)]
-    {
-        let mut pending = Vec::new();
-        match super::app_loopback::capture(stop, &mut |pcm| send_frames(&mut pending, pcm, send)) {
-            Ok(()) => return,
-            Err(e) => tracing::warn!(error = %e, "stream sound without the app's own output unavailable, capturing the whole output"),
-        }
-    }
     let (tx, rx) = std::sync::mpsc::channel();
     let Some((stream, rate)) = crate::audio::device::open_loopback(tx) else {
         tracing::warn!("no output loopback for the stream sound");
@@ -207,4 +243,26 @@ mod tests {
         assert_eq!(f.len(), super::FRAME_SAMPLES * 2);
         assert!(f.iter().any(|s| *s != 0));
     }
+}
+
+#[cfg(all(test, windows, feature = "audio"))]
+#[test]
+#[ignore = "requires Windows playback from a separate process"]
+fn isolated_stream_packets() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let stream = Soundshare::start(Source::Monitor, tx).unwrap();
+    let mut frames = 0;
+    let mut ends = 0;
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(100));
+        while let Ok(packet) = rx.try_recv() {
+            match packet {
+                AudioOut::Frame(_) => frames += 1,
+                _ => ends += 1,
+            }
+        }
+    }
+    drop(stream);
+    eprintln!("encoded frames {frames}, silence {ends}");
+    assert!(frames > 5);
 }
