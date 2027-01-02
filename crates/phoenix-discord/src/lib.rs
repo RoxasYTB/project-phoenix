@@ -27,6 +27,7 @@ pub mod preupload;
 pub mod self_presence;
 pub mod qos_store;
 pub mod network;
+mod rich_presence;
 pub mod science;
 pub mod subscriptions;
 pub use profile_edit::bodies as profile_edit_bodies;
@@ -430,6 +431,7 @@ fn start_session(
     *inner.session.lock() = Some(session.clone());
     let afk_timeout = session.presence.lock().afk_timeout;
     self_presence::watch_idle(inner, afk_timeout);
+    rich_presence::start(inner);
     network::watch(inner);
     for page in std::mem::take(&mut *inner.pre_session_pages.lock()) {
         ensure_message_authors(inner, &session, &page);

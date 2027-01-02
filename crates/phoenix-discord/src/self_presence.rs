@@ -25,6 +25,8 @@ pub struct Custom {
 pub struct Local {
     pub status: Option<String>,
     pub custom: Option<Custom>,
+    pub hide_activities: bool,
+    pub rich: Vec<Value>,
     pub afk_timeout: Option<u32>,
     pub idle_since: u64,
     pub afk: bool,
@@ -91,6 +93,7 @@ impl Local {
         let st = st.unwrap_or_default();
         let status = sub(st, 1).map(|v| text(v, 1));
         let cs = sub(st, 2).map(custom);
+        let hide = sub(st, 3).map(|v| !fields(v).iter().any(|f| f.0 == 1 && f.3 != 0));
         if partial {
             if status.is_some() {
                 self.status = status;
@@ -98,9 +101,11 @@ impl Local {
             if cs.is_some() {
                 self.custom = cs;
             }
+            self.hide_activities = hide.unwrap_or(self.hide_activities);
         } else {
             self.status = status;
             self.custom = cs;
+            self.hide_activities = hide.unwrap_or(false);
         }
     }
 
@@ -121,12 +126,15 @@ impl Local {
             s => s,
         }
         .to_owned();
-        let activities = match &self.custom {
+        let mut activities = match &self.custom {
             Some(c) if status != "invisible" && (c.proto.expires_at_ms == 0 || c.proto.expires_at_ms > now_ms) => {
                 vec![activity(c, &animated)]
             }
             _ => Vec::new(),
         };
+        if status != "invisible" && !self.hide_activities {
+            activities.extend(self.rich.iter().cloned());
+        }
         UpdatePresence { since: self.idle_since, activities, status, afk: self.afk }
     }
 }
@@ -208,6 +216,7 @@ fn send_with(s: &Arc<super::Session>, force: bool) {
     let p = {
         let mut l = s.presence.lock();
         (l.idle_since, l.afk) = effective_idle(IDLE_SINCE.load(Ordering::Relaxed), AFK.load(Ordering::Relaxed), LOCKED_SINCE.load(Ordering::Relaxed));
+        l.rich = super::rich_presence::activities();
         l.payload(now_ms(), |e| emoji_animated(&s.cache, e))
     };
     let gate = SENT.lock().gate(&p, force, Instant::now());
@@ -363,6 +372,29 @@ mod tests {
             l.payload(0, |_| false).activities,
             vec![json!({"name": "Custom Status", "type": 4, "emoji": {"id": null, "name": "\u{1f354}", "animated": false}, "metadata": {}})]
         );
+        l.set_status("invisible");
+        assert!(l.payload(0, |_| false).activities.is_empty());
+    }
+
+    #[test]
+    fn rich_presence_follows_the_status_and_the_sharing_setting() {
+        let game = json!({"name": "Demo", "type": 0});
+        let sharing = |on: bool| {
+            let mut st = Vec::new();
+            fb(3, if on { &[0x08, 0x01] } else { &[] }, &mut st);
+            let mut out = Vec::new();
+            fb(11, &st, &mut out);
+            out
+        };
+        let mut l = Local::from_proto(&settings(Some("dnd"), None));
+        l.rich = vec![game.clone()];
+        assert_eq!(l.payload(0, |_| false).activities, vec![game.clone()]);
+        l.apply(&sharing(false), true);
+        assert!(l.payload(0, |_| false).activities.is_empty());
+        l.apply(&settings(Some("idle"), None), true);
+        assert!(l.payload(0, |_| false).activities.is_empty());
+        l.apply(&sharing(true), true);
+        assert_eq!(l.payload(0, |_| false).activities, vec![game]);
         l.set_status("invisible");
         assert!(l.payload(0, |_| false).activities.is_empty());
     }
