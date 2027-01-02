@@ -172,3 +172,44 @@ pub fn render(app: &PhoenixApp, cx: &mut Context<PhoenixApp>) -> impl IntoElemen
         )
         .when(nobody, |d| d.child(empty_thread()))
 }
+
+pub fn directory(app: &mut PhoenixApp, guild: Id, window: &mut gpui::Window, cx: &mut Context<PhoenixApp>) -> gpui::AnyElement {
+    let input = app.nav.member_search.clone().unwrap_or_else(|| {
+        let input = cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder("Search members"));
+        app.nav.member_search_sub = Some(cx.observe(&input, |app, _, cx| { app.nav.member_page = 0; cx.notify(); }));
+        app.nav.member_search = Some(input.clone());
+        input
+    });
+    let query = input.read(cx).value().trim().to_lowercase();
+    let mut seen = std::collections::HashSet::new();
+    let live = app.people.lists.get(&guild).into_iter().flatten().filter_map(|row| match row {
+        crate::presence::ListEntry::Member(m, _) => Some(m.as_ref()),
+        _ => None,
+    });
+    let rows: Vec<_> = live.chain(app.members.get(&guild).into_iter().flatten())
+        .filter(|m| seen.insert(m.user)).filter(|m| {
+        query.is_empty() || m.nick.as_ref().is_some_and(|n| n.to_lowercase().contains(&query))
+            || app.users.get(&m.user).is_some_and(|u| u.name.to_lowercase().contains(&query)
+                || u.display_name.to_lowercase().contains(&query))
+    }).collect();
+    let entity = cx.entity();
+    let page = app.nav.member_page.min(rows.len().saturating_sub(1) / 50);
+    let start = page * 50;
+    let end = (start + 50).min(rows.len());
+    let list = div().id(("guild-members-directory", page)).max_h(z(380.)).overflow_y_scroll()
+        .flex().flex_col().gap(z(2.))
+        .when(rows.is_empty(), |d| d.child("No matching members loaded"))
+        .children(rows[start..end].iter().map(|m| div().flex_none().child(member_row(app, &entity, guild, m, m.nick.as_ref()))));
+    let inner = div().p(z(18.)).flex().flex_col().gap(z(12.))
+        .child(crate::t!("guild.top.members"))
+        .child(phoenix_modals_ui::card::input_box(&input))
+        .child(div().text_xs().text_color(c(Palette::TEXT_MUTED))
+            .flex().items_center().gap(z(10.))
+            .child(format!("{}–{} of {} loaded members", (start + 1).min(end), end, rows.len()))
+            .when(page > 0, |d| d.child(div().id("members-prev").cursor_pointer().child("Previous")
+                .on_click(cx.listener(move |a, _, _, cx| { a.nav.member_page = page - 1; cx.notify(); }))))
+            .when(end < rows.len(), |d| d.child(div().id("members-next").cursor_pointer().child("Next")
+                .on_click(cx.listener(move |a, _, _, cx| { a.nav.member_page = page + 1; cx.notify(); })))))
+        .child(list);
+    crate::ui::invite::modal("guild-members-modal", cx, inner)
+}

@@ -209,6 +209,10 @@ impl phoenix_nav_ui::sidebar_view::SidebarHost for PhoenixApp {
         crate::ui::events::open(self, guild, cx)
     }
 
+    fn open_members(&mut self, guild: Id, cx: &mut Context<Self>) {
+        self.show_overlay(crate::ui::home::data::Overlay::Members(guild), cx);
+    }
+
     fn open_community(&mut self, guild: Id, cx: &mut Context<Self>) {
         crate::ui::community::open(self, guild, cx)
     }

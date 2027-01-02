@@ -417,6 +417,6 @@ pub fn render<H: InviteHost>(app: &H, ov: &Overlay, window: &mut Window, cx: &mu
                 );
             modal("stub-modal", cx, inner)
         }
-        Overlay::Topic(_) => div().into_any_element(),
+        Overlay::Members(_) | Overlay::Topic(_) => div().into_any_element(),
     }
 }

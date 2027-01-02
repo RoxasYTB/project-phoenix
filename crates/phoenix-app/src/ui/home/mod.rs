@@ -97,6 +97,7 @@ pub fn overlay(app: &mut PhoenixApp, window: &mut Window, cx: &mut Context<Phoen
     let ov = app.nav.overlay.clone()?;
     let above_modal = matches!(ov, Overlay::InviteLink(_)) && crate::actions::with_modal(|m| m.is_some());
     let el = match ov {
+        Overlay::Members(guild) => crate::ui::members::directory(app, guild, window, cx),
         Overlay::Topic(ch) => topic::render(app, ch, cx),
         other => crate::ui::invite::render(app, &other, window, cx),
     };
