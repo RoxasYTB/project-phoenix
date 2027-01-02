@@ -153,6 +153,33 @@ impl DesktopHost for PhoenixApp {
         }
     }
 
+    #[cfg(windows)]
+    fn tray_voice(&self) -> phoenix_desktop::windows_tray::Voice {
+        let flags = crate::ui::voice_panel::flags(self.me.id);
+        phoenix_desktop::windows_tray::Voice {
+            connected: self.vc.voice_channel.is_some(),
+            muted: self.vc.mic_muted,
+            deafened: self.vc.deafened || flags.server_deaf,
+            speaking: self.vc.voice_channel.is_some() && crate::voice::call::manager().control().transmitting(),
+            blocked: self.vc.deafened || flags.server_mute || flags.server_deaf || flags.suppress,
+        }
+    }
+
+    #[cfg(windows)]
+    fn tray_action(&mut self, action: phoenix_desktop::windows_tray::VoiceAction, cx: &mut Context<Self>) {
+        use phoenix_desktop::windows_tray::VoiceAction;
+        let state = self.tray_voice();
+        match action {
+            VoiceAction::Disconnect if state.connected => self.join_voice(None, cx),
+            VoiceAction::Toggle if state.connected && !state.blocked => {
+                self.vc.mic_muted = !self.vc.mic_muted;
+                crate::voice::sync_self_state(self);
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
     fn quit(cx: &mut App) {
         crate::shortcuts::escape::quit_app(cx);
     }
