@@ -377,9 +377,9 @@ pub fn in_call() -> bool {
 }
 
 pub fn camera_preview() -> Option<phoenix_voice::media::VideoFrame> {
-    let st = manager().state.lock();
+    let st = manager().state.try_lock()?;
     let cam = st.camera.as_ref()?;
-    cam.preview.lock().ok()?.clone()
+    cam.preview.try_lock().ok()?.clone()
 }
 
 pub fn camera_active() -> bool {

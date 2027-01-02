@@ -46,8 +46,6 @@ thread_local! {
     static OPEN_SELECT: Cell<Option<&'static str>> = const { Cell::new(None) };
     static MIC_TEST: RefCell<Option<(MicTestPlace, MicTest)>> = const { RefCell::new(None) };
     static MIC_ERROR: RefCell<Option<(MicTestPlace, String)>> = const { RefCell::new(None) };
-    static DEVICES: RefCell<Option<(Vec<String>, Vec<String>)>> = const { RefCell::new(None) };
-    static LOADING: Cell<bool> = const { Cell::new(false) };
     static TICKING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -334,19 +332,65 @@ fn ensure_ticker<H: VoicePageHost>(cx: &mut Context<H>, settings_open: bool) {
     .detach();
 }
 
-fn ensure_devices<H: VoicePageHost>(cx: &mut Context<H>) {
-    if DEVICES.with(|d| d.borrow().is_some()) || LOADING.with(Cell::get) {
-        return;
+#[derive(Default)]
+pub(crate) struct DeviceList {
+    names: Vec<String>,
+    scan: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+    started: Option<std::time::Instant>,
+}
+
+impl DeviceList {
+    pub(crate) fn snapshot(&mut self, enumerate: impl FnOnce() -> Vec<String> + Send + 'static) -> Vec<String> {
+        use std::sync::mpsc::{channel, TryRecvError};
+        if let Some(rx) = &self.scan {
+            match rx.try_recv() {
+                Ok(names) => {
+                    self.names = names;
+                    self.scan = None;
+                }
+                Err(TryRecvError::Disconnected) => self.scan = None,
+                Err(TryRecvError::Empty) => return self.names.clone(),
+            }
+        }
+        if self.started.is_none_or(|at| at.elapsed() >= Duration::from_secs(15)) {
+            let (tx, rx) = channel();
+            self.started = Some(std::time::Instant::now());
+            if std::thread::Builder::new().name("phoenix-device-list".into()).spawn(move || {
+                let _ = tx.send(enumerate());
+            }).is_ok() {
+                self.scan = Some(rx);
+            }
+        }
+        self.names.clone()
     }
-    LOADING.with(|l| l.set(true));
-    let task = cx.background_executor().spawn(async { call::devices() });
-    cx.spawn(async move |this, cx| {
-        let list = task.await;
-        DEVICES.with(|d| *d.borrow_mut() = Some(list));
-        LOADING.with(|l| l.set(false));
-        let _ = this.update(cx, |_, cx| cx.notify());
-    })
-    .detach();
+}
+
+thread_local! {
+    static INPUTS: RefCell<DeviceList> = RefCell::new(DeviceList::default());
+    static OUTPUTS: RefCell<DeviceList> = RefCell::new(DeviceList::default());
+    static CAMERAS: RefCell<DeviceList> = RefCell::new(DeviceList::default());
+}
+
+pub(crate) fn camera_names() -> Vec<String> {
+    CAMERAS.with_borrow_mut(|list| list.snapshot(crate::voice_video::cameras))
+}
+
+#[test]
+fn stalled_device_scan_keeps_cached_names_and_does_not_restart() {
+    let mut list = DeviceList { names: vec!["Headphones".into()], ..Default::default() };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let names = list.snapshot(move || {
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        vec!["New headset".into()]
+    });
+    assert_eq!(names, ["Headphones"]);
+    assert_eq!(list.snapshot(Vec::new), names);
+    tx.send(()).unwrap();
+    for _ in 0..200 {
+        if list.snapshot(Vec::new) == ["New headset"] { return; }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("device snapshot never refreshed");
 }
 
 fn pct_slider<H: VoicePageHost>(
@@ -609,9 +653,9 @@ pub fn quick_mic_test<H: VoicePageHost>(cx: &mut Context<H>) -> Div {
 
 pub fn render_top<H: VoicePageHost>(app: &H, cx: &mut Context<H>) -> Div {
     ensure_ticker(cx, true);
-    ensure_devices(cx);
     let p = prefs().lock().clone();
-    let (inputs, outputs) = DEVICES.with(|d| d.borrow().clone()).unwrap_or_default();
+    let inputs = INPUTS.with_borrow_mut(|list| list.snapshot(phoenix_voice::audio::device::input_devices));
+    let outputs = OUTPUTS.with_borrow_mut(|list| list.snapshot(phoenix_voice::audio::device::output_devices));
     let top = top_rows(&crate::blocks::query(app, cx));
     div()
         .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| {
