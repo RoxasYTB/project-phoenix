@@ -235,7 +235,7 @@ pub fn render_private<H: CallRoomHost>(app: &H, header: gpui::Div, window: &mut 
             .content_center()
             .justify_center()
             .gap(z(8.))
-            .children(tiles.iter().map(|tile| render_tile(app, tile, tw, th, tw, fade, cx)))
+            .children(tiles.iter().map(|tile| render_tile(app, tile, TileBox { w: tw, h: th, rule_w: tw, fade, toolbar: None }, cx)))
             .into_any_element()
     } else {
         let users: Vec<Id> = app.call_members(ch).to_vec();
@@ -379,7 +379,8 @@ pub fn tile_background<H: CallRoomHost>(app: &H, user: Id, cx: &mut Context<H>) 
     }
 }
 
-fn render_tile<H: CallRoomHost>(app: &H, tile: &Tile, w: f32, h: f32, rule_w: f32, fade: f32, cx: &mut Context<H>) -> AnyElement {
+fn render_tile<H: CallRoomHost>(app: &H, tile: &Tile, bx: TileBox, cx: &mut Context<H>) -> AnyElement {
+    let TileBox { w, h, rule_w, .. } = bx;
     if tile.invite {
         return crate::call_header::solo_tile(w, h, H::call_choose_activity, cx);
     }
@@ -390,7 +391,7 @@ fn render_tile<H: CallRoomHost>(app: &H, tile: &Tile, w: f32, h: f32, rule_w: f3
     DRAWN.with(|d| d.borrow_mut().push((tile.user, tile.stream, w, h)));
     let head = TileHead { user: tile.user, stream: tile.stream, me, name: voice_user_name(app, tile.user), guild: app.selected_guild() };
     let body = if tile.stream { TileBody::Stream(stream_tile(app, tile.user, me, cx)) } else { TileBody::User(user_tile(app, tile.user, me, (w, h, rule_w), cx)) };
-    crate::call_tile::tile(head, body, TileBox { w, h, rule_w, fade }, cx)
+    crate::call_tile::tile(head, body, bx, cx)
 }
 
 fn stream_tile<H: CallRoomHost>(app: &H, owner: Id, me: bool, cx: &mut Context<H>) -> StreamTile {

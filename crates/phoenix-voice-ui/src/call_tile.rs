@@ -29,6 +29,7 @@ thread_local! {
 
 #[derive(Clone, Copy)]
 pub struct TileBox {
+    pub toolbar: Option<f32>,
     pub w: f32,
     pub h: f32,
     pub rule_w: f32,
@@ -75,7 +76,7 @@ pub fn tile<H: AppHost>(
     bx: TileBox,
     cx: &mut Context<H>,
 ) -> AnyElement {
-    let TileBox { w, h, rule_w, fade } = bx;
+    let TileBox { w, h, rule_w, fade, toolbar } = bx;
     let TileHead {
         user: owner,
         stream,
@@ -126,6 +127,7 @@ pub fn tile<H: AppHost>(
         .node("card", move || format!("call-tile-{}-{}", owner.0, stream));
 
     let look = crate::layout::tile_look(rule_w);
+    let footer = look.inset + toolbar.unwrap_or_default().min((h - 56.).max(0.));
     let pill = |icon: Option<AnyElement>, label: Option<SharedString>| {
         div()
             .flex()
@@ -299,7 +301,7 @@ pub fn tile<H: AppHost>(
             .when(look.show_name, |d| {
                 let idle = fade < 0.5;
                 let menu_open = STREAM_MENU.with(Cell::get).is_some_and(|(o, _)| o == owner);
-                let show_mute = stream_mute_shown(me, watching, w, muted);
+                let show_mute = toolbar.is_none() && stream_mute_shown(me, watching, w, muted);
                 let more = !idle && (hovered || menu_open);
                 let mute_btn = (!idle && show_mute && (hovered || muted || menu_open)).then(|| {
                     tile_overlay_button(
@@ -337,7 +339,7 @@ pub fn tile<H: AppHost>(
                     div()
                         .absolute()
                         .left(z(look.inset))
-                        .bottom(z(look.inset))
+                        .bottom(z(footer))
                         .right(z(look.inset))
                         .flex()
                         .items_end()
@@ -406,7 +408,7 @@ pub fn tile<H: AppHost>(
                         div()
                             .absolute()
                             .left(z(look.inset))
-                            .bottom(z(look.inset))
+                            .bottom(z(footer))
                             .right(z(look.inset))
                             .flex()
                             .items_center()
