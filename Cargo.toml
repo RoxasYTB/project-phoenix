@@ -45,3 +45,4 @@ gpui-base = { git = "https://github.com/RoxasYTB/project-phoenix", rev = "a93c4b
 gpui-pre-linux = { git = "https://github.com/RoxasYTB/project-phoenix", rev = "a93c4bbffe0ed9302a4754ed653dc85d0ae3b146" }
 gpui-pre-windows = { git = "https://github.com/RoxasYTB/project-phoenix", rev = "a93c4bbffe0ed9302a4754ed653dc85d0ae3b146" }
 cosmic-text = { path = "vendor/cosmic-text" }
+zed-xim = { path = "vendor/zed-xim" }

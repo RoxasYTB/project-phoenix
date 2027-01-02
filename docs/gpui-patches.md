@@ -1008,3 +1008,10 @@ Rev: `e3a3b9087` (`gpui-perf-scroll-2` branch of origin), on top of `21ce35663`.
 - **Tests.** `rasterizes_a_blur_only_svg_at_low_resolution` and `keeps_full_resolution_when_sharp_shapes_sit_next_to_a_blur` in `svg_renderer.rs`.
 - **Other SVGs checked.** Of the 85 remote SVGs the crates reference, four have blurs: the Nitro backdrop (fixed here), the Themes perk art (σ 0.36 and 3.3 on small shadows next to sharp art), the login artwork (σ 1.5 and 3 inside detailed art) and the community intro house (σ 8 next to sharp art). The last three keep their full resolution: their blurs sit next to sharp content and are small.
 Rev: `5ca1e8fb8` (`gpui-svg-blur` branch of origin), on top of `e3a3b9087`.
+
+## 33. XIM client from the Zed repository (`vendor/zed-xim`, 2027-01-02)
+
+- **Why.** On X11, IBus sends typed text back as COMPOUND_TEXT, whose default right half is ISO 8859-1: `é` is the single byte `E9`, `€` is ISO 8859-15 behind an escape sequence. The published `zed-xim` 0.4.0-zed resolves `xim-ctext` to the crates.io 0.3.0 from 2022, which reads unescaped text as UTF-8 and rejects ISO 8859 escapes. `zed-xim` then calls `.expect("Encoding Error")`, so one accented key closed the app.
+- **What.** `vendor/zed-xim` is `zed-industries/xim-rs` at `16f35a2c`, with its `xim-ctext` and `xim-parser` inside, wired in through `[patch.crates-io]`. That repository carries a fixed `xim-ctext` under the same 0.3.0 version number, never published. `xim-parser` goes from 0.2.2 to 0.2.1 with it. The Rust sources are unmodified. Examples, benches, the `xim-gen` parser generator and the manifest entries for them are removed.
+- **Left.** The three `.expect` calls are still there, so text that no charset can decode would still panic. zed-industries/xim-rs#4 returns an error instead.
+- **Removal.** Drop the directory and the line once a published `zed-xim` depends on a fixed `xim-ctext` (crates.io 0.5.1 is).
